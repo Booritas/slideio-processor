@@ -133,10 +133,12 @@ private:
     DataType type_;
 };
 
-/// What one run gave: the assembled analysis level and the stored objects.
+/// What one run gave: the assembled analysis level, the stored objects and the
+/// run's dropped-pixel counter.
 struct EagerRun {
     Image raster;
     std::vector<ObjectRecord> objects; // sorted by id
+    int64_t droppedPixels = 0;         // Pipeline::droppedPixelCount()
 };
 
 /// One Pipeline::runInto over @p scene with tile size tileSize x tileSize and

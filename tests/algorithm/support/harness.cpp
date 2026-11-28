@@ -497,7 +497,7 @@ EagerRun runEagerAll(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& 
     const int sceneHeight = std::get<3>(scene->getRect());
     AssemblingRasterSink raster(sceneWidth, sceneHeight, 1.0);
     EagerRun run;
-    run.objects = runObjects(scene, spec, tileSize, workers, anchors, &raster);
+    run.objects = runObjects(scene, spec, tileSize, workers, anchors, &raster, &run.droppedPixels);
     run.raster = raster.image();
     return run;
 }
