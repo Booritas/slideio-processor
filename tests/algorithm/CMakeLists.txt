@@ -78,9 +78,12 @@ gtest_discover_tests(slideio_processor_algorithm_tests DISCOVERY_TIMEOUT 60 TEST
 
 # The tile invariance gate for segment.watershed's Drop mode (design
 # 2026-11-28-watershed-unreached-foreground): random inputs and generated shapes
-# run tiled, over one tile and through the reference model. An executable of its
-# own, labelled slow, so that it stays out of the default suite's time budget;
-# the harness and the model are compiled in, as above.
+# run tiled, over one tile and through the reference model; the harness and the
+# model are compiled in, as above. Its tests run in the default suite, but the
+# two gate tests (WatershedModel.RandomInputs and GeneratedShapes, about 19
+# minutes on a workstation) skip unless SLIDEIO_WATERSHED_MODEL_FULL is 1, which
+# `./run-tests.sh --slow` sets; what runs by default (the named regression
+# inputs) takes seconds.
 add_executable(slideio_processor_watershed_model_tests
     test_watershed_model.cpp
     support/harness.cpp
@@ -99,7 +102,14 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 slideio_processor_copy_slideio_runtime(slideio_processor_watershed_model_tests)
 gtest_discover_tests(slideio_processor_watershed_model_tests DISCOVERY_TIMEOUT 60 TEST_PREFIX "algorithm.model."
-    PROPERTIES TIMEOUT 3600 LABELS slow)
+    PROPERTIES TIMEOUT 300)
+# A test's TIMEOUT property wins over ctest --timeout, so the gate's own limit
+# is raised where it is set: watershed_model_timeout.cmake runs when ctest reads
+# the tests, after the discovered ones are defined, and gives the two gate tests
+# an hour when SLIDEIO_WATERSHED_MODEL_FULL is 1 in ctest's environment.
+set(WATERSHED_MODEL_TIMEOUT_FILE "${CMAKE_CURRENT_BINARY_DIR}/watershed_model_timeout.cmake")
+configure_file(watershed_model_timeout.cmake.in "${WATERSHED_MODEL_TIMEOUT_FILE}" @ONLY)
+set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${WATERSHED_MODEL_TIMEOUT_FILE}")
 
 # Working-set tests measure what an operation allocates through operator new,
 # which this executable replaces with a counting pair (support/allocation_meter).

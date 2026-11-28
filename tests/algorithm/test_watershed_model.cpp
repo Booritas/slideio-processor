@@ -16,10 +16,12 @@
 // This is a measuring instrument: a mismatch is a result about the operation,
 // recorded with its seed and parameters, not something to tune away here.
 //
-// The executable is labelled `slow` and kept out of the default suite's time
-// budget. Inputs run concurrently, one input per thread, each run's pipeline
-// with its own workers; every Pipeline, scene and anchor source is the input's
-// own.
+// The executable runs in the default suite, but the gate itself (RandomInputs,
+// 30,000 inputs, and GeneratedShapes; about 19 minutes on a workstation) skips
+// unless SLIDEIO_WATERSHED_MODEL_FULL is 1 (`./run-tests.sh --slow`), so CI runs
+// only the named regression inputs. Inputs run concurrently, one input per
+// thread, each run's pipeline with its own workers; every Pipeline, scene and
+// anchor source is the input's own.
 
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/pixel/colour.hpp>
@@ -1130,6 +1132,13 @@ std::string environment(const char* name) {
 #endif
 }
 
+// Whether the full gate runs: SLIDEIO_WATERSHED_MODEL_FULL=1, which
+// `./run-tests.sh --slow` sets (and which raises the gate tests' ctest timeout).
+bool fullGate() { return environment("SLIDEIO_WATERSHED_MODEL_FULL") == "1"; }
+constexpr const char* kFullGateSkip =
+    "the full tile invariance gate takes about 19 minutes; set SLIDEIO_WATERSHED_MODEL_FULL=1 "
+    "(./run-tests.sh --slow) to run it";
+
 double secondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
 }
@@ -1336,6 +1345,9 @@ RealOutcome checkRealRoi(const std::shared_ptr<slideio::Scene>& scene, const Rea
 } // namespace
 
 TEST(WatershedModel, RandomInputs) {
+    if (!fullGate()) {
+        GTEST_SKIP() << kFullGateSkip;
+    }
     const auto start = std::chrono::steady_clock::now();
     const auto results = runAll(kRandomInputs, [](int32_t i) { return randomInput(i); });
     report("WatershedModel.RandomInputs (seeds 0.." + std::to_string(kRandomInputs - 1) + ")", results,
@@ -1343,6 +1355,9 @@ TEST(WatershedModel, RandomInputs) {
 }
 
 TEST(WatershedModel, GeneratedShapes) {
+    if (!fullGate()) {
+        GTEST_SKIP() << kFullGateSkip;
+    }
     const auto start = std::chrono::steady_clock::now();
     const std::vector<Input> shapes = generatedShapes();
     const auto results = runAll(static_cast<int32_t>(shapes.size()),
