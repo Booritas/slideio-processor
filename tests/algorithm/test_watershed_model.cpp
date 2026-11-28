@@ -21,6 +21,10 @@
 // with its own workers; every Pipeline, scene and anchor source is the input's
 // own.
 
+#include <slideio/processor/algorithm/measure/measure.hpp>
+#include <slideio/processor/algorithm/pixel/colour.hpp>
+#include <slideio/processor/algorithm/pixel/filter.hpp>
+#include <slideio/processor/algorithm/pixel/threshold.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -33,6 +37,8 @@
 #include <pipeline/test_support/synthetic_scene.hpp>
 
 #include <slideio/slideio/scene.hpp>
+#include <slideio/slideio/slide.hpp>
+#include <slideio/slideio/slideio.hpp>
 
 #include <gtest/gtest.h>
 
@@ -55,6 +61,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1145,6 +1152,187 @@ void expectNoFindings(const Input& in) {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Real slide (WatershedModel.RealSlideDrop)
+//
+// The synthetic inputs are 16-80 px, so at large spacings every tile's context
+// is the whole image. Here each input is a 2048 x 2048 region of a real H&E
+// slide, read once at level 0 and served as a one-level in-memory scene, so the
+// region is the level: its pixels beyond the region read as zero, one tile
+// covers it whole, and a tiled run's contexts are far smaller than it.
+
+struct RealRoi {
+    const char* name;
+    int64_t x;
+    int64_t y;
+};
+// Nucleus-dense regions of the slide the check was written for
+// (PIT_01_02548_01.tiff), in level-0 pixels.
+constexpr RealRoi kRealRois[] = {{"A", 5650, 2700}, {"B", 3600, 3800}, {"C", 7200, 3500}};
+constexpr int64_t kRealRoiSide = 2048;
+// One tile larger than the region: the reference.
+constexpr int32_t kRealReferenceTile = 4096;
+constexpr int32_t kRealTiles[] = {64, 100, 128, 256, 333, 512, 1024};
+constexpr int32_t kRealSpacings[] = {12, 30};
+
+// The H&E nucleus chain of slideio-processor-python's
+// examples/nucleus_segmentation.py, without pixel.remove_large_objects (so
+// Drop has something to drop), up to and including pixel.distance_transform.
+PipelineSpec realChainToDistance() {
+    PipelineSpec spec;
+    spec.then(makeStainDeconvolution(StainVectors::hematoxylinEosin()))
+        .then(makeGaussianBlur(1.0, 0))
+        .then(makeFixedThreshold(0.3, ThresholdDirection::Above))
+        .then(makeFillHoles(6))
+        .then(makeOpen(StructuringElement(StructuringShape::Ellipse, 5, 5), 1))
+        .then(makeDistanceTransform(16));
+    return spec;
+}
+
+// The whole chain, ending in segment.watershed at spacing @p spacing.
+PipelineSpec realChain(int32_t spacing, WatershedUnreached unreached) {
+    PipelineSpec spec = realChainToDistance();
+    WatershedParameters p;
+    p.minimumMarkerDistancePx(1)
+        .minimumMarkerValue(0.9)
+        .minimumAreaPx(20)
+        .measurements(MeasurementSelection().add(MeasurementKind::Area).add(MeasurementKind::Perimeter))
+        .maximumMarkerSpacingPx(spacing)
+        .unreachedForeground(unreached);
+    spec.then(makeWatershed(p));
+    return spec;
+}
+
+// The region (x, y, side, side) of @p slideScene, RGB Byte, as a one-level scene.
+std::shared_ptr<slideio::Scene> realRoiScene(const std::shared_ptr<slideio::Scene>& slideScene, const RealRoi& roi) {
+    const int64_t side = kRealRoiSide;
+    auto rgb = std::make_shared<std::vector<uint8_t>>(static_cast<size_t>(side * side * 3));
+    slideScene->readBlock(std::make_tuple(static_cast<int>(roi.x), static_cast<int>(roi.y), static_cast<int>(side),
+                                          static_cast<int>(side)),
+                          rgb->data(), rgb->size());
+    std::shared_ptr<const std::vector<uint8_t>> samples = rgb;
+    return ts::makeSyntheticScene(
+        {{side, side, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [samples, side](int channel, int64_t x, int64_t y) {
+            return x >= 0 && y >= 0 && x < side && y < side
+                       ? static_cast<double>((*samples)[static_cast<size_t>((y * side + x) * 3 + channel)])
+                       : 0.0;
+        });
+}
+
+// Plane 0 of @p image, row-major: the watershed's input, whose non-zero samples
+// are foreground.
+std::vector<double> planeZero(const ts::Image& image) {
+    std::vector<double> values(static_cast<size_t>(image.width * image.height));
+    for (int64_t y = 0; y < image.height; ++y) {
+        for (int64_t x = 0; x < image.width; ++x) {
+            values[static_cast<size_t>(y * image.width + x)] = image.at(0, x, y);
+        }
+    }
+    return values;
+}
+
+// What one region at one spacing gave.
+struct RealOutcome {
+    size_t objects = 0;
+    int64_t dropped = 0;
+    int64_t foreground = 0;
+    std::vector<std::string> runs;       // one line per tiled Drop run
+    std::vector<std::string> mismatches; // one line per mismatching tiled Drop run
+    std::vector<std::string> errors;     // unexpected exceptions
+    std::vector<int32_t> failPass;       // tile sizes at which Fail ran (kRealReferenceTile: one tile)
+    std::vector<int32_t> failThrow;      // tile sizes at which Fail refused
+    int32_t tiledRuns = 0;
+    int32_t partialContextRuns = 0; // tiled runs with a context smaller than the region
+    double seconds = 0.0;
+};
+
+std::string joinRealTiles(const std::vector<int32_t>& tiles) {
+    if (tiles.empty()) {
+        return "none";
+    }
+    std::ostringstream out;
+    for (size_t i = 0; i < tiles.size(); ++i) {
+        out << (i ? "," : "") << (tiles[i] == kRealReferenceTile ? std::string("single") : std::to_string(tiles[i]));
+    }
+    return out.str();
+}
+
+// Every run of one region at one spacing, all over the same scene, each mode's
+// runs with one spec.
+RealOutcome checkRealRoi(const std::shared_ptr<slideio::Scene>& scene, const RealRoi& roi, int32_t spacing) {
+    const auto start = std::chrono::steady_clock::now();
+    RealOutcome outcome;
+    const std::string where = std::string("ROI ") + roi.name + ", spacing " + std::to_string(spacing);
+    // Foreground: the watershed's input, over one tile.
+    const std::vector<double> input = planeZero(ts::runEager(scene, realChainToDistance(), kRealReferenceTile, 4));
+    outcome.foreground = std::count_if(input.begin(), input.end(), [](double v) { return foreground(v); });
+
+    const PipelineSpec drop = realChain(spacing, WatershedUnreached::Drop);
+    const PipelineSpec fail = realChain(spacing, WatershedUnreached::Fail);
+    const ts::EagerRun reference = ts::runEagerAll(scene, drop, kRealReferenceTile, 4);
+    const std::vector<uint8_t> referenceDropped = droppedMask(reference.raster, input);
+    outcome.objects = reference.objects.size();
+    outcome.dropped = std::count(referenceDropped.begin(), referenceDropped.end(), uint8_t{1});
+
+    std::vector<TiledRun> runs;
+    for (const int32_t tile : kRealTiles) {
+        runs.push_back({tile, 4});
+    }
+    runs.push_back({128, 1});
+    for (const TiledRun& run : runs) {
+        ++outcome.tiledRuns;
+        if (someContextSmallerThanLevel(kRealRoiSide, kRealRoiSide, run.tile, dropHalo(spacing))) {
+            ++outcome.partialContextRuns;
+        }
+        const auto runStart = std::chrono::steady_clock::now();
+        try {
+            const ts::EagerRun tiled = ts::runEagerAll(scene, drop, run.tile, run.workers);
+            const std::string objects = ts::objectsDifference(reference.objects, tiled.objects);
+            const std::string mask =
+                maskDifference(referenceDropped, droppedMask(tiled.raster, input), kRealRoiSide);
+            const char* verdict =
+                objects.empty() ? (mask.empty() ? "match" : "mask") : (mask.empty() ? "objects" : "both");
+            std::ostringstream line;
+            line << runName(run.tile, run.workers) << ": " << verdict << " (" << tiled.objects.size()
+                 << " objects, " << secondsSince(runStart) << " s)";
+            outcome.runs.push_back(line.str());
+            if (!objects.empty() || !mask.empty()) {
+                std::ostringstream m;
+                m << where << ", " << runName(run.tile, run.workers) << ": " << verdict;
+                if (!objects.empty()) {
+                    m << "; objects: " << objects;
+                }
+                if (!mask.empty()) {
+                    m << "; dropped set (region coordinates): " << mask;
+                }
+                outcome.mismatches.push_back(m.str());
+            }
+        } catch (const std::exception& e) {
+            outcome.errors.push_back(where + ", " + runName(run.tile, run.workers) +
+                                     ": tiled Drop threw: " + messageOf(e));
+        }
+    }
+
+    std::vector<int32_t> failTiles(std::begin(kRealTiles), std::end(kRealTiles));
+    failTiles.push_back(kRealReferenceTile);
+    for (const int32_t tile : failTiles) {
+        try {
+            ts::runEagerObjects(scene, fail, tile, 4);
+            outcome.failPass.push_back(tile);
+        } catch (const std::exception& e) {
+            const std::string message = messageOf(e);
+            if (!isReachError(message)) {
+                outcome.errors.push_back(where + ", Fail at " + std::to_string(tile) +
+                                         "-px tiles threw a non-reach error: " + message);
+            }
+            outcome.failThrow.push_back(tile);
+        }
+    }
+    outcome.seconds = secondsSince(start);
+    return outcome;
+}
+
 } // namespace
 
 TEST(WatershedModel, RandomInputs) {
@@ -1215,4 +1403,59 @@ TEST(WatershedModel, DiagnoseSeed) {
     for (const Finding& f : outcome.findings) {
         std::cout << "  " << kKindNames[static_cast<size_t>(f.kind)] << ": " << f.detail << "\n";
     }
+}
+
+// Not part of the gate: Drop's tile invariance on real tissue, where a region
+// is far larger than the halo. Skipped unless SLIDEIO_WATERSHED_REAL_SLIDE names
+// a readable slide whose scene 0 is RGB Byte and holds the regions (chosen on
+// PIT_01_02548_01.tiff). Each of three 2048 x 2048 regions, at spacings 12 and
+// 30, runs Drop tiled at several sizes against one tile larger than the region:
+// the same objects and the same dropped pixels. Fail's outcome at each size is
+// reported, never failed.
+TEST(WatershedModel, RealSlideDrop) {
+    const std::string path = environment("SLIDEIO_WATERSHED_REAL_SLIDE");
+    if (path.empty()) {
+        GTEST_SKIP() << "set SLIDEIO_WATERSHED_REAL_SLIDE to a slide file to check Drop on real tissue";
+    }
+    std::shared_ptr<slideio::Scene> slideScene;
+    try {
+        slideScene = slideio::openSlide(path, "")->getScene(0);
+    } catch (const std::exception& e) {
+        GTEST_SKIP() << "SLIDEIO_WATERSHED_REAL_SLIDE (" << path << ") cannot be opened: " << e.what();
+    }
+    const auto start = std::chrono::steady_clock::now();
+    std::cout << "WatershedModel.RealSlideDrop: " << path << "\n";
+    int64_t mismatches = 0;
+    int64_t errors = 0;
+    for (const RealRoi& roi : kRealRois) {
+        const std::shared_ptr<slideio::Scene> scene = realRoiScene(slideScene, roi);
+        for (const int32_t spacing : kRealSpacings) {
+            const RealOutcome o = checkRealRoi(scene, roi, spacing);
+            std::ostringstream text;
+            text << "ROI " << roi.name << " (" << roi.x << ", " << roi.y << ", " << kRealRoiSide << ", "
+                 << kRealRoiSide << "), spacing " << spacing << " (Drop halo " << dropHalo(spacing)
+                 << "): reference " << o.objects << " objects, " << o.dropped << " dropped of " << o.foreground
+                 << " foreground pixels; " << o.mismatches.size() << " of " << o.tiledRuns
+                 << " tiled Drop runs mismatch; contexts smaller than the region in " << o.partialContextRuns
+                 << " of " << o.tiledRuns << "; Fail runs at " << joinRealTiles(o.failPass) << ", refuses at "
+                 << joinRealTiles(o.failThrow) << "; " << o.seconds << " s\n";
+            for (const std::string& line : o.runs) {
+                text << "    " << line << "\n";
+            }
+            for (const std::string& m : o.mismatches) {
+                ADD_FAILURE() << m;
+                text << "  MISMATCH " << m << "\n";
+            }
+            for (const std::string& e : o.errors) {
+                ADD_FAILURE() << e;
+                text << "  ERROR " << e << "\n";
+            }
+            mismatches += static_cast<int64_t>(o.mismatches.size());
+            errors += static_cast<int64_t>(o.errors.size());
+            std::cout << text.str() << std::flush;
+        }
+    }
+    std::cout << "WatershedModel.RealSlideDrop: " << mismatches << " Drop mismatches, " << errors << " errors, "
+              << secondsSince(start) << " s\n"
+              << std::flush;
 }
