@@ -187,9 +187,9 @@ public:
      * @brief The level pixels the operations of the last run cleared as unreachable
      * (Pipeline::droppedPixelCount()); 0 before run() and after a failed run.
      *
-     * Pixels of the stage's analysis level, each counted once, so unlike
-     * truncatedObjects() the figure does not depend on the tile size. 0 means
-     * nothing was dropped.
+     * Pixels of the stage's analysis level inside the stage's restriction,
+     * each counted once, so unlike truncatedObjects() the figure does not
+     * depend on the tile size. 0 means nothing was dropped.
      * @return The count; each run reports its own, not a sum.
      * @throws Nothing.
      * @par Thread-safety

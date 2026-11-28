@@ -977,9 +977,10 @@ means nothing was dropped. `droppedPixels()` is the pipeline's
 object because no marker reaches them (`segment.watershed` with
 `unreachedForeground` `"Drop"`, SDS 06 6.7), read after the run on the same
 terms: 0 before `run()` and after a failed run, and each run reports its own
-count. Its unit is a pixel of the stage's analysis level, each counted once by
-the tile that owns it, so unlike `truncatedObjects()` it does not depend on the
-tile size; 0 means nothing was dropped.
+count. Its unit is a pixel of the stage's analysis level inside the stage's
+restriction, each counted once by the tile that owns it, so unlike
+`truncatedObjects()` it does not depend on the tile size; 0 means nothing was
+dropped.
 
 **The restriction is resolved per tile, never whole.** `makeLayerMaskSource`
 (`01-core.md` 1.9) hands the pipeline an object that answers one tile at a

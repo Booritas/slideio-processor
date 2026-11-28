@@ -138,8 +138,9 @@ public:
     void countTruncatedObjects(int64_t count);
 
     /// Adds to the run's total the tile pixels this call left out of every
-    /// object because no marker reaches them, in pixels of the analysis level,
-    /// never halo pixels; a negative count throws InvalidArgumentError. ThreadSafe.
+    /// object because no marker reaches them and that mask() admits, in pixels
+    /// of the analysis level, never halo pixels; a negative count throws
+    /// InvalidArgumentError. ThreadSafe.
     void countDroppedPixels(int64_t count);
 
     /// Records a fragment touching a tile seam, for cross-tile merging.
@@ -881,7 +882,8 @@ public:
     /// one per dropped tile view, not per distinct object; 0 before the first run.
     int64_t truncatedObjectCount() const noexcept;
     /// What the last run's operations reported through countDroppedPixels():
-    /// pixels of the analysis level, each once, so independent of the tile size;
+    /// pixels of the analysis level inside the restriction, each once, so
+    /// independent of the tile size;
     /// 0 before the first run.
     int64_t droppedPixelCount() const noexcept;
 
@@ -1519,9 +1521,15 @@ included; an accumulation pass validates and drops the call; a lazy read counts
 into counters it discards; a negative count fails the run. The unit differs. An
 operation counts only the pixels of its own tile rect, never its halo, each
 once, and tile rects are disjoint; the framework evaluates a tile at most once
-in the final pass, an on-demand one included, so no pixel is counted twice. The
-total is therefore in pixels of the analysis level and, unlike the truncated
-count, does not depend on the tile size; 0 means nothing was dropped.
+in the final pass, an on-demand one included, so no pixel is counted twice. In
+a restricted run the final pass applies over the whole of every tile it does
+not skip, and which tiles it skips or evaluates on demand depends on the tile
+size, so the operation also counts only the pixels `mask()` admits (a null mask
+admits everything); it clears the others all the same. The total is therefore
+the dropped pixels of the analysis level inside the run's restriction, each
+once, and, unlike the truncated count, does not depend on the tile size; 0
+means nothing was dropped. The framework's part is summing each evaluated
+tile's report once; restricting the count is the operation's.
 `Pipeline::droppedPixelCount()` reads it after `runInto` or `run`, is 0 before
 the first run and keeps what a failed run had counted;
 `StageRunner::droppedPixels()` (SDS 04) copies it as `truncatedObjects()` copies

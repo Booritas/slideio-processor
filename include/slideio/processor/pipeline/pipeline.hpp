@@ -392,9 +392,10 @@ public:
      *
      * The sum of what the operations reported through
      * OperationContext::countDroppedPixels(), over every tile and worker of the
-     * final pass, tiles evaluated on demand included. A pixel counts once, in
-     * the tile that owns it, so unlike truncatedObjectCount() the figure does
-     * not depend on the tile size. 0 means nothing was dropped.
+     * final pass, tiles evaluated on demand included: the dropped pixels inside
+     * the run's restriction (operations count only pixels mask() admits), each
+     * once, in the tile that owns it, so unlike truncatedObjectCount() the
+     * figure does not depend on the tile size. 0 means nothing was dropped.
      * Valid after runInto() or run(); 0 before the first run. Each run starts
      * from 0, and a run that failed leaves what it had counted.
      * @return The count of dropped pixels, in pixels of the analysis level.

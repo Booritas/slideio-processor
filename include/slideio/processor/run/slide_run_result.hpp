@@ -146,9 +146,9 @@ public:
      * @brief Returns the level pixels a stage's operations cleared as unreachable
      * (StageRunner::droppedPixels()).
      *
-     * Pixels of the stage's analysis level, each counted once, so unlike
-     * stageTruncatedObjects() the figure does not depend on the tile size.
-     * 0 means nothing was dropped.
+     * Pixels of the stage's analysis level inside the stage's restriction,
+     * each counted once, so unlike stageTruncatedObjects() the figure does not
+     * depend on the tile size. 0 means nothing was dropped.
      * @param index Position in file order, from 0 to stageCount() - 1.
      * @return The count; 0 for a stage that did not run.
      * @throws InvalidArgumentError When index is out of range.

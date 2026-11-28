@@ -134,7 +134,10 @@ repositories is not possible.
 - The unit is **level pixels at the analysis level**, counted once per tile pixel
   (tile rects are disjoint, so once per level pixel per pass). Unlike
   `truncatedObjects`, this figure **does not depend on tile size**, provided the
-  drop set does not. The tests compare it across tile sizes too.
+  drop set does not. The tests compare it across tile sizes too. In a restricted
+  run the operation counts only the pixels the run's mask admits: the final pass
+  applies over every non-skipped tile whole, and which tiles are skipped or
+  evaluated on demand depends on the tile size (found in the branch review).
 - Same pass semantics as `countTruncatedObjects`: validated and dropped in an
   accumulation pass, counted into a discarded total for a lazy read, summed over
   the final pass, left as counted when a run fails.

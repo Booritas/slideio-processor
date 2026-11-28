@@ -791,9 +791,10 @@ private:
  * and a foreground pixel of the tile it never claims is left out of every
  * object. It takes no basin, is 0 in the output plane and contributes to no
  * measurement. The operation counts those pixels with
- * OperationContext::countDroppedPixels(), once per tile pixel, in pixels of
- * the analysis level, so the count does not depend on the tile size; the run
- * reports it as Pipeline::droppedPixelCount(), StageRunner::droppedPixels() and
+ * OperationContext::countDroppedPixels(), once per tile pixel and only where
+ * the run's restriction (OperationContext::mask()) admits the pixel, in pixels
+ * of the analysis level, so the count does not depend on the tile size; the
+ * run reports it as Pipeline::droppedPixelCount(), StageRunner::droppedPixels() and
  * SlideRunResult::stageDroppedPixels(). Leaving pixels out can split a basin
  * within a tile; each 4-connected piece is an object. The halo is
  * 4 * `maximumMarkerSpacingPx` + 1, which a harness comparing tiled runs with a

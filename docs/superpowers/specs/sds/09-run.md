@@ -246,9 +246,9 @@ Copyable, pimpl, count-and-index accessors:
   one per truncated object, possibly more, depending on the tile size; 0 means
   nothing was dropped. The dropped-pixel count is the pixels of the stage's
   analysis level its operations left out of every object because no marker
-  reaches them (`segment.watershed` with `unreachedForeground` `"Drop"`), each
-  counted once, so it does not depend on the tile size; 0 means nothing was
-  dropped;
+  reaches them (`segment.watershed` with `unreachedForeground` `"Drop"`), inside
+  the stage's restriction, each counted once, so it does not depend on the tile
+  size; 0 means nothing was dropped;
 - per export, in file order: `exportFile` (the plain name of the file) and
   `exportBytes` (`ExportResult::bytesWritten()`, the file's size).
 

@@ -1584,8 +1584,11 @@ With `"Drop"` nothing fails the reach. Every pixel the bounded flood claimed
 lies within the spacing of its seed by construction, and a foreground pixel of
 the tile rect it never claimed is left out of every object: no basin, 0 in the
 output plane, no part of any measurement. The operation counts those pixels with
-`OperationContext::countDroppedPixels()`, once per tile pixel, so the count is
-in level pixels at the analysis level and does not depend on tile size. It has
+`OperationContext::countDroppedPixels()`, once per tile pixel and only where
+the run's restriction (`mask()`) admits the pixel, so the count is the dropped
+level pixels at the analysis level inside the restriction and does not depend
+on tile size: a restricted run's final pass applies over whole tiles, and which
+tiles it evaluates depends on the tile size. It has
 the pass semantics of `countTruncatedObjects()` (SDS 05, 5.5) and reaches the
 caller as `Pipeline::droppedPixelCount()`, `StageRunner::droppedPixels()` and
 `SlideRunResult::stageDroppedPixels()`. Leaving pixels out can cut a basin's

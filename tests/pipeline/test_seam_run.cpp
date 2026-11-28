@@ -976,11 +976,15 @@ TEST(SeamRun, RestrictedObjectCrossingIntoASkippedTileIsWhole) {
     EXPECT_EQ(run.skipped, 15) << "a tile evaluated on demand stays counted as skipped";
 }
 
-// The dropped-pixel total counts a tile once however it came to be evaluated. A chain whose probe
-// reports the area of every tile it is applied to totals 4096 per tile evaluated: the unrestricted
-// run evaluates all of them, a restricted one evaluates the tiles its mask touches plus each
-// skipped tile an object reaches into, once (a tile evaluated on demand stays counted as
-// skipped, so the evaluated tiles are tiles - skipped + onDemand).
+// The dropped-pixel total counts a tile once however it came to be evaluated: the framework's
+// side of the contract. A chain whose probe reports the area of every tile it is applied to
+// totals 4096 per tile evaluated: the unrestricted run evaluates all of them, a restricted one
+// evaluates the tiles its mask touches plus each skipped tile an object reaches into, once (a
+// tile evaluated on demand stays counted as skipped, so the evaluated tiles are tiles - skipped +
+// onDemand). The probe reports its whole tile, mask or not, which an operation honouring the
+// contract does not: it counts only pixels mask() admits, so that which tiles a restricted run
+// evaluates never shows in the total (Watershed.DropCountsOnlyPixelsInsideTheRestriction checks
+// that side).
 TEST(Executor, DroppedPixelsCountedOncePerPixelWithOnDemandTiles) {
     struct Case {
         int64_t width;

@@ -551,7 +551,8 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   yielding a result that depends on tile size; and, where the caller has
   declared that foreground beyond the reach is left out, an input that leaves
   some out, segmented at three tile sizes, yields identical objects and
-  identical counts of what was left out.
+  identical counts of what was left out, unrestricted and restricted to a
+  region alike (the count then being what was left out within the region).
 
   > The reach bound belongs in a user requirement rather than in design
   > because it is user-visible in both directions: it is a value the caller

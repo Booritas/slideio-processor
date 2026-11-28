@@ -3,6 +3,7 @@
 
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/raster_mask.hpp>
 
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
@@ -441,6 +442,12 @@ public:
             flood.run(unreached_ == WatershedUnreached::Drop ? std::optional<int64_t>(spacing_) : std::nullopt);
             // The reach: every foreground pixel of the tile was flooded from a
             // seed within the spacing. Checked before anything is emitted.
+            // A restricted run's final pass applies over the whole of every
+            // tile it does not skip, and which tiles it skips or evaluates on
+            // demand depends on the tile size, so a dropped pixel is counted
+            // only where the run's restriction admits it (a null mask admits
+            // everything); every dropped pixel is cleared either way.
+            const RasterMask* admitted = context.mask();
             int64_t dropped = 0;
             for (int64_t y = 0; y < tile.height; ++y) {
                 for (int64_t x = 0; x < tile.width; ++x) {
@@ -456,11 +463,14 @@ public:
                         }
                         // Drop: the pixel takes no basin, so labelling sees background.
                         seeds[static_cast<size_t>(i)] = kUnreached;
-                        ++dropped;
+                        if (admitted == nullptr || admitted->test(Point64{tile.x + x, tile.y + y})) {
+                            ++dropped;
+                        }
                     }
                 }
             }
-            // Tile pixels only, so a level pixel is counted by exactly one tile.
+            // Tile pixels only, so a level pixel is counted by exactly one tile,
+            // and admitted ones only, so the total does not depend on the tile size.
             if (dropped > 0) {
                 context.countDroppedPixels(dropped);
             }

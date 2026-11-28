@@ -558,6 +558,46 @@ TEST(Watershed, DropThenAreaFloorCountsOnlyDropped) {
     EXPECT_EQ(run.droppedPixels, 282) << "the object the area floor removes is not 'dropped pixels'";
 }
 
+TEST(Watershed, DropCountsOnlyPixelsInsideTheRestriction) {
+    // The disc of radius 60 at spacing 32 drops every disc pixel outside the
+    // Chebyshev square of 32 about its one marker (DropDiscKeepsChebyshevSquare).
+    // Restricted to an ROI, the final pass still applies over the whole of every
+    // tile it does not skip, and which tiles those are depends on the tile size;
+    // the count is the dropped pixels inside the ROI, at every tile size.
+    constexpr int64_t kSide = 200;
+    const Rect64 roi{110, 30, 70, 120};
+    const auto dropped = [](int64_t x, int64_t y) {
+        return bigDiscPixel(0, x, y) > 0.0 && std::max(std::abs(x - 100), std::abs(y - 100)) > 32;
+    };
+    int64_t inside = 0;
+    int64_t everywhere = 0;
+    for (int64_t y = 0; y < kSide; ++y) {
+        for (int64_t x = 0; x < kSide; ++x) {
+            if (dropped(x, y)) {
+                ++everywhere;
+                inside += x >= roi.x && x < roi.x + roi.width && y >= roi.y && y < roi.y + roi.height ? 1 : 0;
+            }
+        }
+    }
+    // The ROI must leave dropped pixels out, or the test proves nothing.
+    ASSERT_GT(inside, 0);
+    ASSERT_LT(inside, everywhere);
+    const auto scene = sceneOf(kSide, kSide, {slideio::DataType::DT_Float32}, bigDiscPixel);
+    PipelineSpec spec =
+        specOf(WatershedParameters().maximumMarkerSpacingPx(32).unreachedForeground(WatershedUnreached::Drop));
+    EXPECT_EQ(ts::runEagerCounted(scene, spec, 512, 4).droppedPixels, everywhere) << "unrestricted";
+    spec.restrictTo(roi);
+    const ts::CountedRun reference = ts::runEagerCounted(scene, spec, 512, 4);
+    EXPECT_EQ(reference.droppedPixels, inside) << "one tile";
+    // Tiles straddling the ROI's edge, and tiles beyond it that the disc's
+    // object reaches into, evaluated on demand.
+    for (const int32_t tile : {64, 100, 257, 37}) {
+        const ts::CountedRun run = ts::runEagerCounted(scene, spec, tile, 4);
+        EXPECT_EQ(run.droppedPixels, inside) << tile << "-pixel tiles";
+        expectSameObjects(reference.objects, run.objects, std::to_string(tile) + "-pixel tiles");
+    }
+}
+
 TEST(Watershed, AuxiliaryMarkers) {
     // Two touching discs, anchored by auxiliaryAnchor().
     const auto scene = auxiliaryScene();

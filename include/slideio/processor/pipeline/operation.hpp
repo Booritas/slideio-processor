@@ -467,13 +467,22 @@ public:
      *
      * An operation that, by its own parameters, drops foreground it cannot
      * assign (segment.watershed with unreachedForeground Drop) adds the number
-     * of tile pixels it cleared in this call. The run sums the counts over every
-     * tile and worker and reports the total as Pipeline::droppedPixelCount().
-     * The unit is a pixel of the analysis level, counted once, by the tile that
-     * owns it: tile rects are disjoint, so the total does not depend on the
-     * tile size (unlike countTruncatedObjects(), whose figure counts dropped
-     * tile views). An operation counts only the pixels of its own tile, never
-     * those of its halo, and counts nothing when it drops nothing. 0 means
+     * of tile pixels it cleared in this call that the run's restriction admits.
+     * The run sums the counts over every tile and worker and reports the total
+     * as Pipeline::droppedPixelCount(): the dropped pixels inside the run's
+     * restriction, each once, independent of the tile size (unlike
+     * countTruncatedObjects(), whose figure counts dropped tile views).
+     *
+     * Keeping it independent of the tile size is shared. The framework sums
+     * each evaluated tile's report once, and tile rects are disjoint. The
+     * operation counts only pixels of its own tile, never those of its halo,
+     * and of those only the ones mask() admits (a null mask admits
+     * everything): a restricted run's final pass applies over the whole of
+     * every tile it does not skip, and which tiles it skips or evaluates on
+     * demand depends on the tile size, so a pixel outside the restriction
+     * would otherwise be counted at some tile sizes and not at others. The
+     * pixels are still cleared wherever they lie; only the count is
+     * restricted. An operation counts nothing when it drops nothing. 0 means
      * nothing was dropped.
      *
      * Only the final pass counts, including a tile a restricted run evaluates
