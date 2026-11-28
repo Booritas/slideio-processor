@@ -149,7 +149,7 @@ bool inDebris(int64_t x, int64_t y) {
 // The chain of TouchingRingNucleiSeparatedAtThreeTileSizes; with @p open, the
 // mask is opened first with an Ellipse of radius 6, the
 // max(minimumMarkerValue, minimumMarkerDistancePx + 1) segment.hpp asks for.
-PipelineSpec nucleiChain(bool open) {
+PipelineSpec nucleiChain(bool open, WatershedUnreached unreached = WatershedUnreached::Fail) {
     PipelineSpec spec;
     spec.then(makeFixedThreshold(100.0, ThresholdDirection::Above)).then(makeFillHoles(8));
     if (open) {
@@ -159,7 +159,8 @@ PipelineSpec nucleiChain(bool open) {
         .then(makeWatershed(WatershedParameters()
                                 .minimumMarkerDistancePx(5)
                                 .maximumMarkerSpacingPx(16)
-                                .minimumMarkerValue(3.0)));
+                                .minimumMarkerValue(3.0)
+                                .unreachedForeground(unreached)));
     return spec;
 }
 
@@ -343,5 +344,21 @@ TEST(NucleiChain, OpeningClearsDebrisBelowTheMarkerFloor) {
     for (const int32_t tile : {64, 100, 257}) {
         expectSameObjects(reference, ts::runEagerObjects(dirty, opened, tile, 4),
                           std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+TEST(NucleiChain, DropEqualsFail) {
+    const std::vector<Centre> centres = discCentres();
+    const auto scene = ts::makeSyntheticScene(
+        {{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_Byte},
+        [centres](int, int64_t x, int64_t y) { return ringNucleus(centres, x, y); });
+    const PipelineSpec fail = nucleiChain(false);
+    const PipelineSpec drop = nucleiChain(false, WatershedUnreached::Drop);
+    for (const int32_t tile : {4096, 64, 100, 257}) {
+        const ts::CountedRun failRun = ts::runEagerCounted(scene, fail, tile, 4);
+        ASSERT_EQ(failRun.objects.size(), 12u) << tile;
+        const ts::CountedRun dropRun = ts::runEagerCounted(scene, drop, tile, 4);
+        expectSameObjects(failRun.objects, dropRun.objects, std::to_string(tile) + "-pixel tiles");
+        EXPECT_EQ(dropRun.droppedPixels, 0) << tile << "-pixel tiles";
     }
 }

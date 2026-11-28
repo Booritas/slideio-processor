@@ -112,9 +112,10 @@ struct CountedRun {
     int64_t truncatedObjects = 0;      // Pipeline::truncatedObjectCount()
 };
 
-/// As runEagerObjects, also returning the run's counters.
+/// As runEagerObjects, also returning the run's counters; with @p anchors bound
+/// as auxiliary raster "anchors", as runWithAnchors does.
 CountedRun runEagerCounted(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec, int32_t tileSize,
-                           int32_t workers);
+                           int32_t workers, TileRasterSource* anchors = nullptr);
 
 /// An Int64 (or, to test its refusal, UInt16) raster at level 0: value(x, y) at
 /// each pixel, asked for pixels beyond the level too. @p value must be

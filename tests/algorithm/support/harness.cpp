@@ -458,9 +458,9 @@ std::vector<ObjectRecord> runEagerObjects(std::shared_ptr<slideio::Scene> scene,
 }
 
 CountedRun runEagerCounted(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec, int32_t tileSize,
-                           int32_t workers) {
+                           int32_t workers, TileRasterSource* anchors) {
     CountedRun run;
-    run.objects = runObjects(scene, spec, tileSize, workers, nullptr, nullptr, &run.droppedPixels,
+    run.objects = runObjects(scene, spec, tileSize, workers, anchors, nullptr, &run.droppedPixels,
                              &run.truncatedObjects);
     return run;
 }

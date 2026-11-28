@@ -189,6 +189,100 @@ ReachFailure expectReachError(const std::function<void()>& run, const std::strin
     return failure;
 }
 
+// The grid of 6 x 5 cells of TilingInvariantAtThreeSizes, each with a pair of
+// touching discs: radii 8 to 11, centres 1.3 to 1.7 radii apart, side by side,
+// one above the other or diagonal, placed off the cell's centre so seams cut
+// them anywhere.
+constexpr int64_t kGridCellWidth = 66;
+constexpr int64_t kGridCellHeight = 58;
+constexpr int64_t kGridWidth = 6 * kGridCellWidth;
+constexpr int64_t kGridHeight = 5 * kGridCellHeight;
+
+std::vector<Disc> gridDiscs() {
+    std::vector<Disc> discs;
+    for (int64_t row = 0; row < 5; ++row) {
+        for (int64_t column = 0; column < 6; ++column) {
+            const int64_t i = row * 6 + column;
+            const int64_t r = 8 + i % 4;
+            const double separation = static_cast<double>(r) * (1.3 + 0.1 * static_cast<double>(i % 5));
+            const int64_t cx = column * kGridCellWidth + kGridCellWidth / 2 + (i % 7) - 3;
+            const int64_t cy = row * kGridCellHeight + kGridCellHeight / 2 + (i % 5) - 2;
+            int64_t dx = 0;
+            int64_t dy = 0;
+            switch (i % 3) {
+            case 0: dx = std::llround(separation / 2.0); break;
+            case 1: dy = std::llround(separation / 2.0); break;
+            default:
+                dx = std::llround(separation / 2.0 / std::sqrt(2.0));
+                dy = dx;
+                break;
+            }
+            discs.push_back({cx - dx, cy - dy, r});
+            discs.push_back({cx + dx, cy + dy, r});
+        }
+    }
+    return discs;
+}
+
+// A sheet of touching discs over the grid's level: radius 8 on a jittered
+// 14-pixel lattice, every disc inside the level.
+std::vector<Disc> sheetDiscs() {
+    std::vector<Disc> sheet;
+    for (int64_t j = 0; 12 + 14 * j < kGridHeight - 12; ++j) {
+        for (int64_t i = 0; 12 + 14 * i < kGridWidth - 12; ++i) {
+            sheet.push_back({12 + 14 * i + (i * 7 + j * 3) % 5 - 2, 12 + 14 * j + (i * 3 + j * 5) % 5 - 2, 8});
+        }
+    }
+    return sheet;
+}
+
+// The input of AuxiliaryMarkers: two touching discs, and an anchor raster that
+// marks a 3 x 3 square at each centre, one with a value beyond 32 bits.
+constexpr int64_t kAuxWidth = 120;
+constexpr int64_t kAuxHeight = 80;
+
+const std::vector<Disc>& auxiliaryDiscs() {
+    static const std::vector<Disc> discs = {{50, 40, 12}, {70, 40, 12}};
+    return discs;
+}
+
+int64_t auxiliaryAnchor(int64_t x, int64_t y) {
+    if (std::abs(y - 40) <= 1 && std::abs(x - 50) <= 1) {
+        return 7;
+    }
+    if (std::abs(y - 40) <= 1 && std::abs(x - 70) <= 1) {
+        return int64_t{5000000000};
+    }
+    return -1;
+}
+
+std::shared_ptr<slideio::Scene> auxiliaryScene() {
+    auto dt = std::make_shared<std::vector<double>>(distanceTransform(kAuxWidth, kAuxHeight, auxiliaryDiscs(), 14));
+    return sceneOf(kAuxWidth, kAuxHeight, {slideio::DataType::DT_Float32},
+                   [dt](int, int64_t x, int64_t y) { return (*dt)[static_cast<size_t>(y * kAuxWidth + x)]; });
+}
+
+// Runs @p scene through @p parameters as they are (Fail) and with
+// unreachedForeground(Drop), at each of @p tiles, and expects the same objects
+// from the two and nothing dropped: Drop equals Fail wherever Fail runs.
+void expectDropEqualsFail(const std::shared_ptr<slideio::Scene>& scene, const WatershedParameters& parameters,
+                          const std::vector<int32_t>& tiles, const std::string& label,
+                          TileRasterSource* anchors = nullptr) {
+    WatershedParameters drop = parameters;
+    drop.unreachedForeground(WatershedUnreached::Drop);
+    const PipelineSpec failSpec = specOf(parameters);
+    const PipelineSpec dropSpec = specOf(drop);
+    for (const int32_t tile : tiles) {
+        const std::string where = label + ", " + std::to_string(tile) + "-pixel tiles";
+        const ts::CountedRun failRun = ts::runEagerCounted(scene, failSpec, tile, 4, anchors);
+        ASSERT_FALSE(failRun.objects.empty()) << where;
+        const ts::CountedRun dropRun = ts::runEagerCounted(scene, dropSpec, tile, 4, anchors);
+        expectSameObjects(failRun.objects, dropRun.objects, where);
+        EXPECT_EQ(failRun.droppedPixels, 0) << where;
+        EXPECT_EQ(dropRun.droppedPixels, 0) << where;
+    }
+}
+
 int64_t packedKey(int64_t x, int64_t y) { return (y << 31) | x; }
 
 } // namespace
@@ -256,35 +350,10 @@ TEST(Watershed, TouchingDiscsSeparated) {
 }
 
 TEST(Watershed, TilingInvariantAtThreeSizes) {
-    // A grid of 6 x 5 cells, each with a pair of touching discs: radii 8 to
-    // 11, centres 1.3 to 1.7 radii apart, side by side, one above the other or
-    // diagonal, placed off the cell's centre so seams cut them anywhere.
-    constexpr int64_t kCellWidth = 66;
-    constexpr int64_t kCellHeight = 58;
-    constexpr int64_t kWidth = 6 * kCellWidth;
-    constexpr int64_t kHeight = 5 * kCellHeight;
-    std::vector<Disc> discs;
-    for (int64_t row = 0; row < 5; ++row) {
-        for (int64_t column = 0; column < 6; ++column) {
-            const int64_t i = row * 6 + column;
-            const int64_t r = 8 + i % 4;
-            const double separation = static_cast<double>(r) * (1.3 + 0.1 * static_cast<double>(i % 5));
-            const int64_t cx = column * kCellWidth + kCellWidth / 2 + (i % 7) - 3;
-            const int64_t cy = row * kCellHeight + kCellHeight / 2 + (i % 5) - 2;
-            int64_t dx = 0;
-            int64_t dy = 0;
-            switch (i % 3) {
-            case 0: dx = std::llround(separation / 2.0); break;
-            case 1: dy = std::llround(separation / 2.0); break;
-            default:
-                dx = std::llround(separation / 2.0 / std::sqrt(2.0));
-                dy = dx;
-                break;
-            }
-            discs.push_back({cx - dx, cy - dy, r});
-            discs.push_back({cx + dx, cy + dy, r});
-        }
-    }
+    // The grid of disc pairs of gridDiscs().
+    constexpr int64_t kWidth = kGridWidth;
+    constexpr int64_t kHeight = kGridHeight;
+    const std::vector<Disc> discs = gridDiscs();
     auto dt = std::make_shared<std::vector<double>>(distanceTransform(kWidth, kHeight, discs, 14));
     const auto scene = sceneOf(kWidth, kHeight, {slideio::DataType::DT_Float32, slideio::DataType::DT_Byte},
                                [dt](int channel, int64_t x, int64_t y) {
@@ -318,12 +387,7 @@ TEST(Watershed, TilingInvariantAtThreeSizes) {
     // must settle the same way in every tile. Every disc lies inside the
     // level: one cut by its edge could lose its maximum to a neighbour and be
     // flooded from beyond the spacing.
-    std::vector<Disc> sheet;
-    for (int64_t j = 0; 12 + 14 * j < kHeight - 12; ++j) {
-        for (int64_t i = 0; 12 + 14 * i < kWidth - 12; ++i) {
-            sheet.push_back({12 + 14 * i + (i * 7 + j * 3) % 5 - 2, 12 + 14 * j + (i * 3 + j * 5) % 5 - 2, 8});
-        }
-    }
+    const std::vector<Disc> sheet = sheetDiscs();
     auto sheetDt = std::make_shared<std::vector<double>>(distanceTransform(kWidth, kHeight, sheet, 12));
     const PipelineSpec sheetSpec = specOf(WatershedParameters().maximumMarkerSpacingPx(12));
     for (const bool floored : {false, true}) {
@@ -495,23 +559,9 @@ TEST(Watershed, DropThenAreaFloorCountsOnlyDropped) {
 }
 
 TEST(Watershed, AuxiliaryMarkers) {
-    // Two touching discs; the anchor raster marks a 3 x 3 square at each
-    // centre, one with a value beyond 32 bits.
-    constexpr int64_t kWidth = 120;
-    constexpr int64_t kHeight = 80;
-    const std::vector<Disc> discs = {{50, 40, 12}, {70, 40, 12}};
-    auto dt = std::make_shared<std::vector<double>>(distanceTransform(kWidth, kHeight, discs, 14));
-    const auto scene = sceneOf(kWidth, kHeight, {slideio::DataType::DT_Float32},
-                               [dt](int, int64_t x, int64_t y) { return (*dt)[static_cast<size_t>(y * kWidth + x)]; });
-    AnchorSource anchors([](int64_t x, int64_t y) -> int64_t {
-        if (std::abs(y - 40) <= 1 && std::abs(x - 50) <= 1) {
-            return 7;
-        }
-        if (std::abs(y - 40) <= 1 && std::abs(x - 70) <= 1) {
-            return int64_t{5000000000};
-        }
-        return -1;
-    });
+    // Two touching discs, anchored by auxiliaryAnchor().
+    const auto scene = auxiliaryScene();
+    AnchorSource anchors(auxiliaryAnchor);
     const PipelineSpec spec =
         specOf(WatershedParameters().markers(WatershedMarkers::AuxiliaryRaster).auxiliaryName("anchors"));
     const std::vector<ObjectRecord> reference = runWithAnchors(scene, spec, 128, anchors);
@@ -522,8 +572,11 @@ TEST(Watershed, AuxiliaryMarkers) {
         total += measurement(r, "area");
     }
     int64_t unionArea = 0;
-    for (const double d : *dt) {
-        unionArea += d > 0.0 ? 1 : 0;
+    for (int64_t y = 0; y < kAuxHeight; ++y) {
+        for (int64_t x = 0; x < kAuxWidth; ++x) {
+            const auto& discs = auxiliaryDiscs();
+            unionArea += std::any_of(discs.begin(), discs.end(), [x, y](const Disc& d) { return d.contains(x, y); }) ? 1 : 0;
+        }
     }
     EXPECT_EQ(total, static_cast<double>(unionArea));
     // The seam x = 60 runs between the basins, and x = 50 through the first.
@@ -859,32 +912,9 @@ TEST(Watershed, MarkerFloorDropsShallowSeed) {
 TEST(Watershed, MarkerFloorKeepsTiling) {
     // The grid of disc pairs of TilingInvariantAtThreeSizes: every centre is
     // at least 8 deep, so a floor of 4 drops no marker.
-    constexpr int64_t kCellWidth = 66;
-    constexpr int64_t kCellHeight = 58;
-    constexpr int64_t kWidth = 6 * kCellWidth;
-    constexpr int64_t kHeight = 5 * kCellHeight;
-    std::vector<Disc> discs;
-    for (int64_t row = 0; row < 5; ++row) {
-        for (int64_t column = 0; column < 6; ++column) {
-            const int64_t i = row * 6 + column;
-            const int64_t r = 8 + i % 4;
-            const double separation = static_cast<double>(r) * (1.3 + 0.1 * static_cast<double>(i % 5));
-            const int64_t cx = column * kCellWidth + kCellWidth / 2 + (i % 7) - 3;
-            const int64_t cy = row * kCellHeight + kCellHeight / 2 + (i % 5) - 2;
-            int64_t dx = 0;
-            int64_t dy = 0;
-            switch (i % 3) {
-            case 0: dx = std::llround(separation / 2.0); break;
-            case 1: dy = std::llround(separation / 2.0); break;
-            default:
-                dx = std::llround(separation / 2.0 / std::sqrt(2.0));
-                dy = dx;
-                break;
-            }
-            discs.push_back({cx - dx, cy - dy, r});
-            discs.push_back({cx + dx, cy + dy, r});
-        }
-    }
+    constexpr int64_t kWidth = kGridWidth;
+    constexpr int64_t kHeight = kGridHeight;
+    const std::vector<Disc> discs = gridDiscs();
     auto dt = std::make_shared<std::vector<double>>(distanceTransform(kWidth, kHeight, discs, 14));
     const auto scene = sceneOf(kWidth, kHeight, {slideio::DataType::DT_Float32},
                                [dt](int, int64_t x, int64_t y) { return (*dt)[static_cast<size_t>(y * kWidth + x)]; });
@@ -894,6 +924,170 @@ TEST(Watershed, MarkerFloorKeepsTiling) {
     for (const int32_t tile : {64, 100, 257}) {
         expectSameObjects(reference, ts::runEagerObjects(scene, floored, tile, 4),
                           std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+TEST(Watershed, DropEqualsFailWhereFailRuns) {
+    // TouchingDiscsSeparated: two touching discs.
+    {
+        constexpr int64_t kWidth = 64;
+        constexpr int64_t kHeight = 48;
+        const std::vector<Disc> discs = {{24, 24, 10}, {40, 24, 10}};
+        auto dt = std::make_shared<std::vector<double>>(distanceTransform(kWidth, kHeight, discs, 12));
+        const auto scene = sceneOf(kWidth, kHeight, {slideio::DataType::DT_Float32, slideio::DataType::DT_Byte},
+                                   [dt](int plane, int64_t x, int64_t y) {
+                                       const double d = (*dt)[static_cast<size_t>(y * kWidth + x)];
+                                       return plane == 0 ? d : (d > 0.0 ? 100.0 : 0.0);
+                                   });
+        expectDropEqualsFail(scene, WatershedParameters(), {512, 40}, "touching discs");
+    }
+    // TilingInvariantAtThreeSizes: the grid, then the sheet as Float32 and as Byte.
+    auto gridDt = std::make_shared<std::vector<double>>(
+        distanceTransform(kGridWidth, kGridHeight, gridDiscs(), 14));
+    const auto grid = sceneOf(kGridWidth, kGridHeight, {slideio::DataType::DT_Float32, slideio::DataType::DT_Byte},
+                              [gridDt](int channel, int64_t x, int64_t y) {
+                                  if (channel == 1) {
+                                      return static_cast<double>((x * 7 + y * 13) % 251);
+                                  }
+                                  return (*gridDt)[static_cast<size_t>(y * kGridWidth + x)];
+                              });
+    expectDropEqualsFail(grid, WatershedParameters(), {512, 64, 100, 257}, "grid");
+    auto sheetDt = std::make_shared<std::vector<double>>(
+        distanceTransform(kGridWidth, kGridHeight, sheetDiscs(), 12));
+    for (const bool floored : {false, true}) {
+        const auto sheet =
+            sceneOf(kGridWidth, kGridHeight, {floored ? slideio::DataType::DT_Byte : slideio::DataType::DT_Float32},
+                    [sheetDt, floored](int, int64_t x, int64_t y) {
+                        const double d = (*sheetDt)[static_cast<size_t>(y * kGridWidth + x)];
+                        return floored ? std::floor(d) : d;
+                    });
+        expectDropEqualsFail(sheet, WatershedParameters().maximumMarkerSpacingPx(12), {512, 37, 64, 100, 257},
+                             floored ? "sheet, Byte" : "sheet, Float32");
+    }
+    // AuxiliaryMarkers.
+    AnchorSource anchors(auxiliaryAnchor);
+    expectDropEqualsFail(
+        auxiliaryScene(),
+        WatershedParameters().markers(WatershedMarkers::AuxiliaryRaster).auxiliaryName("anchors"), {128, 60, 25},
+        "auxiliary markers", &anchors);
+    // MarkerFloorKeepsTiling.
+    auto floorDt = std::make_shared<std::vector<double>>(
+        distanceTransform(kGridWidth, kGridHeight, gridDiscs(), 14));
+    const auto floorScene = sceneOf(kGridWidth, kGridHeight, {slideio::DataType::DT_Float32},
+                                    [floorDt](int, int64_t x, int64_t y) {
+                                        return (*floorDt)[static_cast<size_t>(y * kGridWidth + x)];
+                                    });
+    expectDropEqualsFail(floorScene, WatershedParameters().minimumMarkerValue(4.0), {512, 64, 100, 257},
+                         "marker floor");
+}
+
+namespace {
+
+// A hairpin strip, 2 pixels thick, on a 40 x 16 level, falling from its one
+// maximum at (0, 4) along the path: arm A (rows 4-5, x 0-29), a connector
+// (columns 28-29, rows 6-9) and arm B (rows 8-9, x 0-27), which runs back
+// beside arm A with two background rows (6 and 7) between them. Value:
+// 1000 - x on arm A, 970 .. 967 down the connector, 966 - (27 - x) on arm B.
+double hairpinPixel(int, int64_t x, int64_t y) {
+    if ((y == 4 || y == 5) && x >= 0 && x < 30) {
+        return 1000.0 - static_cast<double>(x);
+    }
+    if ((x == 28 || x == 29) && y >= 6 && y <= 9) {
+        return 971.0 - static_cast<double>(y - 5);
+    }
+    if ((y == 8 || y == 9) && x >= 0 && x < 28) {
+        return 966.0 - static_cast<double>(27 - x);
+    }
+    return 0.0;
+}
+
+// A U opening upward, one basin: legs of 2 x 10 at columns 10-11 and 17-18
+// (rows 22-31), joined by a bend at rows 32-33 over columns 10-18. Its
+// one maximum is the top of the left leg at (10, 22), and the value falls
+// along the path: 1000 - (path length from (10, 22), counted by 4-neighbour
+// steps along the left leg, the bend and the right leg).
+double uPixel(int, int64_t x, int64_t y) {
+    const bool leftLeg = (x == 10 || x == 11) && y >= 22 && y <= 31;
+    const bool rightLeg = (x == 17 || x == 18) && y >= 22 && y <= 31;
+    const bool bend = x >= 10 && x <= 18 && (y == 32 || y == 33);
+    if (leftLeg) {
+        return 1000.0 - static_cast<double>(y - 22) - static_cast<double>(x - 10) * 0.25;
+    }
+    if (bend) {
+        return 1000.0 - 10.0 - static_cast<double>(x - 10) - static_cast<double>(y - 32) * 0.25;
+    }
+    if (rightLeg) {
+        return 1000.0 - 10.0 - 8.0 - static_cast<double>(33 - y) * 1.0 - static_cast<double>(x - 17) * 0.25;
+    }
+    return 0.0;
+}
+
+} // namespace
+
+TEST(Watershed, DropBoundedArmBeyondCornerDropped) {
+    // Spacing 8, one marker at (0, 4). Flooding claims a pixel only from a seed
+    // within Chebyshev 8 of it.
+    //   Arm A, rows 4-5: x 0..8 lie within 8 of (0, 4) (the farthest, (8, 5),
+    //   is at max(8, 1) = 8); (9, 4) is at 9, so no neighbour's seed may claim
+    //   it, and nothing beyond it is reached either: x >= 9 stays unflooded.
+    //   The connector (columns 28-29) and arm B hang only off arm A's far end,
+    //   so no flooded pixel is adjacent to them: they are never flooded, the
+    //   pixels of arm B within 8 of the marker (x 0..8, rows 8-9, at distance
+    //   max(x, 5) <= 8) among them, since the only way to them is through the
+    //   connector.
+    //   Kept: rows 4-5, x 0..8, 18 pixels. Foreground: 2 * 30 (arm A) + 4 * 2
+    //   (connector) + 2 * 28 (arm B) = 124, so 106 pixels are dropped.
+    constexpr int64_t kWidth = 40;
+    constexpr int64_t kHeight = 16;
+    const auto scene = sceneOf(kWidth, kHeight, {slideio::DataType::DT_Float32}, hairpinPixel);
+    const WatershedParameters parameters = WatershedParameters()
+                                               .minimumMarkerDistancePx(2)
+                                               .maximumMarkerSpacingPx(8)
+                                               .unreachedForeground(WatershedUnreached::Drop);
+    const PipelineSpec spec = specOf(parameters);
+    const ts::CountedRun reference = ts::runEagerCounted(scene, spec, 512, 4);
+    ASSERT_EQ(reference.objects.size(), 1u);
+    EXPECT_EQ(measurement(reference.objects[0], "area"), 18.0);
+    EXPECT_EQ(reference.droppedPixels, 106);
+    const ts::Image labels = ts::runEager(scene, spec, 512, 4, true);
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            const bool kept = (y == 4 || y == 5) && x <= 8;
+            EXPECT_EQ(labels.at(0, x, y) != 0.0, kept) << x << "," << y;
+        }
+    }
+    // Seams between the arms (y = 6 and 7), through the connector (x = 28) and
+    // through arm A (y = 5), and tiles larger than the arms' span.
+    for (const int32_t tile : {5, 6, 7, 9, 14, 16, 28}) {
+        const ts::CountedRun run = ts::runEagerCounted(scene, spec, tile, 4);
+        expectSameObjects(reference.objects, run.objects, std::to_string(tile) + "-pixel tiles");
+        EXPECT_EQ(run.droppedPixels, 106) << tile << "-pixel tiles";
+    }
+}
+
+TEST(Watershed, DropBasinPiecesJoinedOutsideTile) {
+    // Spacing 12, one marker at the top of the left leg (10, 22). Every pixel
+    // lies within Chebyshev 12 of it (the farthest, (18, 33), at max(8, 11) =
+    // 11), so the one basin is kept whole and nothing is dropped: legs
+    // 2 * 2 * 10 = 40 pixels plus the bend 9 * 2 = 18, area 58. A seam at
+    // y = 32 puts both legs in one tile and the bend in the next, so within
+    // that tile the basin is two pieces joined only through the halo and the
+    // next tile; x = 16 separates the legs.
+    constexpr int64_t kWidth = 40;
+    constexpr int64_t kHeight = 48;
+    const auto scene = sceneOf(kWidth, kHeight, {slideio::DataType::DT_Float32}, uPixel);
+    const PipelineSpec spec = specOf(WatershedParameters()
+                                         .minimumMarkerDistancePx(2)
+                                         .maximumMarkerSpacingPx(12)
+                                         .unreachedForeground(WatershedUnreached::Drop));
+    const ts::CountedRun reference = ts::runEagerCounted(scene, spec, 512, 4);
+    ASSERT_EQ(reference.objects.size(), 1u);
+    EXPECT_EQ(measurement(reference.objects[0], "area"), 58.0);
+    EXPECT_EQ(reference.droppedPixels, 0);
+    for (const int32_t tile : {32, 16, 11, 20, 24}) {
+        const ts::CountedRun run = ts::runEagerCounted(scene, spec, tile, 4);
+        expectSameObjects(reference.objects, run.objects, std::to_string(tile) + "-pixel tiles");
+        EXPECT_EQ(run.droppedPixels, 0) << tile << "-pixel tiles";
     }
 }
 
