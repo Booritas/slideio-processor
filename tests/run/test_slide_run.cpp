@@ -2,6 +2,7 @@
 #include "algorithm/support/disks_operation.hpp"
 #include "workspace/support/test_slide.hpp"
 
+#include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -403,6 +404,34 @@ TEST(SlideRun, CancelledRunLeavesNoPartialFiles) {
         EXPECT_TRUE(fs::exists(fs::u8path(f.out) / file)) << file;
     }
     EXPECT_EQ(readFile(fs::u8path(f.out) / kGeoJson), geoJson);
+}
+
+// Two single-stage files over the strip slide: Drop at a spacing of 8 drops 282 of its 300 pixels, a
+// Fail stage that passes drops none.
+TEST(SlideRun, ReportsDroppedPixelsPerStage) {
+    const auto run = [](WatershedUnreached behaviour, int32_t spacing) {
+        Fixture f;
+        f.slide = ts::writeStripSlide(f.dir.path() / "strip.tif", 600, 600).u8string();
+        PipelineSpec pipeline;
+        pipeline.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+        pipeline.then(makeWatershed(WatershedParameters()
+                                        .minimumMarkerDistancePx(2)
+                                        .maximumMarkerSpacingPx(spacing)
+                                        .unreachedForeground(behaviour)));
+        const std::string json = std::string("{\"formatVersion\":1,\"requires\":[],\"layers\":[{\"name\":\"cells\"}],"
+                                             "\"rasters\":[],\"stages\":[") +
+                                 record("ws", "\"cells\"", "null", "null", pipeline) + "],\"exports\":[]}";
+        return f.run(PipelineFile::fromJson(json.c_str()));
+    };
+    const SlideRunResult dropping = run(WatershedUnreached::Drop, 8);
+    ASSERT_EQ(dropping.stageCount(), 1);
+    EXPECT_EQ(dropping.stageDroppedPixels(0), 282);
+    EXPECT_EQ(dropping.stageTruncatedObjects(0), 0);
+    EXPECT_THROW(dropping.stageDroppedPixels(1), InvalidArgumentError);
+
+    const SlideRunResult failing = run(WatershedUnreached::Fail, 200);
+    ASSERT_EQ(failing.stageCount(), 1);
+    EXPECT_EQ(failing.stageDroppedPixels(0), 0);
 }
 
 TEST(SlideRun, ReportsTruncatedObjects) {

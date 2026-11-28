@@ -142,6 +142,22 @@ public:
      * UR-API-2
      */
     int64_t stageTruncatedObjects(int32_t index) const;
+    /**
+     * @brief Returns the level pixels a stage's operations cleared as unreachable
+     * (StageRunner::droppedPixels()).
+     *
+     * Pixels of the stage's analysis level, each counted once, so unlike
+     * stageTruncatedObjects() the figure does not depend on the tile size.
+     * 0 means nothing was dropped.
+     * @param index Position in file order, from 0 to stageCount() - 1.
+     * @return The count; 0 for a stage that did not run.
+     * @throws InvalidArgumentError When index is out of range.
+     * @par Thread-safety
+     * Safe to call concurrently on a const result.
+     * @par Requirements
+     * UR-API-2, UR-SEG-8
+     */
+    int64_t stageDroppedPixels(int32_t index) const;
 
     /**
      * @brief Returns the number of exports written: those of the pipeline file.
@@ -178,7 +194,8 @@ public:
 
 private:
     friend class SlideRun;
-    void addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects);
+    void addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
+                  int64_t droppedPixels);
     void addExport(const char* file, int64_t bytes);
     class Impl;
     std::unique_ptr<Impl> impl_;

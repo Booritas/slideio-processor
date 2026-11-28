@@ -359,6 +359,7 @@ public:
         objects = 0;
         edges = 0;
         truncated = 0;
+        dropped = 0;
         RasterWriterPtr rasterWriter;  // outside the try: the failure path abandons it
         try {
             // Decision 3's order: dependents stale, then Running, then the discards, so a
@@ -394,6 +395,7 @@ public:
             objects = sink->emittedCount();
             edges = edgeWriter->assertedCount();
             truncated = pipeline.truncatedObjectCount();
+            dropped = pipeline.droppedPixelCount();
 
             for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
                 layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
@@ -418,6 +420,7 @@ public:
     int64_t objects = 0;
     int64_t edges = 0;
     int64_t truncated = 0;
+    int64_t dropped = 0;
 };
 
 StageRunner::StageRunner(Workspace& workspace, StageId stage) : impl_(std::make_unique<Impl>(workspace, stage)) {}
@@ -457,5 +460,7 @@ int64_t StageRunner::objectsWritten() const noexcept { return impl_->objects; }
 int64_t StageRunner::edgesAsserted() const noexcept { return impl_->edges; }
 
 int64_t StageRunner::truncatedObjects() const noexcept { return impl_->truncated; }
+
+int64_t StageRunner::droppedPixels() const noexcept { return impl_->dropped; }
 
 } // namespace slideio::processor

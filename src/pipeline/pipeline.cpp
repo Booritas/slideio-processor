@@ -201,6 +201,8 @@ void Pipeline::run(ProgressObserver* progress, const CancellationToken& token) {
 
 int64_t Pipeline::truncatedObjectCount() const noexcept { return impl_->counters.truncatedObjects.load(); }
 
+int64_t Pipeline::droppedPixelCount() const noexcept { return impl_->counters.droppedPixels.load(); }
+
 int32_t Pipeline::levelCount() const { return lazySource(*this)->levelCount(); }
 
 Rect64 Pipeline::rect(int32_t level) const { return lazySource(*this)->rect(level); }

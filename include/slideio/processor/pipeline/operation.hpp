@@ -462,6 +462,39 @@ public:
      */
     void countTruncatedObjects(int64_t count);
 
+    /**
+     * @brief Reports level pixels this call cleared because no marker reaches them.
+     *
+     * An operation that, by its own parameters, drops foreground it cannot
+     * assign (segment.watershed with unreachedForeground Drop) adds the number
+     * of tile pixels it cleared in this call. The run sums the counts over every
+     * tile and worker and reports the total as Pipeline::droppedPixelCount().
+     * The unit is a pixel of the analysis level, counted once, by the tile that
+     * owns it: tile rects are disjoint, so the total does not depend on the
+     * tile size (unlike countTruncatedObjects(), whose figure counts dropped
+     * tile views). An operation counts only the pixels of its own tile, never
+     * those of its halo, and counts nothing when it drops nothing. 0 means
+     * nothing was dropped.
+     *
+     * Only the final pass counts, including a tile a restricted run evaluates
+     * on demand (one it skipped, read again to complete an object), which
+     * belongs to that pass. The framework evaluates a tile at most once in the
+     * final pass, an on-demand one included, so a pixel is never counted twice.
+     * A global-context accumulation pass keeps no count: the call is validated
+     * and dropped. A lazy read (a block read from Pipeline::asScene()) counts
+     * into a total of its own that is discarded, so it never reaches
+     * Pipeline::droppedPixelCount().
+     * @param count Pixels cleared; not negative. Zero is allowed.
+     * @throws InvalidArgumentError When @p count is negative; the run then
+     * fails as any operation error does.
+     * @par Thread-safety
+     * ThreadSafe: the total is atomic, so an operation may call it from
+     * threads of its own.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-8
+     */
+    void countDroppedPixels(int64_t count);
+
     /// Records a fragment touching a tile seam, for cross-tile merging.
     /// Level-0 coordinates, like every emitted polygon.
     /// Equivalent to the four-argument form with no partials.

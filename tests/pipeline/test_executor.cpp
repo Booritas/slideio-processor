@@ -411,3 +411,32 @@ TEST(Executor, RefusesANegativeTruncatedCount) {
     }
     EXPECT_EQ(p.truncatedObjectCount(), 0);
 }
+
+TEST(Executor, SumsDroppedPixels) {
+    auto scene = truncationScene();
+    for (const int32_t workers : {1, 4}) {
+        Pipeline p(scene, config(64, workers), probe(intParams({{"dropped", 5}})));
+        EXPECT_EQ(p.droppedPixelCount(), 0) << "a fresh pipeline";
+        p.run(nullptr, CancellationToken());
+        EXPECT_EQ(p.droppedPixelCount(), 30) << workers << " workers";
+        p.run(nullptr, CancellationToken());
+        EXPECT_EQ(p.droppedPixelCount(), 30) << workers << " workers, second run";
+        EXPECT_EQ(p.truncatedObjectCount(), 0) << "the two counters are independent";
+    }
+    Pipeline quiet(scene, config(64, 4), probe(OperationParameters()));
+    quiet.run(nullptr, CancellationToken());
+    EXPECT_EQ(quiet.droppedPixelCount(), 0);
+}
+
+TEST(OperationContext, CountDroppedPixelsRejectsNegative) {
+    auto scene = truncationScene();
+    Pipeline p(scene, config(64, 2), probe(intParams({{"dropped", -1}})));
+    try {
+        p.run(nullptr, CancellationToken());
+        FAIL() << "no TileError";
+    } catch (const TileError& e) {
+        EXPECT_STREQ(e.operationName(), "test.probe");
+        EXPECT_NE(std::string(e.cause()).find("countDroppedPixels"), std::string::npos) << e.cause();
+    }
+    EXPECT_EQ(p.droppedPixelCount(), 0);
+}

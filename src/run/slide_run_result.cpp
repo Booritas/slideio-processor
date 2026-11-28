@@ -18,6 +18,7 @@ public:
         bool ran = false;
         int64_t objectsWritten = 0;
         int64_t truncatedObjects = 0;
+        int64_t droppedPixels = 0;
     };
     struct Export {
         std::string file;
@@ -76,6 +77,10 @@ int64_t SlideRunResult::stageTruncatedObjects(int32_t index) const {
     return impl_->stages[checked(index, stageCount(), "stage")].truncatedObjects;
 }
 
+int64_t SlideRunResult::stageDroppedPixels(int32_t index) const {
+    return impl_->stages[checked(index, stageCount(), "stage")].droppedPixels;
+}
+
 int32_t SlideRunResult::exportCount() const noexcept {
     return impl_ ? static_cast<int32_t>(impl_->exports.size()) : 0;
 }
@@ -88,9 +93,10 @@ int64_t SlideRunResult::exportBytes(int32_t index) const {
     return impl_->exports[checked(index, exportCount(), "export")].bytes;
 }
 
-void SlideRunResult::addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects) {
+void SlideRunResult::addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
+                              int64_t droppedPixels) {
     if (!impl_) impl_ = std::make_unique<Impl>();
-    impl_->stages.push_back(Impl::Stage{name, ran, objectsWritten, truncatedObjects});
+    impl_->stages.push_back(Impl::Stage{name, ran, objectsWritten, truncatedObjects, droppedPixels});
 }
 
 void SlideRunResult::addExport(const char* file, int64_t bytes) {

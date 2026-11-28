@@ -472,6 +472,28 @@ TEST(Watershed, DropThenAreaFloor) {
     EXPECT_EQ(ts::runEagerObjects(scene, specOf(dropStripParameters().minimumAreaPx(18)), 512, 4).size(), 1u);
 }
 
+TEST(Watershed, DropCountsPixels) {
+    // x 9..149 in two rows: the pixels the marker's Chebyshev square of 8 does not reach.
+    // A pixel counts once, in the tile that owns it, so the figure is the same at every tile size.
+    const auto scene = sceneOf(150, 10, {slideio::DataType::DT_Float32}, stripPixel);
+    for (const int32_t tile : {16, 64, 512}) {
+        const ts::CountedRun run = ts::runEagerCounted(scene, specOf(dropStripParameters()), tile, 4);
+        EXPECT_EQ(run.droppedPixels, 2 * 141) << tile << "-pixel tiles";
+    }
+    // Fail mode on an input that passes drops nothing.
+    const WatershedParameters fail = WatershedParameters().minimumMarkerDistancePx(2).maximumMarkerSpacingPx(200);
+    const ts::CountedRun passing = ts::runEagerCounted(scene, specOf(fail), 64, 4);
+    EXPECT_EQ(passing.objects.size(), 1u);
+    EXPECT_EQ(passing.droppedPixels, 0);
+}
+
+TEST(Watershed, DropThenAreaFloorCountsOnlyDropped) {
+    const auto scene = sceneOf(150, 10, {slideio::DataType::DT_Float32}, stripPixel);
+    const ts::CountedRun run = ts::runEagerCounted(scene, specOf(dropStripParameters().minimumAreaPx(19)), 512, 4);
+    EXPECT_TRUE(run.objects.empty());
+    EXPECT_EQ(run.droppedPixels, 282) << "the object the area floor removes is not 'dropped pixels'";
+}
+
 TEST(Watershed, AuxiliaryMarkers) {
     // Two touching discs; the anchor raster marks a 3 x 3 square at each
     // centre, one with a value beyond 32 bits.

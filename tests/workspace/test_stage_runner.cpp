@@ -17,6 +17,7 @@
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
+#include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/pipeline/tile_grid.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
@@ -75,7 +76,7 @@ StageDefinition blobStage(const char* name, LayerId layer) {
 }
 
 // Which 600 x 600 slide a Fixture writes.
-enum class SlideKind { Blobs, HalfBlobs, Edge, EdgeTruncation };
+enum class SlideKind { Blobs, HalfBlobs, Edge, EdgeTruncation, Strip };
 
 // A 600 x 600 blob slide in a workspace with the layers the tests name.
 struct Fixture {
@@ -92,6 +93,7 @@ struct Fixture {
         case SlideKind::EdgeTruncation:
             slide = writeEdgeBlobSlide(file, 600, 600, levels, testing_support::kEdgeXTruncation);
             break;
+        case SlideKind::Strip: slide = testing_support::writeStripSlide(file, 600, 600); break;
         }
         workspacePath = (dir.path() / "ws").u8string();
         workspace = Workspace::create(workspacePath.c_str(), slide.u8string().c_str(), 0, config);
@@ -1525,4 +1527,33 @@ TEST(StageRunner, ReportsTruncatedObjects) {
     runner.run();
     EXPECT_TRUE(runner.isRerun());
     EXPECT_EQ(runner.truncatedObjects(), 6) << "the second run reports its own count, not a sum";
+}
+
+// The strip slide's one marker reaches 18 of its 300 pixels at a spacing of 8; Drop reports the
+// other 282, a Fail stage that passes reports none.
+TEST(StageRunner, ReportsDroppedPixels) {
+    Fixture f(SlideKind::Strip);
+    const auto stage = [&](const char* name, LayerId layer, WatershedUnreached behaviour, int32_t spacing) {
+        PipelineSpec spec;
+        spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+        spec.then(makeWatershed(WatershedParameters()
+                                    .minimumMarkerDistancePx(2)
+                                    .maximumMarkerSpacingPx(spacing)
+                                    .unreachedForeground(behaviour)));
+        StageDefinition def(name);
+        def.writesLayer(layer).pipeline(spec);
+        return f.stages().declare(def);
+    };
+    const StageId drop = stage("drop", f.cells, WatershedUnreached::Drop, 8);
+    StageRunner runner(*f.workspace, drop);
+    EXPECT_EQ(runner.droppedPixels(), 0);
+    runner.run();
+    EXPECT_EQ(runner.droppedPixels(), 282);
+    runner.run();
+    EXPECT_TRUE(runner.isRerun());
+    EXPECT_EQ(runner.droppedPixels(), 282) << "the second run reports its own count, not a sum";
+
+    StageRunner failing(*f.workspace, stage("fail", f.nuclei, WatershedUnreached::Fail, 200));
+    failing.run();
+    EXPECT_EQ(failing.droppedPixels(), 0);
 }

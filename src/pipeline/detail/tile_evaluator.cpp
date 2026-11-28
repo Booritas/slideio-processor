@@ -307,6 +307,7 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
             state.annotationSink = bindings_.annotationSink;
             state.seamFragment = bindings_.seamFragment;
             state.truncatedCounter = &bindings_.counters->truncatedObjects;
+            state.droppedCounter = &bindings_.counters->droppedPixels;
         } else {
             state.seamFragment = dropFragment;
         }

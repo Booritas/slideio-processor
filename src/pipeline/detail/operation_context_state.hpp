@@ -54,6 +54,10 @@ struct OperationContextState {
     /// view; null in an accumulation pass, where countTruncatedObjects() validates and
     /// drops. A lazy read points it at a total of its own, which it discards.
     std::atomic<int64_t>* truncatedCounter = nullptr;
+    /// The run's total of level pixels operations cleared as unreachable, one per tile pixel;
+    /// null in an accumulation pass, where countDroppedPixels() validates and drops. A lazy
+    /// read points it at a total of its own, which it discards.
+    std::atomic<int64_t>* droppedCounter = nullptr;
 };
 
 /// Builds the context the framework hands to Operation::apply().

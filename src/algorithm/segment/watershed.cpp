@@ -441,6 +441,7 @@ public:
             flood.run(unreached_ == WatershedUnreached::Drop ? std::optional<int64_t>(spacing_) : std::nullopt);
             // The reach: every foreground pixel of the tile was flooded from a
             // seed within the spacing. Checked before anything is emitted.
+            int64_t dropped = 0;
             for (int64_t y = 0; y < tile.height; ++y) {
                 for (int64_t x = 0; x < tile.width; ++x) {
                     const int64_t i = (y + offsetY) * width + x + offsetX;
@@ -455,8 +456,13 @@ public:
                         }
                         // Drop: the pixel takes no basin, so labelling sees background.
                         seeds[static_cast<size_t>(i)] = kUnreached;
+                        ++dropped;
                     }
                 }
+            }
+            // Tile pixels only, so a level pixel is counted by exactly one tile.
+            if (dropped > 0) {
+                context.countDroppedPixels(dropped);
             }
         }
 

@@ -30,6 +30,7 @@ struct RunCounters {
     std::atomic<int64_t> tilesSkipped{0};           ///< Tiles whose mask is empty inside the tile.
     std::atomic<int64_t> tilesEvaluatedOnDemand{0}; ///< Skipped tiles evaluated for an object reaching into them.
     std::atomic<int64_t> truncatedObjects{0};       ///< What operations reported through OperationContext::countTruncatedObjects().
+    std::atomic<int64_t> droppedPixels{0};          ///< What operations reported through OperationContext::countDroppedPixels().
 
     void reset() noexcept {
         droppedOutsideTile = 0;
@@ -38,6 +39,7 @@ struct RunCounters {
         tilesSkipped = 0;
         tilesEvaluatedOnDemand = 0;
         truncatedObjects = 0;
+        droppedPixels = 0;
     }
 };
 

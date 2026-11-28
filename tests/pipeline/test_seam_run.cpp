@@ -888,6 +888,7 @@ struct RestrictedRun {
     std::vector<ObjectKey> keys;
     int64_t onDemand = 0;
     int64_t skipped = 0;
+    int64_t droppedPixels = 0;
 };
 
 RestrictedRun runRestricted(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
@@ -903,7 +904,7 @@ RestrictedRun runRestricted(const std::shared_ptr<slideio::Scene>& scene, const 
     p.runInto(stored, progress, CancellationToken());
     const detail::RunCounters& counters = detail::PipelineAccess::impl(p).counters;
     return RestrictedRun{sortedKeys(stored.records()), counters.tilesEvaluatedOnDemand.load(),
-                         counters.tilesSkipped.load()};
+                         counters.tilesSkipped.load(), p.droppedPixelCount()};
 }
 
 // The tiles of `grid` holding a pixel whose centre `disc` contains.
@@ -973,6 +974,40 @@ TEST(SeamRun, RestrictedObjectCrossingIntoASkippedTileIsWhole) {
     EXPECT_TRUE(run.keys == reference) << "the object was not stored whole";
     EXPECT_EQ(run.onDemand, 1);
     EXPECT_EQ(run.skipped, 15) << "a tile evaluated on demand stays counted as skipped";
+}
+
+// The dropped-pixel total counts a tile once however it came to be evaluated. A chain whose probe
+// reports the area of every tile it is applied to totals 4096 per tile evaluated: the unrestricted
+// run evaluates all of them, a restricted one evaluates the tiles its mask touches plus each
+// skipped tile an object reaches into, once (a tile evaluated on demand stays counted as
+// skipped, so the evaluated tiles are tiles - skipped + onDemand).
+TEST(Executor, DroppedPixelsCountedOncePerPixelWithOnDemandTiles) {
+    struct Case {
+        int64_t width;
+        Rect64 object;
+        int64_t onDemand;
+    };
+    for (const Case& c : {Case{256, Rect64{44, 20, 41, 10}, 1}, Case{320, Rect64{40, 20, 200, 10}, 3}}) {
+        auto scene = rectScene(c.width, 256, {c.object});
+        PipelineSpec spec;
+        spec.operation("test.components", seams(true));
+        spec.operation("test.probe", OperationParameters().setInt("droppedArea", 1));
+        const int64_t tiles = (c.width / 64) * 4;
+
+        ts::CollectingObjectSink all;
+        Pipeline whole(scene, config(64, 4), spec);
+        whole.bindLayer("objects", LayerId(3));
+        whole.runInto(all, nullptr, CancellationToken());
+        EXPECT_EQ(whole.droppedPixelCount(), tiles * 64 * 64) << "unrestricted, width " << c.width;
+
+        ts::DiscMaskSource disc(kDiscX, kDiscY, kDiscRadius);
+        for (const int32_t workers : {1, 4}) {
+            const RestrictedRun run = runRestricted(scene, spec, disc, workers);
+            ASSERT_EQ(run.onDemand, c.onDemand) << "the fixture must read into skipped tiles";
+            EXPECT_EQ(run.droppedPixels, (tiles - run.skipped + run.onDemand) * 64 * 64)
+                << "width " << c.width << ", " << workers << " workers";
+        }
+    }
 }
 
 // An object running from inside the mask across three excluded tiles pulls in

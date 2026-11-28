@@ -126,6 +126,13 @@ std::filesystem::path writeHalfBlobSlide(const std::filesystem::path& file, int3
     });
 }
 
+std::filesystem::path writeStripSlide(const std::filesystem::path& file, int32_t width, int32_t height) {
+    return writeSlide("writeStripSlide", file, width, height, 1, [=](uint32_t x, uint32_t y, uint8_t* px) {
+        const bool strip = (y == 4 || y == 5) && x < 150;
+        px[0] = px[1] = px[2] = strip ? static_cast<uint8_t>(255 - x) : 0;
+    });
+}
+
 std::filesystem::path writeEdgeBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height,
                                          int32_t levels, int64_t edgeX) {
     return writeSlide("writeEdgeBlobSlide", file, width, height, levels, [=](uint32_t x, uint32_t y, uint8_t* px) {

@@ -105,6 +105,17 @@ DirectObjects applyDirectObjects(Operation& op, const std::vector<DataType>& inp
 std::vector<ObjectRecord> runEagerObjects(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec,
                                           int32_t tileSize, int32_t workers);
 
+/// What one counted run gave: the stored objects and the run's two counters.
+struct CountedRun {
+    std::vector<ObjectRecord> objects; // sorted by id
+    int64_t droppedPixels = 0;         // Pipeline::droppedPixelCount()
+    int64_t truncatedObjects = 0;      // Pipeline::truncatedObjectCount()
+};
+
+/// As runEagerObjects, also returning the run's counters.
+CountedRun runEagerCounted(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec, int32_t tileSize,
+                           int32_t workers);
+
 /// An Int64 (or, to test its refusal, UInt16) raster at level 0: value(x, y) at
 /// each pixel, asked for pixels beyond the level too. @p value must be
 /// thread-safe: the run's workers fill tiles concurrently.

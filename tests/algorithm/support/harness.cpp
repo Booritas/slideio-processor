@@ -401,7 +401,8 @@ namespace {
 
 std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                      int32_t tileSize, int32_t workers, TileRasterSource* anchors,
-                                     AssemblingRasterSink* raster) {
+                                     AssemblingRasterSink* raster, int64_t* droppedPixels = nullptr,
+                                     int64_t* truncatedObjects = nullptr) {
     const Configuration config =
         ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(workers).build();
     Pipeline pipeline(scene, config, spec);
@@ -414,6 +415,12 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
     }
     CollectingSink sink;
     pipeline.runInto(sink, nullptr, CancellationToken());
+    if (droppedPixels != nullptr) {
+        *droppedPixels = pipeline.droppedPixelCount();
+    }
+    if (truncatedObjects != nullptr) {
+        *truncatedObjects = pipeline.truncatedObjectCount();
+    }
     std::vector<ObjectRecord> records = sink.take();
     std::sort(records.begin(), records.end(),
               [](const ObjectRecord& a, const ObjectRecord& b) { return a.id() < b.id(); });
@@ -448,6 +455,14 @@ bool sameGeometry(const Polygon& a, const Polygon& b) {
 std::vector<ObjectRecord> runEagerObjects(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec,
                                           int32_t tileSize, int32_t workers) {
     return runObjects(scene, spec, tileSize, workers, nullptr, nullptr);
+}
+
+CountedRun runEagerCounted(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec, int32_t tileSize,
+                           int32_t workers) {
+    CountedRun run;
+    run.objects = runObjects(scene, spec, tileSize, workers, nullptr, nullptr, &run.droppedPixels,
+                             &run.truncatedObjects);
+    return run;
 }
 
 AnchorSource::AnchorSource(std::function<int64_t(int64_t, int64_t)> value, DataType type)

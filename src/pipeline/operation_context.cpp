@@ -150,6 +150,15 @@ void OperationContext::countTruncatedObjects(int64_t count) {
     }
 }
 
+void OperationContext::countDroppedPixels(int64_t count) {
+    if (count < 0) {
+        throw InvalidArgumentError("countDroppedPixels: the count must not be negative");
+    }
+    if (impl_->state.droppedCounter != nullptr) {
+        impl_->state.droppedCounter->fetch_add(count);
+    }
+}
+
 void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer) {
     emitSeamFragment(fragment, layer, nullptr, 0);
 }

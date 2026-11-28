@@ -183,6 +183,21 @@ public:
      * UR-STG-3
      */
     int64_t truncatedObjects() const noexcept;
+    /**
+     * @brief The level pixels the operations of the last run cleared as unreachable
+     * (Pipeline::droppedPixelCount()); 0 before run() and after a failed run.
+     *
+     * Pixels of the stage's analysis level, each counted once, so unlike
+     * truncatedObjects() the figure does not depend on the tile size. 0 means
+     * nothing was dropped.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-8
+     */
+    int64_t droppedPixels() const noexcept;
 
 private:
     class Impl;

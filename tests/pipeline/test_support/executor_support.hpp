@@ -29,7 +29,11 @@ namespace slideio::processor::testing_support {
 /// - "copy" (default 0): 1 writes the input tile as Float32 instead of zeros, so a
 ///   probe can sit in a chain without changing what follows;
 /// - "truncated" (default 0): when not 0, every apply calls context.countTruncatedObjects(truncated),
-///   a negative value included.
+///   a negative value included;
+/// - "dropped" (default 0): when not 0, every apply calls context.countDroppedPixels(dropped),
+///   a negative value included;
+/// - "droppedArea" (default 0): when not 0, every apply calls context.countDroppedPixels() with the
+///   area of its tile rect at the level, so a run's total is the area of the tiles evaluated.
 /// Every apply is counted, and the number running at once is tracked. The counters
 /// and the arming switch are process-wide: tests that use them run one at a time.
 class ProbeOperation : public Operation {
@@ -61,6 +65,8 @@ private:
     int64_t sleepMs_ = 0;
     int64_t copy_ = 0;
     int64_t truncated_ = 0;
+    int64_t dropped_ = 0;
+    int64_t droppedArea_ = 0;
     bool fails_ = false;  ///< Both failX and failY given.
 };
 

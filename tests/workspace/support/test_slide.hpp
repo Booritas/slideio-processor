@@ -49,6 +49,12 @@ constexpr int64_t kEdgeXTruncation = 302;
 std::filesystem::path writeEdgeBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height,
                                          int32_t levels = 1, int64_t edgeX = kEdgeX);
 
+// The same TIFF form with a grey strip two pixels high on a black slide: rows 4 and 5, x < 150, falling
+// from 255 at x = 0 by one per column. Under segment.watershed it has one marker, at x = 0, and with
+// a spacing of 8 and unreachedForeground Drop the strip keeps 18 pixels and drops 282 (the width must
+// be at least 150 and the height at least 6).
+std::filesystem::path writeStripSlide(const std::filesystem::path& file, int32_t width, int32_t height);
+
 // A unique path in the temp directory, not created; remove_all on destruction, so a
 // failing test leaves nothing behind.
 class TempDirectory {
