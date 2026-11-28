@@ -856,6 +856,7 @@ public:
     int64_t objectsWritten() const noexcept;
     int64_t edgesAsserted() const noexcept;
     int64_t truncatedObjects() const noexcept;
+    int64_t droppedPixels() const noexcept;
 };
 ```
 
@@ -971,7 +972,14 @@ as truncated, read after the run; it is 0 before `run()` and after a failed run,
 and each run reports its own count. It counts dropped tile views, not distinct
 objects: each truncated object counts at least once, one dropped in several
 tiles' views counts once per view, and the figure depends on the tile size; 0
-means nothing was dropped.
+means nothing was dropped. `droppedPixels()` is the pipeline's
+`droppedPixelCount()` (SDS 05, 5.5), the pixels operations left out of every
+object because no marker reaches them (`segment.watershed` with
+`unreachedForeground` `"Drop"`, SDS 06 6.7), read after the run on the same
+terms: 0 before `run()` and after a failed run, and each run reports its own
+count. Its unit is a pixel of the stage's analysis level, each counted once by
+the tile that owns it, so unlike `truncatedObjects()` it does not depend on the
+tile size; 0 means nothing was dropped.
 
 **The restriction is resolved per tile, never whole.** `makeLayerMaskSource`
 (`01-core.md` 1.9) hands the pipeline an object that answers one tile at a

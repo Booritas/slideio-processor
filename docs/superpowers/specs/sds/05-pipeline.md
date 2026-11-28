@@ -137,6 +137,11 @@ public:
     /// view of the tile; a negative count throws InvalidArgumentError. ThreadSafe.
     void countTruncatedObjects(int64_t count);
 
+    /// Adds to the run's total the tile pixels this call left out of every
+    /// object because no marker reaches them, in pixels of the analysis level,
+    /// never halo pixels; a negative count throws InvalidArgumentError. ThreadSafe.
+    void countDroppedPixels(int64_t count);
+
     /// Records a fragment touching a tile seam, for cross-tile merging.
     /// Level-0 coordinates, like every emitted polygon.
     /// Equivalent to the four-argument form with no partials.
@@ -875,6 +880,10 @@ public:
     /// What the last run's operations reported through countTruncatedObjects():
     /// one per dropped tile view, not per distinct object; 0 before the first run.
     int64_t truncatedObjectCount() const noexcept;
+    /// What the last run's operations reported through countDroppedPixels():
+    /// pixels of the analysis level, each once, so independent of the tile size;
+    /// 0 before the first run.
+    int64_t droppedPixelCount() const noexcept;
 
     int32_t levelCount() const;
     Rect64  rect(int32_t level) const;
@@ -1499,6 +1508,25 @@ reads the total after `runInto` or `run` and is 0 before the first run; it
 keeps what a failed run had counted. `StageRunner::truncatedObjects()` (SDS 04)
 copies it after a successful run and is 0 before, and after a failed run; a
 second `run()` reports its own count, not a sum.
+
+**Dropped pixels.** An operation that, by its own parameters, leaves foreground
+out of every object because no marker reaches it — `segment.watershed` with
+`unreachedForeground` `"Drop"` (SDS 06, 6.7) — reports how many pixels with
+`OperationContext::countDroppedPixels(count)`. The pass semantics are those of
+the truncated count above: an atomic member of the same run counters, reset at
+the start of each run; only the final pass counts, tiles evaluated on demand
+included; an accumulation pass validates and drops the call; a lazy read counts
+into counters it discards; a negative count fails the run. The unit differs. An
+operation counts only the pixels of its own tile rect, never its halo, each
+once, and tile rects are disjoint; the framework evaluates a tile at most once
+in the final pass, an on-demand one included, so no pixel is counted twice. The
+total is therefore in pixels of the analysis level and, unlike the truncated
+count, does not depend on the tile size; 0 means nothing was dropped.
+`Pipeline::droppedPixelCount()` reads it after `runInto` or `run`, is 0 before
+the first run and keeps what a failed run had counted;
+`StageRunner::droppedPixels()` (SDS 04) copies it as `truncatedObjects()` copies
+the truncated count, and `SlideRunResult::stageDroppedPixels()` (SDS 09) reports
+it per stage.
 
 **The level rect.** `OperationContext::levelRectAtLevel()` is the whole analysis
 level, `{0, 0, width, height}` in level pixels, which the tile evaluator copies

@@ -733,7 +733,8 @@ private:
 
 /**
  * @brief Creates `segment.watershed`: Joint over one to four planes, halo
- * 2 * `maximumMarkerSpacingPx` + 1, every input type, one `Int32` output
+ * 2 * `maximumMarkerSpacingPx` + 1 (4 * `maximumMarkerSpacingPx` + 1 when
+ * `unreachedForeground` is `Drop`), every input type, one `Int32` output
  * plane, producing objects.
  *
  * Plane 0 is flooded: a pixel is foreground when its sample is neither 0 nor
@@ -741,8 +742,14 @@ private:
  * through a frontier: the unflooded foreground pixels beside a flooded one.
  * The frontier pixel of highest value is flooded next, ties by level
  * coordinates (row, then column), and joins the basin of its highest flooded
- * side neighbour (ties again by level coordinates); a pixel joins the frontier
- * only once a neighbour is flooded, so this is not a sort of the whole tile.
+ * side neighbour at that time (ties again by level coordinates); a pixel joins
+ * the frontier only once a neighbour is flooded, so this is not a sort of the
+ * whole tile. With `Drop`, claims are bounded: a flooded side neighbour may
+ * claim a pixel only if its seed, the marker pixel its flood started from,
+ * lies within `maximumMarkerSpacingPx` (Chebyshev) of the pixel, and the pixel
+ * joins the highest such neighbour. A pixel with none stays unflooded and
+ * propagates nothing, but may be claimed later, when another neighbour floods
+ * from a seed near enough. With `Fail` the flood is unbounded.
  * The order never depends on where the tile lies. Samples are compared as
  * doubles, exactly for every type but 64-bit integers beyond 2^53 in
  * magnitude. Each basin's 4-connected
@@ -759,13 +766,15 @@ private:
  * same pixels as plane 0.
  * With `minimumMarkerValue` set, a `LocalMaxima` candidate below it is simply
  * not a marker; it still floods and counts as foreground. A region it leaves
- * without a marker within the spacing fails the reach check.
+ * without a marker within the spacing fails the reach check, or with `Drop`
+ * is left out.
  *
  * **The reach is enforced.** A basin's boundary may depend only on markers
  * within `maximumMarkerSpacingPx`, which is what lets each tile decide it from
  * its own halo and keeps the result identical at every tile size (UR-SEG-3).
- * A foreground pixel no marker reaches, or reached from a marker pixel further
- * than the spacing, fails the tile, and so the run, with InvalidArgumentError;
+ * With `Fail`, the default, a foreground pixel no marker reaches, or reached
+ * from a marker pixel further than the spacing, fails the tile, and so the
+ * run, with InvalidArgumentError;
  * nothing is ever segmented partially in its place. The message names the
  * first such pixel of the tile, in row order, in level coordinates, and the
  * parameters to change, never their values:
@@ -776,6 +785,23 @@ private:
  *   below `minimumMarkerValue` (when set), a higher object within
  *   `minimumMarkerDistancePx`, and an object wider or higher than the spacing.
  *   A tile cannot tell these apart, since a marker may lie beyond its halo.
+ *
+ * **With `Drop`, unreached foreground is left out.** Nothing fails the reach:
+ * every pixel the bounded flood claims lies within the spacing of its seed,
+ * and a foreground pixel of the tile it never claims is left out of every
+ * object. It takes no basin, is 0 in the output plane and contributes to no
+ * measurement. The operation counts those pixels with
+ * OperationContext::countDroppedPixels(), once per tile pixel, in pixels of
+ * the analysis level, so the count does not depend on the tile size; the run
+ * reports it as Pipeline::droppedPixelCount(), StageRunner::droppedPixels() and
+ * SlideRunResult::stageDroppedPixels(). Leaving pixels out can split a basin
+ * within a tile; each 4-connected piece is an object. The halo is
+ * 4 * `maximumMarkerSpacingPx` + 1, which a harness comparing tiled runs with a
+ * whole-image model found tile-invariant (evidence, not proof). For that halo
+ * to fit an `int32_t`, the spacing is limited to 536870911, and the working
+ * set per tile grows with the halo'd area. Drop is not a cleanup step: a marker inside a large area still floods
+ * the part within reach, so keep large areas out with
+ * `pixel.remove_large_objects`.
  *
  * **Settings that never fail the reach on a distance transform.** Flooding
  * `pixel.distance_transform` of a mask, the reach holds for every object when:
@@ -836,7 +862,7 @@ private:
  *
  * The working memory is declared per pixel of the halo'd tile, which is large
  * beside the tile when the spacing is: a spacing of 32 grows a 256-pixel tile
- * to 386 pixels a side.
+ * to 386 pixels a side, or to 514 with `Drop`.
  *
  * By name, an unknown key, a value of the wrong type or a value out of range,
  * an unknown measurement kind among them, throws InvalidArgumentError naming
@@ -844,13 +870,15 @@ private:
  * @param parameters The parameters; not moved-from.
  * @return The operation, never null.
  * @throws InvalidArgumentError When @p parameters is moved-from, the markers
- * are not an enumerator, `auxiliaryName` is empty with `AuxiliaryRaster`, a
- * distance is out of its range (the minimum marker distance above the spacing
+ * or `unreachedForeground` are not an enumerator, `auxiliaryName` is empty
+ * with `AuxiliaryRaster`, a distance is out of its range (the minimum marker
+ * distance above the spacing, and a spacing above 536870911 with `Drop`,
  * included), `minimumAreaPx` is negative or `minimumMarkerValue` is set with
  * `AuxiliaryRaster` markers; the message names the operation
  * and the parameter, never the value. A tile throws it when no raster is bound
  * under `auxiliaryName` or the bound one is not one `Int64` plane, naming the
- * parameter and never the binding, and when the reach is exceeded.
+ * parameter and never the binding, and, with `Fail`, when the reach is
+ * exceeded.
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety
  * Safe to call concurrently. The operation's apply() and finishObject() may
