@@ -408,6 +408,8 @@ TEST(Watershed, TilingInvariantAtThreeSizes) {
     }
 }
 
+namespace {
+
 // One disc of radius 60 at (100, 100) in a 200 x 200 level, its only maximum at the centre.
 double bigDiscPixel(int, int64_t x, int64_t y) {
     const double d = std::sqrt(static_cast<double>((x - 100) * (x - 100) + (y - 100) * (y - 100)));
@@ -418,6 +420,8 @@ double bigDiscPixel(int, int64_t x, int64_t y) {
 double stripPixel(int, int64_t x, int64_t y) {
     return y >= 4 && y < 6 && x < 150 ? 200.0 - static_cast<double>(x) : 0.0;
 }
+
+} // namespace
 
 TEST(Watershed, SpacingExceededThrowsAtEveryTileSize) {
     // One disc of radius 60, its only maximum at the centre: its rim lies
@@ -467,12 +471,16 @@ TEST(Watershed, StripLongerThanSpacingThrows) {
     EXPECT_GT(pixel(0, tiled.x, tiled.y), 0.0) << tiled.message;
 }
 
+namespace {
+
 WatershedParameters dropStripParameters() {
     return WatershedParameters()
         .minimumMarkerDistancePx(2)
         .maximumMarkerSpacingPx(8)
         .unreachedForeground(WatershedUnreached::Drop);
 }
+
+} // namespace
 
 TEST(Watershed, DropStripKeepsReach) {
     // The strip touches the level's left edge, which a direct application would
@@ -724,13 +732,33 @@ TEST(Watershed, RejectsDistanceAboveSpacing) {
                   "zero spacing");
     expectInvalid([] { makeWatershed(WatershedParameters().maximumMarkerSpacingPx(1073741824)); },
                   "maximumMarkerSpacingPx", "spacing whose halo does not fit");
-    // Drop's halo is 4 * spacing + 1.
-    expectInvalid(
-        [] {
-            makeWatershed(
-                WatershedParameters().maximumMarkerSpacingPx(536870912).unreachedForeground(WatershedUnreached::Drop));
-        },
-        "maximumMarkerSpacingPx", "Drop spacing whose halo does not fit");
+    // Drop's halo is 4 * spacing + 1. Every spacing Drop refuses gets Drop's
+    // message, one beyond Fail's limit too; Fail keeps its own.
+    const auto expectLimit = [](const std::function<void()>& make, const char* limit, const std::string& what) {
+        try {
+            make();
+            ADD_FAILURE() << what << ": nothing thrown";
+        } catch (const InvalidArgumentError& e) {
+            const std::string message = e.what();
+            EXPECT_NE(message.find(limit), std::string::npos) << what << ": " << message;
+        }
+    };
+    for (const int32_t spacing : {536870912, 1073741824, 0}) {
+        expectInvalid(
+            [spacing] {
+                makeWatershed(
+                    WatershedParameters().maximumMarkerSpacingPx(spacing).unreachedForeground(WatershedUnreached::Drop));
+            },
+            "maximumMarkerSpacingPx", "Drop spacing " + std::to_string(spacing));
+        expectLimit(
+            [spacing] {
+                makeWatershed(
+                    WatershedParameters().maximumMarkerSpacingPx(spacing).unreachedForeground(WatershedUnreached::Drop));
+            },
+            "1 to 536870911 with unreachedForeground Drop", "Drop spacing " + std::to_string(spacing));
+    }
+    expectLimit([] { makeWatershed(WatershedParameters().maximumMarkerSpacingPx(1073741824)); },
+                "must be from 1 to 1073741823", "Fail spacing 1073741824");
     EXPECT_NO_THROW(makeWatershed(
         WatershedParameters().maximumMarkerSpacingPx(536870911).unreachedForeground(WatershedUnreached::Drop)));
     EXPECT_NO_THROW(makeWatershed(WatershedParameters().maximumMarkerSpacingPx(536870912)));
@@ -1096,8 +1124,10 @@ TEST(Watershed, DropBoundedArmBeyondCornerDropped) {
             EXPECT_EQ(labels.at(0, x, y) != 0.0, kept) << x << "," << y;
         }
     }
-    // Seams between the arms (y = 6 and 7), through the connector (x = 28) and
-    // through arm A (y = 5), and tiles larger than the arms' span.
+    // Seams between the arms (y = 6 and 7), through the connector (x = 28,
+    // which the 7-, 14- and 28-px grids share) and through arm A (y = 5); at
+    // 28 px, two short of arm A's 30, arm A's last two pixels lie in the next
+    // tile with the connector.
     for (const int32_t tile : {5, 6, 7, 9, 14, 16, 28}) {
         const ts::CountedRun run = ts::runEagerCounted(scene, spec, tile, 4);
         expectSameObjects(reference.objects, run.objects, std::to_string(tile) + "-pixel tiles");

@@ -208,12 +208,15 @@ public:
     }
 
     // Floods the foreground from the marked pixels: each pixel, taken in
-    // order, joins the seed of its first flooded side neighbour.
+    // order, joins the seed of its highest-precedence flooded side neighbour
+    // (highest value, ties by level coordinates) at the time the pixel is
+    // flooded.
     //
     // With @p bound (Drop mode), a flooded neighbour may claim a pixel only if
     // its seed lies within @p bound (Chebyshev) of the pixel, and the pixel
-    // joins the first such neighbour. A pixel none may claim stays unflooded,
-    // propagates nothing, and is taken again when a later neighbour floods.
+    // joins the highest-precedence such neighbour. A pixel none may claim
+    // stays unflooded, propagates nothing, and is taken again when a later
+    // neighbour floods.
     // This gives the order of the whole-image model (DropBounded in
     // tests/algorithm/support/flood_model.cpp): the highest-precedence pixel
     // some neighbour may claim floods next. The queue holds every such pixel,
@@ -681,11 +684,14 @@ OperationPtr makeWatershed(const WatershedParameters& parameters) {
     if (p->minimumMarkerValue && p->markers != WatershedMarkers::LocalMaxima) {
         fail("parameter 'minimumMarkerValue' applies only to LocalMaxima markers");
     }
+    // Drop's own, narrower limit first, so that every spacing Drop refuses
+    // gets Drop's message.
+    if (p->unreached == WatershedUnreached::Drop &&
+        (p->maximumMarkerSpacingPx < 1 || p->maximumMarkerSpacingPx > kMaximumDropSpacingPx)) {
+        fail("parameter 'maximumMarkerSpacingPx' must be from 1 to 536870911 with unreachedForeground Drop");
+    }
     if (p->maximumMarkerSpacingPx < 1 || p->maximumMarkerSpacingPx > kMaximumSpacingPx) {
         fail("parameter 'maximumMarkerSpacingPx' must be from 1 to 1073741823");
-    }
-    if (p->unreached == WatershedUnreached::Drop && p->maximumMarkerSpacingPx > kMaximumDropSpacingPx) {
-        fail("parameter 'maximumMarkerSpacingPx' must be from 1 to 536870911 with unreachedForeground Drop");
     }
     if (p->minimumMarkerDistancePx < 1) {
         fail("parameter 'minimumMarkerDistancePx' must be at least 1");

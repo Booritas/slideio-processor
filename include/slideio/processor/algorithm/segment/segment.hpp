@@ -794,13 +794,14 @@ private:
  * OperationContext::countDroppedPixels(), once per tile pixel and only where
  * the run's restriction (OperationContext::mask()) admits the pixel, in pixels
  * of the analysis level, so the count does not depend on the tile size; the
- * run reports it as Pipeline::droppedPixelCount(), StageRunner::droppedPixels() and
- * SlideRunResult::stageDroppedPixels(). Leaving pixels out can split a basin
- * within a tile; each 4-connected piece is an object. The halo is
- * 4 * `maximumMarkerSpacingPx` + 1, which a harness comparing tiled runs with a
- * whole-image model found tile-invariant (evidence, not proof). For that halo
- * to fit an `int32_t`, the spacing is limited to 536870911, and the working
- * set per tile grows with the halo'd area. Drop is not a cleanup step: a marker inside a large area still floods
+ * run reports it as Pipeline::droppedPixelCount(),
+ * StageRunner::droppedPixels() and SlideRunResult::stageDroppedPixels().
+ * Leaving pixels out can split a basin within a tile; each 4-connected piece
+ * is an object. The halo is 4 * `maximumMarkerSpacingPx` + 1, which a harness
+ * comparing tiled runs with a whole-image model found tile-invariant
+ * (evidence, not proof). For that halo to fit an `int32_t`, the spacing is
+ * limited to 536870911, and the working set per tile grows with the halo'd
+ * area. Drop is not a cleanup step: a marker inside a large area still floods
  * the part within reach, so keep large areas out with
  * `pixel.remove_large_objects`.
  *
