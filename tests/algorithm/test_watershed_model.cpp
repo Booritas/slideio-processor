@@ -36,6 +36,7 @@
 
 #include <algorithm/support/flood_model.hpp>
 #include <algorithm/support/harness.hpp>
+#include <algorithm/support/watershed_regressions.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
 #include <slideio/slideio/scene.hpp>
@@ -144,11 +145,22 @@ std::vector<int32_t> roleTiles(int64_t spacing) {
 }
 const char* const kRoleNames[] = {"1", "3", "7", "halo/2", "halo", "2*halo+1"};
 
+// The draws are written out here rather than taken from the standard
+// library's distributions, whose output each standard library chooses for
+// itself: std::mt19937_64 is fully specified, so with these every platform
+// generates the same inputs from a seed. Two draws never share an expression
+// whose evaluation order is unspecified (a + b, f(g(), h())).
+
+// An integer in [lo, hi]. The modulo's bias is immaterial here.
 int64_t uniform(std::mt19937_64& rng, int64_t lo, int64_t hi) {
-    return std::uniform_int_distribution<int64_t>(lo, hi)(rng);
+    const uint64_t span = static_cast<uint64_t>(hi - lo) + 1;
+    return lo + static_cast<int64_t>(rng() % span);
 }
 
-bool chance(std::mt19937_64& rng, double p) { return std::uniform_real_distribution<double>(0.0, 1.0)(rng) < p; }
+// A double in [0, 1): the top 53 bits of one draw.
+double unit(std::mt19937_64& rng) { return static_cast<double>(rng() >> 11) * 0x1p-53; }
+
+bool chance(std::mt19937_64& rng, double p) { return unit(rng) < p; }
 
 // A palette of k distinct sample values: integers for Byte, quarters for Float32.
 std::vector<double> palette(std::mt19937_64& rng, bool byteSamples, int64_t k) {
@@ -189,7 +201,7 @@ void paintBlocks(std::mt19937_64& rng, Input& in) {
     const std::vector<double> colours = palette(rng, in.byteSamples, uniform(rng, 2, 5));
     const int64_t c = in.feature != 0 ? uniform(rng, 1, std::min<int64_t>(6, in.feature)) : uniform(rng, 2, 6);
     // Where features are small, most blocks are empty, so blocks touch less.
-    const double empty = (in.feature != 0 ? 0.5 : 0.1) + 0.4 * std::uniform_real_distribution<double>(0.0, 1.0)(rng);
+    const double empty = (in.feature != 0 ? 0.5 : 0.1) + 0.4 * unit(rng);
     const int64_t columns = (in.width + c - 1) / c;
     const int64_t rows = (in.height + c - 1) / c;
     std::vector<double> cell(static_cast<size_t>(columns * rows));
@@ -301,8 +313,11 @@ std::vector<int64_t> randomAnchors(std::mt19937_64& rng, const Input& in) {
     std::vector<int64_t> anchors(static_cast<size_t>(width * height), -1);
     int64_t next = 0;
     // Distinct by construction: the anchor's ordinal times 1000, plus noise.
+    // The two draws in sequence: the operands of + are not.
     const auto value = [&] {
-        return (chance(rng, 0.3) ? int64_t{5000000000} : int64_t{0}) + 1000 * next++ + uniform(rng, 0, 999);
+        const int64_t high = chance(rng, 0.3) ? int64_t{5000000000} : int64_t{0};
+        const int64_t noise = uniform(rng, 0, 999);
+        return high + 1000 * next++ + noise;
     };
     if (in.feature != 0) {
         const double p = 1.0 / static_cast<double>(in.feature * in.feature);
@@ -328,6 +343,16 @@ std::vector<int64_t> randomAnchors(std::mt19937_64& rng, const Input& in) {
     return anchors;
 }
 
+// Every input at every role's size, with four workers and with one: at these
+// sizes the whole set fits the time budget, tile size 1 included, so nothing is
+// sampled.
+void addRoleRuns(Input& in) {
+    const std::vector<int32_t> roles = roleTiles(in.spacing);
+    for (const int32_t t : std::set<int32_t>(roles.begin(), roles.end())) {
+        in.runs.push_back({t, 4});
+        in.runs.push_back({t, 1});
+    }
+}
 
 Input randomInput(int32_t seed) {
     std::mt19937_64 rng(static_cast<uint64_t>(seed));
@@ -385,14 +410,43 @@ Input randomInput(int32_t seed) {
         }
         in.floor = floor;
     }
-    // Every input at every size, with four workers and with one: at these sizes
-    // the whole set fits the time budget, tile size 1 included, so nothing is
-    // sampled.
-    const std::vector<int32_t> roles = roleTiles(in.spacing);
-    for (const int32_t t : std::set<int32_t>(roles.begin(), roles.end())) {
-        in.runs.push_back({t, 4});
-        in.runs.push_back({t, 1});
+    addRoleRuns(in);
+    return in;
+}
+
+// A regression input captured as literal data (support/watershed_regressions),
+// run as randomInput runs its inputs.
+Input capturedInput(int32_t seed) {
+    const ts::WatershedRegressionInput* captured = ts::watershedRegressionInput(seed);
+    if (captured == nullptr) {
+        throw std::invalid_argument("no regression input was captured from seed " + std::to_string(seed));
     }
+    Input in;
+    in.name = "captured seed " + std::to_string(seed);
+    in.generator = captured->generator;
+    in.width = captured->width;
+    in.height = captured->height;
+    in.byteSamples = captured->byteSamples;
+    in.spacing = captured->spacing;
+    in.markerDistance = captured->markerDistance;
+    if (captured->hasFloor) {
+        in.floor = captured->floor;
+    }
+    in.feature = captured->feature;
+    for (size_t r = 0; r < captured->valueRuns; ++r) {
+        in.values.insert(in.values.end(), static_cast<size_t>(captured->values[r].count), captured->values[r].value);
+    }
+    if (static_cast<int64_t>(in.values.size()) != in.width * in.height) {
+        throw std::logic_error(in.name + ": the captured samples do not cover the level");
+    }
+    if (captured->auxiliary) {
+        in.auxiliary = true;
+        in.anchors.assign(in.values.size(), -1);
+        for (size_t a = 0; a < captured->anchorCount; ++a) {
+            in.anchors.at(static_cast<size_t>(captured->anchors[a].index)) = captured->anchors[a].value;
+        }
+    }
+    addRoleRuns(in);
     return in;
 }
 
@@ -1034,7 +1088,8 @@ std::vector<Input> generatedShapes() {
                             mask[static_cast<size_t>(y * kSide + x)] = 1;
                         }
                         if (nearSegment(fx, fy, ax, ay, bx, by, 1.0)) {
-                            const double along = std::hypot(fx - ax, fy - ay);
+                            // sqrt is correctly rounded everywhere; hypot is not.
+                            const double along = std::sqrt((fx - ax) * (fx - ax) + (fy - ay) * (fy - ay));
                             ramp[static_cast<size_t>(y * kSide + x)] = 200.0 - std::floor(along);
                         }
                     }
@@ -1366,21 +1421,24 @@ TEST(WatershedModel, GeneratedShapes) {
 }
 
 // Regression inputs: ones the plain Drop rule (Task 4) found tile-dependent,
-// class (a), each named after its seed or shape and its generator.
-TEST(WatershedModel, RegressionSeed1DistanceFloor) { expectNoFindings(randomInput(1)); }
-TEST(WatershedModel, RegressionSeed8DistanceAnchors) { expectNoFindings(randomInput(8)); }
-TEST(WatershedModel, RegressionSeed13Rectangles) { expectNoFindings(randomInput(13)); }
-TEST(WatershedModel, RegressionSeed14RectanglesFloor) { expectNoFindings(randomInput(14)); }
-TEST(WatershedModel, RegressionSeed22RectanglesAnchors) { expectNoFindings(randomInput(22)); }
-TEST(WatershedModel, RegressionSeed26Blocks) { expectNoFindings(randomInput(26)); }
-TEST(WatershedModel, RegressionSeed188DistanceSmall) { expectNoFindings(randomInput(188)); }
+// class (a), each named after the seed it was generated from and its
+// generator. They are literal data (support/watershed_regressions), captured
+// from the generator of the time, which drew through the standard library's
+// distributions; randomInput(seed) now gives other inputs for these seeds.
+TEST(WatershedModel, RegressionSeed1DistanceFloor) { expectNoFindings(capturedInput(1)); }
+TEST(WatershedModel, RegressionSeed8DistanceAnchors) { expectNoFindings(capturedInput(8)); }
+TEST(WatershedModel, RegressionSeed13Rectangles) { expectNoFindings(capturedInput(13)); }
+TEST(WatershedModel, RegressionSeed14RectanglesFloor) { expectNoFindings(capturedInput(14)); }
+TEST(WatershedModel, RegressionSeed22RectanglesAnchors) { expectNoFindings(capturedInput(22)); }
+TEST(WatershedModel, RegressionSeed26Blocks) { expectNoFindings(capturedInput(26)); }
+TEST(WatershedModel, RegressionSeed188DistanceSmall) { expectNoFindings(capturedInput(188)); }
 // Inputs bounded claims alone (design step 4a) left tile-dependent, at
 // Drop's old halo of 2 * spacing + 1.
-TEST(WatershedModel, RegressionSeed176Blocks) { expectNoFindings(randomInput(176)); }
-TEST(WatershedModel, RegressionSeed433RectanglesFloor) { expectNoFindings(randomInput(433)); }
-TEST(WatershedModel, RegressionSeed695Distance) { expectNoFindings(randomInput(695)); }
-TEST(WatershedModel, RegressionSeed1496DistanceSmallAnchors) { expectNoFindings(randomInput(1496)); }
-TEST(WatershedModel, RegressionSeed3235RectanglesAnchors) { expectNoFindings(randomInput(3235)); }
+TEST(WatershedModel, RegressionSeed176Blocks) { expectNoFindings(capturedInput(176)); }
+TEST(WatershedModel, RegressionSeed433RectanglesFloor) { expectNoFindings(capturedInput(433)); }
+TEST(WatershedModel, RegressionSeed695Distance) { expectNoFindings(capturedInput(695)); }
+TEST(WatershedModel, RegressionSeed1496DistanceSmallAnchors) { expectNoFindings(capturedInput(1496)); }
+TEST(WatershedModel, RegressionSeed3235RectanglesAnchors) { expectNoFindings(capturedInput(3235)); }
 // shape:30 in Task 4's numbering, the design's counter-example reproduced.
 TEST(WatershedModel, RegressionShapeBlobNucleus0DegSpacing3Byte) {
     expectNoFindings(shapeNamed("blob touching nucleus, 0 deg, spacing 3, Byte"));
@@ -1394,17 +1452,20 @@ TEST(WatershedModel, RegressionShapeBlobNucleus90DegSpacing6Byte) {
 
 // Not part of the gate: the diagnosis of one input, every finding and every
 // mismatching run's objects and masks, when SLIDEIO_WATERSHED_MODEL_SEED names a
-// random input's seed, or "shape:<i>" the i-th generated shape (from 0, in the
-// order GeneratedShapes lists them). Skipped otherwise.
+// random input's seed, "shape:<i>" the i-th generated shape (from 0, in the
+// order GeneratedShapes lists them), or "captured:<seed>" a captured regression
+// input. Skipped otherwise.
 TEST(WatershedModel, DiagnoseSeed) {
     const std::string seed = environment("SLIDEIO_WATERSHED_MODEL_SEED");
     if (seed.empty()) {
         GTEST_SKIP() << "set SLIDEIO_WATERSHED_MODEL_SEED to diagnose one input";
     }
     const std::string shapePrefix = "shape:";
+    const std::string capturedPrefix = "captured:";
     Input in = seed.rfind(shapePrefix, 0) == 0
                    ? generatedShapes().at(static_cast<size_t>(std::stoi(seed.substr(shapePrefix.size()))))
-                   : randomInput(std::stoi(seed));
+               : seed.rfind(capturedPrefix, 0) == 0 ? capturedInput(std::stoi(seed.substr(capturedPrefix.size())))
+                                                    : randomInput(std::stoi(seed));
     std::cout << describe(in) << "\n";
     for (int64_t y = 0; y < in.height; ++y) {
         for (int64_t x = 0; x < in.width; ++x) {

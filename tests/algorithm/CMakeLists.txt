@@ -88,6 +88,7 @@ add_executable(slideio_processor_watershed_model_tests
     test_watershed_model.cpp
     support/harness.cpp
     support/flood_model.cpp
+    support/watershed_regressions.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/sample_codec.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/operation_context_state.cpp
 )
