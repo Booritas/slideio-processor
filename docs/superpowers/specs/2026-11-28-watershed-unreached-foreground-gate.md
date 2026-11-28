@@ -2,7 +2,11 @@
 
 Date: 2026-11-28. Branch `feat/watershed-unreached`. Spec:
 `2026-11-28-watershed-unreached-foreground-design.md`, "Tile invariance: the gate".
-For the owner's sign-off before phase 2.
+Written for the owner's sign-off before phase 2.
+
+**Signed off.** The owner approved the rule (bounded claims plus halo `4s + 1`,
+Drop mode only) and its cost (about 1.81x time in Drop mode at `s = 91`) on
+2026-11-28, and phase 2 went ahead.
 
 ## Verdict
 
@@ -47,7 +51,7 @@ halo `2s+1` did not show every front that can reach a pixel.
 
 ## Coverage achieved, against the pass rule
 
-Final run (`task-5-wide-halo-run-2.log`). Image sizes are 16-80 px a side.
+Final run of Task 5 (local log; see Sources). Image sizes are 16-80 px a side.
 
 | Pass rule item | Achieved |
 |---|---|
@@ -134,6 +138,60 @@ radius 6-14, `s = 91`, markerDistance 5, 512-px tiles, 4 workers, best of 3,
 refuses a larger `maximumMarkerSpacingPx`. Fail's limit (1073741823) is unchanged.
 This is visible to callers, though only at absurd spacings. The SDS must say so.
 
+## Real-slide check
+
+The synthetic inputs are 16-80 px a side, so at large spacings every tile sees
+the whole image. `WatershedModel.RealSlideDrop` checks Drop on real tissue
+instead, where a region is far larger than the halo.
+
+- **Input.** Three regions of 2048 x 2048 from a public H&E challenge image (RGB,
+  about 0.5 um/px, 11963 x 6985 at level 0), each served as a one-level scene, so
+  the region is the level. The chain is the H&E nucleus chain (stain
+  deconvolution, blur, threshold, fill holes, open, distance transform) without
+  `pixel.remove_large_objects`, so Drop has something to drop, ending in
+  `segment.watershed` at spacings 12 and 30.
+- **Runs.** Per region and spacing, Drop at tile sizes 64, 100, 128, 256, 333,
+  512 and 1024 with 4 workers, plus 128 with 1 worker, against one 4096-px tile:
+  48 tiled runs in all, each with tiles whose context is smaller than the region.
+- **Result.** 0 mismatches: the same objects and the same dropped pixels in all
+  48. Fail refuses for reach at every size, the single tile included, in all six
+  region and spacing pairs.
+
+| Region | Objects, s = 12 | Dropped px, s = 12 | Objects, s = 30 | Dropped px, s = 30 |
+|---|---|---|---|---|
+| A | 5,559 | 42,400 | 5,537 | 4,915 |
+| B | 7,699 | 8,066 | 7,678 | 0 |
+| C | 6,524 | 7,452 | 6,512 | 0 |
+
+Since this report the test also compares the `droppedPixels` counter of every
+tiled run with the single tile's, and the single tile's with its dropped pixels;
+it fails, rather than skips, when the slide named cannot be opened, is not 3 x
+Byte, or does not hold the regions.
+
+**How to run.** The test skips unless `SLIDEIO_WATERSHED_REAL_SLIDE` names the
+slide; the path is given only through the environment:
+`SLIDEIO_WATERSHED_REAL_SLIDE=<slide> ./run-tests.sh -R "algorithm\.model\.WatershedModel\.RealSlideDrop"`
+(about 3 minutes).
+
+## Running the gate
+
+`WatershedModel.RandomInputs` and `GeneratedShapes` take about 19 minutes. They
+skip unless `SLIDEIO_WATERSHED_MODEL_FULL=1`, which `./run-tests.sh --slow` sets
+(it also raises their ctest timeout to 3600 s; the executable's is otherwise
+300 s), so CI runs the 15 named regressions and not the gate. Run the gate with
+`./run-tests.sh --slow -R "algorithm\.model\."`.
+
+The random inputs are now drawn portably: integers and reals are mapped from
+`std::mt19937_64` by hand rather than through the standard library's
+distributions, whose output differs between standard libraries. The seeds in
+the tables above therefore name different inputs today; the twelve seed-based
+regressions are kept as literal data captured from the generator of the time
+(`tests/algorithm/support/watershed_regressions.cpp`). The gate was re-run once
+on the portable generator, after the branch review's fixes: 30,000 random inputs
+(25,943 of them dropping, 5,362,712 pixels; Fail runs at every size on 3,829) and
+81 shapes, 0 mismatches in classes (a), (b) and (c), 0 harness errors, 0
+Fail-mode findings, 1,133 s and 24 s wall.
+
 ## Caveats
 
 - Built and tested on MSVC only. No GCC or Clang `-Werror` build has run on this
@@ -148,14 +206,17 @@ This is visible to callers, though only at absurd spacings. The SDS must say so.
   at every size. Blocks/small inputs are rarely Fail-robust.
 - The model includes `harness.hpp` for the `Image` type, so it is less independent
   of the harness than its header suggests.
-- Spacing above 536870911 in Drop gets only the generic limit message today, not
-  Drop's own limit text. It is minor and unfixed.
+- Resolved: a Drop spacing above 1073741823 got Fail's generic limit message.
+  Drop's own limit is now checked first, so every spacing Drop refuses gets
+  Drop's message.
 - Some lines in `test_watershed_model.cpp` exceed the 100-column clang-format limit.
 - The model's DropBounded reading, that an unclaimable pixel may be claimed later by
   a neighbour from a nearer seed, is the implementer's. The operation matches it on
-  30,081 inputs, but the SDS wording ("its first flooded side neighbour") is
-  ambiguous and needs a fix.
-- Image sizes are small (16-80 px). Larger images were not run.
+  30,081 inputs. The SDS and the operation's comments now state it: a pixel joins
+  the highest-precedence flooded neighbour whose seed is within the spacing, and
+  one with none is taken again when another neighbour floods.
+- Synthetic image sizes are small (16-80 px). The real-slide check above runs
+  three 2048 x 2048 regions at spacings 12 and 30.
 
 ## Fail-mode findings
 
@@ -181,7 +242,9 @@ Decisions the results raise:
   unchanged, so the cost lands only on pipelines that choose Drop.
 - **Is a larger-image run at `s = 31` wanted before shipping?** At current image
   sizes spacing 31 is untested. A run needs images several times 125 px a side, and
-  the harness time grows with them.
+  the harness time grows with them. *Partly answered* by the real-slide check:
+  spacing 30 (halo 121) on three 2048 x 2048 regions, 24 tiled runs, 0
+  mismatches. It is real tissue through one chain, not the random coverage.
 - **Should Fail's own boundary sizes return to the harness?** A union of both size
   sets would restore them at some extra run time.
 
@@ -189,6 +252,15 @@ If not approved, Drop does not ship. Fail stays as it is.
 
 ## Sources
 
-`task-4-report.md`, `task-4-full-run-2.log`, `task-5-report.md`,
-`task-5-bounded-run.log`, `task-5-wide-halo-run-2.log`, `progress.md` (deferred
-minors), in `.superpowers/sdd/2026-11-28-watershed-unreached-foreground/`.
+In the repository:
+- The harness: `tests/algorithm/test_watershed_model.cpp` (tests
+  `WatershedModel.RandomInputs`, `GeneratedShapes`, the 15 `WatershedModel.Regression*`
+  tests, `RealSlideDrop` and the diagnostic `DiagnoseSeed`), with the captured
+  regression inputs in `tests/algorithm/support/watershed_regressions.cpp`.
+- The reference model: `tests/algorithm/support/flood_model.{hpp,cpp}`, and its own
+  tests in `tests/algorithm/test_flood_model.cpp`.
+- This report's tables, which hold the figures of each run.
+
+The run logs and the per-task reports behind the tables were local working files
+(a git-ignored `.superpowers/` directory) and are not in the repository; the
+tables above are the record of them.
