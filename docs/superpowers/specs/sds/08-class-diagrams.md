@@ -1966,6 +1966,12 @@ classDiagram
         AuxiliaryRaster
     }
 
+    class WatershedUnreached {
+        <<enumeration>>
+        Fail
+        Drop
+    }
+
     class WatershedParameters {
         <<ThreadCompatible>>
         +markers(WatershedMarkers) WatershedParameters
@@ -1974,6 +1980,7 @@ classDiagram
         +maximumMarkerSpacingPx(int32_t) WatershedParameters
         +minimumAreaPx(int64_t) WatershedParameters
         +measurements(MeasurementSelection) WatershedParameters
+        +unreachedForeground(WatershedUnreached) WatershedParameters
         +targetLayer(cstr) WatershedParameters
     }
 
@@ -2049,6 +2056,7 @@ classDiagram
     segmentFactories ..> TissueDetectParameters
     ConnectedComponentsParameters ..> Connectivity
     WatershedParameters ..> WatershedMarkers
+    WatershedParameters ..> WatershedUnreached
     ConnectedComponentsParameters ..> MeasurementSelection : measured per object
     WatershedParameters ..> MeasurementSelection : measured per object
     MeasurementSelection ..> MeasurementKind
@@ -2069,8 +2077,8 @@ library.
 `OverflowMode` are built, in `registry.hpp`, `pixel/colour.hpp`,
 `pixel/filter.hpp`, `pixel/threshold.hpp` and `pixel/convert.hpp`;
 `registerPixelOperations()` registers their twenty operations.
-`segmentFactories` with `Connectivity`, `WatershedMarkers` and the four
-parameters classes, in `segment/segment.hpp`, and `MeasurementSelection`,
+`segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`
+and the four parameters classes, in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the four `segment.*` operations,
 and the catalog closes at twenty-four (`06-algorithm.md` 6.10). There is no
@@ -2496,6 +2504,7 @@ classDiagram
         +stageRan(int32_t) bool
         +stageObjectsWritten(int32_t) int64_t
         +stageTruncatedObjects(int32_t) int64_t
+        +stageDroppedPixels(int32_t) int64_t
         +exportFile(int32_t) cstr
         +exportBytes(int32_t) int64_t
     }

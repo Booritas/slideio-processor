@@ -164,11 +164,12 @@ the operation and the parameter.
 | `segment.watershed` | `markers` | string | `"LocalMaxima"` | a `WatershedMarkers` spelling |
 | | `auxiliaryName` | string | `""` | with `"AuxiliaryRaster"`, not empty: the name of a bound raster |
 | | `minimumMarkerDistancePx` | int | 5 | 1 to `maximumMarkerSpacingPx` |
-| | `maximumMarkerSpacingPx` | int | 32 | 1 to 1073741823, so the halo 2 · spacing + 1 fits an `int32_t` |
+| | `maximumMarkerSpacingPx` | int | 32 | 1 to 1073741823, so the halo 2 · spacing + 1 fits an `int32_t`; with `unreachedForeground` `"Drop"`, 1 to 536870911, so the halo 4 · spacing + 1 does |
 | | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels |
 | | `measurements` | string | every `MeasurementKind` | as `segment.connected_components` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | | `minimumMarkerValue` | double | absent: every local maximum is a marker | finite; only with `"LocalMaxima"`; absent rather than a default so that existing recorded configurations are unchanged |
+| | `unreachedForeground` | string | absent: `"Fail"` | a `WatershedUnreached` spelling, `"Fail"` or `"Drop"`; recorded only when `"Drop"`, so a Fail operation's bag is what it was before the parameter existed |
 | `segment.tissue_detect` | `mode` | string | `"Brightfield"` | `"Brightfield"` or `"Fluorescence"`; recorded only in fluorescence mode, so a brightfield operation's bag is what it was before the mode existed |
 | | `saturationThreshold` | double | 0.07 | 0 to 1; brightfield only, refused in fluorescence mode |
 | | `thresholdMethod` | string | `"Triangle"` in fluorescence mode | `"Triangle"` or `"Fixed"`; fluorescence only, refused in brightfield mode |
@@ -239,7 +240,7 @@ beside it saying which buffers it counts:
 | `pixel.morph_erode`, `pixel.morph_dilate`, `pixel.morph_open`, `pixel.morph_close` | the larger of the float path's two copies of the plane and the integer path's ring buffer, rows and the backend's destination | the larger of the float path's element offsets and the integer path's filter engine (grows with the element's size) |
 | `segment.connected_components` | 192: the union-find parents, the traced rings, the region table and the objects emitted inside the call (the tile filter's and the finisher's copies included), one intensity partial per object and measured plane for at most three measured planes | 16384: one object's record and its finished copy with every measurement, and the small arrays of a tile with few objects |
 | `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096 |
-| `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes | 16384 |
+| `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail) | 16384 |
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
 
 The catalog's parameter-free figures for `segment.tissue_detect` (`accumulatedStateBytes`, `workingSetBytesPerTile`, the supported types and the plane count) describe the default, brightfield operation; a run uses the figures of its own instance.
@@ -949,9 +950,14 @@ enum class WatershedMarkers : int32_t {
                        // Int64 raster (5.1), normally LayerRasterContent::ObjectAnchor
 };
 
-/// segment.watershed — Joint, halo 2 * maximumMarkerSpacingPx + 1, every
-/// type, one Int32 plane, writes objects. Plane 0 is flooded; planes 1 to 3
-/// are measured.
+enum class WatershedUnreached : int32_t {
+    Fail,              // a foreground pixel no marker reaches fails the run
+    Drop               // it is left out of every object and counted
+};
+
+/// segment.watershed — Joint, halo 2 * maximumMarkerSpacingPx + 1 (with Drop,
+/// 4 * maximumMarkerSpacingPx + 1), every type, one Int32 plane, writes
+/// objects. Plane 0 is flooded; planes 1 to 3 are measured.
 class WatershedParameters {
 public:
     WatershedParameters();
@@ -963,8 +969,10 @@ public:
     /// The bound that makes this operation tileable, and a hard one: every
     /// foreground pixel must lie within this distance of the marker pixel its
     /// basin reached it from. Derives the halo. Exceeding it is an error,
-    /// never a silent approximation.
+    /// never a silent approximation, unless unreachedForeground is Drop,
+    /// which leaves it out and counts it.
     WatershedParameters& maximumMarkerSpacingPx(int32_t);            // 32
+    WatershedParameters& unreachedForeground(WatershedUnreached);    // Fail
 
     WatershedParameters& minimumAreaPx(int64_t);                     // 0
     WatershedParameters& measurements(const MeasurementSelection&);  // standard()
@@ -1392,24 +1400,80 @@ Degrading quietly instead — segmenting what fits, passing through what does no
 — would make the output depend on tile position, which 5.6 identifies as the
 worst failure available because the count comes out nearly right.
 
+**Drop, the declared alternative.** With `unreachedForeground` `"Drop"`,
+foreground that no marker can claim within the spacing is left out of every
+object instead of failing the run: it takes no basin, is written as 0 to the
+output plane, contributes to no measurement, and is counted. UR-SEG-8 allows
+this as the caller's declared choice, and it does not reopen the hazard above.
+It is opt-in, never a fallback: `"Fail"` stays the default and is unchanged.
+What it leaves out is the same at every tile size (**Watershed, exactly**,
+below). And it is counted once per level pixel, so the count does not depend on
+tile size either, and a non-zero count tells the caller to look. It exists
+because one object nobody expected otherwise costs a whole run: a fluorescence
+nucleus chain failed one slide on a single dim strand of 6 × 43 px against a
+spacing of 31. It is not the cleanup tool. A marker inside a large area still
+floods the part within reach, and that part is emitted as an object, so
+`pixel.remove_large_objects` (6.4) remains the way to keep such areas out.
+
+Drop changes the flood itself, because clearing the out-of-reach pixels after
+an ordinary flood is not tile-invariant. A large blob whose peak lies outside a
+tile's context can touch a nucleus whose marker lies within reach of a pixel P
+near the blob's edge. A context without the peak lets the nucleus flood P
+within reach, and P is kept; a context with the peak lets the blob's front
+reach P first, from beyond reach, and P is dropped. The harness of
+**Watershed, exactly** found that on 5,496 of 30,000 random inputs and on all
+48 blob-touching-a-nucleus shapes. Drop therefore **bounds claims**: a flooded
+neighbour may claim a pixel only if its seed lies within the spacing of that
+pixel. At the Fail halo, bounded claims still left 167 of 30,000 inputs
+tile-dependent, because that halo does not show every front that can reach a
+tile pixel; with a halo of 4 · `maximumMarkerSpacingPx` + 1 none were.
+
 ### Watershed, exactly
 
 **Flooding.** Plane 0 is flooded, foreground only, **from the markers
 downhill**, as a frontier flood rather than a global sort: the frontier holds
 the unflooded foreground pixels beside a flooded one, the frontier pixel of
 highest value is flooded next, ties broken by level coordinates (row, then
-column), and it joins the basin of its first flooded side neighbour — highest
-value, ties again by level coordinates. A pixel enters the frontier only when
+column), and it joins the basin of the flooded side neighbour that comes
+first at the time it is flooded — highest value, ties again by level
+coordinates. A pixel enters the frontier only when
 a neighbour has been flooded, so a lower pixel next to a basin may be flooded
 before a higher one no basin has reached yet. Within a halo'd context the
 order is that of level coordinates, so it never depends on where the tile
-lies. That the result is then the same at every tile size is what the tests
+lies.
+
+**With `"Drop"`, claims are bounded.** A flooded side neighbour is a candidate
+to claim a pixel only if its seed lies within `maximumMarkerSpacingPx`
+(Chebyshev) of the pixel, and the pixel joins the candidate that comes first. A
+frontier pixel with no candidate stays unflooded and propagates nothing, but it
+is taken again when another neighbour floods, and is claimed then if that
+neighbour's seed is near enough. Foreground never claimed is left out (**The
+reach check**, below). `"Fail"` floods exactly as it did before Drop existed.
+
+That the result is then the same at every tile size is what the tests
 assert, exactly (6.9), not a theorem: the reach check bounds each pixel's
 distance to its seed, but not the length of the flood paths that decide ties
 between basins, and there is no general proof that a halo of
-2 · `maximumMarkerSpacingPx` + 1 makes every input tile-invariant. As evidence,
-not proof, an exact model of the flood found no counter-example in about
-28,000 tie-heavy random inputs with tiles far smaller than the halo. Samples
+2 · `maximumMarkerSpacingPx` + 1, or 4 · `maximumMarkerSpacingPx` + 1 with
+`"Drop"`, makes every input tile-invariant. As evidence, not proof,
+`tests/algorithm/test_watershed_model.cpp` runs the operation through the tiled
+framework in both modes and compares Drop with a whole-image reference model of
+the flood, with no tiles and no halo (`tests/algorithm/support/flood_model.cpp`).
+It covers 30,000 tie-heavy random inputs of 16 to 80 pixels a side, at spacings
+1 to 8 and 31, with both marker sources, with and without `minimumMarkerValue`,
+at six tile sizes from 1 pixel to twice the halo and with 1 and 4 workers; 81
+generated shapes (strands longer than the spacing, unmarked blobs, blobs
+touching a nucleus); and 15 named regressions. In Fail mode, 3,807 of the random
+inputs run at every tile size, 26,193 are refused at every tile size, and none
+runs at some sizes and is refused at others. In Drop mode, no input gave
+objects, a dropped set or a dropped count that differed between tile sizes or
+from the model, and Drop equals Fail on every input Fail runs at every tile
+size. The evidence is strongest at spacings 1 to 4, where most tiled runs had a
+context smaller than the image, and thins towards spacing 8; at spacing 31
+every tile of those images sees the whole image, so it adds nothing.
+`WatershedModel.RealSlideDrop`, run when `SLIDEIO_WATERSHED_REAL_SLIDE` names a
+slide, adds a real H&E slide: three regions of 2048 × 2048 pixels at spacings 12
+and 30, 48 tiled runs, no mismatch. Samples
 are compared as doubles, exactly for every type but 64-bit integers beyond 2⁵³
 in magnitude.
 
@@ -1461,9 +1525,13 @@ such failure out, and the operation's documentation states them:
   chain over a band of 144 by 18 pixels at spacing 36, which fails the reach
   without the step, and finds the 12 nuclei the band-free scene gives.
 
-Dropping an object with no marker instead of failing was considered and not
-taken: a tile cannot tell an object with no marker from one whose marker lies
-beyond its halo, so the result would depend on the tiling.
+Dropping an object with no marker *after* an ordinary flood was considered
+and not taken: a tile cannot tell an object with no marker from one whose marker
+lies beyond its halo, so the result would depend on the tiling. `"Drop"`
+answers that with bounded claims and a wider halo (**Halo**, below), with
+which the harness above found no tile-dependent result. It leaves out pixels,
+not whole objects: an object can span many tiles, and a tile that does not see
+the unreached part has already emitted its own.
 
 **Halo, 2 · `maximumMarkerSpacingPx` + 1.** A tile pixel's basin depends on the
 markers within the spacing, and their detection on pixels a further
@@ -1471,6 +1539,18 @@ markers within the spacing, and their detection on pixels a further
 pixels just beyond in view. The working set is declared per pixel of that
 halo'd tile, which is large beside the tile when the spacing is: a spacing of
 32 grows a 256-pixel tile to 386 pixels a side.
+
+With `"Drop"` the halo is **4 · `maximumMarkerSpacingPx` + 1**: a bounded front
+that can reach a tile pixel travels within twice the spacing of it, its seed
+lies within the spacing of that path, and the seed's detection looks a further
+`minimumMarkerDistancePx`, at most the spacing. That is an estimate the harness
+confirmed, not a proof. A spacing of 32 then grows a 256-pixel tile to 514
+pixels a side, and Drop refuses a spacing above 536870911, where the halo would
+overflow an `int32_t`; Fail keeps its limit of 1073741823. On a 2048 × 2048
+field of discs at a spacing of 91 with 512-pixel tiles and 4 workers, Drop took
+0.718 s, against 0.397 s for the same rule at the Fail halo — 1.81 times, the
+halo'd tile being 2.0 times the area — and 0.383 s for Fail; bounded claims
+alone cost about 4%. Fail's halo and flood are unchanged.
 
 **The reach check.** After flooding the halo'd context, and before anything
 is emitted, every foreground pixel of the tile rect must have been flooded
@@ -1499,6 +1579,18 @@ diagnostic to name the operation and the distance: it names the distance by
 its parameter, not its value, because no message carries a parameter value; a
 pixel position is not a parameter. The executor wraps the failure of a tile as
 it wraps any `apply()` failure (5.9); the inner message is the one above.
+
+With `"Drop"` nothing fails the reach. Every pixel the bounded flood claimed
+lies within the spacing of its seed by construction, and a foreground pixel of
+the tile rect it never claimed is left out of every object: no basin, 0 in the
+output plane, no part of any measurement. The operation counts those pixels with
+`OperationContext::countDroppedPixels()`, once per tile pixel, so the count is
+in level pixels at the analysis level and does not depend on tile size. It has
+the pass semantics of `countTruncatedObjects()` (SDS 05, 5.5) and reaches the
+caller as `Pipeline::droppedPixelCount()`, `StageRunner::droppedPixels()` and
+`SlideRunResult::stageDroppedPixels()`. Leaving pixels out can cut a basin's
+part within the tile into several 4-connected pieces; each is an object, as for
+any basin split within a tile (**Objects**, below).
 
 **Objects.** Within the tile rect, a basin's pixels are labelled into
 4-connected parts — a basin restricted to the tile may split — and each part
@@ -1736,7 +1828,7 @@ The operations that exist state their reference through
 | `pixel.canny` | Canny, *IEEE TPAMI* 8:679–698 (1986); OpenCV's `Canny` on one tile | Exact on one tile against `cv::Canny` of the zero-padded level, at apertures 3, 5 and 7; tiled output equal to one tile where every edge is strong; on a weak chain longer than the reach, the pixels tiling changes there are dropped ones, each further than 32 pixels from every strong one; thresholds beyond every reachable magnitude, up to 10¹², give no edges; the complexity note states the bound verbatim |
 | `segment.connected_components` | Analytic: known rectangles, rings with holes and diagonal chains | Exact counts, rings, areas, perimeters, centroids, bounding boxes, calibrated twins and intensity statistics; diagonal neighbours one object 8-connected and two 4-connected; NaN and 0 background in every type; NaN intensity samples skipped, the mean, minimum and maximum exact and the standard deviation within 10⁻⁹ relative of a direct computation; objects identical to one tile at tile sizes 64, 100 and 257, both connectivities — geometry and integer intensities exact, `Float32` intensities within 10⁻¹² relative; an object across four tiles with a hole cut by both seams, and an 8-connected chain across a tile corner, each one object equal to one tile; an area bound applied to merged objects; a filtered run storing fewer objects |
 | `segment.contours` | Analytic: label rasters of touching regions, holes filled by other labels or by background, `Float32` labels one ulp apart | Exact counts, shared rings, areas and perimeters; `Float32` labels compared exactly, -0 and NaN background; fragments keyed by their value; objects identical to one tile at tile sizes 64, 100 and 257 with regions of different values touching across seams, and at 25, 50 and 64 on a checkerboard of two adjacent `Float32` labels |
-| `segment.watershed` | Analytic: two touching discs of radius 10, centres 16 apart, whose distance transform is flooded | Two objects, each with an area within 5% of the disc less half the shared lens and a centroid within 1 pixel of the analytic one, their areas summing exactly to the union; plateau markers at their topmost-leftmost pixel; anchor-raster markers; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 over thirty pairs of touching discs; a region beyond the spacing fails with the reach error at every tile size, never a partial segmentation |
+| `segment.watershed` | Analytic: two touching discs of radius 10, centres 16 apart, whose distance transform is flooded | Two objects, each with an area within 5% of the disc less half the shared lens and a centroid within 1 pixel of the analytic one, their areas summing exactly to the union; plateau markers at their topmost-leftmost pixel; anchor-raster markers; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 over thirty pairs of touching discs; a region beyond the spacing fails with the reach error at every tile size, never a partial segmentation. With `unreachedForeground` `"Drop"`: a strip longer than the spacing keeps the part within reach and drops the rest, an unmarked object is dropped whole, the dropped count equals the analytic one, Drop equals Fail on every input Fail runs at every tile size, and the random-input harness of 6.7 finds tiled Drop identical to single-tile Drop and to a whole-image model |
 | `segment.tissue_detect` | Analytic: pink ellipses with one-pixel holes on grey-noise glass with dust | Detected area within 1% of the ellipses' analytic area at level 0, the holes closed; a 2-pixel gap bridged at radius 2 and left open at 0; at analysis level 2 areas in level-0 pixels (16 per level-2 pixel) within the staircase bound 16 · 4 · (a + b + 1) of the analytic area; calibrated area and perimeter exact; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 and closing radii 0, 2 and 5, across bars and gaps on seams at every phase; `UInt16` samples (the `Byte` slide × 257) giving the same objects as `Byte`; fluorescence: two blobs bright in different channels over 0 to 4 glass noise and an exact-zero band give the blobs' area within 1% with a fixed and a triangle cut-off, the triangle equal to OpenCV's on `Byte` (random and shaped histograms), identical objects at tile sizes 64, 100 and 257 and 1 or 4 workers, only admitted pixels counted, the empty histogram finding nothing, `UInt16` with just two values (0 and 1000) found as `Byte` with 0 and 200 is and as `"Fixed"` at 500, a single counted value under a polygon restriction giving exactly the restricted rectangle in `Byte` and `UInt16`, `Float32` accepted with `"Fixed"` and refused with `"Triangle"` by validation, before any tile runs |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
@@ -1791,7 +1883,7 @@ stained areas too large to be nuclei, which makes it twenty-four.
 | `pixel.convert_type` | 6.6 | PerChannel | none |
 | `segment.tissue_detect` | 6.7 | Joint, planes of one type: three (RGB) in brightfield mode, one or more in fluorescence mode; global context with the triangle method | 2 · `closingRadiusPx` + 1 |
 | `segment.connected_components` | 6.7 | Joint: plane 0 segmented, up to three planes measured | 1 |
-| `segment.watershed` | 6.7 | Joint: plane 0 flooded, up to three planes measured | 2 · `maximumMarkerSpacingPx` + 1 |
+| `segment.watershed` | 6.7 | Joint: plane 0 flooded, up to three planes measured | 2 · `maximumMarkerSpacingPx` + 1; 4 · `maximumMarkerSpacingPx` + 1 with `unreachedForeground` `"Drop"` |
 | `segment.contours` | 6.7 | PerChannel | 1 |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per

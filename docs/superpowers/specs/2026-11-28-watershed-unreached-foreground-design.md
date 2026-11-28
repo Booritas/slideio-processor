@@ -1,6 +1,17 @@
 # Watershed: dropping foreground no marker reaches — design
 
-**Date:** 2026-11-28 · **Status:** draft, for approval · **Requirement:** UR-SEG-8 (amended)
+**Date:** 2026-11-28 · **Status:** approved and implemented · **Requirement:** UR-SEG-8 (amended)
+
+**Outcome (2026-11-28).** Approved and implemented. The plain rule below
+failed the gate, so the rule that ships is the gate's fall-back 4a with 4b:
+**bounded claims plus a halo of `4s + 1`, in Drop mode only** (a flooded
+neighbour may claim a pixel only if its seed lies within `s` of it; Fail keeps
+`2s + 1` and is unchanged). It costs 1.81x time at `s = 91` against the same
+rule at `2s + 1`, and a Drop-only spacing limit of 536870911. The evidence and
+coverage are in `2026-11-28-watershed-unreached-foreground-gate.md`, whose rule
+the owner signed off on 2026-11-28; UR-SEG-8 (requirements 0.17) and SDS 06
+§6.7 describe what was built. The rest of this document is the design as
+written for the gate and is left unchanged.
 
 ## Intent
 

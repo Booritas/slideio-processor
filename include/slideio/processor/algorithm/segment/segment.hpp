@@ -621,15 +621,18 @@ public:
      *
      * The bound that makes the operation tileable, and a hard one: every
      * foreground pixel must lie within this distance of the marker pixel its
-     * basin reached it from. It derives the halo, 2 * spacing + 1. Exceeding
-     * it fails the run; it is never approximated.
+     * basin reached it from. It derives the halo, 2 * spacing + 1, or
+     * 4 * spacing + 1 when `unreachedForeground` is `Drop`. Exceeding it fails
+     * the run unless `unreachedForeground` is `Drop`, which leaves it out and
+     * counts it; it is never approximated.
      *
      * Markers must lie within the spacing of every pixel, so the input
      * flooded should peak inside each object: on a plateau, and so on a
      * binary mask, only the topmost-leftmost pixels are markers, and the
      * spacing is usually exceeded. Flood a distance transform of the mask
      * instead.
-     * @param spacingPx The distance; checked by makeWatershed().
+     * @param spacingPx The distance; checked by makeWatershed(): 1 to
+     * 1073741823, or 1 to 536870911 with `Drop`, so the halo fits an `int32_t`.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When these parameters are moved-from.
      * @par Thread-safety

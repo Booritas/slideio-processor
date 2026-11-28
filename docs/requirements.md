@@ -4,9 +4,19 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.16 (draft) |
-| **Date** | 2026-11-26 |
+| **Version** | 0.17 (draft) |
+| **Date** | 2026-11-28 |
 | **Status** | For review |
+
+**Changes in 0.17** — **UR-SEG-8 amended**: rejecting an input whose
+separation needs evidence beyond the declared reach stays the default, but the
+caller may instead declare that foreground beyond the reach is left out of
+every object, provided the result stays invariant to tile size and the run
+reports how much was left out (SDS `06-algorithm.md` §6.2, §6.7). Its
+acceptance criteria gained the matching check: three tile sizes give identical
+objects and identical counts of what was left out. `segment.watershed` gained
+the parameter, `unreachedForeground`; the catalog is unchanged at twenty-four
+operations, and no requirement was renumbered.
 
 **Changes in 0.16** — **UR-PIX-9 added**: the removal of objects larger than a
 caller-declared size from a binary mask, so that a stained area too large to be
@@ -528,14 +538,20 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
 
   The **reach** of the separation decision shall be declared by the caller and
   enforced. An input requiring that decision to depend on evidence further away
-  than the declared reach shall be **rejected with a diagnostic naming the
-  operation and the distance**, and shall never be segmented approximately.
+  than the declared reach shall by default be **rejected with a diagnostic
+  naming the operation and the distance**, and shall never be segmented
+  approximately; the caller may instead declare that foreground beyond the
+  reach is to be left out of every object; the result then remains invariant to
+  tile size, and the run reports how much was left out.
   *Acceptance:* on synthetic touching discs of known centres and radii, object
   count, area and centroid match analytic values within a documented tolerance;
   the same input segmented at three tile sizes yields identical results, as
-  UR-SEG-3 requires of every segmentation; and an input whose objects lie
-  further apart than the declared reach fails with that error rather than
-  yielding a result that depends on tile size.
+  UR-SEG-3 requires of every segmentation; an input whose objects lie further
+  apart than the declared reach fails with that error by default rather than
+  yielding a result that depends on tile size; and, where the caller has
+  declared that foreground beyond the reach is left out, an input that leaves
+  some out, segmented at three tile sizes, yields identical objects and
+  identical counts of what was left out.
 
   > The reach bound belongs in a user requirement rather than in design
   > because it is user-visible in both directions: it is a value the caller
@@ -543,6 +559,12 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > degrades silently at tile boundaries produces a count that is *nearly*
   > right — the failure mode UR-SEG-3 exists to prevent, and the one this
   > document calls the most common in tiled WSI processing.
+
+  > Leaving foreground out does not reopen that hazard. It is the caller's
+  > declared choice, never a fallback; what is left out is the same at every
+  > tile size; and the run reports how much, so a count that is nearly right
+  > does not pass unnoticed. It exists because one object nobody expected —
+  > a stained strand longer than the reach — otherwise fails a whole run.
 
   > This requirement states a capability, not an algorithm. Marker-controlled
   > watershed is what v1 ships for it (SDS `06-algorithm.md` §6.7); nothing
