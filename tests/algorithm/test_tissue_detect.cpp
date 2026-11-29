@@ -1703,3 +1703,26 @@ TEST(TissueDetect, ToleranceScalesWithLevel) {
     }
     EXPECT_TRUE(changed);
 }
+
+TEST(TissueDetect, IslandInKeptHoleSurvivesAtBound) {
+    // A 60 x 60 blob with a 20 x 20 glass hole (400, kept at bound 16) holding
+    // a 4 x 4 island of exactly the bound.
+    const Box blob{10, 10, 60, 60};
+    const Box hole{20, 20, 20, 20};
+    const Box island{25, 25, 4, 4};
+    const auto tissue = [&](int64_t x, int64_t y) {
+        return island.contains(x, y) || (blob.contains(x, y) && !hole.contains(x, y));
+    };
+    const auto scene = ts::makeSyntheticScene(
+        {{100, 100, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [&](int channel, int64_t x, int64_t y) { return pinkOn(tissue)(channel, x, y); });
+    const std::vector<ObjectRecord> at16 =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 0.0, 16)), 64, 4);
+    ASSERT_EQ(at16.size(), 2u);
+    EXPECT_EQ(areaOf(at16), 3600.0 - 400.0 + 16.0);
+    // One above the island's area: the island goes, the hole stays.
+    const std::vector<ObjectRecord> at17 =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 0.0, 17)), 64, 4);
+    ASSERT_EQ(at17.size(), 1u);
+    EXPECT_EQ(at17[0].geometry().ringCount(), 2);
+}

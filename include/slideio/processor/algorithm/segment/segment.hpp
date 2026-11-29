@@ -1246,7 +1246,9 @@ private:
  * and the bag is the one of every earlier version. The consequences:
  * - **Islands.** A region of tissue inside a hole is an object of its own. When
  *   its hole is removed, step 4 discards the island too, as it is smaller than
- *   the hole. An island in a kept hole is unaffected. A standalone region
+ *   the hole. An island in a kept hole is unaffected only if its own area is
+ *   at least `minimumHoleAreaPx`; a smaller one is discarded by step 4 like any
+ *   other small object. A standalone region
  *   smaller than `minimumHoleAreaPx` that lies in no hole is discarded as well.
  * - **Restriction.** A later stage restricted to this layer sees the simplified
  *   outline. The restriction is widened by half an analysis-level pixel, so at
