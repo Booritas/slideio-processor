@@ -7,6 +7,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/measurement_finish.cpp
     detail/region_emit.cpp
     detail/region_trace.cpp
+    detail/ring_simplify.cpp
     detail/rgb_input.cpp
     detail/sample_codec.cpp
     detail/separable.cpp

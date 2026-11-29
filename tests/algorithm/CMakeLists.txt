@@ -34,6 +34,7 @@ add_executable(slideio_processor_algorithm_tests
     test_canny.cpp
     test_cv_plane.cpp
     test_region_trace.cpp
+    test_ring_simplify.cpp
     test_measurement_finish.cpp
     test_connected_components.cpp
     test_contours.cpp
@@ -43,6 +44,7 @@ add_executable(slideio_processor_algorithm_tests
     test_label_image.cpp
     support/harness.cpp
     support/flood_model.cpp
+    support/polygon_validity.cpp
     # The label-image tests run a stage in a workspace over a slide file written
     # with libtiff, as the workspace tests do.
     ${PROJECT_SOURCE_DIR}/tests/workspace/support/test_slide.cpp
@@ -52,6 +54,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/measurement_finish.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/ring_simplify.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/operation_context_state.cpp
 )
 target_link_libraries(slideio_processor_algorithm_tests PRIVATE

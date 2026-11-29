@@ -1,0 +1,218 @@
+// Requirements: UR-SEG-4
+#include "polygon_validity.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+namespace slideio::processor::testsupport {
+
+namespace {
+
+using Ring = std::vector<Point64>;
+
+Ring ringOf(const Polygon& polygon, int32_t index) {
+    Ring ring(static_cast<size_t>(polygon.ringPointCount(index)));
+    polygon.ringPoints(index, ring.data(), static_cast<int64_t>(ring.size()));
+    return ring;
+}
+
+// Coordinates in these tests are small, so the products fit int64.
+int64_t cross(Point64 o, Point64 a, Point64 b) {
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+}
+
+int sign(int64_t v) {
+    return v > 0 ? 1 : (v < 0 ? -1 : 0);
+}
+
+bool onSegment(Point64 p, Point64 a, Point64 b) {
+    return cross(a, b, p) == 0 && std::min(a.x, b.x) <= p.x && p.x <= std::max(a.x, b.x) &&
+           std::min(a.y, b.y) <= p.y && p.y <= std::max(a.y, b.y);
+}
+
+// True when the segments cross properly or overlap along a positive length.
+bool segmentsConflict(Point64 a, Point64 b, Point64 c, Point64 d) {
+    const int o1 = sign(cross(a, b, c));
+    const int o2 = sign(cross(a, b, d));
+    const int o3 = sign(cross(c, d, a));
+    const int o4 = sign(cross(c, d, b));
+    if (o1 * o2 < 0 && o3 * o4 < 0) {
+        return true;
+    }
+    if (o1 == 0 && o2 == 0) {
+        // Collinear: the overlap along the dominant axis must not have length.
+        const bool useX = a.x != b.x || c.x != d.x;
+        const int64_t lo1 = useX ? std::min(a.x, b.x) : std::min(a.y, b.y);
+        const int64_t hi1 = useX ? std::max(a.x, b.x) : std::max(a.y, b.y);
+        const int64_t lo2 = useX ? std::min(c.x, d.x) : std::min(c.y, d.y);
+        const int64_t hi2 = useX ? std::max(c.x, d.x) : std::max(c.y, d.y);
+        return std::min(hi1, hi2) > std::max(lo1, lo2);
+    }
+    return false;
+}
+
+bool onRing(Point64 p, const Ring& ring) {
+    for (size_t i = 0; i < ring.size(); ++i) {
+        if (onSegment(p, ring[i], ring[(i + 1) % ring.size()])) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Even-odd, for a point not on the ring.
+bool insideRing(Point64 p, const Ring& ring) {
+    bool inside = false;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const Point64 a = ring[i];
+        const Point64 b = ring[(i + 1) % ring.size()];
+        if ((a.y > p.y) == (b.y > p.y)) {
+            continue;
+        }
+        const int64_t c = (b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y);
+        if (b.y > a.y ? c > 0 : c < 0) {
+            inside = !inside;
+        }
+    }
+    return inside;
+}
+
+double twiceArea(const Ring& ring) {
+    double sum = 0.0;
+    for (size_t i = 0; i < ring.size(); ++i) {
+        const Point64 a = ring[i];
+        const Point64 b = ring[(i + 1) % ring.size()];
+        sum += static_cast<double>(a.x) * static_cast<double>(b.y) -
+               static_cast<double>(b.x) * static_cast<double>(a.y);
+    }
+    return sum;
+}
+
+bool fail(std::string* why, const char* text) {
+    if (why != nullptr) {
+        *why = text;
+    }
+    return false;
+}
+
+double distanceToSegment(Point64 p, Point64 a, Point64 b) {
+    const double abx = static_cast<double>(b.x - a.x);
+    const double aby = static_cast<double>(b.y - a.y);
+    const double apx = static_cast<double>(p.x - a.x);
+    const double apy = static_cast<double>(p.y - a.y);
+    const double len2 = abx * abx + aby * aby;
+    const double t = len2 == 0.0 ? 0.0 : std::clamp((apx * abx + apy * aby) / len2, 0.0, 1.0);
+    return std::hypot(apx - t * abx, apy - t * aby);
+}
+
+} // namespace
+
+bool polygonIsValid(const Polygon& polygon, std::string* why) {
+    const int32_t count = polygon.ringCount();
+    std::vector<Ring> rings;
+    for (int32_t r = 0; r < count; ++r) {
+        rings.push_back(ringOf(polygon, r));
+        if (rings.back().size() < 3) {
+            return fail(why, "a ring has fewer than 3 vertices");
+        }
+        if (twiceArea(rings.back()) == 0.0) {
+            return fail(why, "a ring has no area");
+        }
+    }
+    // Every pair of edges, within a ring and across rings.
+    for (int32_t r = 0; r < count; ++r) {
+        const Ring& ra = rings[static_cast<size_t>(r)];
+        for (int32_t s = r; s < count; ++s) {
+            const Ring& rb = rings[static_cast<size_t>(s)];
+            for (size_t i = 0; i < ra.size(); ++i) {
+                const size_t jFirst = r == s ? i + 1 : 0;
+                for (size_t j = jFirst; j < rb.size(); ++j) {
+                    if (segmentsConflict(ra[i], ra[(i + 1) % ra.size()], rb[j], rb[(j + 1) % rb.size()])) {
+                        return fail(why, r == s ? "a ring is not simple" : "two rings cross or share a segment");
+                    }
+                }
+            }
+        }
+    }
+    // Every hole vertex that is not a contact lies inside an outer ring.
+    for (int32_t h = 0; h < count; ++h) {
+        if (!polygon.ringIsHole(h)) {
+            continue;
+        }
+        for (const Point64& p : rings[static_cast<size_t>(h)]) {
+            bool onOuter = false;
+            bool inOuter = false;
+            for (int32_t o = 0; o < count; ++o) {
+                if (polygon.ringIsHole(o)) {
+                    continue;
+                }
+                if (onRing(p, rings[static_cast<size_t>(o)])) {
+                    onOuter = true;
+                } else if (insideRing(p, rings[static_cast<size_t>(o)])) {
+                    inOuter = true;
+                }
+            }
+            if (!onOuter && !inOuter) {
+                return fail(why, "a hole lies outside the outer rings");
+            }
+        }
+    }
+    return true;
+}
+
+double maxDeviation(const Polygon& input, const Polygon& output) {
+    const double infinity = std::numeric_limits<double>::infinity();
+    if (input.ringCount() != output.ringCount()) {
+        return infinity;
+    }
+    double worst = 0.0;
+    for (int32_t r = 0; r < input.ringCount(); ++r) {
+        const Ring in = ringOf(input, r);
+        const Ring out = ringOf(output, r);
+        const size_t n = in.size();
+        bool matched = false;
+        // Try each start where the input holds the output's first vertex; a
+        // coordinate that repeats in the input makes the choice ambiguous.
+        for (size_t start = 0; start < n && !matched; ++start) {
+            if (!(in[start] == out[0])) {
+                continue;
+            }
+            std::vector<size_t> at{start};
+            size_t pos = start;
+            bool ok = true;
+            for (size_t k = 1; k < out.size() && ok; ++k) {
+                size_t step = pos + 1;
+                while (step < start + n && !(in[step % n] == out[k])) {
+                    ++step;
+                }
+                if (step >= start + n) {
+                    ok = false;
+                } else {
+                    pos = step;
+                    at.push_back(pos);
+                }
+            }
+            if (!ok) {
+                continue;
+            }
+            matched = true;
+            at.push_back(start + n);
+            for (size_t k = 0; k + 1 < at.size(); ++k) {
+                const Point64 a = in[at[k] % n];
+                const Point64 b = in[at[k + 1] % n];
+                for (size_t i = at[k] + 1; i < at[k + 1]; ++i) {
+                    worst = std::max(worst, distanceToSegment(in[i % n], a, b));
+                }
+            }
+        }
+        if (!matched) {
+            return infinity;
+        }
+    }
+    return worst;
+}
+
+} // namespace slideio::processor::testsupport
