@@ -56,7 +56,7 @@ namespace slideio::processor::detail {
 /// @param toleranceLevel0Px The error bound; at most 0 returns @p polygon
 /// unchanged, not normalised.
 /// @throws InvalidArgumentError When @p toleranceLevel0Px is NaN or infinite,
-/// or when a ring of @p polygon has fewer than 3 vertices with a turn (not a
+/// when a coordinate of @p polygon is negative or at least 2^31, or when a ring of @p polygon has fewer than 3 vertices with a turn (not a
 /// valid polygon).
 /// @throws std::bad_alloc When memory is exhausted.
 Polygon simplifyPolygon(const Polygon& polygon, double toleranceLevel0Px);

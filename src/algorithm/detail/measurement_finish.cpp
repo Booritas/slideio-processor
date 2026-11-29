@@ -205,7 +205,6 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
             set.set("perimeter", outer.perimeter(), MeasurementUnit::Pixels);
         }
     }
-    double minimumAreaPx = minimumAreaPx_;
     // The object's area after its own hole removal and before simplification:
     // what the hole bound is applied to, so simplification cannot lift the island
     // of a removed hole past it. Negative when the hole bound is not in force.
@@ -259,7 +258,7 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
 
     Measurement found;
     const double area = set.find("area", found) ? found.value() : geometry.area();
-    if ((minimumAreaPx > 0.0 && area < minimumAreaPx) || (maximumAreaPx_ > 0.0 && area > maximumAreaPx_)) {
+    if ((minimumAreaPx_ > 0.0 && area < minimumAreaPx_) || (maximumAreaPx_ > 0.0 && area > maximumAreaPx_)) {
         return false;
     }
     if (areaBeforeSimplification >= 0.0 && areaBeforeSimplification < static_cast<double>(outline_.minimumHoleAreaPx)) {

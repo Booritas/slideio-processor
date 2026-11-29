@@ -4,7 +4,6 @@
 #include <slideio/processor/core/error.hpp>
 
 #include <algorithm>
-#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -823,10 +822,14 @@ Polygon simplifyPolygon(const Polygon& polygon, double toleranceLevel0Px) {
         return polygon;
     }
     {
-        // The precondition of the exact integer tests below.
-        [[maybe_unused]] const Rect64 extent = polygon.boundingBox();
-        assert(extent.x >= 0 && extent.y >= 0 && extent.x + extent.width < (int64_t{1} << 31) &&
-               extent.y + extent.height < (int64_t{1} << 31));
+        // The precondition of the exact integer tests below, checked in every
+        // build: beyond it the cross products overflow int64.
+        const Rect64 extent = polygon.boundingBox();
+        constexpr int64_t kLimit = int64_t{1} << 31;
+        if (extent.x < 0 || extent.y < 0 || extent.width >= kLimit - extent.x ||
+            extent.height >= kLimit - extent.y) {
+            throw InvalidArgumentError("simplifyPolygon: coordinates must be non-negative and below 2^31");
+        }
     }
 
     // Every ring, rotated to start at its topmost-then-leftmost vertex.

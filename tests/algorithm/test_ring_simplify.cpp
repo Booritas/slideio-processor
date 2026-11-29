@@ -356,6 +356,17 @@ TEST(RingSimplify, NonFiniteToleranceThrows) {
     EXPECT_THROW(simplifyPolygon(in, std::numeric_limits<double>::infinity()), InvalidArgumentError);
 }
 
+TEST(RingSimplify, CoordinatesOutOfRangeThrow) {
+    constexpr int64_t kLimit = int64_t{1} << 31;
+    const Polygon negative = polygonOf({{{{-1, 0}, {4, 0}, {4, 4}, {-1, 4}}, false}});
+    EXPECT_THROW(simplifyPolygon(negative, 1.0), InvalidArgumentError);
+    const Polygon tooFar = polygonOf({{{{kLimit - 4, 0}, {kLimit, 0}, {kLimit, 4}, {kLimit - 4, 4}}, false}});
+    EXPECT_THROW(simplifyPolygon(tooFar, 1.0), InvalidArgumentError);
+    const Polygon justInside =
+        polygonOf({{{{kLimit - 5, 0}, {kLimit - 1, 0}, {kLimit - 1, 4}, {kLimit - 5, 4}}, false}});
+    EXPECT_NO_THROW(simplifyPolygon(justInside, 1.0));
+}
+
 TEST(PolygonValidity, DetectsCrossing) {
     const Polygon bowTie = polygonOf({{{{0, 0}, {4, 4}, {4, 0}, {0, 4}}, false}});
     std::string why;
