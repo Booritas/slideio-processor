@@ -234,6 +234,69 @@ std::vector<Point64> normalRing(const std::vector<Point64>& ring) {
     return kept;
 }
 
+// For every vertex, whether it lies inside (not at an end of) an edge of the
+// polygon other than its own two: a contact the input holds once as a
+// coordinate, as a normalised ring leaves it where it runs straight through.
+// The edges are listed in a uniform grid, each in the cells of its bounding
+// box, about one cell per vertex; each vertex is tested against its own cell.
+std::vector<std::vector<char>> verticesInsideEdges(const std::vector<std::vector<Point64>>& rings) {
+    int64_t minX = std::numeric_limits<int64_t>::max();
+    int64_t minY = minX;
+    int64_t maxX = std::numeric_limits<int64_t>::min();
+    int64_t maxY = maxX;
+    size_t count = 0;
+    for (const std::vector<Point64>& ring : rings) {
+        for (const Point64& p : ring) {
+            minX = std::min(minX, p.x);
+            minY = std::min(minY, p.y);
+            maxX = std::max(maxX, p.x);
+            maxY = std::max(maxY, p.y);
+        }
+        count += ring.size();
+    }
+    const double area = (static_cast<double>(maxX - minX) + 1.0) * (static_cast<double>(maxY - minY) + 1.0);
+    const auto cell = static_cast<int64_t>(
+        std::max(std::ceil(std::sqrt(area / static_cast<double>(std::max<size_t>(count, 1)))), 1.0));
+    const int64_t columns = (maxX - minX) / cell + 1;
+    const int64_t rows = (maxY - minY) / cell + 1;
+    std::vector<std::vector<std::pair<uint32_t, uint32_t>>> cells(static_cast<size_t>(columns * rows));
+    for (size_t r = 0; r < rings.size(); ++r) {
+        const std::vector<Point64>& ring = rings[r];
+        for (size_t i = 0; i < ring.size(); ++i) {
+            const Point64& a = ring[i];
+            const Point64& b = ring[(i + 1) % ring.size()];
+            for (int64_t cy = (std::min(a.y, b.y) - minY) / cell; cy <= (std::max(a.y, b.y) - minY) / cell; ++cy) {
+                for (int64_t cx = (std::min(a.x, b.x) - minX) / cell; cx <= (std::max(a.x, b.x) - minX) / cell;
+                     ++cx) {
+                    cells[static_cast<size_t>(cy * columns + cx)].emplace_back(static_cast<uint32_t>(r),
+                                                                               static_cast<uint32_t>(i));
+                }
+            }
+        }
+    }
+    std::vector<std::vector<char>> inside(rings.size());
+    for (size_t r = 0; r < rings.size(); ++r) {
+        const std::vector<Point64>& ring = rings[r];
+        const size_t n = ring.size();
+        inside[r].assign(n, 0);
+        for (size_t i = 0; i < n; ++i) {
+            const Point64& p = ring[i];
+            const size_t c = static_cast<size_t>(((p.y - minY) / cell) * columns + (p.x - minX) / cell);
+            for (const auto& [er, ei] : cells[c]) {
+                if (er == r && (ei == i || ei == (i + n - 1) % n)) {
+                    continue;
+                }
+                const std::vector<Point64>& edgeRing = rings[er];
+                if (insideSegment(p, edgeRing[ei], edgeRing[(ei + 1) % edgeRing.size()])) {
+                    inside[r][i] = 1;
+                    break;
+                }
+            }
+        }
+    }
+    return inside;
+}
+
 struct Segment {
     int32_t ring;
     uint32_t lo; // ring index of the first vertex
@@ -779,32 +842,58 @@ Polygon simplifyPolygon(const Polygon& polygon, double toleranceLevel0Px) {
     }
     std::vector<Point64>().swap(all);
 
+    // The contact points: repeated coordinates, and vertices lying inside an
+    // edge of the polygon (a contact the input holds once as a coordinate).
+    std::vector<std::vector<char>> contact = verticesInsideEdges(rings);
+    for (size_t r = 0; r < rings.size(); ++r) {
+        for (size_t i = 0; i < rings[r].size(); ++i) {
+            if (std::binary_search(repeated.begin(), repeated.end(), rings[r][i], lessXY)) {
+                contact[r][i] = 1;
+            }
+        }
+    }
+
     // The plain pass: Douglas-Peucker between the fixed vertices of each ring.
     std::vector<std::vector<char>> keep(static_cast<size_t>(ringCount));
     for (size_t r = 0; r < rings.size(); ++r) {
         const std::vector<Point64>& ring = rings[r];
         const size_t n = ring.size();
         std::vector<char>& kept = keep[r];
-        kept.assign(n, 0);
+        kept.assign(contact[r].begin(), contact[r].end());
         kept[0] = 1;
-        size_t fixedCount = 1;
-        for (size_t i = 1; i < n; ++i) {
-            if (std::binary_search(repeated.begin(), repeated.end(), ring[i], lessXY)) {
-                kept[i] = 1;
-                ++fixedCount;
-            }
-        }
-        if (fixedCount == 1) {
+        const auto fixedCount = static_cast<size_t>(std::count(kept.begin(), kept.end(), static_cast<char>(1)));
+        // The vertex farthest from ring[0] (ties to the earlier one), among the
+        // non-contact vertices when @p nonContactOnly.
+        const auto farthestFromStart = [&](bool nonContactOnly) {
             double farthest = -1.0;
-            size_t farthestIndex = 1;
+            size_t farthestIndex = n;
             for (size_t i = 1; i < n; ++i) {
+                if (nonContactOnly && contact[r][i]) {
+                    continue;
+                }
                 const double d = squaredDistance(ring[i], ring[0]);
                 if (d > farthest) {
                     farthest = d;
                     farthestIndex = i;
                 }
             }
-            kept[farthestIndex] = 1;
+            return farthestIndex;
+        };
+        if (fixedCount == 1) {
+            kept[farthestFromStart(false)] = 1;
+        }
+        // Every ring keeps a vertex that is not a contact point, when it has
+        // one: the position of such a vertex against every other ring fixes
+        // the ring's containment, which strand tests at contacts alone do not.
+        bool keepsNonContact = false;
+        for (size_t i = 0; i < n && !keepsNonContact; ++i) {
+            keepsNonContact = kept[i] && !contact[r][i];
+        }
+        if (!keepsNonContact) {
+            const size_t index = farthestFromStart(true);
+            if (index < n) {
+                kept[index] = 1;
+            }
         }
         std::vector<size_t> fixedIndices;
         for (size_t i = 0; i < n; ++i) {

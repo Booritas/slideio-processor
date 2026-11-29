@@ -520,15 +520,57 @@ TEST(RingSimplify, Deterministic) {
     for (double tolerance : {1.0, 4.0}) {
         const Polygon first = simplifyPolygon(blob, tolerance);
         EXPECT_TRUE(sameRings(first, simplifyPolygon(blob, tolerance)));
-        // The same blob with every ring starting elsewhere.
+        // The same blob with every ring starting elsewhere, not normalised.
         std::vector<std::pair<Ring, bool>> rings;
         for (int32_t r = 0; r < blob.ringCount(); ++r) {
             Ring ring = ringOf(blob, r);
             std::rotate(ring.begin(), ring.begin() + static_cast<std::ptrdiff_t>(ring.size() / 3), ring.end());
             rings.emplace_back(ring, blob.ringIsHole(r));
         }
-        EXPECT_TRUE(sameRings(first, simplifyPolygon(normalised(polygonOf(rings)), tolerance)));
+        const Polygon rotated = polygonOf(rings);
+        ASSERT_FALSE(ringsAreNormalised(rotated));
+        EXPECT_TRUE(sameRings(first, simplifyPolygon(rotated, tolerance)));
     }
+}
+
+TEST(RingSimplify, AllContactHoleKeepsANonContactVertex) {
+    // A hole touching its square outline at the middle of each side, with a
+    // shallow bump between each pair of contacts: at a large tolerance plain
+    // Douglas-Peucker keeps only the four contacts.
+    const Ring outer{{0, 0}, {20, 0}, {40, 0}, {40, 20}, {40, 40}, {20, 40}, {0, 40}, {0, 20}};
+    const Ring hole{{20, 0}, {31, 9}, {40, 20}, {31, 31}, {20, 40}, {9, 31}, {0, 20}, {9, 9}};
+    const Polygon in = polygonOf({{outer, false}, {reversed(hole), true}});
+    std::string why;
+    ASSERT_TRUE(polygonIsValid(in, &why)) << "input: " << why;
+    const std::vector<Point64> contacts{{20, 0}, {40, 20}, {20, 40}, {0, 20}};
+    for (double tolerance : {4.0, 64.0}) {
+        const Polygon out = simplifyPolygon(in, tolerance);
+        EXPECT_TRUE(polygonIsValid(out, &why)) << "tolerance " << tolerance << ": " << why;
+        EXPECT_LE(maxDeviation(normalised(in), out), tolerance);
+        ASSERT_EQ(out.ringCount(), 2);
+        const Ring outHole = ringOf(out, 1);
+        EXPECT_TRUE(std::any_of(outHole.begin(), outHole.end(), [&](const Point64& p) {
+            return std::find(contacts.begin(), contacts.end(), p) == contacts.end();
+        })) << "tolerance " << tolerance;
+        for (const Point64& c : contacts) {
+            EXPECT_TRUE(hasVertex(outHole, c));
+        }
+    }
+}
+
+TEST(RingSimplify, VertexOnEdgeContactSurvives) {
+    // The hole's vertex (0,30) lies inside the outer ring's left edge, which
+    // has no vertex there. It is 1 px off the chord between its neighbours, so
+    // at tolerance 4 plain Douglas-Peucker would drop it and open the contact.
+    const Ring outer{{0, 0}, {60, 0}, {60, 60}, {0, 60}};
+    const Polygon in = polygonOf({{outer, false}, {{{1, 10}, {30, 10}, {30, 50}, {1, 50}, {0, 30}}, true}});
+    std::string why;
+    ASSERT_TRUE(polygonIsValid(in, &why)) << "input: " << why;
+    const Polygon out = simplifyPolygon(in, 4.0);
+    EXPECT_TRUE(polygonIsValid(out, &why)) << why;
+    ASSERT_EQ(out.ringCount(), 2);
+    EXPECT_TRUE(hasVertex(ringOf(out, 1), Point64{0, 30}));
+    EXPECT_TRUE(onRingBoundary(Point64{0, 30}, ringOf(out, 0)));
 }
 
 TEST(RingSimplify, RandomBlobsValid) {

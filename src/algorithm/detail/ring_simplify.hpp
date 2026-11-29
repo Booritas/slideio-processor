@@ -14,8 +14,15 @@ namespace slideio::processor::detail {
 ///   (Euclidean, level-0 pixels) of the output segment that replaced it.
 /// - Fixed vertices: each ring's topmost-then-leftmost vertex is kept, so
 ///   Polygon::anchor() is unchanged; so, until the normalising pass, is every
-///   vertex whose coordinate occurs more than once in the polygon (a point
-///   where a ring touches itself or another ring).
+///   contact point: a vertex whose coordinate occurs more than once in the
+///   polygon, or a vertex lying inside an edge of the polygon other than its
+///   own two (a point where a ring touches itself or another ring). The input
+///   edge holding such a vertex is kept too, so the contact stays.
+/// - Each ring keeps at least one vertex that is not a contact point, when it
+///   has one (the one farthest from its starting vertex, ties to the earlier
+///   one, when no fixed vertex is). Its position against the other rings then
+///   pins the ring's containment, which the tests at contact points alone
+///   would not.
 /// - Validity: no ring crosses itself or another, and no two share a segment;
 ///   rings meet only at the input's contact points (vertex to vertex, or,
 ///   after the normalising pass, a vertex on an edge); each hole stays inside
