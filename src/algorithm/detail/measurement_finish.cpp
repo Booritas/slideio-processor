@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7
+// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10
 #include "detail/measurement_finish.hpp"
 #include "detail/ring_simplify.hpp"
 
@@ -206,6 +206,10 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
         }
     }
     double minimumAreaPx = minimumAreaPx_;
+    // The object's area after its own hole removal and before simplification:
+    // what the hole bound is applied to, so simplification cannot lift the island
+    // of a removed hole past it. Negative when the hole bound is not in force.
+    double areaBeforeSimplification = -1.0;
     if (keepHoles_ && (outline_.minimumHoleAreaPx > 0 || outline_.simplifyTolerancePx > 0.0)) {
         bool changed = false;
         if (outline_.simplifyTolerancePx > 0.0 && !(std::isfinite(context.levelScale) && context.levelScale > 0.0)) {
@@ -213,7 +217,7 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
         }
         if (outline_.minimumHoleAreaPx > 0) {
             // Holes below the bound go; a tissue island inside one is smaller
-            // still, and the area bound below discards it.
+            // still, and the hole bound below discards it.
             const Polygon& source = record.geometry();
             std::vector<Point64> points;
             std::vector<bool> keep(static_cast<size_t>(source.ringCount()), true);
@@ -239,6 +243,9 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
                 changed = true;
             }
         }
+        if (outline_.minimumHoleAreaPx > 0) {
+            areaBeforeSimplification = record.geometry().area();
+        }
         if (outline_.simplifyTolerancePx > 0.0) {
             record.setGeometry(simplifyPolygon(record.geometry(), outline_.simplifyTolerancePx * context.levelScale));
             changed = true;
@@ -247,13 +254,15 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
             set.set("area", record.geometry().area(), MeasurementUnit::SquarePixels);
             set.set("perimeter", record.geometry().perimeter(), MeasurementUnit::Pixels);
         }
-        minimumAreaPx = std::max(minimumAreaPx, static_cast<double>(outline_.minimumHoleAreaPx));
     }
     const Polygon& geometry = record.geometry();
 
     Measurement found;
     const double area = set.find("area", found) ? found.value() : geometry.area();
     if ((minimumAreaPx > 0.0 && area < minimumAreaPx) || (maximumAreaPx_ > 0.0 && area > maximumAreaPx_)) {
+        return false;
+    }
+    if (areaBeforeSimplification >= 0.0 && areaBeforeSimplification < static_cast<double>(outline_.minimumHoleAreaPx)) {
         return false;
     }
     const double perimeter = set.find("perimeter", found) ? found.value() : geometry.perimeter();

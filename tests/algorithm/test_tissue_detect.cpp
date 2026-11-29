@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-1, UR-SEG-3, UR-SEG-4, UR-SEG-6, UR-SEG-7, UR-QA-2, UR-ALG-6
+// Requirements: UR-SEG-1, UR-SEG-3, UR-SEG-4, UR-SEG-6, UR-SEG-7, UR-SEG-10, UR-QA-2, UR-ALG-6
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/channel_selection.hpp>

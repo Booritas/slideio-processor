@@ -931,7 +931,7 @@ enum class TissueThresholdMethod : int32_t {
  * | `minimumRegionAreaPx` | int | 0 | at least 0 |
  * | `closingRadiusPx` | int | 2 | 0 to 127 |
  * | `simplifyTolerancePx` | double | 0 (off); recorded only when above 0 | finite, 0 to 64 |
- * | `minimumHoleAreaPx` | int | 0 (keep all); recorded only when above 0 | 0 to 2^53 |
+ * | `minimumHoleAreaPx` | int | 0 (keep all); recorded only when above 0 | 0 to 2^53; also the minimum region area |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
  * `mode` is recorded only in fluorescence mode, and `ignoreZeros` only with
@@ -1135,8 +1135,11 @@ public:
      * in square level-0 pixels, inclusive; 0 by default (every hole is kept).
      *
      * A hole below the bound is removed from its object, and so is any region
-     * of tissue inside it. The unit is the one of `minimumRegionAreaPx`, so a
-     * bound means the same tissue area at every level. The value 0 leaves the
+     * of tissue inside it. The bound is also the minimum region area: every
+     * object whose area (after its own hole removal, before simplification) is
+     * below it is discarded, standalone regions in no hole included. The unit
+     * is the one of `minimumRegionAreaPx`, so a bound means the same tissue area
+     * at every level. The value 0 leaves the
      * key out of the parameter bag.
      * @param areaPx The bound, from 0 to 2^53; checked by makeTissueDetect().
      * @return These parameters, so calls can be chained.
@@ -1241,16 +1244,18 @@ private:
  * simplified with the tolerance `simplifyTolerancePx` times the analysis
  * level's scale, in level-0 pixels; (3) `area` and `perimeter`, and their
  * calibrated forms, are measured again from the stored geometry; (4) an object
- * whose final area is below the larger of `minimumRegionAreaPx` and
- * `minimumHoleAreaPx` is discarded. With both parameters 0 nothing changes
+ * whose final area is below `minimumRegionAreaPx`, or whose area before
+ * simplification (after its own hole removal) is below `minimumHoleAreaPx`, is
+ * discarded. With both parameters 0 nothing changes
  * and the bag is the one of every earlier version. The consequences:
  * - **Islands.** A region of tissue inside a hole is an object of its own. When
  *   its hole is removed, step 4 discards the island too, as it is smaller than
- *   the hole. An island in a kept hole is unaffected only if its own area is
- *   at least the larger of `minimumRegionAreaPx` and `minimumHoleAreaPx`; a
- *   smaller one is discarded by step 4 like any other small object. A
- *   standalone region below that larger bound that lies in no hole is
- *   discarded as well.
+ *   the hole, and simplification cannot lift it past the bound, which applies
+ *   to its area before simplification. An island in a kept hole is unaffected
+ *   only if its own area is at least `minimumRegionAreaPx` and its area
+ *   before simplification at least `minimumHoleAreaPx`; a smaller one is
+ *   discarded by step 4 like any other small object. A standalone region below
+ *   `minimumHoleAreaPx` that lies in no hole is discarded as well.
  * - **Restriction.** A later stage restricted to this layer sees the simplified
  *   outline. The restriction is widened by half an analysis-level pixel, so at
  *   a tolerance up to 0.5 nothing traced is lost; above it, tissue in a band

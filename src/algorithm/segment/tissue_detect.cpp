@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7, UR-ALG-6, UR-ALG-8
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7, UR-SEG-10, UR-ALG-6, UR-ALG-8
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>

@@ -648,8 +648,8 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   a caller-given tolerance and their holes below a caller-given area removable,
   with the simplified polygon valid, its identity unchanged and the result
   invariant to tiling. A tissue region inside a removed hole is removed with it;
-  an island in a kept hole survives only if its own area is at least the larger
-  of the minimum region area and the hole bound. *Acceptance:* on a staircase
+  an island in a kept hole survives only if its own area is at least the minimum
+  region area and its area before simplification at least the hole bound. *Acceptance:* on a staircase
   outline, tolerance 1 removes every staircase vertex not fixed; a hole one
   square pixel below the bound is removed and one at the bound kept; the
   tile-invariance tests pass with both parameters set.

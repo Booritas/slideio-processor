@@ -349,6 +349,8 @@ Polygon mergeFragments(const std::vector<const Polygon*>& fragments, bool eightC
     return merged;
 }
 
+// A local copy of this rule lives in src/algorithm/detail/ring_simplify.cpp
+// (normalRing()); a change here is made there too, and the other way round.
 std::vector<Point64> normaliseRing(const std::vector<Point64>& ring) {
     std::vector<Point64> kept;
     const size_t n = ring.size();
@@ -420,6 +422,7 @@ bool ringsAreNormalised(const Polygon& polygon) {
     return true;
 }
 
+// See the note at normaliseRing(): ring_simplify.cpp keeps a copy of the rule.
 void normaliseRings(Polygon& polygon) {
     if (ringsAreNormalised(polygon)) {
         return;

@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4
+// Requirements: UR-SEG-4, UR-SEG-10
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/geometry.hpp>
 

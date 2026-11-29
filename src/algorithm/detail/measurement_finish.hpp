@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7
+// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10
 #pragma once
 
 #include <slideio/processor/algorithm/measure/measure.hpp>
@@ -64,9 +64,10 @@ public:
     ///   step changed it; throws InternalError when a tolerance is set and
     ///   context.levelScale is not finite and positive;
     /// - returns false, discarding the object, when its area is outside the
-    ///   bounds, the lower one being the larger of minimumAreaPx and
-    ///   minimumHoleAreaPx when holes are kept (a tissue island inside a removed
-    ///   hole is smaller than the hole, so it goes with it);
+    ///   bounds, or, with holes kept, when its area before simplification (after
+    ///   its own hole removal) is below minimumHoleAreaPx (a tissue island inside
+    ///   a removed hole is smaller than the hole, so it goes with it, and
+    ///   simplification cannot save it);
     /// - sets `centroid.x`, `centroid.y` (area-weighted, unrounded, by the
     ///   shoelace formula in double) and `boundingBox.x`, `.y`, `.width`,
     ///   `.height` when selected, in level-0 pixels;

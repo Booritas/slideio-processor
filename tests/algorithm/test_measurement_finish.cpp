@@ -474,6 +474,65 @@ TEST(MeasurementFinish, RegionBoundIsMaxOfBoth) {
     EXPECT_FALSE(kept(50.0, 100));
     EXPECT_FALSE(kept(100.0, 50));
     EXPECT_TRUE(kept(50.0, 0));
+    EXPECT_TRUE(kept(50.0, 70));   // both set, the 80 px^2 box clears both
+    EXPECT_TRUE(kept(80.0, 80));   // both bounds are inclusive
+}
+
+TEST(MeasurementFinish, RegionBoundSeesTheAreaOnceHolesAreRemoved) {
+    // 100 with the hole's 9 back, 91 as traced: a region bound of 95 keeps the
+    // object only because the hole (below the hole bound of 10) is removed.
+    const auto outerWithSmallHole = [] {
+        Polygon polygon;
+        addBox(polygon, 0, 0, 10, 10, false);
+        addBox(polygon, 3, 3, 3, 3, true);
+        return recordOf(polygon);
+    };
+    const detail::MeasurementPlan removing(MeasurementSelection::standard(), 95.0, 0.0, true,
+                                           detail::OutlineRules{10, 0.0});
+    ObjectRecord record = outerWithSmallHole();
+    ASSERT_TRUE(removing.finish(record, kUnitScale));
+    EXPECT_EQ(record.geometry().ringCount(), 1);
+    EXPECT_EQ(value(record, "area"), 100.0);
+    const detail::MeasurementPlan keepingHole(MeasurementSelection::standard(), 95.0, 0.0, true,
+                                              detail::OutlineRules{9, 0.0});
+    ObjectRecord withHole = outerWithSmallHole();
+    EXPECT_FALSE(keepingHole.finish(withHole, kUnitScale));
+}
+
+TEST(MeasurementFinish, HoleBoundIsAppliedBeforeSimplification) {
+    // A box whose top edge runs along a staircase cutting into the region: the
+    // simplified outline has 20 more square pixels than the traced one. An
+    // island of a removed hole is such an object; simplification must not lift
+    // it past the hole bound that its hole was below.
+    std::vector<Point64> ring = {{5, 5}};
+    for (int64_t i = 0; i < 40; ++i) {
+        ring.push_back({5 + i, 5 + i + 1});
+        ring.push_back({5 + i + 1, 5 + i + 1});
+    }
+    ring.push_back({45, 100});
+    ring.push_back({0, 100});
+    ring.push_back({0, 5});
+    Polygon polygon;
+    polygon.addRing(ring.data(), static_cast<int64_t>(ring.size()), false);
+
+    ObjectRecord simplifiedOnly = recordOf(polygon);
+    const detail::MeasurementPlan simplifying(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                              detail::OutlineRules{0, 1.0});
+    ASSERT_TRUE(simplifying.finish(simplifiedOnly, kUnitScale));
+    const double traced = polygon.area();
+    const double simplified = value(simplifiedOnly, "area");
+    ASSERT_GT(simplified, traced);
+
+    const auto finishWithHoleBound = [&](int64_t holeBound) {
+        const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                           detail::OutlineRules{holeBound, 1.0});
+        ObjectRecord record = recordOf(polygon);
+        return plan.finish(record, kUnitScale);
+    };
+    const auto bound = static_cast<int64_t>(traced) + 1;  // above the traced area, within the simplified one
+    ASSERT_LE(static_cast<double>(bound), simplified);
+    EXPECT_FALSE(finishWithHoleBound(bound));
+    EXPECT_TRUE(finishWithHoleBound(static_cast<int64_t>(traced)));  // inclusive at the traced area
 }
 
 TEST(MeasurementFinish, IslandDiscardedWithItsHole) {

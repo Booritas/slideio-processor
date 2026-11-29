@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4
+// Requirements: UR-SEG-4, UR-SEG-10
 #pragma once
 
 #include <slideio/processor/core/geometry.hpp>
@@ -51,7 +51,7 @@ namespace slideio::processor::detail {
 /// rings reach hundreds of thousands of vertices and polygons thousands of
 /// holes.
 ///
-/// @param polygon The polygon, in level-0 coordinates below 2^31, valid as
+/// @param polygon The polygon, in level-0 coordinates non-negative and below 2^31, valid as
 /// above (as a traced or merged object is).
 /// @param toleranceLevel0Px The error bound; at most 0 returns @p polygon
 /// unchanged, not normalised.

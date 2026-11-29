@@ -27,9 +27,9 @@ are paid for twice:
 The owner wants simplified polygons stored, so that the viewer, the export, the
 restriction masks and every later query get the reduced geometry.
 
-### Measured on `PIT_01_02548_01.tiff` (2026-11-29)
+### Measured on the owner's single-level brightfield test slide (2026-11-29)
 
-A single-level slide, 11963 × 6985, so tissue was traced at level 0: the worst
+A single-level slide, so tissue was traced at level 0: the worst
 case for vertex density. Simplification was done with shapely's
 topology-preserving Douglas–Peucker as a stand-in for the algorithm specified
 here; mask cost by a throwaway benchmark that imports each GeoJSON into a store
@@ -140,9 +140,11 @@ For each object, after its rings are normalised and `area`/`perimeter` applied
    `simplifyTolerancePx × levelScale` level-0 pixels (below).
 3. **Measure again**: `area` and `perimeter` (and their `.um2` / `.um` forms)
    are recomputed from the stored, final geometry.
-4. **Filter**: an object whose final area is below
-   `max(minimumRegionAreaPx, minimumHoleAreaPx)` is discarded. With the hole
-   bound 0, this is today's rule ("an object whose final area is below …").
+4. **Filter**: an object whose final area is below `minimumRegionAreaPx`, or
+   whose area before simplification (after step 1, before step 2) is below
+   `minimumHoleAreaPx`, is discarded. With the hole bound 0, this is today's
+   rule ("an object whose final area is below …"); with tolerance 0 it equals
+   `max(minimumRegionAreaPx, minimumHoleAreaPx)` on the final area.
 
 Removing holes raises an object's area; simplification may move it slightly
 either way. Step 4 sees both.
@@ -152,9 +154,11 @@ separate object, the island. When its hole is removed, the island would sit
 inside its parent and its area would be counted twice. Step 4's bound removes
 it automatically, with no search across objects. The island lies strictly
 inside the hole's ring, so its area is smaller than the hole's area. A removed
-hole is below `minimumHoleAreaPx`, so its island is too, and is discarded. An
-island whose hole is kept is unaffected, because the bound applies to area and
-such an island can be larger than the hole bound. The documented side effect: a
+hole is below `minimumHoleAreaPx`, so its island is too, and is discarded. The
+hole bound is applied to the area before simplification, so simplifying the
+island's outline cannot lift it past the bound (it would survive and be counted
+twice with its parent). An island whose hole is kept is unaffected, because the
+bound applies to area and such an island can be larger than the hole bound. The documented side effect: a
 standalone region smaller than the hole bound, in no hole, is discarded as
 well. For tissue detection that is glass or debris. *(Owner's decision,
 2026-11-29.)*
@@ -282,7 +286,7 @@ same (UR-QA-3).
   reaching the sink is the same instance path as today, or by timing parity — the
   builder's choice).
 - Simplification is per object at finish time, single-threaded per object;
-  objects finish concurrently as today. Target: the largest PIT region (524,240
+  objects finish concurrently as today. Target: the largest region of that slide (524,240
   vertices, 10,513 holes) simplifies at tolerance 1 in well under the tissue
   stage's own time on that slide (6.3 s wall today). The gate report records the
   measured figure.
@@ -365,8 +369,9 @@ same (UR-QA-3).
 
 Owner's decisions (2026-11-29):
 
-- Islands in removed holes are discarded through the bound
-  `max(minimumRegionAreaPx, minimumHoleAreaPx)`. Standalone regions below the
+- Islands in removed holes are discarded through the hole bound, applied to
+  the area before simplification (ruling R11; with tolerance 0 this is
+  `max(minimumRegionAreaPx, minimumHoleAreaPx)`). Standalone regions below the
   hole bound go too.
 - Slight overlaps between neighbouring regions, up to the tolerance, are
   accepted and documented.

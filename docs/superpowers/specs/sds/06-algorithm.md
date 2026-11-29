@@ -178,7 +178,7 @@ the operation and the parameter.
 | | `minimumRegionAreaPx` | int | 0 | at least 0; square level-0 pixels |
 | | `closingRadiusPx` | int | 2 | 0 to 127; 0 for no closing |
 | | `simplifyTolerancePx` | double | 0 (off) | finite, 0 to 64; analysis-level pixels, the unit of `closingRadiusPx`; recorded only when above 0, so a bag without it is what it was before the parameter existed |
-| | `minimumHoleAreaPx` | int | 0 (keep every hole) | 0 to 2^53; square level-0 pixels, the unit of `minimumRegionAreaPx`; recorded only when above 0 |
+| | `minimumHoleAreaPx` | int | 0 (keep every hole) | 0 to 2^53; square level-0 pixels, the unit of `minimumRegionAreaPx`; recorded only when above 0; also the minimum region area (an object below it is discarded, standalone ones included) |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 
 `pixel.threshold_otsu`'s range is the one exception to completeness: the three
@@ -1320,14 +1320,29 @@ steps, for an object whose rings are normalised (5.5) and whose `area` and
 3. `area` and `perimeter`, with `area.um2` and `perimeter.um`, are measured
    again from the stored geometry whenever step 1 or 2 changed it, so the
    measurements describe the stored shape, not the traced one;
-4. an object whose final area is below the larger of `minimumRegionAreaPx` and
-   `minimumHoleAreaPx` is discarded, counted in `droppedByFilter`.
+4. an object whose final area is below `minimumRegionAreaPx`, or whose area
+   before simplification (step 2's input: its traced area less the holes step 1
+   removed) is below `minimumHoleAreaPx`, is discarded, counted in
+   `droppedByFilter`. With a tolerance of 0 this is the larger of the two bounds
+   applied to the final area.
 
 A tissue region inside a hole is an object of its own and smaller than the
 hole, so when the hole is removed step 4 discards the island with it, with no
-search across objects. An island in a kept hole survives only if its own area
-is at least the larger of `minimumRegionAreaPx` and `minimumHoleAreaPx`; a
-standalone region below that larger bound, in no hole, is discarded as well.
+search across objects. The hole bound is applied to the area before
+simplification, so simplifying the island's outline cannot lift it past the
+bound and let it survive beside the hole's parent (counted twice). An island in
+a kept hole survives only if its own area is at least `minimumRegionAreaPx` and
+its area before simplification at least `minimumHoleAreaPx`; a standalone region
+below `minimumHoleAreaPx`, in no hole, is discarded as well.
+
+Working memory is per object, not per pixel, so it sits outside `MemoryBudget`
+(`workingSetBytesPerLevelPixel` does not change). The simplifier holds, per
+input vertex, the ring copy (16 bytes), the contact and kept flags, the grid
+cells listing segments and vertices (about 60 bytes with their vector headers),
+the segment table and its in/out indexes, and the output ring: on the order of
+150 bytes per input vertex, an estimate from the data structures in
+`ring_simplify.cpp`, not a measurement. A region of 500,000 vertices needs about
+75 MB while it is simplified, per object finishing at that moment.
 
 The simplifier (`detail::simplifyPolygon`, `ring_simplify.hpp`) is
 Douglas-Peucker per ring, made topology-preserving, and guarantees:

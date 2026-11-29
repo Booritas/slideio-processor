@@ -1,9 +1,10 @@
-// Requirements: UR-SEG-4
+// Requirements: UR-SEG-4, UR-SEG-10
 #include "ring_simplify.hpp"
 
 #include <slideio/processor/core/error.hpp>
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
 #include <cstdint>
 #include <deque>
@@ -62,8 +63,8 @@ int signOf(double v) {
     return v > 0.0 ? 1 : (v < 0.0 ? -1 : 0);
 }
 
-// Exact orientation of c against the line ab. Level-0 coordinates are below
-// 2^31, so every product and the difference fit int64.
+// Exact orientation of c against the line ab. Level-0 coordinates are
+// non-negative and below 2^31, so every product and the difference fit int64.
 int orientation(const Point64& a, const Point64& b, const Point64& c) {
     const int64_t v = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     return v > 0 ? 1 : (v < 0 ? -1 : 0);
@@ -217,7 +218,9 @@ bool ringAcceptable(const std::vector<Point64>& ring, const std::vector<char>& k
     return turning >= 3 && sign != 0 && sign == signOf(twiceArea(ring));
 }
 
-// The ring as fragment_merge's normaliseRing() leaves it: every vertex without
+// A local copy of fragment_merge's normaliseRing() (src/pipeline/detail/
+// fragment_merge.cpp); a change to the rule there is made here too, and the
+// other way round. The ring as that function leaves it: every vertex without
 // a turn (tested against its neighbours in @p ring) removed, and rotated to
 // start at the topmost-then-leftmost vertex.
 std::vector<Point64> normalRing(const std::vector<Point64>& ring) {
@@ -797,8 +800,8 @@ private:
     std::vector<std::vector<uint32_t>> outSegment_; // per kept vertex, the segment leaving it
     std::vector<std::vector<uint32_t>> inSegment_;  // per kept vertex, the segment reaching it
     std::vector<char> queued_;
-    std::vector<uint32_t> stamp_;
-    uint32_t stampNow_ = 0;
+    std::vector<uint64_t> stamp_;
+    uint64_t stampNow_ = 0;
     std::deque<uint32_t> work_;
 
     int64_t originX_ = 0;
@@ -818,6 +821,12 @@ Polygon simplifyPolygon(const Polygon& polygon, double toleranceLevel0Px) {
     }
     if (toleranceLevel0Px <= 0.0 || polygon.isEmpty()) {
         return polygon;
+    }
+    {
+        // The precondition of the exact integer tests below.
+        [[maybe_unused]] const Rect64 extent = polygon.boundingBox();
+        assert(extent.x >= 0 && extent.y >= 0 && extent.x + extent.width < (int64_t{1} << 31) &&
+               extent.y + extent.height < (int64_t{1} << 31));
     }
 
     // Every ring, rotated to start at its topmost-then-leftmost vertex.

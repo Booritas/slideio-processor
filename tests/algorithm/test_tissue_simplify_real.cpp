@@ -1,8 +1,9 @@
-// Requirements: UR-SEG-4, UR-QA-2
+// Requirements: UR-SEG-4, UR-SEG-10, UR-QA-2
 // Real-slide check of segment.tissue_detect's outline simplification. It skips
 // unless SLIDEIO_TISSUE_REAL_SLIDE names a readable slide file (the driver comes
 // from SLIDEIO_TISSUE_REAL_SLIDE_DRIVER, GDAL when unset); the path is given only
-// through the environment.
+// through the environment. SLIDEIO_TISSUE_REAL_TOLERANCES, a comma-separated list
+// such as 8,64, adds timed runs at those tolerances (hole bound 256, tile 256).
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
@@ -199,6 +200,39 @@ TEST(TissueSimplifyReal, SlideFromEnvironment) {
                   << secondsSince(start) << " s, " << vertexCount(largest->geometry()) << " -> "
                   << vertexCount(out) << " vertices\n"
                   << std::flush;
+    }
+
+    // Optional extra tolerances: timed, and every outline checked for validity.
+    const std::string extra = environment("SLIDEIO_TISSUE_REAL_TOLERANCES");
+    for (size_t begin = 0; !extra.empty() && begin <= extra.size();) {
+        size_t end = extra.find(',', begin);
+        if (end == std::string::npos) {
+            end = extra.size();
+        }
+        const double tolerance = std::atof(extra.substr(begin, end - begin).c_str());
+        begin = end + 1;
+        if (!(tolerance > 0.0 && tolerance <= 64.0)) {
+            continue;
+        }
+        const TimedResult run =
+            timedRun(scene, TissueDetectParameters().simplifyTolerancePx(tolerance).minimumHoleAreaPx(256), 256);
+        report(("tolerance " + std::to_string(tolerance) + ", hole bound 256").c_str(), run, 256);
+        std::cout << "TissueSimplifyReal: wall time difference to default at tile 256: "
+                  << run.seconds - plain256.seconds << " s\n"
+                  << std::flush;
+        if (largest != nullptr) {
+            const auto start = std::chrono::steady_clock::now();
+            const Polygon out = detail::simplifyPolygon(largest->geometry(), tolerance);
+            std::cout << "TissueSimplifyReal: simplifyPolygon alone on the largest default polygon, tolerance "
+                      << tolerance << ": " << secondsSince(start) << " s, " << vertexCount(largest->geometry())
+                      << " -> " << vertexCount(out) << " vertices\n"
+                      << std::flush;
+        }
+        for (size_t i = 0; i < run.objects.size(); ++i) {
+            std::string why;
+            EXPECT_TRUE(testsupport::polygonIsValid(run.objects[i].geometry(), &why))
+                << "object " << i << " at tolerance " << tolerance << ": " << why;
+        }
     }
 
     ASSERT_FALSE(simple256.objects.empty());
