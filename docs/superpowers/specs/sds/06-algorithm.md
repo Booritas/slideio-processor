@@ -177,6 +177,8 @@ the operation and the parameter.
 | | `ignoreZeros` | bool | true with `"Triangle"` | recorded with fluorescence and `"Triangle"` only, always, so a Triangle bag is complete; refused with `"Fixed"` and in brightfield mode |
 | | `minimumRegionAreaPx` | int | 0 | at least 0; square level-0 pixels |
 | | `closingRadiusPx` | int | 2 | 0 to 127; 0 for no closing |
+| | `simplifyTolerancePx` | double | 0 (off) | finite, 0 to 64; analysis-level pixels, the unit of `closingRadiusPx`; recorded only when above 0, so a bag without it is what it was before the parameter existed |
+| | `minimumHoleAreaPx` | int | 0 (keep every hole) | 0 to 2^53; square level-0 pixels, the unit of `minimumRegionAreaPx`; recorded only when above 0 |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 
 `pixel.threshold_otsu`'s range is the one exception to completeness: the three
@@ -1297,6 +1299,87 @@ automatic selection. An earlier draft put `analysisLevel` on
 `TissueDetectParameters`, which gave the decision two owners: the tile grid is
 laid out at one level for the whole run (5.6), so an operation asking for a
 different one had nowhere to be honoured. A chain that needs two levels is two
+
+**Outline simplification (UR-SEG-10).** With `simplifyTolerancePx` or
+`minimumHoleAreaPx` above 0, `segment.tissue_detect` reshapes each object in
+its `finishObject`, so a region found whole in one tile and the same region
+merged from seam fragments are reshaped by the same code from the same input,
+and the result is the same at every tile size (UR-SEG-3). With both at 0 no
+step runs and the bag and the objects are those of every earlier version. The
+steps, for an object whose rings are normalised (5.5) and whose `area` and
+`perimeter` are applied:
+
+1. every hole ring whose own area (shoelace, level-0) is below
+   `minimumHoleAreaPx` is removed; a hole of exactly the bound is kept, as
+   `minimumRegionAreaPx`'s bound is inclusive;
+2. every remaining ring is simplified with the tolerance
+   `simplifyTolerancePx` × `ObjectFinishContext::levelScale`, in level-0
+   pixels (5.1); a non-finite or non-positive `levelScale` with a tolerance
+   set throws `InternalError` rather than skipping the step;
+3. `area` and `perimeter`, with `area.um2` and `perimeter.um`, are measured
+   again from the stored geometry whenever step 1 or 2 changed it, so the
+   measurements describe the stored shape, not the traced one;
+4. an object whose final area is below the larger of `minimumRegionAreaPx` and
+   `minimumHoleAreaPx` is discarded, counted in `droppedByFilter`.
+
+A tissue region inside a hole is an object of its own and smaller than the
+hole, so when the hole is removed step 4 discards the island with it, with no
+search across objects. An island in a kept hole survives only if its own area
+is at least the larger of `minimumRegionAreaPx` and `minimumHoleAreaPx`; a
+standalone region below that larger bound, in no hole, is discarded as well.
+
+The simplifier (`detail::simplifyPolygon`, `ring_simplify.hpp`) is
+Douglas-Peucker per ring, made topology-preserving, and guarantees:
+
+- **Subset.** Every output vertex is an input vertex of the same ring, in the
+  same cyclic order, so vertices stay on the integer lattice.
+- **Error bound.** Every dropped vertex lies within the tolerance (Euclidean,
+  level-0 pixels) of the output segment that replaced it.
+- **Fixed vertices.** Each ring's topmost-then-leftmost vertex is kept, so
+  `Polygon::anchor()` and with it the object's identity are unchanged. So is
+  every contact point: a vertex whose coordinate occurs more than once in the
+  polygon, within a ring or across rings, and a vertex lying inside an edge of
+  the polygon other than its own two (a point where a ring touches itself or
+  another ring). The input edge holding such a vertex is kept too, so the
+  contact stays. Each ring also keeps one vertex that is not a contact point,
+  when it has one, so that its position against the other rings pins its
+  containment.
+- **Validity.** No ring crosses itself or another and no two share a segment;
+  rings meet only at the input's contact points (vertex to vertex, or, after the
+  normalising pass, a vertex on an edge); each hole stays inside the region it
+  was inside. A shortcut that would break this is split at its farthest vertex
+  and both halves are simplified again, until every shortcut is safe: at worst
+  the ring is kept as traced.
+- **No collapse.** A ring that cannot keep a triangle of positive area with the
+  input ring's orientation is kept as traced.
+- **Normalised form.** The output passes `ringsAreNormalised`: a turn at every
+  vertex, each ring starting at its topmost-then-leftmost vertex, outer rings
+  first, then the holes ordered by first vertex (y, then x). The pass that
+  removes kept vertices without a turn can remove a contact vertex from one
+  passage; it stays a vertex of the other.
+- **Determinism.** The result depends on the polygon and the tolerance only;
+  ties between equally distant vertices go to the earlier one in ring order
+  from the fixed starting vertex.
+
+The work is iterative, with explicit stacks and queues, because rings reach
+hundreds of thousands of vertices and polygons thousands of holes. **Working
+memory** is proportional to the object's vertex count (the input copy, the kept
+flags and the grid index the crossing checks use). It is per object, not per
+pixel, so `workingSetBytesPerLevelPixel` is the figure in the table of 6.2,
+unchanged.
+
+What the documentation of `makeTissueDetect()` states as consequences:
+
+- **Restriction.** A later stage restricted to the layer sees the simplified
+  outline. The restriction is widened by half an analysis-level pixel, so at a
+  tolerance up to 0.5 nothing traced is lost; above it, tissue in a band at most
+  `simplifyTolerancePx` − 0.5 analysis-level pixels wide along the traced edge
+  may fall outside it.
+- **Raster and objects** disagree by up to the tolerance: the output plane is
+  the traced mask and keeps the holes the objects lost.
+- **Overlap.** Each object is simplified on its own, so regions that touch or
+  lie within the tolerance of one another may overlap or cross by up to the
+  tolerance, and summed areas may count the overlap twice.
 stages.
 
 `minimumAreaPx`, `maximumAreaPx` and `minimumRegionAreaPx` filter **during

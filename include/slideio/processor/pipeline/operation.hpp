@@ -871,7 +871,7 @@ public:
      * Must be reentrant: called concurrently from the threads evaluating
      * tiles and merging fragments.
      * @par Requirements
-     * UR-SEG-3, UR-SEG-5, UR-SEG-7
+     * UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-10
      */
     virtual bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const;
     /**

@@ -4,9 +4,19 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.17 (draft) |
-| **Date** | 2026-11-28 |
+| **Version** | 0.18 (draft) |
+| **Date** | 2026-11-29 |
 | **Status** | For review |
+
+**Changes in 0.18** — **UR-SEG-10 added**: tissue regions' outlines can be
+simplified to a caller-given tolerance and their small holes removed, the
+result valid, its identity unchanged and invariant to tiling. A note under
+UR-SEG-4 records that the stored contour is the traced one unless that
+simplification is requested. `segment.tissue_detect` gained two parameters,
+`simplifyTolerancePx` and `minimumHoleAreaPx`, both off by default so a recorded
+configuration is what it was; the catalog is unchanged at twenty-four
+operations, and no requirement was renumbered (SDS `06-algorithm.md` §6.7,
+`05-pipeline.md` §5.1).
 
 **Changes in 0.17** — **UR-SEG-8 amended**: rejecting an input whose
 separation needs evidence beyond the declared reach stays the default, but the
@@ -511,6 +521,10 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   *Acceptance:* an object with a known hole yields the outer contour and the
   hole as separate rings.
 
+  > **The stored contour is the traced one** — along pixel edges, staircase and
+  > all — unless UR-SEG-10's simplification is requested, which only
+  > `segment.tissue_detect` offers.
+
 - **UR-SEG-5 (Must)** — The library shall compute per-object measurements: area,
   perimeter, centroid, bounding box, and per-channel intensity statistics
   (mean, standard deviation, min, max).
@@ -629,6 +643,16 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > which makes it the first Should here without a catalog entry. The gap is
   > deliberate and should be closed in one direction or the other — an
   > operation, or a downgrade — before v1 ships.
+
+- **UR-SEG-10 (Should)** — Tissue regions' outlines shall be simplifiable to
+  a caller-given tolerance and their holes below a caller-given area removable,
+  with the simplified polygon valid, its identity unchanged and the result
+  invariant to tiling. A tissue region inside a removed hole is removed with it;
+  an island in a kept hole survives only if its own area is at least the larger
+  of the minimum region area and the hole bound. *Acceptance:* on a staircase
+  outline, tolerance 1 removes every staircase vertex not fixed; a hole one
+  square pixel below the bound is removed and one at the bound kept; the
+  tile-invariance tests pass with both parameters set.
 
 ## 9. Results, storage and interoperability
 

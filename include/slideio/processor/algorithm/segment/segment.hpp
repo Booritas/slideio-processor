@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-10
 #pragma once
 
 /**
@@ -1127,7 +1127,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-4
+     * UR-SEG-4, UR-SEG-10
      */
     TissueDetectParameters& simplifyTolerancePx(double tolerancePx);
     /**
@@ -1144,7 +1144,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-4
+     * UR-SEG-4, UR-SEG-10
      */
     TissueDetectParameters& minimumHoleAreaPx(int64_t areaPx);
     /**
@@ -1247,9 +1247,10 @@ private:
  * - **Islands.** A region of tissue inside a hole is an object of its own. When
  *   its hole is removed, step 4 discards the island too, as it is smaller than
  *   the hole. An island in a kept hole is unaffected only if its own area is
- *   at least `minimumHoleAreaPx`; a smaller one is discarded by step 4 like any
- *   other small object. A standalone region
- *   smaller than `minimumHoleAreaPx` that lies in no hole is discarded as well.
+ *   at least the larger of `minimumRegionAreaPx` and `minimumHoleAreaPx`; a
+ *   smaller one is discarded by step 4 like any other small object. A
+ *   standalone region below that larger bound that lies in no hole is
+ *   discarded as well.
  * - **Restriction.** A later stage restricted to this layer sees the simplified
  *   outline. The restriction is widened by half an analysis-level pixel, so at
  *   a tolerance up to 0.5 nothing traced is lost; above it, tissue in a band
@@ -1294,7 +1295,7 @@ private:
  * Safe to call concurrently. The operation's apply() and finishObject() may
  * run concurrently on different contexts and objects.
  * @par Requirements
- * UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7
+ * UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7, UR-SEG-10
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeTissueDetect(const TissueDetectParameters& parameters);
 

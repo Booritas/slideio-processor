@@ -51,6 +51,7 @@ struct IntensityPartial {                  // POD, exempt from pimpl per C-2
 struct ObjectFinishContext {               // POD, exempt from pimpl per C-2
     double  pixelSizeMicrons;              // level-0 pixel size; 0 when unknown
     int32_t level;                         // the run's analysis level
+    double  levelScale = 1.0;              // the analysis level's scale, level-0 pixels per level pixel
 };
 
 class OperationContext {
@@ -210,7 +211,7 @@ using OperationPtr = std::shared_ptr<Operation>;
 called concurrently on different tiles, and `finishObject` concurrently from
 the threads evaluating tiles and merging fragments. `OperationContext` is
 ThreadConfined, one per tile. **Requirements:** UR-EXT-1 to UR-EXT-4,
-UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-2, UR-SEG-3, UR-SEG-5, UR-SEG-7.
+UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-2, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-10.
 
 This is the public extension interface, and built-in operations use it with no
 privileged access to internals (UR-EXT-2). Its acceptance criterion is that at
@@ -315,12 +316,16 @@ that decide whether it is stored at all — tile ownership and the restriction
 for a tile object, the restriction for a merged one (5.5, 5.7). The order
 cannot change a result, because finishing never moves the anchor; it only
 spares finishing the objects that are dropped anyway. It may add or remove
-measurements and remove hole rings; it must not change the outer ring, whose
-topmost-then-leftmost vertex is the object's identity, nor the layer. Returning
+measurements, remove hole rings, and replace any ring with a valid ring of a
+subset of its vertices, provided the polygon stays valid and its anchor (the
+topmost-then-leftmost vertex, the object's identity) and layer are unchanged
+(UR-SEG-10: `segment.tissue_detect` simplifies outlines this way, 6.7). Returning
 false discards the object, counted in the run's `droppedByFilter` counter.
 `ObjectFinishContext` carries what the operation cannot know from the record
-alone: the level-0 pixel size and the analysis level. The default returns true
-and changes nothing, so an operation that emits finished measurements itself is
+alone: the level-0 pixel size, the analysis level and that level's scale
+(`levelScale`, level-0 pixels per level pixel; 1.0 by default, so an aggregate
+initialiser written before the field existed means level 0). The default returns
+true and changes nothing, so an operation that emits finished measurements itself is
 unaffected. An operation whose `finishesObjects()` returns false declares that
 it has no finishing step: the framework reads it once per producer, when it
 builds the finishing wrapper, and passes that operation's objects on as it
