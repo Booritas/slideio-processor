@@ -10,8 +10,11 @@
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <slideio/processor/pipeline/tile_grid.hpp>
 
 #include <algorithm/support/harness.hpp>
+#include <algorithm/support/polygon_validity.hpp>
+#include <detail/ring_simplify.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 #include <segment/detail/triangle_threshold.hpp>
 
@@ -1465,4 +1468,238 @@ TEST(TissueDetect, GlobalContextOnlyForTriangle) {
                                       .intensityThreshold(4.5))
                      ->needsGlobalContext());
     EXPECT_TRUE(makeTissueDetect(TissueDetectParameters().mode(TissueMode::Fluorescence))->needsGlobalContext());
+}
+
+// ---- Outline rules: simplifyTolerancePx and minimumHoleAreaPx ----
+
+namespace {
+
+int64_t vertexCount(const std::vector<ObjectRecord>& objects) {
+    int64_t count = 0;
+    for (const ObjectRecord& r : objects) {
+        for (int32_t ring = 0; ring < r.geometry().ringCount(); ++ring) {
+            count += r.geometry().ringPointCount(ring);
+        }
+    }
+    return count;
+}
+
+TissueDetectParameters withRules(TissueDetectParameters parameters, double tolerance, int64_t holeArea) {
+    return parameters.simplifyTolerancePx(tolerance).minimumHoleAreaPx(holeArea);
+}
+
+} // namespace
+
+TEST(TissueDetect, DefaultsUnchanged) {
+    for (const bool extras : {false, true}) {
+        const auto scene = slideScene(extras, slideio::DataType::DT_Byte, 1.0);
+        for (const int32_t radius : {2, 0}) {
+            const std::vector<ObjectRecord> plain =
+                ts::runEagerObjects(scene, specOf(TissueDetectParameters().closingRadiusPx(radius)), 256, 4);
+            const std::vector<ObjectRecord> zeros = ts::runEagerObjects(
+                scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(radius), 0.0, 0)), 256, 4);
+            expectSameObjects(plain, zeros,
+                              std::string(extras ? "extras" : "plain") + ", radius " + std::to_string(radius));
+        }
+    }
+}
+
+TEST(TissueDetect, KeysRecordedOnlyWhenSet) {
+    const OperationPtr off = makeTissueDetect(withRules(TissueDetectParameters(), 0.0, 0));
+    double tolerance = -1.0;
+    int64_t holes = -1;
+    EXPECT_FALSE(off->parameters().getDouble("simplifyTolerancePx", tolerance));
+    EXPECT_FALSE(off->parameters().getInt("minimumHoleAreaPx", holes));
+    EXPECT_EQ(off->parameters().count(), 3);
+
+    const OperationPtr typed = makeTissueDetect(withRules(TissueDetectParameters(), 1.5, 64));
+    ASSERT_TRUE(typed->parameters().getDouble("simplifyTolerancePx", tolerance));
+    ASSERT_TRUE(typed->parameters().getInt("minimumHoleAreaPx", holes));
+    EXPECT_EQ(tolerance, 1.5);
+    EXPECT_EQ(holes, 64);
+    OperationParameters bag;
+    bag.setDouble("simplifyTolerancePx", 1.5).setInt("minimumHoleAreaPx", 64);
+    const OperationPtr named = OperationCatalog::instance().create(kName, bag);
+    EXPECT_EQ(jsonOf(typed->parameters()), jsonOf(named->parameters()));
+
+    // Each key alone.
+    const OperationPtr onlyTolerance = makeTissueDetect(withRules(TissueDetectParameters(), 2.0, 0));
+    EXPECT_TRUE(onlyTolerance->parameters().getDouble("simplifyTolerancePx", tolerance));
+    EXPECT_FALSE(onlyTolerance->parameters().getInt("minimumHoleAreaPx", holes));
+    const OperationPtr onlyHoles = makeTissueDetect(withRules(TissueDetectParameters(), 0.0, 5));
+    EXPECT_FALSE(onlyHoles->parameters().getDouble("simplifyTolerancePx", tolerance));
+    EXPECT_TRUE(onlyHoles->parameters().getInt("minimumHoleAreaPx", holes));
+}
+
+TEST(TissueDetect, RejectsBadOutlineParameters) {
+    // The message names the operation and the parameter, and carries nothing
+    // of the value (the range's own text is allowed).
+    const auto expectInvalid = [](const std::function<void()>& make, const char* key, const std::string& valueText) {
+        try {
+            make();
+            ADD_FAILURE() << key << " " << valueText << ": nothing thrown";
+        } catch (const InvalidArgumentError& e) {
+            const std::string message = e.what();
+            EXPECT_NE(message.find(kName), std::string::npos) << message;
+            EXPECT_NE(message.find(key), std::string::npos) << message;
+            EXPECT_EQ(message.find(valueText), std::string::npos) << message;
+        }
+    };
+    const auto typedTolerance = [](double v) {
+        return [v] { makeTissueDetect(TissueDetectParameters().simplifyTolerancePx(v)); };
+    };
+    const auto typedHoles = [](int64_t v) {
+        return [v] { makeTissueDetect(TissueDetectParameters().minimumHoleAreaPx(v)); };
+    };
+    const int64_t twoTo53 = int64_t{1} << 53;
+    expectInvalid(typedTolerance(-1.0), "simplifyTolerancePx", "-1");
+    expectInvalid(typedTolerance(std::numeric_limits<double>::quiet_NaN()), "simplifyTolerancePx", "nan");
+    expectInvalid(typedTolerance(std::numeric_limits<double>::infinity()), "simplifyTolerancePx", "inf");
+    expectInvalid(typedTolerance(64.0001), "simplifyTolerancePx", "64.0001");
+    expectInvalid(typedHoles(-1), "minimumHoleAreaPx", "-1");
+    expectInvalid(typedHoles(twoTo53 + 1), "minimumHoleAreaPx", std::to_string(twoTo53 + 1));
+    EXPECT_NO_THROW(typedTolerance(64.0)());
+    EXPECT_NO_THROW(typedTolerance(0.0)());
+    EXPECT_NO_THROW(typedHoles(64)());
+    EXPECT_NO_THROW(typedHoles(twoTo53)());
+
+    expectInvalid(
+        [] {
+            OperationParameters bag;
+            bag.setDouble("simplifyTolerancePx", 64.0001);
+            OperationCatalog::instance().create(kName, bag);
+        },
+        "simplifyTolerancePx", "64.0001");
+    expectInvalid(
+        [&] {
+            OperationParameters bag;
+            bag.setInt("minimumHoleAreaPx", twoTo53 + 1);
+            OperationCatalog::instance().create(kName, bag);
+        },
+        "minimumHoleAreaPx", std::to_string(twoTo53 + 1));
+}
+
+TEST(TissueDetect, SimplifiedObjectsValidAndAnchored) {
+    // A ragged blob with a rectangular hole and scattered one-pixel holes.
+    const Ellipse core{150.0, 110.0, 90.0, 60.0};
+    const Ellipse fringe{150.0, 110.0, 98.0, 68.0};
+    const Box hole{120, 90, 30, 20};
+    const auto tissue = [&](int64_t x, int64_t y) {
+        if (hole.contains(x, y) || (x % 17 == 3 && y % 13 == 5)) {
+            return false;
+        }
+        return core.contains(x, y) || (fringe.contains(x, y) && hashOf(x / 2, y / 2) % 3 == 0);
+    };
+    const auto scene = ts::makeSyntheticScene(
+        {{300, 220, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [&](int channel, int64_t x, int64_t y) { return pinkOn(tissue)(channel, x, y); });
+    const std::vector<ObjectRecord> plain =
+        ts::runEagerObjects(scene, specOf(TissueDetectParameters().closingRadiusPx(0)), 100, 4);
+    const std::vector<ObjectRecord> simple =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 2.0, 0)), 100, 4);
+    ASSERT_FALSE(plain.empty());
+    ASSERT_EQ(simple.size(), plain.size());
+    for (size_t i = 0; i < simple.size(); ++i) {
+        std::string why;
+        EXPECT_TRUE(testsupport::polygonIsValid(simple[i].geometry(), &why)) << i << ": " << why;
+        EXPECT_TRUE(simple[i].id() == plain[i].id()) << i;
+    }
+    EXPECT_LT(vertexCount(simple), vertexCount(plain));
+}
+
+TEST(TissueDetect, SmallHolesAndIslandsRemoved) {
+    // A 60 x 60 blob with a 4 x 4 glass hole holding a 1 x 1 tissue island, and
+    // a 12 x 12 glass hole.
+    const Box blob{10, 10, 60, 60};
+    const Box smallHole{20, 20, 4, 4};
+    const Box bigHole{40, 40, 12, 12};
+    const auto tissue = [&](int64_t x, int64_t y) {
+        if (x == 21 && y == 21) {
+            return true;
+        }
+        return blob.contains(x, y) && !smallHole.contains(x, y) && !bigHole.contains(x, y);
+    };
+    const auto scene = ts::makeSyntheticScene(
+        {{100, 100, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [&](int channel, int64_t x, int64_t y) { return pinkOn(tissue)(channel, x, y); });
+    const std::vector<ObjectRecord> plain =
+        ts::runEagerObjects(scene, specOf(TissueDetectParameters().closingRadiusPx(0)), 64, 4);
+    ASSERT_EQ(plain.size(), 2u);
+    const std::vector<ObjectRecord> cleaned =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 0.0, 32)), 64, 4);
+    ASSERT_EQ(cleaned.size(), 1u);
+    // The blob: its outer ring and the large hole; the small hole is filled.
+    EXPECT_EQ(cleaned[0].geometry().ringCount(), 2);
+    EXPECT_EQ(measurement(cleaned[0], "area"), 3600.0 - 144.0);
+    // The bound is inclusive: a hole of exactly 16 is kept (and the island in
+    // it, below the bound as a region, is discarded), one of 17 is removed.
+    const std::vector<ObjectRecord> exact =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 0.0, 16)), 64, 4);
+    ASSERT_EQ(exact.size(), 1u);
+    EXPECT_EQ(exact[0].geometry().ringCount(), 3);
+    const std::vector<ObjectRecord> above =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 0.0, 17)), 64, 4);
+    ASSERT_EQ(above.size(), 1u);
+    EXPECT_EQ(above[0].geometry().ringCount(), 2);
+}
+
+TEST(TissueDetect, TinyRegionAtLargeTolerance) {
+    const Box speck{10, 10, 3, 3};
+    const auto scene = ts::makeSyntheticScene(
+        {{40, 40, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [&](int channel, int64_t x, int64_t y) {
+            return pinkOn([&](int64_t px, int64_t py) { return speck.contains(px, py); })(channel, x, y);
+        });
+    const std::vector<ObjectRecord> plain =
+        ts::runEagerObjects(scene, specOf(TissueDetectParameters().closingRadiusPx(0)), 64, 1);
+    const std::vector<ObjectRecord> simple =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 64.0, 0)), 64, 1);
+    ASSERT_EQ(plain.size(), 1u);
+    expectSameObjects(plain, simple, "speck");
+}
+
+TEST(TissueDetect, SimplifiedTilingInvariant) {
+    const auto scene = slideScene(true, slideio::DataType::DT_Byte, 1.0);
+    for (const int32_t radius : {2, 0}) {
+        const PipelineSpec spec = specOf(withRules(TissueDetectParameters().closingRadiusPx(radius), 2.0, 16));
+        const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 1000, 4);
+        ASSERT_FALSE(reference.empty());
+        for (const int32_t tile : {256, 100}) {
+            expectSameObjects(reference, ts::runEagerObjects(scene, spec, tile, 4),
+                              "radius " + std::to_string(radius) + ", " + std::to_string(tile) + "-pixel tiles");
+        }
+        expectSameObjects(reference, ts::runEagerObjects(scene, spec, 100, 1),
+                          "radius " + std::to_string(radius) + ", one worker");
+    }
+}
+
+TEST(TissueDetect, ToleranceScalesWithLevel) {
+    // Level 2 of a three-level scene: the tolerance is in level-2 pixels, so
+    // the objects are what the simplifier makes of the unsimplified ones at
+    // tolerance 1 * scale level-0 pixels.
+    const Ellipse ellipses[] = {{100.0, 80.0, 40.0, 24.0}, {190.0, 130.0, 30.0, 30.0}};
+    const auto inside = [&](int64_t x, int64_t y) {
+        return std::any_of(std::begin(ellipses), std::end(ellipses),
+                           [&](const Ellipse& e) { return e.contains(x, y); });
+    };
+    const auto scene = ts::makeSyntheticScene(
+        {{1024, 768, 0, 0}, {512, 384, 0, 0}, {256, 192, 0, 0}},
+        {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [&](int channel, int64_t x, int64_t y) { return pinkOn(inside)(channel, x, y); });
+    const double scale = LevelSelector(scene).scaleOfLevel(2);
+    ASSERT_GT(scale, 1.0);
+    const std::vector<ObjectRecord> plain =
+        ts::runEagerObjects(scene, specOf(TissueDetectParameters().closingRadiusPx(0), 2), 64, 4);
+    const std::vector<ObjectRecord> simple =
+        ts::runEagerObjects(scene, specOf(withRules(TissueDetectParameters().closingRadiusPx(0), 1.0, 0), 2), 64, 4);
+    ASSERT_EQ(plain.size(), 2u);
+    ASSERT_EQ(simple.size(), plain.size());
+    bool changed = false;
+    for (size_t i = 0; i < plain.size(); ++i) {
+        ASSERT_TRUE(simple[i].id() == plain[i].id());
+        const Polygon expected = detail::simplifyPolygon(plain[i].geometry(), 1.0 * scale);
+        EXPECT_TRUE(sameGeometry(simple[i].geometry(), expected)) << i;
+        changed = changed || !sameGeometry(plain[i].geometry(), expected);
+    }
+    EXPECT_TRUE(changed);
 }

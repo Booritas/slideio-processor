@@ -40,6 +40,8 @@ struct TissueDetectValues {
     std::optional<bool> ignoreZeros; // unset: true; with Triangle only
     int64_t minimumRegionAreaPx = 0;
     int32_t closingRadiusPx = 2;
+    double simplifyTolerancePx = 0.0;
+    int64_t minimumHoleAreaPx = 0;
     std::string targetLayer; // empty: the run's only bound layer
 };
 
@@ -71,6 +73,9 @@ constexpr const char* kFluorescencePlaneCountMessage = "segment.tissue_detect: n
 // pixel.morph_close takes. Distances along a row are capped at radius + 1, so
 // they fit a byte.
 constexpr int32_t kMaximumRadiusPx = 127;
+constexpr double kMaximumSimplifyTolerancePx = 64.0;
+// The largest area a double holds exactly.
+constexpr int64_t kMaximumExactAreaPx = int64_t{1} << 53;
 constexpr double kDefaultSaturationThreshold = 0.07;
 // Spelled as the enumerators, in their order.
 constexpr const char* kModeSpellings[] = {"Brightfield", "Fluorescence"};
@@ -167,7 +172,8 @@ public:
           ignoreZeros_(triangle_ && p.ignoreZeros.value_or(true)),
           radius_(p.closingRadiusPx),
           plan_(MeasurementSelection().add(MeasurementKind::Area).add(MeasurementKind::Perimeter),
-                static_cast<double>(p.minimumRegionAreaPx), 0.0, true) {
+                static_cast<double>(p.minimumRegionAreaPx), 0.0, true,
+                detail::OutlineRules{p.minimumHoleAreaPx, p.simplifyTolerancePx}) {
         // The disc: row dy of it spans dx from -halfWidth_[|dy|] to
         // halfWidth_[|dy|], the pixels with dx^2 + dy^2 <= radius^2.
         for (int32_t dy = 0; dy <= radius_; ++dy) {
@@ -192,6 +198,14 @@ public:
             parameters_.setDouble("saturationThreshold", threshold_);
         }
         parameters_.setInt("minimumRegionAreaPx", p.minimumRegionAreaPx).setInt("closingRadiusPx", p.closingRadiusPx);
+        // Recorded only when set, so a bag without them is the bag of every
+        // earlier version.
+        if (p.simplifyTolerancePx > 0.0) {
+            parameters_.setDouble("simplifyTolerancePx", p.simplifyTolerancePx);
+        }
+        if (p.minimumHoleAreaPx > 0) {
+            parameters_.setInt("minimumHoleAreaPx", p.minimumHoleAreaPx);
+        }
         if (!p.targetLayer.empty()) {
             parameters_.setString("targetLayer", p.targetLayer.c_str());
         }
@@ -671,6 +685,12 @@ OperationPtr tissueDetectFromParameters(const OperationParameters& parameters) {
         bag.throwBadValue("closingRadiusPx", "must be an integer from 0 to 127");
     }
     p.closingRadiusPx(static_cast<int32_t>(radius));
+    if (bag.contains("simplifyTolerancePx")) {
+        p.simplifyTolerancePx(bag.getDouble("simplifyTolerancePx", 0.0));
+    }
+    if (bag.contains("minimumHoleAreaPx")) {
+        p.minimumHoleAreaPx(bag.getInt("minimumHoleAreaPx", 0));
+    }
     p.targetLayer(bag.getString("targetLayer", ""));
     bag.finish();
     return makeTissueDetect(p);
@@ -739,6 +759,18 @@ TissueDetectParameters& TissueDetectParameters::closingRadiusPx(int32_t radiusPx
     return *this;
 }
 
+TissueDetectParameters& TissueDetectParameters::simplifyTolerancePx(double tolerancePx) {
+    checkNotMovedFrom(impl_.get());
+    impl_->simplifyTolerancePx = tolerancePx;
+    return *this;
+}
+
+TissueDetectParameters& TissueDetectParameters::minimumHoleAreaPx(int64_t areaPx) {
+    checkNotMovedFrom(impl_.get());
+    impl_->minimumHoleAreaPx = areaPx;
+    return *this;
+}
+
 TissueDetectParameters& TissueDetectParameters::targetLayer(const char* layerName) {
     checkNotMovedFrom(impl_.get());
     if (layerName == nullptr) {
@@ -798,6 +830,12 @@ OperationPtr makeTissueDetect(const TissueDetectParameters& parameters) {
     if (p->closingRadiusPx < 0 || p->closingRadiusPx > kMaximumRadiusPx) {
         fail("parameter 'closingRadiusPx' must be from 0 to 127");
     }
+    if (!(p->simplifyTolerancePx >= 0.0 && p->simplifyTolerancePx <= kMaximumSimplifyTolerancePx)) {
+        fail("parameter 'simplifyTolerancePx' must be from 0 to 64");
+    }
+    if (p->minimumHoleAreaPx < 0 || p->minimumHoleAreaPx > kMaximumExactAreaPx) {
+        fail("parameter 'minimumHoleAreaPx' must be from 0 to 2^53");
+    }
     return std::make_shared<TissueDetectOperation>(*p);
 }
 
@@ -812,7 +850,8 @@ OperationFactoryPtr makeTissueDetectFactory() {
         "tile at tile sizes 64, 100 and 257, Byte and UInt16 alike; fluorescence: two blobs bright in different "
         "channels over 0..4 glass noise and an exact-zero band give the blobs' area within 1% with a fixed and a "
         "triangle cut-off, the triangle equal to OpenCV's on Byte, identical objects at tile sizes 64, 100 and 257 "
-        "and 1 or 4 workers. The labelled corpus of SDS 06 section 6.9 is "
+        "and 1 or 4 workers; with simplification, objects stay valid polygons with the unsimplified run's ids, "
+        "small holes and the islands in them are removed, and objects are identical across tile sizes. The labelled corpus of SDS 06 section 6.9 is "
         "outside the repository",
         "O(n * (2r + 1)) in the pixels of the halo'd tile for the saturation and the closing, r the closing "
         "radius; then labelling by union-find with path halving, nearly linear in the tile's pixels, and O(v) "

@@ -930,6 +930,8 @@ enum class TissueThresholdMethod : int32_t {
  * | `ignoreZeros` | bool | true (with `Triangle`) | with `Triangle` only |
  * | `minimumRegionAreaPx` | int | 0 | at least 0 |
  * | `closingRadiusPx` | int | 2 | 0 to 127 |
+ * | `simplifyTolerancePx` | double | 0 (off); recorded only when above 0 | finite, 0 to 64 |
+ * | `minimumHoleAreaPx` | int | 0 (keep all); recorded only when above 0 | 0 to 2^53 |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
  * `mode` is recorded only in fluorescence mode, and `ignoreZeros` only with
@@ -1111,6 +1113,41 @@ public:
      */
     TissueDetectParameters& closingRadiusPx(int32_t radiusPx);
     /**
+     * @brief Sets how far, in pixels of the analysis level, the stored outline
+     * of each object may stray from the traced one; 0 by default (the outline
+     * as traced, staircase and all).
+     *
+     * The unit is the one of `closingRadiusPx`, so 1 removes the staircase at
+     * every level; the run converts it to level-0 pixels with the analysis
+     * level's scale. The value 0 leaves the key out of the parameter bag.
+     * @param tolerancePx The tolerance, finite, from 0 to 64; checked by
+     * makeTissueDetect().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-4
+     */
+    TissueDetectParameters& simplifyTolerancePx(double tolerancePx);
+    /**
+     * @brief Sets the smallest area a hole of an object may have to be kept,
+     * in square level-0 pixels, inclusive; 0 by default (every hole is kept).
+     *
+     * A hole below the bound is removed from its object, and so is any region
+     * of tissue inside it. The unit is the one of `minimumRegionAreaPx`, so a
+     * bound means the same tissue area at every level. The value 0 leaves the
+     * key out of the parameter bag.
+     * @param areaPx The bound, from 0 to 2^53; checked by makeTissueDetect().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-4
+     */
+    TissueDetectParameters& minimumHoleAreaPx(int64_t areaPx);
+    /**
      * @brief Names the bound layer the tissue regions go to.
      *
      * An empty name, the default, leaves the key out of the parameter bag, and
@@ -1191,10 +1228,37 @@ private:
  *
  * Nothing is measured but the geometry: each object has `area` and
  * `perimeter` in level-0 pixels, also as `area.um2` and `perimeter.um` when
- * the scene is calibrated. Holes are kept. An object whose final area is below
- * `minimumRegionAreaPx` is discarded before it is stored, however it was
- * assembled (UR-SEG-7); the area is in level-0 pixels, so the bound means the
- * same at every analysis level.
+ * the scene is calibrated. Holes are kept, unless `minimumHoleAreaPx` removes
+ * them. An object whose final area is below `minimumRegionAreaPx` is
+ * discarded before it is stored, however it was assembled (UR-SEG-7); the
+ * area is in level-0 pixels, so the bound means the same at every analysis
+ * level.
+ *
+ * **Outline rules.** With `simplifyTolerancePx` or `minimumHoleAreaPx` set,
+ * each object, once its rings are normalised, goes through these steps in
+ * order: (1) every hole whose own area is below `minimumHoleAreaPx` is
+ * removed (a hole of exactly the bound is kept); (2) every remaining ring is
+ * simplified with the tolerance `simplifyTolerancePx` times the analysis
+ * level's scale, in level-0 pixels; (3) `area` and `perimeter`, and their
+ * calibrated forms, are measured again from the stored geometry; (4) an object
+ * whose final area is below the larger of `minimumRegionAreaPx` and
+ * `minimumHoleAreaPx` is discarded. With both parameters 0 nothing changes
+ * and the bag is the one of every earlier version. The consequences:
+ * - **Islands.** A region of tissue inside a hole is an object of its own. When
+ *   its hole is removed, step 4 discards the island too, as it is smaller than
+ *   the hole. An island in a kept hole is unaffected. A standalone region
+ *   smaller than `minimumHoleAreaPx` that lies in no hole is discarded as well.
+ * - **Restriction.** A later stage restricted to this layer sees the simplified
+ *   outline. The restriction is widened by half an analysis-level pixel, so at
+ *   a tolerance up to 0.5 nothing traced is lost; above it, tissue in a band
+ *   at most `simplifyTolerancePx - 0.5` analysis-level pixels wide along the
+ *   traced edge may fall outside it.
+ * - **Raster and objects disagree** by up to the tolerance, as the output
+ *   plane is the traced mask; the plane also keeps the holes the objects lost.
+ * - **Overlap.** Each object is simplified on its own, so regions that touch
+ *   or lie within the tolerance of one another may overlap or cross by up to
+ *   the tolerance, and summed areas may count the overlap twice.
+ * - **Measurements** describe the stored shape, not the traced one.
  *
  * Brightfield mode needs exactly three channels, fluorescence mode at least
  * one: validating a run that gives the operation another number fails with
@@ -1215,7 +1279,8 @@ private:
  * @return The operation, never null.
  * @throws InvalidArgumentError When @p parameters is moved-from or a value is
  * out of its range (the threshold not from 0 to 1, a negative area bound, the
- * radius not from 0 to 127, the mode or threshold method not an enumerator, an
+ * radius not from 0 to 127, a tolerance not finite or not from 0 to 64, a hole
+ * bound not from 0 to 2^53, the mode or threshold method not an enumerator, an
  * intensity threshold not finite), or a key does not fit the mode:
  * `saturationThreshold` in fluorescence mode, `thresholdMethod`,
  * `intensityThreshold` or `ignoreZeros` in brightfield mode,
