@@ -1299,6 +1299,7 @@ automatic selection. An earlier draft put `analysisLevel` on
 `TissueDetectParameters`, which gave the decision two owners: the tile grid is
 laid out at one level for the whole run (5.6), so an operation asking for a
 different one had nowhere to be honoured. A chain that needs two levels is two
+stages.
 
 **Outline simplification (UR-SEG-10).** With `simplifyTolerancePx` or
 `minimumHoleAreaPx` above 0, `segment.tissue_detect` reshapes each object in
@@ -1380,7 +1381,6 @@ What the documentation of `makeTissueDetect()` states as consequences:
 - **Overlap.** Each object is simplified on its own, so regions that touch or
   lie within the tolerance of one another may overlap or cross by up to the
   tolerance, and summed areas may count the overlap twice.
-stages.
 
 `minimumAreaPx`, `maximumAreaPx` and `minimumRegionAreaPx` filter **during
 extraction**, in the finisher, so discarded objects are never written to the
