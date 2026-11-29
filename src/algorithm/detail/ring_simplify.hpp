@@ -5,28 +5,52 @@
 
 namespace slideio::processor::detail {
 
-/// Simplifies every ring of @p polygon with Douglas-Peucker, keeping a subset of
-/// its vertices in their cyclic order: each dropped vertex lies within
-/// @p toleranceLevel0Px (level-0 pixels) of the segment that replaces it.
+/// Simplifies every ring of a valid @p polygon with Douglas-Peucker, made
+/// topology-preserving. Guarantees:
 ///
-/// Each ring is rotated to start at its topmost-then-leftmost vertex, which is
-/// always kept, so Polygon::anchor() is unchanged. Also kept ("fixed") is every
-/// vertex whose coordinate occurs more than once in the whole polygon: a point
-/// where a ring touches itself or another ring stays a contact. Douglas-Peucker
-/// runs between consecutive fixed vertices; a ring with a single fixed vertex
-/// is first split at the vertex farthest from it (ties to the earlier one).
-/// Distances are measured in double to the segment, not the infinite line, and
-/// ties between equally distant vertices go to the earlier one. The work is
-/// iterative, with an explicit stack: rings reach hundreds of thousands of
-/// vertices.
+/// - Subset: every output vertex is an input vertex of the same ring, in the
+///   same cyclic order, so vertices stay on the integer lattice.
+/// - Error bound: every dropped vertex lies within @p toleranceLevel0Px
+///   (Euclidean, level-0 pixels) of the output segment that replaced it.
+/// - Fixed vertices: each ring's topmost-then-leftmost vertex is kept, so
+///   Polygon::anchor() is unchanged; so, until the normalising pass, is every
+///   vertex whose coordinate occurs more than once in the polygon (a point
+///   where a ring touches itself or another ring).
+/// - Validity: no ring crosses itself or another, and no two share a segment;
+///   rings meet only at the input's contact points (vertex to vertex, or,
+///   after the normalising pass, a vertex on an edge); each hole stays inside
+///   the region it was inside.
+/// - No collapse: a ring that cannot keep a triangle of positive area with the
+///   input ring's orientation is kept as traced.
+/// - Normalised form: the output passes ringsAreNormalised (fragment_merge):
+///   a turn at every vertex, each ring starting at its topmost-then-leftmost
+///   vertex, outer rings first in their order, then the holes by first vertex
+///   (y, then x). The pass that removes kept vertices without a turn can
+///   remove a contact vertex from one passage; it stays a vertex of the other.
+/// - Determinism: the result depends on the polygon and the tolerance only.
+///   Ties between equally distant vertices go to the earlier one in ring order
+///   from the fixed starting vertex.
 ///
-/// A ring that would end with fewer than 3 vertices, or with no area, is kept
-/// as it was. This pass does not check the rings against crossing each other.
+/// How: a plain pass runs Douglas-Peucker between consecutive fixed vertices (a
+/// ring with a single fixed vertex is first split at the vertex farthest from
+/// it), measuring distances in double to the segment, not the infinite line.
+/// A refinement then checks every kept segment against the kept segments and
+/// vertices near it, found through a uniform grid; a segment replacing input
+/// vertices that crosses another, shares a stretch with one, passes through a
+/// kept vertex, crosses another strand at a contact point, or sweeps over a
+/// kept vertex is split at its farthest vertex and both halves are simplified
+/// again. Each split keeps one more input vertex, so it ends, at worst with the
+/// ring as traced. The work is iterative, with explicit stacks and queues:
+/// rings reach hundreds of thousands of vertices and polygons thousands of
+/// holes.
 ///
-/// @param polygon The polygon, in level-0 coordinates.
+/// @param polygon The polygon, in level-0 coordinates below 2^31, valid as
+/// above (as a traced or merged object is).
 /// @param toleranceLevel0Px The error bound; at most 0 returns @p polygon
-/// unchanged.
-/// @throws InvalidArgumentError When @p toleranceLevel0Px is NaN or infinite.
+/// unchanged, not normalised.
+/// @throws InvalidArgumentError When @p toleranceLevel0Px is NaN or infinite,
+/// or when a ring of @p polygon has fewer than 3 vertices with a turn (not a
+/// valid polygon).
 /// @throws std::bad_alloc When memory is exhausted.
 Polygon simplifyPolygon(const Polygon& polygon, double toleranceLevel0Px);
 

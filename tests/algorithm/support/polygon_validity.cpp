@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <utility>
 #include <vector>
 
 namespace slideio::processor::testsupport {
@@ -245,44 +246,62 @@ double maxDeviation(const Polygon& input, const Polygon& output) {
         const Ring in = ringOf(input, r);
         const Ring out = ringOf(output, r);
         const size_t n = in.size();
-        bool matched = false;
-        // Try each start where the input holds the output's first vertex; a
-        // coordinate that repeats in the input makes the choice ambiguous.
-        for (size_t start = 0; start < n && !matched; ++start) {
-            if (!(in[start] == out[0])) {
-                continue;
-            }
-            std::vector<size_t> at{start};
-            size_t pos = start;
-            bool ok = true;
-            for (size_t k = 1; k < out.size() && ok; ++k) {
-                size_t step = pos + 1;
-                while (step < start + n && !(in[step % n] == out[k])) {
-                    ++step;
-                }
-                if (step >= start + n) {
-                    ok = false;
-                } else {
-                    pos = step;
-                    at.push_back(pos);
-                }
-            }
-            if (!ok) {
-                continue;
-            }
-            matched = true;
-            at.push_back(start + n);
-            for (size_t k = 0; k + 1 < at.size(); ++k) {
-                const Point64 a = in[at[k] % n];
-                const Point64 b = in[at[k + 1] % n];
-                for (size_t i = at[k] + 1; i < at[k + 1]; ++i) {
-                    worst = std::max(worst, distanceToSegment(in[i % n], a, b));
+        // A coordinate that repeats in the input makes the matching of output
+        // vertices to input positions ambiguous, so the smallest deviation over
+        // every matching is taken: for each start holding out[0], a dynamic
+        // programme over the output vertices, each placed at one of the input
+        // positions holding it, strictly after the previous one.
+        std::vector<std::vector<size_t>> positions(out.size());
+        for (size_t k = 0; k < out.size(); ++k) {
+            for (size_t i = 0; i < n; ++i) {
+                if (in[i] == out[k]) {
+                    positions[k].push_back(i);
                 }
             }
         }
-        if (!matched) {
+        const auto spanDeviation = [&](size_t from, size_t to) {
+            double d = 0.0;
+            for (size_t i = from + 1; i < to; ++i) {
+                d = std::max(d, distanceToSegment(in[i % n], in[from % n], in[to % n]));
+            }
+            return d;
+        };
+        double bestRing = infinity;
+        for (size_t start : positions[0]) {
+            // best[j]: the smallest deviation so far with the current output
+            // vertex at unrolled input position at[j], within (start, start + n).
+            std::vector<size_t> at{start};
+            std::vector<double> best{0.0};
+            for (size_t k = 1; k < out.size(); ++k) {
+                std::vector<size_t> nextAt;
+                std::vector<double> nextBest;
+                for (size_t p : positions[k]) {
+                    const size_t q = p > start ? p : p + n;
+                    if (q >= start + n) {
+                        continue;
+                    }
+                    double cost = infinity;
+                    for (size_t j = 0; j < at.size(); ++j) {
+                        if (at[j] < q && best[j] < infinity) {
+                            cost = std::min(cost, std::max(best[j], spanDeviation(at[j], q)));
+                        }
+                    }
+                    nextAt.push_back(q);
+                    nextBest.push_back(cost);
+                }
+                at = std::move(nextAt);
+                best = std::move(nextBest);
+            }
+            for (size_t j = 0; j < at.size(); ++j) {
+                if (best[j] < infinity) {
+                    bestRing = std::min(bestRing, std::max(best[j], spanDeviation(at[j], start + n)));
+                }
+            }
+        }
+        if (bestRing == infinity) {
             return infinity;
         }
+        worst = std::max(worst, bestRing);
     }
     return worst;
 }

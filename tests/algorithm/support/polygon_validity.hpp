@@ -18,7 +18,9 @@ bool polygonIsValid(const Polygon& polygon, std::string* why);
 /// The largest distance from an input vertex the output dropped to the output
 /// segment that replaced it, ring by ring. Needs the output to be a subset of
 /// the input in the input's cyclic order, with the same ring count; returns
-/// +infinity when it is not.
+/// +infinity when it is not. Where a coordinate repeats in a ring, an output
+/// vertex can be matched to more than one input position; the result is the
+/// smallest deviation over every matching in cyclic order.
 double maxDeviation(const Polygon& input, const Polygon& output);
 
 } // namespace slideio::processor::testsupport
