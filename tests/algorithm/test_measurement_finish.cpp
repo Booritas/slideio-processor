@@ -7,6 +7,7 @@
 #include <slideio/processor/pipeline/standard_measurements.hpp>
 
 #include <detail/measurement_finish.hpp>
+#include <algorithm/support/polygon_validity.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
 #include <slideio/slideio/scene.hpp>
@@ -14,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <cmath>
 #include <limits>
 #include <memory>
 #include <string>
@@ -340,4 +342,203 @@ TEST(SceneCalibration, SameRuleAsTheRun) {
     EXPECT_EQ(scenePixelSizeMicrons(sceneWith(-0.25e-6, -0.25e-6)), 0.0);
     EXPECT_NEAR(scenePixelSizeMicrons(sceneWith(0.25e-6, 0.25e-6 * (1.0 + 5e-7))), 0.25 * (1.0 + 2.5e-7), 1e-12);
     EXPECT_EQ(scenePixelSizeMicrons(sceneWith(0.25e-6, 0.25e-6 * (1.0 + 5e-6))), 0.0);
+}
+
+namespace {
+
+using Rings = std::vector<std::vector<Point64>>;
+
+Rings ringsOf(const Polygon& polygon) {
+    Rings rings;
+    for (int32_t ring = 0; ring < polygon.ringCount(); ++ring) {
+        std::vector<Point64> points(static_cast<size_t>(polygon.ringPointCount(ring)));
+        polygon.ringPoints(ring, points.data(), static_cast<int64_t>(points.size()));
+        rings.push_back(points);
+    }
+    return rings;
+}
+
+// An outer ring with a 40-step staircase for one edge, lying along the
+// diagonal; every step vertex is within 0.71 of the line through the corners.
+// @p holes are (x, y, side) squares well inside the region.
+Polygon staircase(const std::vector<std::vector<int64_t>>& holes = {}) {
+    std::vector<Point64> ring = {{0, 0}};
+    for (int64_t i = 0; i < 40; ++i) {
+        ring.push_back({i + 1, i});
+        ring.push_back({i + 1, i + 1});
+    }
+    ring.push_back({0, 40});
+    Polygon polygon;
+    polygon.addRing(ring.data(), static_cast<int64_t>(ring.size()), false);
+    for (const std::vector<int64_t>& h : holes) {
+        addBox(polygon, h[0], h[1], h[2], h[2], true);
+    }
+    return polygon;
+}
+
+const ObjectFinishContext kUnitScale{0.0, 0, 1.0};
+
+ObjectRecord boxRecord(int64_t x, int64_t y, int64_t w, int64_t h) {
+    Polygon polygon;
+    addBox(polygon, x, y, w, h, false);
+    return recordOf(polygon);
+}
+
+bool sameRecords(const ObjectRecord& a, const ObjectRecord& b) {
+    if (ringsOf(a.geometry()) != ringsOf(b.geometry()) || a.measurements().count() != b.measurements().count()) {
+        return false;
+    }
+    for (int32_t i = 0; i < a.measurements().count(); ++i) {
+        Measurement other;
+        if (!b.measurements().find(a.measurements().at(i).name(), other) ||
+            other.value() != a.measurements().at(i).value()) {
+            return false;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+TEST(MeasurementFinish, DefaultOutlineRulesChangeNothing) {
+    for (const bool keepHoles : {true, false}) {
+        const detail::MeasurementPlan plain(MeasurementSelection::standard(), 0.0, 0.0, keepHoles);
+        const detail::MeasurementPlan withRules(MeasurementSelection::standard(), 0.0, 0.0, keepHoles,
+                                                detail::OutlineRules());
+        for (ObjectRecord (*make)() : {&rectangleRecord, &squareWithHoleRecord}) {
+            ObjectRecord a = make();
+            ObjectRecord b = make();
+            ASSERT_TRUE(plain.finish(a, kHalfMicron));
+            ASSERT_TRUE(withRules.finish(b, kHalfMicron));
+            EXPECT_TRUE(sameRecords(a, b)) << "keepHoles " << keepHoles;
+        }
+    }
+}
+
+TEST(MeasurementFinish, HoleBelowBoundRemovedEqualKept) {
+    Polygon polygon;
+    addBox(polygon, 0, 0, 100, 100, false);
+    addBox(polygon, 10, 10, 3, 5, true);  // area 15
+    addBox(polygon, 50, 50, 4, 4, true);  // area 16
+    ObjectRecord record = recordOf(polygon);
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                       detail::OutlineRules{16, 0.0});
+    ASSERT_TRUE(plan.finish(record, kUnitScale));
+    ASSERT_EQ(record.geometry().ringCount(), 2);
+    EXPECT_TRUE(record.geometry().ringIsHole(1));
+    EXPECT_EQ(record.geometry().ringPointCount(1), 4);
+    EXPECT_EQ(value(record, "area"), 10000.0 - 16.0);
+    EXPECT_EQ(value(record, "perimeter"), record.geometry().perimeter());
+}
+
+TEST(MeasurementFinish, AllHolesRemovedThenSimplified) {
+    const Polygon input = staircase({{5, 30, 2}, {10, 35, 2}});
+    ObjectRecord record = recordOf(input);
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                       detail::OutlineRules{5, 1.0});
+    ASSERT_TRUE(plan.finish(record, kUnitScale));
+    const Polygon& out = record.geometry();
+    ASSERT_EQ(out.ringCount(), 1);
+    EXPECT_LT(out.ringPointCount(0), input.ringPointCount(0));
+    std::string why;
+    EXPECT_TRUE(testsupport::polygonIsValid(out, &why)) << why;
+    EXPECT_EQ(out.anchor(), input.anchor());
+    EXPECT_EQ(value(record, "area"), out.area());
+    EXPECT_EQ(value(record, "perimeter"), out.perimeter());
+}
+
+TEST(MeasurementFinish, ToleranceUsesLevelScale) {
+    const detail::MeasurementPlan coarse(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                         detail::OutlineRules{0, 0.25});
+    const detail::MeasurementPlan level0(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                         detail::OutlineRules{0, 1.0});
+    ObjectRecord a = recordOf(staircase());
+    ObjectRecord b = recordOf(staircase());
+    ASSERT_TRUE(coarse.finish(a, ObjectFinishContext{0.0, 1, 4.0}));
+    ASSERT_TRUE(level0.finish(b, kUnitScale));
+    EXPECT_EQ(ringsOf(a.geometry()), ringsOf(b.geometry()));
+    EXPECT_LT(a.geometry().ringPointCount(0), staircase().ringPointCount(0));
+    // At scale 1 the same 0.25 tolerance keeps the whole staircase.
+    ObjectRecord c = recordOf(staircase());
+    ASSERT_TRUE(coarse.finish(c, kUnitScale));
+    EXPECT_EQ(c.geometry().ringPointCount(0), staircase().ringPointCount(0));
+}
+
+TEST(MeasurementFinish, RegionBoundIsMaxOfBoth) {
+    const auto kept = [](double regionBound, int64_t holeBound) {
+        const detail::MeasurementPlan plan(MeasurementSelection::standard(), regionBound, 0.0, true,
+                                           detail::OutlineRules{holeBound, 0.0});
+        ObjectRecord record = boxRecord(0, 0, 4, 20);  // area 80
+        return plan.finish(record, kUnitScale);
+    };
+    EXPECT_FALSE(kept(50.0, 100));
+    EXPECT_FALSE(kept(100.0, 50));
+    EXPECT_TRUE(kept(50.0, 0));
+}
+
+TEST(MeasurementFinish, IslandDiscardedWithItsHole) {
+    const auto outerWithHole = [] {
+        Polygon polygon;
+        addBox(polygon, 0, 0, 100, 100, false);
+        addBox(polygon, 40, 40, 10, 10, true);
+        return recordOf(polygon);
+    };
+    {
+        const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                           detail::OutlineRules{101, 0.0});
+        ObjectRecord parent = outerWithHole();
+        ObjectRecord island = boxRecord(43, 43, 4, 4);
+        ASSERT_TRUE(plan.finish(parent, kUnitScale));
+        EXPECT_EQ(parent.geometry().ringCount(), 1);
+        EXPECT_EQ(value(parent, "area"), 10000.0);
+        EXPECT_FALSE(plan.finish(island, kUnitScale));
+    }
+    {
+        // The bound is inclusive: a hole of exactly 100 stays.
+        const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                           detail::OutlineRules{100, 0.0});
+        ObjectRecord parent = outerWithHole();
+        ASSERT_TRUE(plan.finish(parent, kUnitScale));
+        EXPECT_EQ(parent.geometry().ringCount(), 2);
+        EXPECT_EQ(value(parent, "area"), 9900.0);
+    }
+}
+
+TEST(MeasurementFinish, IslandKeptWithItsHole) {
+    Polygon polygon;
+    addBox(polygon, 0, 0, 200, 200, false);
+    addBox(polygon, 80, 80, 30, 30, true);
+    ObjectRecord parent = recordOf(polygon);
+    ObjectRecord island = boxRecord(89, 89, 12, 12);
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                       detail::OutlineRules{100, 0.0});
+    ASSERT_TRUE(plan.finish(parent, kUnitScale));
+    ASSERT_TRUE(plan.finish(island, kUnitScale));
+    EXPECT_EQ(parent.geometry().ringCount(), 2);
+    EXPECT_EQ(value(island, "area"), 144.0);
+}
+
+TEST(MeasurementFinish, MicrometreFormsFollowStoredGeometry) {
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                       detail::OutlineRules{0, 1.0});
+    const Polygon input = staircase();
+    ObjectRecord record = recordOf(input);
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    ASSERT_NE(record.geometry().area(), input.area());
+    EXPECT_EQ(value(record, "area"), record.geometry().area());
+    EXPECT_EQ(value(record, "area.um2"), value(record, "area") * 0.25);
+    EXPECT_EQ(value(record, "perimeter.um"), value(record, "perimeter") * 0.5);
+}
+
+TEST(MeasurementFinish, BadLevelScaleThrows) {
+    const detail::MeasurementPlan simplifying(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                              detail::OutlineRules{0, 1.0});
+    for (const double scale : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()}) {
+        ObjectRecord record = rectangleRecord();
+        EXPECT_THROW(simplifying.finish(record, ObjectFinishContext{0.0, 0, scale}), InternalError) << scale;
+    }
+    const detail::MeasurementPlan plain(MeasurementSelection::standard(), 0.0, 0.0, true,
+                                        detail::OutlineRules{0, 0.0});
+    ObjectRecord record = rectangleRecord();
+    EXPECT_NO_THROW(plain.finish(record, ObjectFinishContext{0.0, 0, 0.0}));
 }

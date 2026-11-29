@@ -27,9 +27,11 @@ class FinishingSink : public ObjectSink {
 public:
     /// `producers` pairs each layer with the one operation producing it; both the
     /// target and the operations are borrowed and must outlive the sink.
+    /// `levelScale` is the analysis level's scale, level-0 pixels per level pixel.
     /// `droppedByFilter`, when not null, counts the discarded records.
     FinishingSink(ObjectSink& target, std::vector<std::pair<LayerId, const Operation*>> producers,
-                  double pixelSizeMicrons, int32_t level, std::atomic<int64_t>* droppedByFilter = nullptr);
+                  double pixelSizeMicrons, int32_t level, double levelScale,
+                  std::atomic<int64_t>* droppedByFilter = nullptr);
 
     /// As emitKept().
     void emit(const ObjectRecord& record) override;

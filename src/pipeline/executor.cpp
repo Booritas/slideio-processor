@@ -502,7 +502,8 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
             producers.emplace_back(plan.targetLayers[k], operations[k].get());
         }
     }
-    detail::FinishingSink finishing(sink, std::move(producers), pixelSizeMicrons, plan.level, &state.counters.droppedByFilter);
+    detail::FinishingSink finishing(sink, std::move(producers), pixelSizeMicrons, plan.level,
+                                    state.selector->scaleOfLevel(plan.level), &state.counters.droppedByFilter);
 
     detail::Bindings bindings;
     bindings.objectSink = &finishing;

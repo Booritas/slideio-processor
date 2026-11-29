@@ -9,10 +9,11 @@
 namespace slideio::processor::detail {
 
 FinishingSink::FinishingSink(ObjectSink& target, std::vector<std::pair<LayerId, const Operation*>> producers,
-                             double pixelSizeMicrons, int32_t level, std::atomic<int64_t>* droppedByFilter)
+                             double pixelSizeMicrons, int32_t level, double levelScale,
+                             std::atomic<int64_t>* droppedByFilter)
     : target_(target),
       producers_(std::move(producers)),
-      context_{pixelSizeMicrons, level},
+      context_{pixelSizeMicrons, level, levelScale},
       droppedByFilter_(droppedByFilter) {
     // A producer without a finishing step is treated as no producer: its
     // records pass on unchanged, uncopied and uncounted.

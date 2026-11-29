@@ -30,6 +30,15 @@ bool parseMeasurementSelection(const char* text, MeasurementSelection& selection
 /// enumerator order, separated by commas; empty for an empty selection.
 std::string formatMeasurementSelection(const MeasurementSelection& selection);
 
+/// How a segmenter reshapes an object's outline when holes are kept: holes of
+/// less area than @p minimumHoleAreaPx (square level-0 pixels) are removed, and
+/// the rings are simplified to @p simplifyTolerancePx level pixels. Both 0 leave
+/// the outline as it is.
+struct OutlineRules {
+    int64_t minimumHoleAreaPx = 0;
+    double simplifyTolerancePx = 0.0;
+};
+
 /// What a segmenter does to each of its objects in Operation::finishObject():
 /// hole rules, area filters and the selected measurements, applied the same
 /// way to an object found whole in one tile and to one merged across seams.
@@ -39,17 +48,25 @@ public:
     /// @p minimumAreaPx and @p maximumAreaPx bound the object's final area in
     /// square level-0 pixels, inclusive; 0 leaves that side unbounded. With
     /// @p keepHoles false, hole rings are removed. The caller has checked the
-    /// values.
+    /// values. With @p keepHoles true, @p outline applies in finish().
     MeasurementPlan(const MeasurementSelection& selection, double minimumAreaPx, double maximumAreaPx,
-                    bool keepHoles);
+                    bool keepHoles, const OutlineRules& outline = OutlineRules());
 
     /// Finishes @p record, whose rings are normalised and whose standard
     /// measurements (`area`, `perimeter`, `intensity.<c>.*`) are applied:
     /// - without holes kept, removes the hole rings and recomputes `area` and
     ///   `perimeter` from the outer rings (intensity stays over the object's
     ///   own pixels);
+    /// - with holes kept and outline rules set, removes the holes below
+    ///   minimumHoleAreaPx, then simplifies every ring with the tolerance
+    ///   simplifyTolerancePx * context.levelScale (level-0 pixels), then
+    ///   recomputes `area` and `perimeter` from the stored geometry when either
+    ///   step changed it; throws InternalError when a tolerance is set and
+    ///   context.levelScale is not finite and positive;
     /// - returns false, discarding the object, when its area is outside the
-    ///   bounds;
+    ///   bounds, the lower one being the larger of minimumAreaPx and
+    ///   minimumHoleAreaPx when holes are kept (a tissue island inside a removed
+    ///   hole is smaller than the hole, so it goes with it);
     /// - sets `centroid.x`, `centroid.y` (area-weighted, unrounded, by the
     ///   shoelace formula in double) and `boundingBox.x`, `.y`, `.width`,
     ///   `.height` when selected, in level-0 pixels;
@@ -70,6 +87,7 @@ private:
     double minimumAreaPx_;
     double maximumAreaPx_;
     bool keepHoles_;
+    OutlineRules outline_;
 };
 
 } // namespace slideio::processor::detail

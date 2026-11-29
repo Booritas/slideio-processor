@@ -301,6 +301,7 @@ bool ComponentsOperation::finishObject(ObjectRecord& record, const ObjectFinishC
     if (finishContext_) {
         record.measurements().set("finishPixelSize", context.pixelSizeMicrons, MeasurementUnit::Micrometres);
         record.measurements().set("finishLevel", static_cast<double>(context.level), MeasurementUnit::Dimensionless);
+        record.measurements().set("finishLevelScale", context.levelScale, MeasurementUnit::Dimensionless);
     }
     if (finishTag_) {
         record.measurements().set("finished", 1.0, MeasurementUnit::Dimensionless);

@@ -440,3 +440,33 @@ TEST(OperationContext, CountDroppedPixelsRejectsNegative) {
     }
     EXPECT_EQ(p.droppedPixelCount(), 0);
 }
+
+TEST(Executor, FinishContextCarriesLevelScale) {
+    ts::registerTestOperations();
+    // Level 1 is 2.5 times smaller than level 0, a scale no power-of-two default could fake.
+    auto scene = ts::makeSyntheticScene(
+        {{1000, 600, 0, 0}, {400, 240, 0, 0}}, {slideio::DataType::DT_Byte},
+        [](int, int64_t x, int64_t y) { return x >= 50 && x < 100 && y >= 40 && y < 90 ? 255.0 : 0.0; });
+    ASSERT_EQ(scene->getNumZoomLevels(), 2);
+    const double expected = static_cast<double>(scene->getLevelInfo(0)->getSize().width) /
+                            static_cast<double>(scene->getLevelInfo(1)->getSize().width);
+    ASSERT_GT(expected, 1.0);
+    ASSERT_NE(expected, 2.0);
+    for (int32_t level = 0; level <= 1; ++level) {
+        OperationParameters parameters;
+        parameters.setBool("finishContext", true);
+        PipelineSpec spec;
+        spec.analysisLevel(level).operation("test.components", parameters);
+        ts::CollectingObjectSink objects;
+        Pipeline p(scene, config(128, 2), spec);
+        p.bindLayer("objects", LayerId(3));
+        p.runInto(objects, nullptr, CancellationToken());
+        const std::vector<ObjectRecord> records = objects.records();
+        ASSERT_FALSE(records.empty()) << "level " << level;
+        for (const ObjectRecord& record : records) {
+            Measurement seen;
+            ASSERT_TRUE(record.measurements().find("finishLevelScale", seen));
+            EXPECT_DOUBLE_EQ(seen.value(), level == 0 ? 1.0 : expected) << "level " << level;
+        }
+    }
+}

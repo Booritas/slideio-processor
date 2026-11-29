@@ -144,6 +144,7 @@ struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS IntensityPartial {
 struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS ObjectFinishContext {
     double  pixelSizeMicrons; ///< The level-0 pixel size in micrometres; 0 when unknown.
     int32_t level;            ///< The run's analysis level.
+    double  levelScale = 1.0; ///< The analysis level's scale, level-0 pixels per level pixel; 1.0 by default.
 };
 
 /**
@@ -857,11 +858,12 @@ public:
      * Called once for every object the operation produces, whether it was
      * found whole in one tile or merged from seam fragments, after its rings
      * are normalised and its standard measurements applied, so one rule treats
-     * both. It may add or remove measurements and remove hole rings; it must
-     * not change the outer ring, whose topmost-leftmost vertex is the object's
-     * identity, nor the layer.
+     * both. It may add or remove measurements, remove hole rings, and replace
+     * any ring with a valid ring of a subset of its vertices, provided the
+     * polygon stays valid and its anchor (Polygon::anchor(), the topmost-leftmost
+     * vertex that is the object's identity) and layer are unchanged.
      * @param record The object, in level-0 coordinates; finished in place.
-     * @param context The run's pixel size and analysis level.
+     * @param context The run's pixel size, analysis level and that level's scale.
      * @return True to keep the object, false to discard it, which the run
      * counts; true by default, leaving the record unchanged.
      * @throws Whatever the implementation throws; the run fails with it.

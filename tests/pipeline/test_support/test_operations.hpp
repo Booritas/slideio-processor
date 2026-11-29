@@ -117,7 +117,7 @@ private:
 /// is false, so the run never calls finishObject().
 /// When bool parameter "finishContext" is true (default false), it also records the
 /// ObjectFinishContext it was given: "finishPixelSize" (Micrometres) and
-/// "finishLevel" (Dimensionless).
+/// "finishLevel" and "finishLevelScale" (both Dimensionless).
 /// When bool parameter "eightConnected" is true (default false), components are
 /// 8-connected instead: labelled with diagonal neighbours, traced turning left
 /// where a component touches itself diagonally (one outer ring through that

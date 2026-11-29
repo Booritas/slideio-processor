@@ -184,7 +184,7 @@ TEST(ObjectFinishing, TileFilterCountsOnlyWhatFinishingKeeps) {
     parameters.setDouble("finishMinArea", 50.0);
     const OperationPtr producer = OperationCatalog::instance().create("test.components", parameters);
     ts::CollectingObjectSink target;
-    detail::FinishingSink finishing(target, {{kLayer, producer.get()}}, 0.0, 0);
+    detail::FinishingSink finishing(target, {{kLayer, producer.get()}}, 0.0, 0, 1.0);
     detail::RunCounters counters;
     detail::TileObjectFilter filter(&finishing, Rect64{0, 0, 100, 100}, nullptr, nullptr, counters);
 
@@ -252,7 +252,7 @@ TEST(ObjectFinishing, OwnedRecordsAreNotCopied) {
     parameters.setDouble("finishMinArea", 50.0);
     const OperationPtr producer = OperationCatalog::instance().create("test.components", parameters);
     OwnershipSink target;
-    detail::FinishingSink finishing(target, {{kLayer, producer.get()}}, 0.0, 0);
+    detail::FinishingSink finishing(target, {{kLayer, producer.get()}}, 0.0, 0, 1.0);
     detail::RunCounters counters;
     detail::TileObjectFilter filter(&finishing, Rect64{0, 0, 100, 100}, nullptr, nullptr, counters);
 
@@ -335,7 +335,7 @@ TEST(ObjectFinishing, FinishingIsTheDefault) {
     // So the sink calls its finishObject(), which discards the record.
     ts::CollectingObjectSink target;
     std::atomic<int64_t> dropped{0};
-    detail::FinishingSink finishing(target, {{kLayer, &operation}}, 0.0, 0, &dropped);
+    detail::FinishingSink finishing(target, {{kLayer, &operation}}, 0.0, 0, 1.0, &dropped);
     EXPECT_FALSE(finishing.emitKept(squareRecord(true)));
     EXPECT_EQ(target.emittedCount(), 0);
     EXPECT_EQ(dropped.load(), 1);

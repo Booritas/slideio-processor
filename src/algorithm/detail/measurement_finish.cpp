@@ -1,10 +1,12 @@
 // Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7
 #include "detail/measurement_finish.hpp"
+#include "detail/ring_simplify.hpp"
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/measurement.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <string>
@@ -102,6 +104,19 @@ bool endsWith(const std::string& text, const char* suffix) {
     return text.size() >= n && text.compare(text.size() - n, n, suffix) == 0;
 }
 
+// The area of one ring, in square pixels: the shoelace sum relative to the
+// ring's first vertex, in double, so it is exact for any ring of a valid polygon.
+double ringArea(const std::vector<Point64>& points) {
+    double twice = 0.0;
+    for (size_t i = 0; i < points.size(); ++i) {
+        const Point64& p0 = points[i];
+        const Point64& p1 = points[(i + 1) % points.size()];
+        twice += static_cast<double>(p0.x - points[0].x) * static_cast<double>(p1.y - points[0].y) -
+                 static_cast<double>(p1.x - points[0].x) * static_cast<double>(p0.y - points[0].y);
+    }
+    return std::fabs(twice) / 2.0;
+}
+
 // The spellings of the MeasurementKind enumerators, by value.
 constexpr const char* const kKindSpellings[] = {"Area",          "Perimeter",       "Centroid",
                                                 "BoundingBox",   "IntensityMean",   "IntensityStdDev",
@@ -156,7 +171,7 @@ std::string formatMeasurementSelection(const MeasurementSelection& selection) {
 }
 
 MeasurementPlan::MeasurementPlan(const MeasurementSelection& selection, double minimumAreaPx,
-                                 double maximumAreaPx, bool keepHoles)
+                                 double maximumAreaPx, bool keepHoles, const OutlineRules& outline)
     : area_(selection.contains(MeasurementKind::Area)),
       perimeter_(selection.contains(MeasurementKind::Perimeter)),
       centroid_(selection.contains(MeasurementKind::Centroid)),
@@ -165,7 +180,7 @@ MeasurementPlan::MeasurementPlan(const MeasurementSelection& selection, double m
       stddev_(selection.contains(MeasurementKind::IntensityStdDev)),
       minimum_(selection.contains(MeasurementKind::IntensityMin)),
       maximum_(selection.contains(MeasurementKind::IntensityMax)), minimumAreaPx_(minimumAreaPx),
-      maximumAreaPx_(maximumAreaPx), keepHoles_(keepHoles) {}
+      maximumAreaPx_(maximumAreaPx), keepHoles_(keepHoles), outline_(outline) {}
 
 bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& context) const {
     MeasurementSet& set = record.measurements();
@@ -190,11 +205,55 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
             set.set("perimeter", outer.perimeter(), MeasurementUnit::Pixels);
         }
     }
+    double minimumAreaPx = minimumAreaPx_;
+    if (keepHoles_ && (outline_.minimumHoleAreaPx > 0 || outline_.simplifyTolerancePx > 0.0)) {
+        bool changed = false;
+        if (outline_.simplifyTolerancePx > 0.0 && !(std::isfinite(context.levelScale) && context.levelScale > 0.0)) {
+            throw InternalError("levelScale must be finite and positive");
+        }
+        if (outline_.minimumHoleAreaPx > 0) {
+            // Holes below the bound go; a tissue island inside one is smaller
+            // still, and the area bound below discards it.
+            const Polygon& source = record.geometry();
+            std::vector<Point64> points;
+            std::vector<bool> keep(static_cast<size_t>(source.ringCount()), true);
+            bool anyRemoved = false;
+            for (int32_t ring = 0; ring < source.ringCount(); ++ring) {
+                if (source.ringIsHole(ring)) {
+                    readRing(source, ring, points);
+                    if (ringArea(points) < static_cast<double>(outline_.minimumHoleAreaPx)) {
+                        keep[static_cast<size_t>(ring)] = false;
+                        anyRemoved = true;
+                    }
+                }
+            }
+            if (anyRemoved) {
+                Polygon reduced;
+                for (int32_t ring = 0; ring < source.ringCount(); ++ring) {
+                    if (keep[static_cast<size_t>(ring)]) {
+                        readRing(source, ring, points);
+                        reduced.addRing(points.data(), static_cast<int64_t>(points.size()), source.ringIsHole(ring));
+                    }
+                }
+                record.setGeometry(reduced);
+                changed = true;
+            }
+        }
+        if (outline_.simplifyTolerancePx > 0.0) {
+            record.setGeometry(simplifyPolygon(record.geometry(), outline_.simplifyTolerancePx * context.levelScale));
+            changed = true;
+        }
+        if (changed) {
+            set.set("area", record.geometry().area(), MeasurementUnit::SquarePixels);
+            set.set("perimeter", record.geometry().perimeter(), MeasurementUnit::Pixels);
+        }
+        minimumAreaPx = std::max(minimumAreaPx, static_cast<double>(outline_.minimumHoleAreaPx));
+    }
     const Polygon& geometry = record.geometry();
 
     Measurement found;
     const double area = set.find("area", found) ? found.value() : geometry.area();
-    if ((minimumAreaPx_ > 0.0 && area < minimumAreaPx_) || (maximumAreaPx_ > 0.0 && area > maximumAreaPx_)) {
+    if ((minimumAreaPx > 0.0 && area < minimumAreaPx) || (maximumAreaPx_ > 0.0 && area > maximumAreaPx_)) {
         return false;
     }
     const double perimeter = set.find("perimeter", found) ? found.value() : geometry.perimeter();
