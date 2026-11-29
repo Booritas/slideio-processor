@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -195,4 +196,65 @@ TEST(PolygonValidity, AcceptsVertexContact) {
                                      {{{0, 4}, {4, 2}, {4, 6}}, true}});
     EXPECT_TRUE(polygonIsValid(holed, &why)) << why;
     EXPECT_TRUE(polygonIsValid(randomBlob(12345, 40, 300), &why)) << why;
+}
+
+TEST(PolygonValidity, DetectsCrossingThroughSharedVertex) {
+    // One ring visits (4,4) twice, once going SW to NE and once SE to NW: an X.
+    const Polygon polygon = polygonOf({{{{0, 2}, {4, 4}, {8, 8}, {8, 0}, {4, 4}, {0, 8}}, false}});
+    std::string why;
+    EXPECT_FALSE(polygonIsValid(polygon, &why));
+    EXPECT_NE(why.find("cross"), std::string::npos) << why;
+}
+
+TEST(PolygonValidity, DetectsRingPassingThroughVertexToOtherSide) {
+    // B has vertices on A's bottom and top edges and passes from outside to
+    // inside at the first and from inside to outside at the second.
+    const Polygon polygon = polygonOf({{{{0, 0}, {10, 0}, {10, 10}, {0, 10}}, false},
+                                       {{{2, -5}, {5, 0}, {8, 5}, {5, 10}, {2, 15}, {-3, 15}, {-3, -5}}, false}});
+    std::string why;
+    EXPECT_FALSE(polygonIsValid(polygon, &why));
+    EXPECT_NE(why.find("cross"), std::string::npos) << why;
+}
+
+TEST(PolygonValidity, AcceptsTouchesFromOwnSides) {
+    // A diamond inside a square, touching two of its edges at vertices.
+    const Polygon inside = polygonOf({{{{0, 0}, {10, 0}, {10, 10}, {0, 10}}, false},
+                                      {{{5, 0}, {8, 5}, {5, 10}, {2, 5}}, false}});
+    std::string why;
+    EXPECT_TRUE(polygonIsValid(inside, &why)) << why;
+    // Two squares sharing a corner.
+    const Polygon corner = polygonOf({{{{0, 0}, {4, 0}, {4, 4}, {0, 4}}, false},
+                                      {{{4, 4}, {8, 4}, {8, 8}, {4, 8}}, false}});
+    EXPECT_TRUE(polygonIsValid(corner, &why)) << why;
+}
+
+TEST(RingSimplify, RepeatedCoordinatesSurvive) {
+    // A ring touching itself at (20,20); at tolerance 25 plain Douglas-Peucker
+    // would drop both visits (each is 20 from the chord that replaces it).
+    const Polygon touching = polygonOf({{{{0, 0}, {40, 0}, {20, 20}, {40, 40}, {0, 40}, {20, 20}}, false}});
+    const Polygon touchOut = simplifyPolygon(touching, 25.0);
+    ASSERT_EQ(touchOut.ringCount(), 1);
+    const Ring touchRing = ringOf(touchOut, 0);
+    EXPECT_EQ(std::count(touchRing.begin(), touchRing.end(), Point64{20, 20}), 2);
+    std::string why;
+    EXPECT_TRUE(polygonIsValid(touchOut, &why)) << why;
+
+    // A hole touching its outer ring at (0,20), a vertex of both and collinear
+    // on the outer ring, so only the repeated-coordinate rule keeps it.
+    const Polygon holed = polygonOf({{{{0, 0}, {40, 0}, {40, 40}, {0, 40}, {0, 20}}, false},
+                                     {{{0, 20}, {10, 10}, {20, 20}, {10, 30}}, true}});
+    EXPECT_TRUE(polygonIsValid(holed, &why)) << "input: " << why;
+    for (double tolerance : {3.0, 25.0}) {
+        const Polygon out = simplifyPolygon(holed, tolerance);
+        ASSERT_EQ(out.ringCount(), 2);
+        for (int32_t r = 0; r < 2; ++r) {
+            const Ring ring = ringOf(out, r);
+            EXPECT_NE(std::find(ring.begin(), ring.end(), Point64{0, 20}), ring.end());
+        }
+        // At 25 the plain simplifier cuts the outer corner across the hole (the
+        // crossing checks of a later task prevent that), so only 3 is judged.
+        if (tolerance == 3.0) {
+            EXPECT_TRUE(polygonIsValid(out, &why)) << why;
+        }
+    }
 }

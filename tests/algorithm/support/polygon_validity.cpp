@@ -91,6 +91,75 @@ double twiceArea(const Ring& ring) {
     return sum;
 }
 
+struct Ray {
+    int64_t x;
+    int64_t y;
+};
+
+// The angular order of two directions, counter-clockwise from ref (in [0, 2 pi)).
+bool angleBefore(Ray ref, Ray a, Ray b) {
+    const auto half = [&](Ray w) {
+        const int64_t c = ref.x * w.y - ref.y * w.x;
+        const int64_t d = ref.x * w.x + ref.y * w.y;
+        return (c > 0 || (c == 0 && d > 0)) ? 0 : 1;
+    };
+    const int ha = half(a);
+    const int hb = half(b);
+    if (ha != hb) {
+        return ha < hb;
+    }
+    return a.x * b.y - a.y * b.x > 0;
+}
+
+// True when direction v lies strictly between u1 and u2, counter-clockwise from u1.
+bool inSector(Ray u1, Ray u2, Ray v) {
+    return angleBefore(u1, v, u2);
+}
+
+// Two strands through one point, each given by its two outgoing directions,
+// cross when the second's directions fall on opposite sides of the first.
+bool strandsCross(const Ray (&a)[2], const Ray (&b)[2]) {
+    return inSector(a[0], a[1], b[0]) != inSector(a[0], a[1], b[1]);
+}
+
+// Looks for a crossing at a contact point: at each vertex, the strands passing
+// through it (a ring's two edges at a vertex, or an edge through its interior)
+// may touch but must not interleave.
+bool crossesAtContact(const std::vector<Ring>& rings) {
+    std::vector<Point64> points;
+    for (const Ring& ring : rings) {
+        points.insert(points.end(), ring.begin(), ring.end());
+    }
+    std::sort(points.begin(), points.end(), [](Point64 a, Point64 b) { return a.x != b.x ? a.x < b.x : a.y < b.y; });
+    points.erase(std::unique(points.begin(), points.end()), points.end());
+    for (const Point64& p : points) {
+        std::vector<std::vector<Ray>> strands;
+        for (const Ring& ring : rings) {
+            const size_t n = ring.size();
+            for (size_t i = 0; i < n; ++i) {
+                const Point64 prev = ring[(i + n - 1) % n];
+                const Point64 cur = ring[i];
+                const Point64 next = ring[(i + 1) % n];
+                if (cur == p) {
+                    strands.push_back({{prev.x - p.x, prev.y - p.y}, {next.x - p.x, next.y - p.y}});
+                } else if (!(next == p) && onSegment(p, cur, next)) {
+                    strands.push_back({{cur.x - p.x, cur.y - p.y}, {next.x - p.x, next.y - p.y}});
+                }
+            }
+        }
+        for (size_t i = 0; i < strands.size(); ++i) {
+            for (size_t j = i + 1; j < strands.size(); ++j) {
+                const Ray a[2] = {strands[i][0], strands[i][1]};
+                const Ray b[2] = {strands[j][0], strands[j][1]};
+                if (strandsCross(a, b)) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 bool fail(std::string* why, const char* text) {
     if (why != nullptr) {
         *why = text;
@@ -131,11 +200,14 @@ bool polygonIsValid(const Polygon& polygon, std::string* why) {
                 const size_t jFirst = r == s ? i + 1 : 0;
                 for (size_t j = jFirst; j < rb.size(); ++j) {
                     if (segmentsConflict(ra[i], ra[(i + 1) % ra.size()], rb[j], rb[(j + 1) % rb.size()])) {
-                        return fail(why, r == s ? "a ring is not simple" : "two rings cross or share a segment");
+                        return fail(why, r == s ? "a ring crosses itself or shares a segment" : "two rings cross or share a segment");
                     }
                 }
             }
         }
+    }
+    if (crossesAtContact(rings)) {
+        return fail(why, "rings cross at a contact point");
     }
     // Every hole vertex that is not a contact lies inside an outer ring.
     for (int32_t h = 0; h < count; ++h) {
