@@ -444,7 +444,8 @@ public:
             }
             flood.run(unreached_ == WatershedUnreached::Drop ? std::optional<int64_t>(spacing_) : std::nullopt);
             // The reach: every foreground pixel of the tile was flooded from a
-            // seed within the spacing. Checked before anything is emitted.
+            // seed within the spacing. Checked before anything is emitted; with
+            // Drop only unclaimed pixels can fail it, and they are left out.
             // A restricted run's final pass applies over the whole of every
             // tile it does not skip, and which tiles it skips or evaluates on
             // demand depends on the tile size, so a dropped pixel is counted
@@ -459,10 +460,17 @@ public:
                         continue;
                     }
                     const int32_t seed = seeds[static_cast<size_t>(i)];
-                    if (seed < 0 || std::max(std::abs(seed % width - (x + offsetX)),
-                                             std::abs(seed / width - (y + offsetY))) > spacing_) {
+                    const bool tooFar = seed >= 0 && std::max(std::abs(seed % width - (x + offsetX)),
+                                                              std::abs(seed / width - (y + offsetY))) > spacing_;
+                    if (seed < 0 || tooFar) {
                         if (unreached_ == WatershedUnreached::Fail) {
                             failReach(seed >= 0, tile.x + x, tile.y + y, floor_.has_value());
+                        }
+                        // The bounded flood never claims beyond the spacing, so a
+                        // claim from too far is a fault in it, not a pixel to drop.
+                        if (tooFar) {
+                            throw InternalError(
+                                (std::string(kName) + ": the bounded flood claimed a pixel beyond the spacing").c_str());
                         }
                         // Drop: the pixel takes no basin, so labelling sees background.
                         seeds[static_cast<size_t>(i)] = kUnreached;

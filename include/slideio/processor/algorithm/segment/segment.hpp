@@ -772,6 +772,9 @@ private:
  * **The reach is enforced.** A basin's boundary may depend only on markers
  * within `maximumMarkerSpacingPx`, which is what lets each tile decide it from
  * its own halo and keeps the result identical at every tile size (UR-SEG-3).
+ * That the halo suffices for every input is checked by tests, not proven: the
+ * reach bounds each pixel's distance to its marker, not the flood paths that
+ * decide ties between basins (SDS `06-algorithm.md` §6.7).
  * With `Fail`, the default, a foreground pixel no marker reaches, or reached
  * from a marker pixel further than the spacing, fails the tile, and so the
  * run, with InvalidArgumentError;

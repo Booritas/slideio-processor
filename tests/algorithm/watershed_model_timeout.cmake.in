@@ -2,12 +2,15 @@
 # CMakeLists.txt), after gtest_discover_tests has defined them: with
 # SLIDEIO_WATERSHED_MODEL_FULL=1 in ctest's environment (./run-tests.sh --slow),
 # the two gate tests of slideio_processor_watershed_model_tests, which otherwise
-# skip within the ordinary limit, get an hour. Only once the executable's tests
-# have been discovered, so that the names exist.
+# skip within the ordinary limit, get an hour. Only the tests ctest has defined
+# are touched: the discovered tests file of the configuration being run sets
+# slideio_processor_watershed_model_tests_TESTS in this scope, and nothing sets
+# it when that configuration has not been built, whatever other configurations
+# or earlier discovery files the directory holds.
 if("$ENV{SLIDEIO_WATERSHED_MODEL_FULL}" STREQUAL "1")
-  file(GLOB discovered "@CMAKE_CURRENT_BINARY_DIR@/slideio_processor_watershed_model_tests_*_tests.cmake")
-  if(discovered)
-    set_tests_properties(algorithm.model.WatershedModel.RandomInputs algorithm.model.WatershedModel.GeneratedShapes
-      PROPERTIES TIMEOUT 3600)
-  endif()
+  foreach(test IN ITEMS algorithm.model.WatershedModel.RandomInputs algorithm.model.WatershedModel.GeneratedShapes)
+    if(test IN_LIST slideio_processor_watershed_model_tests_TESTS)
+      set_tests_properties(${test} PROPERTIES TIMEOUT 3600)
+    endif()
+  endforeach()
 endif()

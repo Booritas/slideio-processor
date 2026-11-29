@@ -16,7 +16,8 @@ reports how much was left out (SDS `06-algorithm.md` §6.2, §6.7). Its
 acceptance criteria gained the matching check: three tile sizes give identical
 objects and identical counts of what was left out. `segment.watershed` gained
 the parameter, `unreachedForeground`; the catalog is unchanged at twenty-four
-operations, and no requirement was renumbered.
+operations, and no requirement was renumbered. A note records that the
+watershed's tile invariance is verified by tests rather than proven.
 
 **Changes in 0.16** — **UR-PIX-9 added**: the removal of objects larger than a
 caller-declared size from a binary mask, so that a stained area too large to be
@@ -566,6 +567,14 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > tile size; and the run reports how much, so a count that is nearly right
   > does not pass unnoticed. It exists because one object nobody expected —
   > a stained strand longer than the reach — otherwise fails a whole run.
+
+  > Tile invariance is verified, not proven. The reach bounds how far each
+  > pixel lies from the marker that claims it, not the flood paths that decide
+  > ties between neighbouring basins, so for v1's watershed no general argument
+  > shows that its halo suffices for every input, in either mode. The
+  > acceptance criteria above, and the comparison of tiled runs with a
+  > whole-image model (SDS `06-algorithm.md` §6.7), are the evidence; an input
+  > they miss would be a defect against UR-SEG-3, not a permitted outcome.
 
   > This requirement states a capability, not an algorithm. Marker-controlled
   > watershed is what v1 ships for it (SDS `06-algorithm.md` §6.7); nothing

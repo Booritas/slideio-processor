@@ -19,9 +19,10 @@ class SlideRun;
  * @brief What a slide run did: for each stage of the pipeline file, in file order,
  * whether it ran and what it wrote; for each export, in file order, the file and its size.
  *
- * A stage that was Complete and current is reported as not run, with 0 objects and 0
- * truncated objects. A stage that ran reports StageRunner::objectsWritten() and
- * StageRunner::truncatedObjects() of its run. An export reports its plain file name, as
+ * A stage that was Complete and current is reported as not run, with 0 objects, 0
+ * truncated objects and 0 dropped pixels. A stage that ran reports
+ * StageRunner::objectsWritten(), StageRunner::truncatedObjects() and
+ * StageRunner::droppedPixels() of its run. An export reports its plain file name, as
  * the pipeline file gives it, and the bytes of the file written.
  * @par Thread-safety
  * ThreadCompatible: const members are safe to call concurrently.

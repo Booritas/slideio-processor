@@ -217,8 +217,12 @@ public:
     // that throws is logged naming the stage. Nothing here throws, so the exception being
     // handled stays the one that propagates.
     void recordFailure(Store& store, RasterWriterPtr& rasterWriter) noexcept {
+        // A step after the pipeline (the analysis level, the status) may fail once
+        // the counts are taken; a failed run reports none of them.
         objects = 0;
         edges = 0;
+        truncated = 0;
+        dropped = 0;
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
         injectFault = gFailNextRecording.exchange(false);
 #endif
