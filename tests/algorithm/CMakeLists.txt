@@ -41,6 +41,7 @@ add_executable(slideio_processor_algorithm_tests
     test_watershed.cpp
     test_flood_model.cpp
     test_tissue_detect.cpp
+    test_tissue_simplify_real.cpp
     test_label_image.cpp
     support/harness.cpp
     support/flood_model.cpp
