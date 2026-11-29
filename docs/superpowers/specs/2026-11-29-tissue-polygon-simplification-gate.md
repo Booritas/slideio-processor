@@ -6,7 +6,7 @@ Date: 2026-11-29. Branch `feat/tissue-simplify`. Spec:
 
 ## Verdict
 
-On the owner's single-level brightfield test slide (11963 x 6985, RGB, traced at
+On the owner's single-level brightfield test slide (traced at
 level 0), `segment.tissue_detect` with `simplifyTolerancePx` 1 and
 `minimumHoleAreaPx` 256 cut the stored outline from 557,780 vertices to 53,145
 (about 10.5x), and the largest region from 524,240 vertices to 49,614. Every
@@ -18,8 +18,8 @@ evidence, not a proof.
 
 ## Measured figures
 
-Test: `TissueSimplifyReal.SlideFromEnvironment`, Release, 4 workers, Windows
-workstation, analysis level 0. All figures are from one run of the test.
+Test: `TissueSimplifyReal.SlideFromEnvironment`, Release, 4 workers,
+analysis level 0. All figures are from one run of the test.
 
 | Run | Tile | Objects | Total vertices | Largest region (vertices, holes) | Wall time |
 |---|---|---|---|---|---|
@@ -31,9 +31,7 @@ workstation, analysis level 0. All figures are from one run of the test.
 The default figures match the spec's earlier measurement on this slide (557,780
 vertices in total; largest region 524,240 with 10,513 holes), so the traced
 outline the operation produces is the one the design was sized on. The object
-count falls from 1,978 to 61 because the hole bound also removes the small
-islands that lay inside the removed holes (the documented behaviour: an island
-in a kept hole survives only at the hole bound), not because outlines were lost.
+count falls from 1,978 to 61 because the discard bound is the larger of the region bound (0) and the hole bound (256), so every object under 256 px^2 is discarded: both islands inside removed holes (the documented side effect) and standalone specks. The split between the two was not measured.
 
 ## Cost of the finish step
 
@@ -48,7 +46,7 @@ on the largest default-run polygon with its holes kept.
 | Simplified minus default, tile 1024 | 0.20 s (default 2.48 s) |
 | `simplifyPolygon` alone, largest polygon, holes kept | 0.49 s, 524,240 to 116,945 vertices |
 
-The finish step is well under the tissue stage's own time (about 16 percent at
+A repeat run gave 3.57 s default, 4.44 s simplified (0.87 s difference) at tile 256 and 2.50 s vs 2.65 s at tile 1024, with the same vertex and object counts; `simplifyPolygon` alone took 0.43 s. The finish step is well under the tissue stage's own time (about 16 percent at
 tile 256, 8 percent at tile 1024). The alone figure keeps all holes, so it is
 an upper bound for the polygon the run simplifies after the hole bound.
 
@@ -66,7 +64,7 @@ an upper bound for the polygon the run simplifies after the hole bound.
 The restriction-mask benchmark was not re-measured with the simplified store;
 it is only needed if the owner wants it. The slide was run once, at one
 tolerance and one hole bound; other slides and settings are not covered. The
-timings come from one run each on a shared workstation.
+timings come from one run each.
 
 ## Sources
 

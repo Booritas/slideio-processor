@@ -154,8 +154,8 @@ TEST(TissueSimplifyReal, SlideFromEnvironment) {
     std::shared_ptr<slideio::Scene> scene;
     try {
         scene = slideio::openSlide(path, driver)->getScene(0);
-    } catch (const std::exception& e) {
-        ADD_FAILURE() << "SLIDEIO_TISSUE_REAL_SLIDE cannot be opened: " << e.what();
+    } catch (const std::exception&) {
+        ADD_FAILURE() << "cannot open the slide named by SLIDEIO_TISSUE_REAL_SLIDE";
         return;
     }
 
