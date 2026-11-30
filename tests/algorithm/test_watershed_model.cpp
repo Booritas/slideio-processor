@@ -806,8 +806,10 @@ Summary summarise(const std::string& title, const std::vector<std::pair<Input, O
             int64_t one = 0;
             for (const auto& [in, outcome] : results) {
                 const int32_t tile = roleTiles(in.spacing)[r];
+                // A structured binding cannot be captured before C++20.
+                const auto& runs = outcome.ran;
                 const auto ran = [&](int32_t workers) {
-                    return std::any_of(outcome.ran.begin(), outcome.ran.end(),
+                    return std::any_of(runs.begin(), runs.end(),
                                        [&](const TiledRun& t) { return t.tile == tile && t.workers == workers; });
                 };
                 four += ran(4) ? 1 : 0;
@@ -1280,7 +1282,7 @@ std::shared_ptr<slideio::Scene> realRoiScene(const std::shared_ptr<slideio::Scen
     std::shared_ptr<const std::vector<uint8_t>> samples = rgb;
     return ts::makeSyntheticScene(
         {{side, side, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
-        [samples, side](int channel, int64_t x, int64_t y) {
+        [samples, side = side](int channel, int64_t x, int64_t y) {
             return x >= 0 && y >= 0 && x < side && y < side
                        ? static_cast<double>((*samples)[static_cast<size_t>((y * side + x) * 3 + channel)])
                        : 0.0;
