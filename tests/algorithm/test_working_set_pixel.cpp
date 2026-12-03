@@ -50,6 +50,19 @@ OperationParameters otsuRange(int64_t binCount) {
     return p;
 }
 
+// The histogram-threshold operations sharing Otsu's declarations.
+const char* const kHistogramThresholds[] = {"pixel.threshold_otsu", "pixel.threshold_multi_otsu",
+                                            "pixel.threshold_percentile"};
+
+// @p parameters made valid for @p name: five classes for the multi-class one,
+// the largest search scratch.
+OperationParameters forThreshold(const std::string& name, OperationParameters parameters) {
+    if (name == "pixel.threshold_multi_otsu") {
+        parameters.setInt("classes", 5);
+    }
+    return parameters;
+}
+
 } // namespace
 
 TEST(WorkingSetPixel, DeclarationsBoundTheMeasuredPeak) {
@@ -109,13 +122,18 @@ TEST(WorkingSetPixel, DeclarationsBoundTheMeasuredPeak) {
 
     // pixel.threshold_otsu: one bin per value on the types binned so, and the
     // largest bin count with a range on every type.
-    for (DataType type : {DataType::Byte, DataType::Int8, DataType::UInt16, DataType::Int16}) {
-        expectGlobalBounded("threshold_otsu default",
-                            [] { return create("pixel.threshold_otsu", OperationParameters()); }, {type});
-    }
-    for (DataType type : kAllDataTypes) {
-        expectGlobalBounded("threshold_otsu 1048576 bins",
-                            [] { return create("pixel.threshold_otsu", otsuRange(1048576)); }, {type});
+    // The same for the multi-class (five classes) and percentile operations.
+    for (const std::string name : kHistogramThresholds) {
+        for (DataType type : {DataType::Byte, DataType::Int8, DataType::UInt16, DataType::Int16}) {
+            expectGlobalBounded(name + " default",
+                                [name] { return create(name.c_str(), forThreshold(name, OperationParameters())); },
+                                {type});
+        }
+        for (DataType type : kAllDataTypes) {
+            expectGlobalBounded(name + " 1048576 bins",
+                                [name] { return create(name.c_str(), forThreshold(name, otsuRange(1048576))); },
+                                {type});
+        }
     }
 
     // pixel.threshold_adaptive: the default window and the largest, Gaussian.
@@ -191,39 +209,58 @@ void accumulateOtsuTile(Operation& op, DataType type, int32_t planes) {
     }
 }
 
-void expectOtsuStateBounded(const char* label, DataType type, int32_t planes, const OperationParameters& parameters) {
-    ts::AllocationMeter meter;
-    const OperationPtr run = create("pixel.threshold_otsu", parameters);
+void expectOtsuStateBounded(const std::string& name, const char* label, DataType type, int32_t planes,
+                            const OperationParameters& parameters) {
+    const OperationPtr run = create(name.c_str(), parameters);
     const int64_t declared = run->accumulatedStateBytes(planes);
-    for (int32_t tile = 0; tile < 3; ++tile) {
-        const int64_t before = meter.liveBytes();
-        const OperationPtr tileInstance = create("pixel.threshold_otsu", parameters);
-        accumulateOtsuTile(*tileInstance, type, planes);
-        EXPECT_LE(meter.liveBytes() - before, declared) << label << ": a tile instance, after accumulate()";
-        run->combine(*tileInstance);
+    int64_t held = 0;
+    {
+        ts::AllocationMeter meter;
+        for (int32_t tile = 0; tile < 3; ++tile) {
+            const int64_t before = meter.liveBytes();
+            const OperationPtr tileInstance = create(name.c_str(), parameters);
+            accumulateOtsuTile(*tileInstance, type, planes);
+            EXPECT_LE(meter.liveBytes() - before, declared) << label << ": a tile instance, after accumulate()";
+            run->combine(*tileInstance);
+        }
+        held = meter.liveBytes();
+        EXPECT_LE(held, declared) << label << ": the run instance, after combine()";
     }
-    EXPECT_LE(meter.liveBytes(), declared) << label << ": the run instance, after combine()";
+    // Finalising copies one channel's counts at a time and runs the rule's
+    // search on them: what the run instance holds plus that peak is within
+    // the declaration too.
+    ts::AllocationMeter finalising;
+    run->finalizeAccumulation();
+    EXPECT_LE(held + finalising.peakBytes(), declared) << label << ": the run instance, finalising";
     EXPECT_GT(declared, 0) << label;
 }
 
 } // namespace
 
 // What an instance holds between calls, after accumulate() on its tiles and
-// after combine() with the others, is within its declaration.
+// after combine() with the others, is within its declaration, and so is the
+// run instance while it finalises.
 TEST(WorkingSetPixel, OtsuStateBoundsTheMeasuredState) {
-    expectOtsuStateBounded("Byte, 4 planes", DataType::Byte, 4, OperationParameters());
-    expectOtsuStateBounded("UInt16, 3 planes", DataType::UInt16, 3, OperationParameters());
-    expectOtsuStateBounded("Float32, 2 planes, 1048576 bins", DataType::Float32, 2, otsuRange(1048576));
+    for (const std::string name : kHistogramThresholds) {
+        SCOPED_TRACE(name);
+        expectOtsuStateBounded(name, "Byte, 4 planes", DataType::Byte, 4, forThreshold(name, OperationParameters()));
+        expectOtsuStateBounded(name, "UInt16, 3 planes", DataType::UInt16, 3,
+                               forThreshold(name, OperationParameters()));
+        expectOtsuStateBounded(name, "Float32, 2 planes, 1048576 bins", DataType::Float32, 2,
+                               forThreshold(name, otsuRange(1048576)));
+    }
 }
 
 // The catalog answers an operation's state before constructing anything, as
 // the default-parameter instance does.
 TEST(WorkingSetPixel, CatalogMirrorsOtsuState) {
-    const OperationPtr instance = create("pixel.threshold_otsu", OperationParameters());
-    for (int32_t planes : {1, 2, 4}) {
-        const int64_t viaCatalog = OperationCatalog::instance().accumulatedStateBytes("pixel.threshold_otsu", planes);
-        EXPECT_GT(viaCatalog, 0);
-        EXPECT_EQ(viaCatalog, instance->accumulatedStateBytes(planes));
+    for (const std::string name : kHistogramThresholds) {
+        const OperationPtr instance = create(name.c_str(), OperationParameters());
+        for (int32_t planes : {1, 2, 4}) {
+            const int64_t viaCatalog = OperationCatalog::instance().accumulatedStateBytes(name.c_str(), planes);
+            EXPECT_GT(viaCatalog, 0) << name;
+            EXPECT_EQ(viaCatalog, instance->accumulatedStateBytes(planes)) << name;
+        }
     }
 }
 

@@ -115,7 +115,7 @@ The project builds two shared libraries:
 - **`slideio-processor-engine`** — the `pipeline` module (operations, the
   pipeline and its tile executor, seam merging, and a pipeline's lazy SlideIO
   scene) and the `algorithm` module (the operation catalog and its registry:
-  so far the fixed, Otsu and adaptive thresholds, type conversion, colour
+  so far the fixed, Otsu, multi-class Otsu, percentile and adaptive thresholds, type conversion, colour
   conversion, stain deconvolution, the Gaussian, median, Sobel, Scharr,
   Laplacian, Canny and bilateral filters, and erode, dilate, open and close,
   registered when the library loads), with `workspace` to join it later. It

@@ -1896,7 +1896,37 @@ classDiagram
         <<free functions>>
         +makeFixedThreshold(double, ThresholdDirection) OperationPtr
         +makeOtsuThreshold(ThresholdDirection) OperationPtr
+        +makeMultiOtsuThreshold(int32_t classes, int32_t cut, ThresholdDirection) OperationPtr
+        +makePercentileThreshold(double, ThresholdDirection) OperationPtr
         +makeAdaptiveThreshold(AdaptiveMethod, int32_t block, double offset, ThresholdDirection) OperationPtr
+    }
+
+    class HistogramThresholdOperation {
+        <<internal, abstract, ThreadCompatible>>
+        +accumulate(OperationContext) void
+        +combine(Operation other) void
+        +finalizeAccumulation() void
+        +apply(OperationContext) void
+        #thresholdBin(counts) int64_t*
+        #finaliseScratchBytes() int64_t
+    }
+
+    class OtsuThresholdOperation {
+        <<internal>>
+        +name() cstr
+    }
+
+    class MultiOtsuThresholdOperation {
+        <<internal>>
+        +name() cstr
+        -classes int32_t
+        -cut int32_t
+    }
+
+    class PercentileThresholdOperation {
+        <<internal>>
+        +name() cstr
+        -percentile double
     }
 
     class ThresholdDirection {
@@ -2044,6 +2074,13 @@ classDiagram
     colourFactories ..> ColourSpace
     thresholdFactories ..> ThresholdDirection
     thresholdFactories ..> AdaptiveMethod
+    Operation <|-- HistogramThresholdOperation
+    HistogramThresholdOperation <|-- OtsuThresholdOperation
+    HistogramThresholdOperation <|-- MultiOtsuThresholdOperation
+    HistogramThresholdOperation <|-- PercentileThresholdOperation
+    thresholdFactories ..> OtsuThresholdOperation : creates
+    thresholdFactories ..> MultiOtsuThresholdOperation : creates
+    thresholdFactories ..> PercentileThresholdOperation : creates
     convertFactories ..> RoundingMode
     convertFactories ..> OverflowMode
     segmentFactories ..> Operation
@@ -2076,12 +2113,12 @@ library.
 `AdaptiveMethod`, and `convertFactories` with `RoundingMode` and
 `OverflowMode` are built, in `registry.hpp`, `pixel/colour.hpp`,
 `pixel/filter.hpp`, `pixel/threshold.hpp` and `pixel/convert.hpp`;
-`registerPixelOperations()` registers their twenty operations.
+`registerPixelOperations()` registers their twenty-two operations. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
 `segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`
 and the four parameters classes, in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the four `segment.*` operations,
-and the catalog closes at twenty-four (`06-algorithm.md` 6.10). There is no
+and the catalog closes at twenty-six (`06-algorithm.md` 6.10). There is no
 measurement factory: the segmenters that see intensity take a
 `MeasurementSelection` and measure their own objects as each is finished, so
 `registerMeasurementOperations()` registers nothing (`06-algorithm.md` 6.8).

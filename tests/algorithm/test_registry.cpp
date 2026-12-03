@@ -85,7 +85,9 @@ bool pipelineValidates(const char* name, DataType type) {
 TEST(Registry, RegisteredAtLoad) {
     for (const char* name :
          {"pixel.threshold_fixed", "pixel.convert_type", "pixel.colour_convert", "pixel.stain_deconvolution",
-          "pixel.threshold_otsu", "pixel.threshold_adaptive", "pixel.gaussian_blur", "pixel.median_blur",
+          "pixel.threshold_otsu", "pixel.threshold_percentile", "pixel.threshold_multi_otsu",
+          "pixel.threshold_adaptive",
+          "pixel.gaussian_blur", "pixel.median_blur",
           "pixel.sobel", "pixel.scharr", "pixel.laplacian", "pixel.canny", "pixel.bilateral_filter",
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.fill_holes", "pixel.remove_large_objects",
