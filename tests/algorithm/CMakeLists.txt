@@ -21,6 +21,7 @@ add_executable(slideio_processor_algorithm_tests
     test_convert_type.cpp
     test_threshold_fixed.cpp
     test_threshold_otsu.cpp
+    test_threshold_percentile.cpp
     test_threshold_adaptive.cpp
     test_gaussian_blur.cpp
     test_derivatives.cpp

@@ -14,7 +14,6 @@ namespace slideio::processor {
 namespace {
 
 constexpr const char* kName = "pixel.threshold_otsu";
-constexpr const char* const kDirectionSpellings[] = {"Above", "Below"};
 
 // The histogram machinery is detail::HistogramThresholdOperation; Otsu's rule
 // is the whole of what this operation adds.
@@ -32,7 +31,7 @@ protected:
 OperationPtr otsuThresholdFromParameters(const OperationParameters& parameters) {
     detail::BagReader bag(kName, parameters);
     const ThresholdDirection direction =
-        bag.getEnum("direction", ThresholdDirection::Above, kDirectionSpellings, 2);
+        bag.getEnum("direction", ThresholdDirection::Above, detail::kThresholdDirectionSpellings, 2);
     const detail::HistogramRange range = detail::readHistogramRange(bag, parameters);
     bag.finish();
     return std::make_shared<OtsuThresholdOperation>(direction, range);

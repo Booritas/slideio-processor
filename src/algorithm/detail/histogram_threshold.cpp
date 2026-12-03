@@ -15,7 +15,6 @@ namespace slideio::processor::detail {
 
 namespace {
 
-constexpr const char* const kDirectionSpellings[] = {"Above", "Below"};
 constexpr int64_t kMaxBinCount = 1048576;
 // The bins of a 16-bit type binned one bin per value.
 constexpr int64_t kMaxPerValueBinCount = 65536;
@@ -107,7 +106,7 @@ HistogramThresholdOperation::HistogramThresholdOperation(const char* name, Thres
     if (direction != ThresholdDirection::Above && direction != ThresholdDirection::Below) {
         fail("parameter 'direction' is not a ThresholdDirection");
     }
-    parameters_.setString("direction", kDirectionSpellings[static_cast<int32_t>(direction)]);
+    parameters_.setString("direction", kThresholdDirectionSpellings[static_cast<int32_t>(direction)]);
     if (range.given) {
         if (!std::isfinite(range.minimum)) {
             fail("parameter 'histogramMinimum' must be finite");

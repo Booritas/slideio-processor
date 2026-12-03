@@ -125,6 +125,63 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeFixedThreshold(double value, T
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeOtsuThreshold(ThresholdDirection direction);
 
 /**
+ * @brief Creates `pixel.threshold_percentile`: PerChannel, halo none, global
+ * context, every input type, output Byte.
+ *
+ * Runs in two passes over the slide or its restriction, counting one 64-bit
+ * histogram per source channel exactly as `pixel.threshold_otsu` does. Once all
+ * tiles are counted, with n samples counted in a channel, the target is
+ * t = min(n, max(1, ceil(@p percentile / 100 * n))) and the channel's threshold
+ * bin k* is the smallest bin whose cumulative count is at least t: the
+ * empirical quantile, by integer counts. The percentile is converted to a
+ * count once; no cumulative fraction is compared. The second pass writes 255
+ * (foreground) or 0 (background) per sample: `Above` makes a bin greater than
+ * k* foreground, `Below` a bin less than or equal to it. A sample below the
+ * histogram's range counts as bin -1 and one above it as bin binCount; a NaN
+ * sample is background, and so is every sample of a channel that counted
+ * nothing.
+ *
+ * Bin-boundary caveat: the rule works on bins, not on sample values. k* is the
+ * bin that holds the quantile, so every sample in that bin falls on the
+ * `Below` side whatever its value within the bin. With one bin per value
+ * (`Byte`, `Int8`, `UInt16`, `Int16` without a range) the bin is the value and
+ * the result is the exact empirical quantile; with a range, the quantile is
+ * resolved to the bin width. At percentile 100 `Above` makes only samples
+ * above the histogram's range foreground, and at 0 the lowest counted bin is
+ * the `Below` side.
+ *
+ * The planes of a tile must come from distinct source channels, as for
+ * `pixel.threshold_otsu`, with the same error.
+ *
+ * Its parameters are `percentile` (a finite double from 0 to 100; 50 by
+ * default), `direction` (`"Above"` or `"Below"`; `"Above"` by default) and,
+ * only when created by name with a histogram range, the doubles
+ * `histogramMinimum` and `histogramMaximum` (finite, the minimum less than the
+ * maximum, given together) and the integer `binCount` (2 to 1048576; 256 by
+ * default), with the meaning they have for `pixel.threshold_otsu`; without a
+ * range, any type other than `Byte`, `Int8`, `UInt16` and `Int16` fails the
+ * run. This factory creates the operation without a range, so
+ * Operation::parameters() holds `percentile` and `direction`. By name, an
+ * unknown key, a value of the wrong type or a value out of range throws
+ * InvalidArgumentError naming the key, never the value.
+ * @param percentile The share of counted samples, in percent, at or below the
+ * threshold bin.
+ * @param direction Which side of the threshold is foreground.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When @p percentile is not finite or outside
+ * [0, 100], or @p direction is not an enumerator; the message names the
+ * operation and the parameter.
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. Each instance accumulates from one thread at a
+ * time; once finalised, its apply() may run concurrently on different
+ * contexts.
+ * @par Requirements
+ * UR-PIX-5, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makePercentileThreshold(double percentile, ThresholdDirection direction);
+
+/**
  * @brief Creates `pixel.threshold_adaptive`: PerChannel, halo blockSize / 2 on
  * every side, every input type except `Int64` and `UInt64`, output Byte.
  *

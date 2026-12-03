@@ -28,6 +28,10 @@ struct HistogramRange {
     int64_t binCount = 256;
 };
 
+/// The spellings of ThresholdDirection in a parameter bag, indexed by the
+/// enumerator.
+inline constexpr const char* const kThresholdDirectionSpellings[2] = {"Above", "Below"};
+
 /// Reads the three range keys. Refuses a range given by halves, or a binCount
 /// without a range, by naming the key. Call it before bag.finish().
 HistogramRange readHistogramRange(BagReader& bag, const OperationParameters& parameters);

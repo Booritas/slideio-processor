@@ -30,6 +30,7 @@ add_library(slideio-processor-algorithm OBJECT
     pixel/threshold_adaptive.cpp
     pixel/threshold_fixed.cpp
     pixel/threshold_otsu.cpp
+    pixel/threshold_percentile.cpp
     segment/connected_components.cpp
     segment/contours.cpp
     segment/label_image.cpp

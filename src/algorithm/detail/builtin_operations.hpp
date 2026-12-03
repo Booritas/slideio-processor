@@ -14,6 +14,9 @@ OperationFactoryPtr makeFixedThresholdFactory();
 /// pixel.threshold_otsu
 OperationFactoryPtr makeOtsuThresholdFactory();
 
+/// pixel.threshold_percentile
+OperationFactoryPtr makePercentileThresholdFactory();
+
 /// pixel.threshold_adaptive
 OperationFactoryPtr makeAdaptiveThresholdFactory();
 
