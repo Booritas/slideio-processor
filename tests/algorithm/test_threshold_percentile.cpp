@@ -56,8 +56,9 @@ double trimodal(int, int64_t x, int64_t y) {
     return std::min(255.0, std::max(0.0, base + static_cast<double>(noise)));
 }
 
-// The smallest bin whose cumulative count reaches the target ceil(p / 100 * total),
-// at least 1, written with a running sum. -2 when nothing was counted.
+// The smallest bin whose cumulative count reaches the target ceil(p * total / 100), at least 1,
+// in exact integer arithmetic on the percentile in thousandths (the tests use only such
+// percentiles). Written with a running sum. -2 when nothing was counted.
 int64_t referencePercentile(const std::vector<int64_t>& hist, double percentile) {
     int64_t total = 0;
     for (int64_t c : hist) {
@@ -66,7 +67,8 @@ int64_t referencePercentile(const std::vector<int64_t>& hist, double percentile)
     if (total == 0) {
         return -2;
     }
-    int64_t target = static_cast<int64_t>(std::ceil(percentile / 100.0 * static_cast<double>(total)));
+    const int64_t milli = std::llround(percentile * 1000.0);
+    int64_t target = (milli * total + 99999) / 100000;
     target = std::max<int64_t>(target, 1);
     int64_t cumulative = 0;
     for (size_t i = 0; i < hist.size(); ++i) {
@@ -414,4 +416,16 @@ TEST(ThresholdPercentile, ConstantImage) {
         EXPECT_TRUE(std::all_of(above.planes[0].begin(), above.planes[0].end(), [](uint8_t v) { return v == 0; }));
         EXPECT_TRUE(std::all_of(below.planes[0].begin(), below.planes[0].end(), [](uint8_t v) { return v == 255; }));
     }
+}
+
+TEST(ThresholdPercentile, ExactDecimalTarget) {
+    // 7 / 100.0 * 100 is 7.000000000000001 in doubles; the target is exactly 7, so k* = 6.
+    auto scene = ts::makeSyntheticScene({{100, 1, 0, 0}}, {slideio::DataType::DT_Byte},
+                                        [](int, int64_t x, int64_t) { return static_cast<double>(x); });
+    const ts::Image out = ts::runEager(scene, specOf(makePercentileThreshold(7.0, ThresholdDirection::Above)), 64, 1);
+    for (int64_t x = 0; x < 100; ++x) {
+        EXPECT_EQ(out.at(0, x, 0), x > 6 ? 255.0 : 0.0) << x;
+    }
+    // Ten values, percentile 10: target exactly 1, k* = 0.
+    EXPECT_EQ(runDigits(10.0, ThresholdDirection::Above), foregroundFrom(1, 9));
 }

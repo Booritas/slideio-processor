@@ -131,7 +131,7 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeOtsuThreshold(ThresholdDirecti
  * Runs in two passes over the slide or its restriction, counting one 64-bit
  * histogram per source channel exactly as `pixel.threshold_otsu` does. Once all
  * tiles are counted, with n samples counted in a channel, the target is
- * t = min(n, max(1, ceil(@p percentile / 100 * n))) and the channel's threshold
+ * t = min(n, max(1, ceil(@p percentile * n / 100))) and the channel's threshold
  * bin k* is the smallest bin whose cumulative count is at least t: the
  * empirical quantile, by integer counts. The percentile is converted to a
  * count once; no cumulative fraction is compared. The second pass writes 255
