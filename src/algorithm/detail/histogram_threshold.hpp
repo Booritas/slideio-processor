@@ -64,6 +64,11 @@ int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classe
 /// The bytes multiOtsuThresholdBin() allocates at most.
 int64_t multiOtsuScratchBytes();
 
+/// The count target of the percentile rule over @p total counted samples,
+/// min(total, max(1, ceil(percentile * total / 100))), exact for a decimal
+/// percentile. Call it with @p total above 0 and a finite percentile in [0, 100].
+int64_t percentileTarget(double percentile, int64_t total);
+
 /// How one channel's samples map to bins.
 struct BinShape {
     // One bin per value of an 8- or 16-bit integer type: the bin is the integer

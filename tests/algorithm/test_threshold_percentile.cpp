@@ -8,6 +8,7 @@
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
 #include <algorithm/support/harness.hpp>
+#include <detail/histogram_threshold.hpp>
 #include <pipeline/detail/operation_context_state.hpp>
 #include <pipeline/detail/parameters_json.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
@@ -472,4 +473,45 @@ TEST(ThresholdPercentile, ExactDecimalTarget) {
     }
     // Ten values, percentile 10: target exactly 1, k* = 0.
     EXPECT_EQ(runDigits(10.0, ThresholdDirection::Above), foregroundFrom(1, 9));
+}
+
+TEST(ThresholdPercentile, FractionalPercentileExactTarget) {
+    // 32.2 * 500 / 100 is 161.00000000000003 in doubles; the exact target is 161, the last zero.
+    auto scene = ts::makeSyntheticScene({{500, 1, 0, 0}}, {slideio::DataType::DT_Byte},
+                                        [](int, int64_t x, int64_t) { return x < 161 ? 0.0 : 255.0; });
+    const ts::Image above = ts::runEager(scene, specOf(makePercentileThreshold(32.2, ThresholdDirection::Above)), 64, 1);
+    const ts::Image below = ts::runEager(scene, specOf(makePercentileThreshold(32.2, ThresholdDirection::Below)), 64, 1);
+    int64_t aboveCount = 0;
+    int64_t belowCount = 0;
+    for (int64_t x = 0; x < 500; ++x) {
+        aboveCount += above.at(0, x, 0) == 255.0 ? 1 : 0;
+        belowCount += below.at(0, x, 0) == 255.0 ? 1 : 0;
+        EXPECT_EQ(above.at(0, x, 0), x < 161 ? 0.0 : 255.0) << x;
+        EXPECT_EQ(below.at(0, x, 0), x < 161 ? 255.0 : 0.0) << x;
+    }
+    EXPECT_EQ(aboveCount, 339);
+    EXPECT_EQ(belowCount, 161);
+}
+
+TEST(ThresholdPercentile, PercentileTargetMatchesExactDecimal) {
+    // Every percentile in tenths and in hundredths against the exact integer target
+    // clamp(ceil(pK * total / (100 * K)), 1, total).
+    const auto sweep = [](int64_t k, int64_t maxTotal) {
+        int64_t wrong = 0;
+        for (int64_t pk = 0; pk <= 100 * k; ++pk) {
+            const double percentile = static_cast<double>(pk) / static_cast<double>(k);
+            for (int64_t total = 1; total <= maxTotal; ++total) {
+                const int64_t exact = std::clamp<int64_t>((pk * total + 100 * k - 1) / (100 * k), 1, total);
+                if (detail::percentileTarget(percentile, total) != exact) {
+                    if (++wrong <= 5) {
+                        ADD_FAILURE() << "percentile " << pk << "/" << k << " total " << total << ": got "
+                                      << detail::percentileTarget(percentile, total) << ", exact " << exact;
+                    }
+                }
+            }
+        }
+        return wrong;
+    };
+    EXPECT_EQ(sweep(10, 2000), 0);
+    EXPECT_EQ(sweep(100, 2000), 0);
 }

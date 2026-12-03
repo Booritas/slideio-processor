@@ -929,9 +929,11 @@ and the working-set declaration counts them.
 from 0 to 100; default 50) and `direction`. With n samples counted in a channel,
 the target count is t = min(n, max(1, ⌈percentile · n / 100⌉)) and k\* is the
 smallest bin whose cumulative count is at least t. The target is computed once,
-from integer counts, as ⌈percentile · n / 100⌉, which is exact for a
-whole-number percentile; dividing by 100 first would let percentile 7 of 100 counts round past
-its exact target of 7. Percentile 0 puts k\* at the first non-empty bin and 100
+from integer counts, as ⌈percentile · n / 100⌉, exact for a decimal percentile:
+percentile 7 of 100 counts has the target 7 and percentile 32.2 of 500 counts the
+target 161, though in doubles 0.07 · 100 and 32.2 · 500 / 100 round past them
+(`detail::percentileTarget` takes a product within 8 ulps of an integer as that
+integer). Percentile 0 puts k\* at the first non-empty bin and 100
 at the last, so at 100 `Above` makes only samples above the histogram's range
 foreground. The cut falls on a bin boundary, so every sample of bin k\* is on the
 `Below` side whatever its value: with one bin per value the result is the exact
@@ -1999,7 +2001,7 @@ The operations that exist state their reference through
 | `pixel.threshold_fixed` | Analytic: foreground exactly when strictly above (or below) the value; NaN background | Exact, on every type, including `Int64` around 2⁵³; tiled output bitwise equal to one tile |
 | `pixel.threshold_otsu` | Otsu, *IEEE Trans SMC* 9:62–66 (1979); a full in-memory histogram of the same slide | Exact: the same threshold bin and output at 1, 4 and 8 workers and tile sizes 64, 100 and 257, and under a restriction the bins of only the admitted pixels |
 | `pixel.threshold_multi_otsu` | Liao, Chen, Chung, *J Inf Sci Eng* 17:713–727 (2001); a brute force over every boundary set of a small histogram; the Otsu rule itself for two classes | Exact: with 2 classes the threshold bin equals `pixel.threshold_otsu`'s on random histograms, including above 1,024 bins; the brute force gives the same bin on random histograms of up to 64 bins and 2 to 5 classes, ties included; a trimodal image gives the boundaries between its modes; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
-| `pixel.threshold_percentile` | The empirical quantile: the smallest bin whose cumulative count reaches ⌈percentile · count / 100⌉, by hand on small histograms | Exact: the bin at 0, 25, 50, 99.9 and 100 on small histograms, a decimal target such as percentile 7 of 100 counts exactly 7; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
+| `pixel.threshold_percentile` | The empirical quantile: the smallest bin whose cumulative count reaches ⌈percentile · count / 100⌉, by hand on small histograms | Exact: the bin at 0, 25, 50, 99.9 and 100 on small histograms, a decimal target exact, percentile 7 of 100 counts giving 7 and percentile 32.2 of 500 counts giving 161; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
 | `pixel.threshold_adaptive` | Analytic: window mean (or Gaussian-weighted mean) minus the offset, against a direct per-pixel computation | Exact: a `Mean` step edge analytically, `Gaussian` on random `Float32` against the direct computation; tiled output bitwise equal to one tile for both methods on `Float32` and `UInt16` |
 | `pixel.convert_type` | Analytic: the documented rounding and overflow rules at each type's minimum, maximum and overflow | Exact bit patterns, including ties to even and the `Float16` limit |
 | `pixel.gaussian_blur` | Analytic: a normalised Gaussian kernel's response to constant, linear and impulse images | A constant image unchanged exactly and a linear ramp reproduced within 10⁻⁹, away from the level's edge; an impulse gives the outer product of the 1-D kernel within 10⁻¹⁵; random `Float64` equal bit for bit to a direct per-pixel computation in the stated order; size 1 the identity; tiled output bitwise equal to one tile on `Float32` and `UInt16` |

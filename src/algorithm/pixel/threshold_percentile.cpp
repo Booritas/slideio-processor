@@ -36,11 +36,9 @@ protected:
         for (int64_t c : counts) {
             total += c;
         }
-        // total > 0 here. Integer counts decide; the fraction becomes a target count once.
-        // percentile * total is exact for a whole-number percentile; dividing by 100 first
-        // (0.07 * 100) can round past the exact target.
-        const int64_t target = std::clamp<int64_t>(
-            static_cast<int64_t>(std::ceil(percentile_ * static_cast<double>(total) / 100.0)), 1, total);
+        // total > 0 here. Integer counts decide; the fraction becomes a count target once,
+        // exact for a decimal percentile (detail::percentileTarget).
+        const int64_t target = detail::percentileTarget(percentile_, total);
         int64_t cumulative = 0;
         for (size_t k = 0; k < counts.size(); ++k) {
             cumulative += counts[k];

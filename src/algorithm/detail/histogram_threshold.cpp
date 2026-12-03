@@ -530,4 +530,19 @@ bool HistogramThresholdOperation::isForeground(const ChannelState& state, const 
     return direction_ == ThresholdDirection::Above ? bin > state.thresholdBin : bin <= state.thresholdBin;
 }
 
+// A decimal percentile such as 32.2 is not representable in binary, so
+// percentile * total / 100 carries a few ulps of rounding error: 32.2 * 500 / 100
+// is 161.00000000000003, whose ceiling would be 162 where the exact target is
+// 161. A product within 8 ulps of an integer is taken as that integer. A genuine
+// fractional part of the exact product is a multiple of 1 / 10^d for a percentile
+// of d decimal digits, far larger than 8 ulps for any percentile with up to
+// about 15 significant digits.
+int64_t percentileTarget(double percentile, int64_t total) {
+    const double x = percentile * static_cast<double>(total) / 100.0;
+    const double r = std::nearbyint(x);
+    const double ulp = std::nextafter(std::fabs(x), std::numeric_limits<double>::infinity()) - std::fabs(x);
+    const double target = std::fabs(x - r) <= 8.0 * ulp ? r : std::ceil(x);
+    return std::clamp<int64_t>(static_cast<int64_t>(target), 1, total);
+}
+
 } // namespace slideio::processor::detail

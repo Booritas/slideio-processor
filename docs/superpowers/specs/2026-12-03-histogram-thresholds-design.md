@@ -155,7 +155,7 @@ sums of counts and of index-weighted counts, O(classes x B^2) for B bins.
 - The optional range keys.
 
 **Rule:** k* is the smallest bin whose cumulative count is at least
-ceil(percentile x total / 100) (exact for a whole-number percentile). Integer arithmetic on the counts decides this; the
+ceil(percentile x total / 100) (exact for a decimal percentile such as 7 or 32.2). Integer arithmetic on the counts decides this; the
 fraction is turned into a count target once. Percentile 0 puts k* at the first non-empty
 bin; percentile 100 at the last non-empty bin, so nothing is foreground for `Above`.
 
