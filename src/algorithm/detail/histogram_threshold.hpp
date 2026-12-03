@@ -40,6 +40,26 @@ HistogramRange readHistogramRange(BagReader& bag, const OperationParameters& par
 /// the highest non-empty bin. Call it only when the total count is above 0.
 int64_t otsuThresholdBin(const std::vector<int64_t>& counts);
 
+/// The multi-class Otsu objective of one class: weightedSum^2 / count, with
+/// count the class's sample count and weightedSum the sum of bin index times
+/// count over its bins, both taken as differences of ascending prefix sums.
+/// The search and the tests' brute force both score a class through it.
+double multiOtsuClassScore(double count, double weightedSum);
+
+/// The multi-class Otsu threshold bin: the last bin of class @p cut (1 to
+/// @p classes - 1) of the split into @p classes (2 to 5) contiguous non-empty
+/// classes maximising score(c0) + (score(c1) + (... + score(cK-1))), each
+/// class scored by multiOtsuClassScore; on an exact tie the lexicographically
+/// smallest boundary set wins. @p classes 2 is otsuThresholdBin(). Above 1024
+/// bins a boundary falls only at the end of a group of ceil(bins / 1024) bins.
+/// With fewer non-empty groups than classes it uses as many classes as there
+/// are non-empty groups, and returns the highest non-empty bin when @p cut then
+/// exceeds them. Call it only when the total count is above 0.
+int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classes, int32_t cut);
+
+/// The bytes multiOtsuThresholdBin() allocates at most.
+int64_t multiOtsuScratchBytes();
+
 /// How one channel's samples map to bins.
 struct BinShape {
     // One bin per value of an 8- or 16-bit integer type: the bin is the integer

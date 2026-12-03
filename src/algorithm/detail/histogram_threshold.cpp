@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,114 @@ int64_t otsuThresholdBin(const std::vector<int64_t>& counts) {
         }
     }
     return best;
+}
+
+double multiOtsuClassScore(double count, double weightedSum) {
+    return weightedSum * weightedSum / count;
+}
+
+namespace {
+
+// The multi-class search runs on at most this many groups of bins.
+constexpr int64_t kMaxSearchGroups = 1024;
+constexpr int64_t kMaxSearchClasses = 5;
+
+} // namespace
+
+// Dynamic programming over groups of bins, right to left. F[m][a] is the best
+// score of splitting groups a..G-1 into m non-empty classes, score(a, b) +
+// F[m-1][b] maximised over b; only two rows of F live at a time, and
+// choice[m][a] keeps that b, the smallest on an exact tie (b ascending,
+// replaced only on >). Walking the choices from group 0 then gives the
+// lexicographically smallest optimal boundary set.
+int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classes, int32_t cut) {
+    if (classes == 2) {
+        return otsuThresholdBin(counts);
+    }
+    const auto binCount = static_cast<int64_t>(counts.size());
+    const int64_t g = binCount > kMaxSearchGroups ? (binCount + kMaxSearchGroups - 1) / kMaxSearchGroups : 1;
+    const int64_t groups = (binCount + g - 1) / g;
+    // Prefix sums over groups: counts exact, index-weighted counts in double,
+    // each group summed in ascending bin order, then the groups in ascending
+    // order.
+    std::vector<int64_t> p(static_cast<size_t>(groups + 1), 0);
+    std::vector<double> q(static_cast<size_t>(groups + 1), 0.0);
+    int64_t highest = -1;
+    int64_t nonEmpty = 0;
+    for (int64_t j = 0; j < groups; ++j) {
+        int64_t c = 0;
+        double s = 0.0;
+        const int64_t end = std::min((j + 1) * g, binCount);
+        for (int64_t i = j * g; i < end; ++i) {
+            const int64_t count = counts[static_cast<size_t>(i)];
+            c += count;
+            s += static_cast<double>(i) * static_cast<double>(count);
+            if (count != 0) {
+                highest = i;
+            }
+        }
+        if (c != 0) {
+            ++nonEmpty;
+        }
+        p[static_cast<size_t>(j + 1)] = p[static_cast<size_t>(j)] + c;
+        q[static_cast<size_t>(j + 1)] = q[static_cast<size_t>(j)] + s;
+    }
+    const auto k = static_cast<int32_t>(std::min<int64_t>(classes, nonEmpty));
+    if (k < 2 || cut > k - 1) {
+        // Too few non-empty groups for a class `cut`: all background for Above.
+        return highest;
+    }
+    // Groups a..b-1; the caller ensures p[b] > p[a].
+    const auto score = [&p, &q](int64_t a, int64_t b) {
+        return multiOtsuClassScore(static_cast<double>(p[static_cast<size_t>(b)] - p[static_cast<size_t>(a)]),
+                                   q[static_cast<size_t>(b)] - q[static_cast<size_t>(a)]);
+    };
+    constexpr double kNone = -std::numeric_limits<double>::infinity();
+    const auto width = static_cast<size_t>(groups);
+    std::vector<double> previous(width);
+    std::vector<double> current(width);
+    std::vector<int32_t> choice(static_cast<size_t>(k) * width, -1);
+    for (int64_t a = 0; a < groups; ++a) {
+        previous[static_cast<size_t>(a)] =
+            p[static_cast<size_t>(groups)] > p[static_cast<size_t>(a)] ? score(a, groups) : kNone;
+    }
+    for (int32_t m = 2; m <= k; ++m) {
+        // The last row is needed only from group 0.
+        const int64_t lastStart = m == k ? 0 : groups - 1;
+        for (int64_t a = 0; a <= lastStart; ++a) {
+            double best = kNone;
+            int32_t bestB = -1;
+            for (int64_t b = a + 1; b < groups; ++b) {
+                if (p[static_cast<size_t>(b)] == p[static_cast<size_t>(a)] ||
+                    previous[static_cast<size_t>(b)] == kNone) {
+                    continue;
+                }
+                const double value = score(a, b) + previous[static_cast<size_t>(b)];
+                if (value > best) {
+                    best = value;
+                    bestB = static_cast<int32_t>(b);
+                }
+            }
+            current[static_cast<size_t>(a)] = best;
+            choice[static_cast<size_t>(m - 1) * width + static_cast<size_t>(a)] = bestB;
+        }
+        std::swap(previous, current);
+    }
+    // Walk the boundaries b_1 < ... < b_{k-1} from group 0; b_cut ends class `cut`.
+    int64_t boundary = 0;
+    for (int32_t m = k, taken = 0; taken < cut; --m, ++taken) {
+        boundary = choice[static_cast<size_t>(m - 1) * width + static_cast<size_t>(boundary)];
+    }
+    return std::min(boundary * g, binCount) - 1;
+}
+
+// Two rows of F (doubles) and the choices (int32, kMaxSearchClasses rows), at
+// most kMaxSearchGroups wide, then the two prefix-sum arrays of
+// kMaxSearchGroups + 1 eight-byte entries, and the allocator's overhead on each
+// of those five arrays.
+int64_t multiOtsuScratchBytes() {
+    return 8 * 2 * kMaxSearchGroups + 4 * kMaxSearchClasses * kMaxSearchGroups + 8 * 2 * (kMaxSearchGroups + 1) +
+           5 * kAllocatorBlockOverhead;
 }
 
 HistogramThresholdOperation::HistogramThresholdOperation(const char* name, ThresholdDirection direction,

@@ -22,6 +22,7 @@ add_executable(slideio_processor_algorithm_tests
     test_threshold_fixed.cpp
     test_threshold_otsu.cpp
     test_threshold_percentile.cpp
+    test_threshold_multi_otsu.cpp
     test_threshold_adaptive.cpp
     test_gaussian_blur.cpp
     test_derivatives.cpp
@@ -50,9 +51,11 @@ add_executable(slideio_processor_algorithm_tests
     # The label-image tests run a stage in a workspace over a slide file written
     # with libtiff, as the workspace tests do.
     ${PROJECT_SOURCE_DIR}/tests/workspace/support/test_slide.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/bag.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/colour_math.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/sample_codec.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/cv_plane.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/histogram_threshold.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/measurement_finish.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
