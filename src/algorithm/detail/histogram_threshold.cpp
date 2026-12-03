@@ -117,8 +117,9 @@ constexpr int64_t kMaxSearchClasses = 5;
 // score of splitting groups a..G-1 into m non-empty classes, score(a, b) +
 // F[m-1][b] maximised over b; only two rows of F live at a time, and
 // choice[m][a] keeps that b, the smallest on an exact tie (b ascending,
-// replaced only on >). Walking the choices from group 0 then gives the
-// lexicographically smallest optimal boundary set.
+// replaced only on >). Walking the choices from group 0 then applies a
+// per-suffix rule: at each step the smallest boundary among those with the
+// exactly largest score of the remaining classes.
 int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classes, int32_t cut) {
     if (classes == 2) {
         return otsuThresholdBin(counts);
@@ -271,7 +272,8 @@ int64_t HistogramThresholdOperation::workingSetBytesPerTile() const {
 // instance itself: its object, then kBookkeepingBytes for the parameter
 // bag's entries and kBookkeepingBytes for the control block it is made in
 // and the allocator's overhead on each of those blocks. Then whatever a
-// subclass's thresholdBin() allocates (finaliseScratchBytes()).
+// subclass's members beyond the base plus any scratch its thresholdBin()
+// allocates (finaliseScratchBytes()).
 int64_t HistogramThresholdOperation::accumulatedStateBytes(int32_t planeCount) const {
     const int64_t bins = hasRange_ ? binCount_ : kMaxPerValueBinCount;
     const int64_t perChannel = bins * 8 + kBookkeepingBytes + kAllocatorBlockOverhead;

@@ -53,8 +53,10 @@ private:
 OperationPtr multiOtsuThresholdFromParameters(const OperationParameters& parameters) {
     detail::BagReader bag(kName, parameters);
     const int64_t classes = bag.getInt("classes", 3);
-    // A missing cut is the top boundary of whatever classes says.
-    const int64_t cut = bag.getInt("cut", classes - 1);
+    // A missing cut is the top boundary of a valid classes; the constructor
+    // refuses an invalid one, so it only needs a placeholder default here
+    // (classes - 1 would overflow for INT64_MIN).
+    const int64_t cut = bag.getInt("cut", (classes >= 2 && classes <= 5) ? classes - 1 : 1);
     const ThresholdDirection direction =
         bag.getEnum("direction", ThresholdDirection::Above, detail::kThresholdDirectionSpellings, 2);
     const detail::HistogramRange range = detail::readHistogramRange(bag, parameters);

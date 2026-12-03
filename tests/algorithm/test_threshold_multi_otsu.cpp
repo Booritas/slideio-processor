@@ -1,4 +1,5 @@
 // Requirements: UR-PIX-5, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
+#include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/threshold.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -15,11 +16,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <functional>
-#include <iostream>
 #include <limits>
 #include <random>
 #include <string>
@@ -320,6 +319,14 @@ TEST(ThresholdMultiOtsu, RejectsBadParameters) {
     }
     EXPECT_FALSE(rejection(OperationParameters().setString("classes", "3")).empty());
     EXPECT_FALSE(rejection(OperationParameters().setDouble("cut", 1.0)).empty());
+    // classes = INT64_MIN from a pipeline file, with and without a cut: refused
+    // by name, with no overflow computing the default cut.
+    const std::string lowest = rejection(OperationParameters().setInt("classes", std::numeric_limits<int64_t>::min()));
+    EXPECT_NE(lowest.find("'classes'"), std::string::npos) << lowest;
+    EXPECT_NE(lowest.find(kName), std::string::npos) << lowest;
+    EXPECT_THROW(OperationCatalog::instance().create(kName, OperationParameters().setInt(
+                                                                "classes", std::numeric_limits<int64_t>::min())),
+                 InvalidArgumentError);
     EXPECT_THROW(makeMultiOtsuThreshold(1, 1, ThresholdDirection::Above), InvalidArgumentError);
     EXPECT_THROW(makeMultiOtsuThreshold(3, 0, ThresholdDirection::Above), InvalidArgumentError);
     EXPECT_THROW(makeMultiOtsuThreshold(3, 2, static_cast<ThresholdDirection>(7)), InvalidArgumentError);
@@ -345,6 +352,82 @@ TEST(ThresholdMultiOtsu, TwoClassesEqualOtsuBitForBit) {
     }
 }
 
+namespace {
+
+// Runs @p a and @p b on @p scene and expects the same masks, pixel for pixel.
+void expectSameMasks(const std::shared_ptr<slideio::Scene>& scene, const OperationPtr& a, const OperationPtr& b) {
+    for (int32_t workers : {1, 4}) {
+        SCOPED_TRACE("workers " + std::to_string(workers));
+        const ts::Image outA = ts::runEager(scene, specOf(a), 100, workers);
+        const ts::Image outB = ts::runEager(scene, specOf(b), 100, workers);
+        ASSERT_EQ(outA.types, outB.types);
+        int64_t differences = 0;
+        int64_t foreground = 0;
+        for (int64_t y = 0; y < kHeight; ++y) {
+            for (int64_t x = 0; x < kWidth; ++x) {
+                if (outA.at(0, x, y) != outB.at(0, x, y)) {
+                    ++differences;
+                }
+                if (outA.at(0, x, y) != 0.0) {
+                    ++foreground;
+                }
+            }
+        }
+        EXPECT_EQ(differences, 0);
+        EXPECT_GT(foreground, 0);
+        EXPECT_LT(foreground, kWidth * kHeight);
+    }
+}
+
+} // namespace
+
+// The operations themselves, not the search function: two classes is pixel.threshold_otsu.
+TEST(ThresholdMultiOtsu, TwoClassesEqualOtsuOperation) {
+    auto byteScene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_Byte}, trimodal);
+    expectSameMasks(byteScene, makeMultiOtsuThreshold(2, 1, ThresholdDirection::Above),
+                    makeOtsuThreshold(ThresholdDirection::Above));
+
+    auto floatScene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_Float32},
+                                             [](int c, int64_t x, int64_t y) { return trimodal(c, x, y) / 255.0; });
+    const auto range = [](OperationParameters p) {
+        return p.setDouble("histogramMinimum", 0.0).setDouble("histogramMaximum", 1.0).setInt("binCount", 256);
+    };
+    expectSameMasks(floatScene,
+                    OperationCatalog::instance().create(kName, range(classesBag(2, 1))),
+                    OperationCatalog::instance().create("pixel.threshold_otsu", range(OperationParameters())));
+}
+
+TEST(ThresholdMultiOtsu, RefusesRepeatedSourceChannels) {
+    // One call holding two planes of channel 0.
+    const OperationPtr direct = makeMultiOtsuThreshold(3, 2, ThresholdDirection::Above);
+    std::vector<uint8_t> samples(16, uint8_t{50});
+    try {
+        accumulateTile(*direct, {DataType::Byte, DataType::Byte}, {0, 0}, 4, 4, {samples, samples});
+        FAIL() << "accumulate accepted two planes of one source channel";
+    } catch (const InvalidArgumentError& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find(kName), std::string::npos) << message;
+        EXPECT_NE(message.find("distinct"), std::string::npos) << message;
+    }
+
+    // Grey -> HSV gives its three planes the grey plane's one source channel.
+    auto scene = ts::makeSyntheticScene({{90, 70, 0, 0}}, {slideio::DataType::DT_Byte},
+                                        [](int, int64_t x, int64_t y) { return static_cast<double>((x + y) % 256); });
+    PipelineSpec spec;
+    spec.then(makeColourConvert(ColourSpace::Grey, ColourSpace::Hsv));
+    spec.operation(kName, classesBag(3, 2)
+                              .setDouble("histogramMinimum", 0.0)
+                              .setDouble("histogramMaximum", 360.0));
+    try {
+        ts::runEager(scene, spec, 64, 2);
+        FAIL() << "a run repeating a source channel into multi-class Otsu succeeded";
+    } catch (const TileError& e) {
+        const std::string cause = e.cause();
+        EXPECT_NE(cause.find(kName), std::string::npos) << cause;
+        EXPECT_NE(cause.find("distinct"), std::string::npos) << cause;
+    }
+}
+
 TEST(ThresholdMultiOtsu, BruteForceAgreesIncludingTies) {
     // Hand-made ties: a symmetric histogram, and four equal bins.
     const std::vector<int64_t> symmetric = {5, 0, 5, 0, 5};
@@ -363,11 +446,9 @@ TEST(ThresholdMultiOtsu, BruteForceAgreesIncludingTies) {
     EXPECT_EQ(detail::multiOtsuThresholdBin(symmetric, 3, 1), 0);
     EXPECT_EQ(detail::multiOtsuThresholdBin(symmetric, 3, 2), 2);
 
-    const auto started = std::chrono::steady_clock::now();
     std::mt19937_64 rng(2);
     std::uniform_int_distribution<int64_t> binCount(2, 64);
     const double zeroShares[] = {0.0, 0.3, 0.9};
-    int64_t compared = 0;
     for (int32_t trial = 0; trial < 500; ++trial) {
         const int64_t bins = binCount(rng);
         const std::vector<int64_t> hist = randomHistogram(rng, bins, zeroShares[static_cast<size_t>(trial) % 3]);
@@ -375,13 +456,9 @@ TEST(ThresholdMultiOtsu, BruteForceAgreesIncludingTies) {
             for (int32_t cut = 1; cut < classes; ++cut) {
                 ASSERT_EQ(detail::multiOtsuThresholdBin(hist, classes, cut), referenceMultiOtsu(hist, classes, cut))
                     << "trial " << trial << " bins " << bins << " classes " << classes << " cut " << cut;
-                ++compared;
             }
         }
     }
-    const auto seconds =
-        std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
-    std::cout << "[ brute force ] " << compared << " comparisons in " << seconds << " s" << std::endl;
 }
 
 TEST(ThresholdMultiOtsu, TrimodalAnalytic) {

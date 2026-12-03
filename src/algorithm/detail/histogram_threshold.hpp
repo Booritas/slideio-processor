@@ -127,8 +127,9 @@ protected:
     /// The threshold bin of a channel whose total count is above 0.
     virtual int64_t thresholdBin(const std::vector<int64_t>& counts) const = 0;
 
-    /// Bytes thresholdBin() allocates beyond its counts, counted in
-    /// accumulatedStateBytes().
+    /// The subclass's own data members beyond the base's (sizeof the base is
+    /// counted already) plus any scratch thresholdBin() allocates beyond its
+    /// counts; added to accumulatedStateBytes().
     virtual int64_t finaliseScratchBytes() const { return 0; }
 
     /// Throws InvalidArgumentError prefixed by the operation's name.

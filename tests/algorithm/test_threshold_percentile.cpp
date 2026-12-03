@@ -1,11 +1,14 @@
 // Requirements: UR-PIX-5, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
+#include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/threshold.hpp>
+#include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/raster_mask.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
 #include <algorithm/support/harness.hpp>
+#include <pipeline/detail/operation_context_state.hpp>
 #include <pipeline/detail/parameters_json.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
@@ -251,7 +254,48 @@ TEST(ThresholdPercentile, HandComputedBins) {
     EXPECT_EQ(runDigits(50.0, ThresholdDirection::Above), foregroundFrom(5, 9));   // target 5, k* = 4
     EXPECT_EQ(runDigits(99.9, ThresholdDirection::Above), foregroundFrom(10, 9));  // target 10, k* = 9
     EXPECT_EQ(runDigits(100.0, ThresholdDirection::Above), foregroundFrom(10, 9)); // target 10, k* = 9
-    EXPECT_EQ(runDigits(50.0, ThresholdDirection::Below), foregroundFrom(0, 4));
+    // Below: the bins up to and including k* are foreground.
+    EXPECT_EQ(runDigits(0.0, ThresholdDirection::Below), foregroundFrom(0, 0));    // k* = 0
+    EXPECT_EQ(runDigits(25.0, ThresholdDirection::Below), foregroundFrom(0, 2));   // k* = 2
+    EXPECT_EQ(runDigits(50.0, ThresholdDirection::Below), foregroundFrom(0, 4));   // k* = 4
+    EXPECT_EQ(runDigits(99.9, ThresholdDirection::Below), foregroundFrom(0, 9));   // k* = 9
+    EXPECT_EQ(runDigits(100.0, ThresholdDirection::Below), foregroundFrom(0, 9));  // k* = 9
+}
+
+TEST(ThresholdPercentile, RefusesRepeatedSourceChannels) {
+    // One call holding two planes of channel 0.
+    const OperationPtr direct = makePercentileThreshold(50.0, ThresholdDirection::Above);
+    std::vector<uint8_t> samples(16, uint8_t{50});
+    BlockPlane planes[] = {BlockPlane{samples.data(), DataType::Byte, 4, 0},
+                           BlockPlane{samples.data(), DataType::Byte, 4, 0}};
+    const BlockView input(4, 4, Rect64{0, 0, 4, 4}, 0, planes, 2);
+    detail::OperationContextState state;
+    state.input = &input;
+    state.tileRectAtLevel = state.haloRectAtLevel = state.tileRect = state.haloRect = Rect64{0, 0, 4, 4};
+    state.tileIndex = 0;
+    try {
+        direct->accumulate(*detail::OperationContextAccess::make(std::move(state)));
+        FAIL() << "accumulate accepted two planes of one source channel";
+    } catch (const InvalidArgumentError& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find(kName), std::string::npos) << message;
+        EXPECT_NE(message.find("distinct"), std::string::npos) << message;
+    }
+
+    // Grey -> HSV gives its three planes the grey plane's one source channel.
+    auto scene = ts::makeSyntheticScene({{90, 70, 0, 0}}, {slideio::DataType::DT_Byte},
+                                        [](int, int64_t x, int64_t y) { return static_cast<double>((x + y) % 256); });
+    PipelineSpec spec;
+    spec.then(makeColourConvert(ColourSpace::Grey, ColourSpace::Hsv));
+    spec.operation(kName, percentileBag(50.0).setDouble("histogramMinimum", 0.0).setDouble("histogramMaximum", 360.0));
+    try {
+        ts::runEager(scene, spec, 64, 2);
+        FAIL() << "a run repeating a source channel into the percentile threshold succeeded";
+    } catch (const TileError& e) {
+        const std::string cause = e.cause();
+        EXPECT_NE(cause.find(kName), std::string::npos) << cause;
+        EXPECT_NE(cause.find("distinct"), std::string::npos) << cause;
+    }
 }
 
 TEST(ThresholdPercentile, CombineRefusesAnotherKindOrShape) {
