@@ -46,11 +46,15 @@ int64_t otsuThresholdBin(const std::vector<int64_t>& counts);
 /// The search and the tests' brute force both score a class through it.
 double multiOtsuClassScore(double count, double weightedSum);
 
-/// The multi-class Otsu threshold bin: the last bin of class @p cut (1 to
-/// @p classes - 1) of the split into @p classes (2 to 5) contiguous non-empty
-/// classes maximising score(c0) + (score(c1) + (... + score(cK-1))), each
-/// class scored by multiOtsuClassScore; on an exact tie the lexicographically
-/// smallest boundary set wins. @p classes 2 is otsuThresholdBin(). Above 1024
+/// The multi-class Otsu threshold bin. The bins split into @p classes (2 to 5)
+/// contiguous non-empty classes, numbered from one, by boundaries
+/// b_1 < ... < b_{classes-1} (b_j is the first bin of class j + 1), maximising
+/// score(class 1) + (score(class 2) + (... + score(class K))), each class
+/// scored by multiOtsuClassScore. Ties are broken per suffix: at each step the
+/// search keeps the smallest boundary among those whose score of the remaining
+/// classes is exactly the largest. The result is k* = b_cut - 1, the last bin
+/// before boundary @p cut (1 to @p classes - 1), the last bin of class @p cut;
+/// classes 1 to @p cut are the Below side. @p classes 2 is otsuThresholdBin(). Above 1024
 /// bins a boundary falls only at the end of a group of ceil(bins / 1024) bins.
 /// With fewer non-empty groups than classes it uses as many classes as there
 /// are non-empty groups, and returns the highest non-empty bin when @p cut then

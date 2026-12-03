@@ -103,9 +103,9 @@ A `cut` outside 1 to classes − 1 throws InvalidArgumentError naming `cut`.
 keys when they were given.
 
 **Rule:** split the histogram's bins into `classes` contiguous, non-empty classes by
-boundaries b_1 < ... < b_{classes−1}, choosing the boundaries that maximise the
+boundaries b_1 < ... < b_{classes−1} (b_j is the first bin of class j + 1; classes are numbered from one), choosing the boundaries that maximise the
 between-class variance sum_j w_j * m_j^2. Here w_j is a class's count and m_j its mean,
-both taken over bin indices as Otsu does. Then k* = b_cut, the last bin of class `cut`.
+both taken over bin indices as Otsu does. Then k* = b_cut − 1, the last bin before boundary `cut`, which is the last bin of class `cut`; classes 1 to `cut` are the `Below` side.
 With `classes` 2 and `cut` 1, k* must equal `pixel.threshold_otsu`'s k* for the same
 histogram; a test checks this.
 
@@ -138,8 +138,9 @@ sums of counts and of index-weighted counts, O(classes x B^2) for B bins.
 **Determinism:**
 - Counts are exact 64-bit integers, and the sums are formed in double in ascending bin
   order.
-- A tie means exactly equal doubles; there is no tolerance. On a tie the
-  lexicographically smallest boundary set wins, as Otsu's smallest k does. The objective
+- A tie means exactly equal doubles; there is no tolerance. Ties are broken per suffix, not
+  over the whole set: at each step the search keeps the smallest boundary among those whose
+  score of the remaining classes is exactly the largest, as Otsu keeps its smallest k. The objective
   is computed in one order everywhere, so this is reproducible.
 - With too few non-empty bins to make `classes` non-empty classes, the search uses as
   many classes as there are non-empty bins. If `cut` then exceeds that, k* is the
@@ -154,7 +155,7 @@ sums of counts and of index-weighted counts, O(classes x B^2) for B bins.
 - The optional range keys.
 
 **Rule:** k* is the smallest bin whose cumulative count is at least
-ceil(percentile / 100 x total). Integer arithmetic on the counts decides this; the
+ceil(percentile x total / 100) (exact for a whole-number percentile). Integer arithmetic on the counts decides this; the
 fraction is turned into a count target once. Percentile 0 puts k* at the first non-empty
 bin; percentile 100 at the last non-empty bin, so nothing is foreground for `Above`.
 

@@ -189,13 +189,18 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makePercentileThreshold(double per
  * Runs in two passes over the slide or its restriction, counting one 64-bit
  * histogram per source channel exactly as `pixel.threshold_otsu` does. Once all
  * tiles are counted, each channel's histogram is split into @p classes
- * contiguous, non-empty classes by boundaries b_1 < ... < b_{classes-1}
- * maximising the sum over the classes of (sum of i * count_i)^2 / (sum of
- * count_i), i the bin index: the between-class variance up to a constant. The
- * sums are formed in double in ascending bin order, the classes' terms added
- * right-nested, score(c0) + (score(c1) + (...)), and on an exactly equal sum
- * the lexicographically smallest boundary set wins. The channel's threshold
- * bin k* is the last bin of class @p cut. With @p classes 2 the rule is
+ * contiguous, non-empty classes, numbered from one, by boundaries
+ * b_1 < ... < b_{classes-1}: boundary b_j is the first bin of class j + 1. The
+ * boundaries maximise the sum over the classes of (sum of i * count_i)^2 /
+ * (sum of count_i), i the bin index: the between-class variance up to a
+ * constant. The sums are formed in double in ascending bin order, the classes'
+ * terms added right-nested, score(class 1) + (score(class 2) + (...)). Ties are
+ * broken per suffix, not over the whole set: at each step the search keeps the
+ * smallest boundary among those whose score of the remaining classes is
+ * exactly the largest, with no tolerance. The channel's threshold bin is
+ * k* = b_cut - 1, the last bin before boundary @p cut, that is the last bin of
+ * class @p cut; classes 1 to @p cut are the `Below` side. With @p classes 2
+ * the rule is
  * `pixel.threshold_otsu`'s own, so @p cut 1 gives its k* bit for bit. For 3 to
  * 5 classes over more than 1024 bins, a boundary may fall only at the end of a
  * group of ceil(binCount / 1024) consecutive bins, and maps back to that

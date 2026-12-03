@@ -124,6 +124,13 @@ the operation and the parameter.
 | `pixel.threshold_otsu` | `direction` | string | `"Above"` | `"Above"`, `"Below"` |
 | | `histogramMinimum`, `histogramMaximum` | double | absent | finite, minimum less than maximum, given together |
 | | `binCount` | int | 256 when a range is given | 2 to 1048576; only with a range |
+| `pixel.threshold_multi_otsu` | `classes` | int | 3 | 2 to 5 |
+| | `cut` | int | `classes` − 1, the top boundary | 1 to `classes` − 1 |
+| | `direction` | string | `"Above"` | `"Above"`, `"Below"` |
+| | `histogramMinimum`, `histogramMaximum`, `binCount` | | | as for `pixel.threshold_otsu` |
+| `pixel.threshold_percentile` | `percentile` | double | 50.0 | finite, 0 to 100 |
+| | `direction` | string | `"Above"` | `"Above"`, `"Below"` |
+| | `histogramMinimum`, `histogramMaximum`, `binCount` | | | as for `pixel.threshold_otsu` |
 | `pixel.threshold_adaptive` | `method` | string | `"Mean"` | `"Mean"`, `"Gaussian"` |
 | | `blockSize` | int | 11 | odd, 3 to 1025 |
 | | `offset` | double | 2.0 | finite |
@@ -181,9 +188,9 @@ the operation and the parameter.
 | | `minimumHoleAreaPx` | int | 0 (keep every hole) | 0 to 2^53; square level-0 pixels, the unit of `minimumRegionAreaPx`; recorded only when above 0; also the minimum region area (an object below it is discarded, standalone ones included) |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 
-`pixel.threshold_otsu`'s range is the one exception to completeness: the three
+The range of the histogram thresholds (`pixel.threshold_otsu` and the two like it) is the one exception to completeness: the three
 range keys are present only when the operation was created with a range, since
-"no range" has no value to fill in (6.5). Its bag still round-trips, which is
+"no range" has no value to fill in (6.5). Their bags still round-trip, which is
 what the conformance test checks. An object producer's `targetLayer` is the
 other: the typed setter given `""`, the default, leaves the key out of the bag,
 and an absent key means the run's only bound layer (6.7, `05-pipeline.md` 5.5),
@@ -232,6 +239,7 @@ beside it saying which buffers it counts:
 | `pixel.colour_convert`, `pixel.stain_deconvolution`, `pixel.convert_type`, `pixel.threshold_fixed` | 0: they write straight into the output | 0: row pointers, tables and bounds live on the stack |
 | `pixel.threshold_adaptive` | the window sums and the separable box filter's row and ring of row sums | the allocator's overhead on those buffers |
 | `pixel.threshold_otsu` | `accumulate()` packs the tile's admitted samples into one row, at most 8 bytes per pixel; `apply()` allocates nothing | one channel's histogram and its local copy (16 bytes per bin; without a range, the largest per-value histogram of 65,536 bins) and its bookkeeping, whatever the number of channels |
+| `pixel.threshold_multi_otsu`, `pixel.threshold_percentile` | as `pixel.threshold_otsu` | as `pixel.threshold_otsu`; in the instance's state, the search's working arrays for multi-class Otsu (two rows of 1,024 doubles, up to five rows of 1,024 `int32` choices, two prefix-sum arrays of 1,025 eight-byte entries) |
 | `pixel.gaussian_blur`, `pixel.sobel`, `pixel.scharr`, `pixel.laplacian` | the tile's values as doubles (and one more pass's for a derivative that sums two) and the separable filter's row of samples and ring of row sums, one pass at a time | the allocator's overhead on those buffers |
 | `pixel.median_blur` | one sort key per pixel on the module's own path; the backend's destination and bordered copy on the `Byte` path | the larger of the window's copy (grows with the kernel's area) and the backend's per-column histograms on the `Byte` path |
 | `pixel.distance_transform` | the module's own two passes, all metered: the column distances of the tile's rows as `uint16`, at most 2 bytes per pixel of the halo'd rect, and two rows of the rect's width (the running column distances, `uint16`, and the envelope's columns, `int64`), at most 10 / (2 · `maximumDistancePx` + 1) bytes per pixel; no backend buffer | the three vectors' allocator blocks |
@@ -787,6 +795,16 @@ OperationPtr makeFixedThreshold(double value, ThresholdDirection);
 /// Accumulates a 64-bit histogram over the whole slide or ROI, then applies.
 OperationPtr makeOtsuThreshold(ThresholdDirection);
 
+/// pixel.threshold_multi_otsu — PerChannel, halo none, global context.
+/// Otsu with `classes` (2 to 5) classes; the threshold is the last bin before
+/// boundary `cut` (1 to classes - 1). Shares Otsu's two passes.
+OperationPtr makeMultiOtsuThreshold(int32_t classes, int32_t cut, ThresholdDirection);
+
+/// pixel.threshold_percentile — PerChannel, halo none, global context.
+/// The smallest bin whose cumulative count reaches `percentile` percent of
+/// the counted samples.
+OperationPtr makePercentileThreshold(double percentile, ThresholdDirection);
+
 /// pixel.threshold_adaptive — PerChannel, halo = blockSize/2.
 OperationPtr makeAdaptiveThreshold(AdaptiveMethod, int32_t blockSize,
                                    double offset, ThresholdDirection);
@@ -856,6 +874,70 @@ such a tile with `InvalidArgumentError` naming the operation and stating that
 the source channels must be distinct, and so does the second when one call
 holds such planes; a run reports it as a `TileError` naming the operation,
 with that message as its `cause()`.
+
+**Histogram thresholds, one base.** `pixel.threshold_otsu`,
+`pixel.threshold_multi_otsu` and `pixel.threshold_percentile` share one internal
+base class, `detail::HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`),
+which holds everything in the two passes above: the per-channel 64-bit
+histograms, the masked accumulation, `combine`, the bin shape (per value or a
+given range), the distinct-channel check, the working-set declarations and the
+second pass. A subclass supplies only the rule that picks a channel's threshold
+bin k\* from its finished histogram, whose total count is above 0, and the
+parameters it adds. Everything said about Otsu's bins, passes, distinct channels
+and range keys holds for the other two, with the same errors; `Above` makes a
+bin above k\* foreground and `Below` a bin at or below it; a NaN sample is
+background; a channel that counted nothing is all background. The bin shape is
+Otsu's, so a type without per-value bins needs `histogramMinimum` and
+`histogramMaximum`, and a range is reachable only by name; the typed factories
+create the operation without one.
+
+**Multi-class Otsu.** `pixel.threshold_multi_otsu` takes `classes` (2 to 5;
+default 3), `cut` (1 to `classes` − 1; default `classes` − 1, the top boundary,
+and when created by name without `cut` it follows `classes`) and `direction`.
+It splits the bins into `classes` contiguous, non-empty classes, numbered from
+one, by boundaries `b_1 < … < b_{classes−1}`, where `b_j` is the first bin of
+class j + 1. The boundaries maximise Σ (Σ i · count_i)² / Σ count_i over the
+classes, i the bin index: the between-class variance up to a constant. The
+threshold bin is k\* = `b_cut` − 1, the last bin before boundary `cut`, that is
+the last bin of class `cut`; classes 1 to `cut` are the `Below` side. A `cut`
+outside 1 to `classes` − 1 is refused with `InvalidArgumentError` naming `cut`.
+`classes` 2 is Otsu's own rule, the same function `pixel.threshold_otsu` calls,
+so with `cut` 1 its k\* equals Otsu's bit for bit on every histogram.
+
+For 3 to 5 classes the search is a dynamic programme over prefix sums of the
+counts (exact 64-bit integers) and of the index-weighted counts, O(`classes` ·
+G²) for G search groups. One function scores a class from its two prefix
+differences, and both the search and the tests' brute force call it, so every
+sum is formed in the same order and the result is reproducible across
+platforms: the classes' scores are added right-nested, score(class 1) +
+(score(class 2) + (…)). A tie means exactly equal doubles, with no tolerance,
+and is broken per suffix: at each step the search keeps the smallest boundary
+among those whose score of the remaining classes is exactly the largest. When
+the histogram has more than 1,024 bins, which is always so for the 16-bit
+per-value shapes and for a large `binCount`, the search runs on groups of
+⌈bins / 1024⌉ consecutive bins, and a boundary can fall only at the end of a
+group and maps back to that group's last bin; the class counts and means stay
+over the original bin indices. The histogram itself keeps full resolution, and
+with 1,024 bins or fewer nothing is grouped. When there are fewer non-empty
+groups than `classes`, the search uses as many classes as there are non-empty
+groups, and if `cut` then exceeds the boundaries it has, k\* is the highest
+non-empty bin, so `Above` makes everything background, as Otsu's single-bin
+rule does. The operation's finishing step allocates the search's working arrays
+and the working-set declaration counts them.
+
+**Percentile.** `pixel.threshold_percentile` takes `percentile` (a finite double
+from 0 to 100; default 50) and `direction`. With n samples counted in a channel,
+the target count is t = min(n, max(1, ⌈percentile · n / 100⌉)) and k\* is the
+smallest bin whose cumulative count is at least t. The target is computed once,
+from integer counts, as ⌈percentile · n / 100⌉, which is exact for a
+whole-number percentile; dividing by 100 first would let 0.07 · 100 round past
+its exact target of 7. Percentile 0 puts k\* at the first non-empty bin and 100
+at the last, so at 100 `Above` makes only samples above the histogram's range
+foreground. The cut falls on a bin boundary, so every sample of bin k\* is on the
+`Below` side whatever its value: with one bin per value the result is the exact
+empirical quantile, and with a range it is resolved to the bin width, the
+foreground share differing from 100 − `percentile` by at most the count of one
+bin.
 
 **Adaptive.** `pixel.threshold_adaptive` compares each sample with
 T = W − `offset`, W the average of the `blockSize` × `blockSize` window centred
@@ -1916,6 +1998,8 @@ The operations that exist state their reference through
 | `pixel.stain_deconvolution` | Ruifrok and Johnston, *Anal Quant Cytol Histol* 23:291–299 (2001); synthetic images composed from known vectors | Amounts 0 to 1 recovered within 0.01 for H&E and H-DAB wherever every channel's intensity is at least 64 (darker pixels are limited by the input's 8-bit quantisation); white within 10⁻⁶ of zero; a three-stain pixel within 0.01 |
 | `pixel.threshold_fixed` | Analytic: foreground exactly when strictly above (or below) the value; NaN background | Exact, on every type, including `Int64` around 2⁵³; tiled output bitwise equal to one tile |
 | `pixel.threshold_otsu` | Otsu, *IEEE Trans SMC* 9:62–66 (1979); a full in-memory histogram of the same slide | Exact: the same threshold bin and output at 1, 4 and 8 workers and tile sizes 64, 100 and 257, and under a restriction the bins of only the admitted pixels |
+| `pixel.threshold_multi_otsu` | Liao, Chen, Chung, *J Inf Sci Eng* 17:713–727 (2001); a brute force over every boundary set of a small histogram; the Otsu rule itself for two classes | Exact: with 2 classes the threshold bin equals `pixel.threshold_otsu`'s on random histograms, including above 1,024 bins; the brute force gives the same bin on random histograms of up to 64 bins and 2 to 5 classes, ties included; a trimodal image gives the boundaries between its modes; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
+| `pixel.threshold_percentile` | The empirical quantile: the smallest bin whose cumulative count reaches ⌈percentile · count / 100⌉, by hand on small histograms | Exact: the bin at 0, 25, 50, 99.9 and 100 on small histograms, a decimal target such as 0.07 of 100 counts exactly 7; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
 | `pixel.threshold_adaptive` | Analytic: window mean (or Gaussian-weighted mean) minus the offset, against a direct per-pixel computation | Exact: a `Mean` step edge analytically, `Gaussian` on random `Float32` against the direct computation; tiled output bitwise equal to one tile for both methods on `Float32` and `UInt16` |
 | `pixel.convert_type` | Analytic: the documented rounding and overflow rules at each type's minimum, maximum and overflow | Exact bit patterns, including ties to even and the `Float16` limit |
 | `pixel.gaussian_blur` | Analytic: a normalised Gaussian kernel's response to constant, linear and impulse images | A constant image unchanged exactly and a linear ramp reproduced within 10⁻⁹, away from the level's edge; an impulse gives the outer product of the 1-D kernel within 10⁻¹⁵; random `Float64` equal bit for bit to a direct per-pixel computation in the stated order; size 1 the identity; tiled output bitwise equal to one tile on `Float32` and `UInt16` |
@@ -1950,7 +2034,7 @@ open item; until it is done UR-SEG-1 is covered only analytically.
 
 ## 6.10 Scope of v1 — the catalog, closed
 
-**The v1 catalog is twenty-four operations.** This resolves open question 7 in
+**The v1 catalog is twenty-six operations.** This resolves open question 7 in
 `requirements.md`, which the requirements call the choice that decides the size
 of v1 more than any other. It was closed at twenty-two; the twenty-second,
 `measure.object_measurements`, left it when the segmentation operations took
@@ -1958,7 +2042,7 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 `pixel.distance_transform` (UR-PIX-7), for the watershed's input, and
 `pixel.fill_holes` (UR-PIX-8), for cleaning masks, which makes it twenty-three.
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
-stained areas too large to be nuclei, which makes it twenty-four.
+stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six.
 
 | Name | Section | Arity | Halo |
 |---|---|---|---|
@@ -1980,6 +2064,8 @@ stained areas too large to be nuclei, which makes it twenty-four.
 | `pixel.remove_large_objects` | 6.4 | PerChannel | `maximumObjectSizePx` |
 | `pixel.threshold_fixed` | 6.5 | PerChannel | none |
 | `pixel.threshold_otsu` | 6.5 | PerChannel, global context | none |
+| `pixel.threshold_multi_otsu` | 6.5 | PerChannel, global context | none |
+| `pixel.threshold_percentile` | 6.5 | PerChannel, global context | none |
 | `pixel.threshold_adaptive` | 6.5 | PerChannel | blockSize/2 |
 | `pixel.convert_type` | 6.6 | PerChannel | none |
 | `segment.tissue_detect` | 6.7 | Joint, planes of one type: three (RGB) in brightfield mode, one or more in fluorescence mode; global context with the triangle method | 2 · `closingRadiusPx` + 1 |
@@ -2017,7 +2103,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-PIX-2 stain deconvolution, H&E and H-DAB built in | `pixel.stain_deconvolution`, `StainVectors` |
 | UR-PIX-3 Gaussian, median, Sobel, Scharr, Laplacian, Canny, bilateral | the seven filter entries |
 | UR-PIX-4 erode, dilate, open, close, configurable element | the four `morph_` entries |
-| UR-PIX-5 fixed, Otsu, adaptive thresholding | the three `threshold_` entries |
+| UR-PIX-5 fixed, Otsu (2 to 5 classes), percentile, adaptive thresholding | the five `threshold_` entries |
 | UR-PIX-6 composition | `pipeline`, not an operation |
 | UR-PIX-7 distance transform for the watershed's input | `pixel.distance_transform` |
 | UR-PIX-8 filling of holes in a binary mask | `pixel.fill_holes` |
@@ -2042,8 +2128,8 @@ already implemented every one.
 `requirements.md` in version 0.11, after this section was written and after
 question 7 was closed. The catalog did not grow for it — it was twenty-one
 operations, after `measure.object_measurements` left, until UR-PIX-7 and
-UR-PIX-8 added two more and UR-PIX-9 one more — so the mapping is now
-nineteen requirements against twenty-four entries with one requirement
+UR-PIX-8 added two more, UR-PIX-9 one more and UR-PIX-5's amendment two more — so the mapping is now
+nineteen requirements against twenty-six entries with one requirement
 unanswered. The closure of question 7 survives as a *decision*
 rather than as a derivation from the requirements, which is a weaker thing and
 is recorded here as such.
