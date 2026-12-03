@@ -4,6 +4,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/builtin_factory.cpp
     detail/colour_math.cpp
     detail/cv_plane.cpp
+    detail/histogram_threshold.cpp
     detail/measurement_finish.cpp
     detail/region_emit.cpp
     detail/region_trace.cpp
