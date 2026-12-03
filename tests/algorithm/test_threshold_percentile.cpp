@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -514,4 +515,74 @@ TEST(ThresholdPercentile, PercentileTargetMatchesExactDecimal) {
     };
     EXPECT_EQ(sweep(10, 2000), 0);
     EXPECT_EQ(sweep(100, 2000), 0);
+}
+
+TEST(ThresholdPercentile, PercentileTargetExactAtLargeTotals) {
+    constexpr int64_t kMax = 9223372036854775807LL;
+    // Exact values of ceil(p * total / 100), computed with rational arithmetic.
+    EXPECT_EQ(detail::percentileTarget(99.999, 17179899999LL), 17179728201LL);
+    EXPECT_EQ(detail::percentileTarget(99.99, 137438959999LL), 137425216104LL);
+    EXPECT_EQ(detail::percentileTarget(33.33, 274877909997LL), 91616807403LL);
+    EXPECT_EQ(detail::percentileTarget(99.9, 2199023255999LL), 2196824232744LL);
+    EXPECT_EQ(detail::percentileTarget(32.2, 500), 161);
+    EXPECT_EQ(detail::percentileTarget(0.0, 5), 1);
+    EXPECT_EQ(detail::percentileTarget(100.0, kMax), kMax);
+    EXPECT_EQ(detail::percentileTarget(50.0, kMax), 4611686018427387904LL);
+}
+
+namespace {
+
+// ceil(m * total / 100000000) for 0 <= m < 2^27 and 0 <= total < 2^62, by long
+// division of the 128-bit product, held as four 32-bit limbs, by 1e8; no
+// compiler-specific 128-bit type.
+uint64_t wideCeilTarget(uint64_t m, uint64_t total) {
+    const uint64_t lo = total & 0xFFFFFFFFu;
+    const uint64_t hi = total >> 32;
+    const uint64_t a = m * lo; // < 2^59
+    const uint64_t b = m * hi; // < 2^57
+    uint64_t limbs[4];
+    uint64_t carry = 0;
+    uint64_t part = (a & 0xFFFFFFFFu);
+    limbs[0] = part;
+    part = (a >> 32) + (b & 0xFFFFFFFFu);
+    limbs[1] = part & 0xFFFFFFFFu;
+    carry = part >> 32;
+    part = (b >> 32) + carry;
+    limbs[2] = part & 0xFFFFFFFFu;
+    limbs[3] = part >> 32;
+    constexpr uint64_t kDivisor = 100000000u;
+    uint64_t remainder = 0;
+    uint64_t quotient[4];
+    for (int i = 3; i >= 0; --i) {
+        const uint64_t current = (remainder << 32) | limbs[i];
+        quotient[i] = current / kDivisor;
+        remainder = current % kDivisor;
+    }
+    uint64_t result = (quotient[1] << 32) | quotient[0]; // the quotient fits 64 bits here
+    if (remainder != 0) {
+        ++result;
+    }
+    return result;
+}
+
+} // namespace
+
+TEST(ThresholdPercentile, PercentileTargetRandomisedAgainstWideOracle) {
+    std::mt19937_64 rng(20261203);
+    std::uniform_int_distribution<int64_t> milliDist(0, 100000000);
+    std::uniform_int_distribution<int64_t> totalDist(1, int64_t{1} << 62);
+    int64_t checked = 0;
+    while (checked < 10000) {
+        const int64_t m = milliDist(rng);
+        const double percentile = static_cast<double>(m) / 1e6;
+        if (std::llround(percentile * 1e6) != m) {
+            continue;
+        }
+        const int64_t total = totalDist(rng);
+        uint64_t expected = wideCeilTarget(static_cast<uint64_t>(m), static_cast<uint64_t>(total));
+        expected = std::min<uint64_t>(std::max<uint64_t>(expected, 1), static_cast<uint64_t>(total));
+        ASSERT_EQ(static_cast<uint64_t>(detail::percentileTarget(percentile, total)), expected)
+            << "m " << m << " total " << total;
+        ++checked;
+    }
 }

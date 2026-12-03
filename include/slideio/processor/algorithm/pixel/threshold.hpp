@@ -135,8 +135,9 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeOtsuThreshold(ThresholdDirecti
  * t = min(n, max(1, ceil(@p percentile * n / 100))) and the channel's threshold
  * bin k* is the smallest bin whose cumulative count is at least t: the
  * empirical quantile, by integer counts. The percentile is converted to a
- * count once, exact for a decimal percentile such as 7 or 32.2 (a product within
- * 8 ulps of an integer is that integer); no cumulative fraction is compared. The second pass writes 255
+ * count once, from the percentile at a resolution of 1e-6 percent and in exact
+ * integer arithmetic, so the target is exact at every total (a finer percentile
+ * is rounded to that resolution); no cumulative fraction is compared. The second pass writes 255
  * (foreground) or 0 (background) per sample: `Above` makes a bin greater than
  * k* foreground, `Below` a bin less than or equal to it. A sample below the
  * histogram's range counts as bin -1 and one above it as bin binCount; a NaN

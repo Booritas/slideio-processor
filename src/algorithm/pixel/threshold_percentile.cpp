@@ -37,7 +37,7 @@ protected:
             total += c;
         }
         // total > 0 here. Integer counts decide; the fraction becomes a count target once,
-        // exact for a decimal percentile (detail::percentileTarget).
+        // exact at every total (detail::percentileTarget).
         const int64_t target = detail::percentileTarget(percentile_, total);
         int64_t cumulative = 0;
         for (size_t k = 0; k < counts.size(); ++k) {

@@ -530,19 +530,21 @@ bool HistogramThresholdOperation::isForeground(const ChannelState& state, const 
     return direction_ == ThresholdDirection::Above ? bin > state.thresholdBin : bin <= state.thresholdBin;
 }
 
-// A decimal percentile such as 32.2 is not representable in binary, so
-// percentile * total / 100 carries a few ulps of rounding error: 32.2 * 500 / 100
-// is 161.00000000000003, whose ceiling would be 162 where the exact target is
-// 161. A product within 8 ulps of an integer is taken as that integer. A genuine
-// fractional part of the exact product is a multiple of 1 / 10^d for a percentile
-// of d decimal digits, far larger than 8 ulps for any percentile with up to
-// about 15 significant digits.
+// The percentile is taken to one millionth of a percent, m = round(percentile *
+// 1e6), and the target ceil(m * total / 1e8) is computed exactly in integers, so
+// it is exact at every total: a decimal percentile such as 32.2 is not
+// representable in binary, and a product in doubles can round past the exact
+// target (32.2 * 500 / 100 is 161.00000000000003). Percentiles finer than
+// 1e-6 percent are rounded to that resolution. With total = q * D + r, m * q
+// is at most total and m * r is below 1e16, so nothing overflows.
 int64_t percentileTarget(double percentile, int64_t total) {
-    const double x = percentile * static_cast<double>(total) / 100.0;
-    const double r = std::nearbyint(x);
-    const double ulp = std::nextafter(std::fabs(x), std::numeric_limits<double>::infinity()) - std::fabs(x);
-    const double target = std::fabs(x - r) <= 8.0 * ulp ? r : std::ceil(x);
-    return std::clamp<int64_t>(static_cast<int64_t>(target), 1, total);
+    constexpr int64_t kScale = 1000000;
+    constexpr int64_t kD = 100 * kScale;
+    const int64_t m = std::llround(percentile * static_cast<double>(kScale));
+    const int64_t q = total / kD;
+    const int64_t r = total % kD;
+    const int64_t target = m * q + (m * r + kD - 1) / kD;
+    return std::clamp<int64_t>(target, 1, total);
 }
 
 } // namespace slideio::processor::detail
