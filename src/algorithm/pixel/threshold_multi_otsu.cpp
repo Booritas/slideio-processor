@@ -40,9 +40,11 @@ protected:
         return detail::multiOtsuThresholdBin(counts, classes_, cut_);
     }
 
-    // The classes_ and cut_ members and the search's scratch.
+    // The classes_ and cut_ members, the "classes" and "cut" entries this
+    // class adds to the parameter bag, and the search's scratch.
     int64_t finaliseScratchBytes() const override {
-        return static_cast<int64_t>(2 * sizeof(int32_t)) + detail::multiOtsuScratchBytes();
+        return static_cast<int64_t>(2 * sizeof(int32_t)) + 2 * detail::kBagEntryBytes +
+               detail::multiOtsuScratchBytes();
     }
 
 private:

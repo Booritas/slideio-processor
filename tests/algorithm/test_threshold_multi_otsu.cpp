@@ -66,35 +66,83 @@ double trimodal(int, int64_t x, int64_t y) {
     return std::min(255.0, std::max(0.0, base + static_cast<double>(noise)));
 }
 
-// The multi-class Otsu threshold bin by brute force over every boundary set, without
-// grouping. Prefix sums are formed as the search forms them (ascending, counts exact,
-// index-weighted counts in double) and every class is scored by multiOtsuClassScore;
-// a set's total is score(c0) + (score(c1) + (... + score(cK-1))), the order in which
-// the search's suffix rows nest. Sets are visited in lexicographic order and the first
-// maximum (by >) wins. With fewer non-empty bins than classes it uses as many classes
-// as there are non-empty bins, and the highest non-empty bin when @p cut exceeds them.
-// -2 when nothing was counted.
-int64_t referenceMultiOtsu(const std::vector<int64_t>& hist, int32_t classes, int32_t cut) {
-    const auto n = static_cast<int64_t>(hist.size());
+// The search units multiOtsuThresholdBin uses on @p hist: from the first
+// non-empty bin to the last, groups of g = ceil(occupied / 1024) bins, so one
+// bin each (g = 1) up to 1024 occupied bins. first is -1 when nothing was
+// counted.
+struct SearchUnits {
+    int64_t first = -1;
+    int64_t last = -1;
+    int64_t g = 1;
+    int64_t count = 0;
+};
+
+SearchUnits searchUnitsOf(const std::vector<int64_t>& hist) {
+    SearchUnits units;
+    for (int64_t i = 0; i < static_cast<int64_t>(hist.size()); ++i) {
+        if (hist[static_cast<size_t>(i)] != 0) {
+            if (units.first < 0) {
+                units.first = i;
+            }
+            units.last = i;
+        }
+    }
+    if (units.first < 0) {
+        return units;
+    }
+    const int64_t span = units.last - units.first + 1;
+    units.g = (span + 1023) / 1024;
+    units.count = (span + units.g - 1) / units.g;
+    return units;
+}
+
+// The multi-class Otsu threshold bins of every cut (index cut - 1) by brute
+// force over every boundary set of search units (searchUnitsOf). Prefix sums
+// are formed as the search forms them (each unit's bins in ascending order,
+// counts exact, index-weighted counts in double, then the units in ascending
+// order) and every class is scored by multiOtsuClassScore; a set's total is
+// score(c0) + (score(c1) + (... + score(cK-1))), the order in which the
+// search's suffix rows nest. Sets are visited in lexicographic order and the
+// first maximum (by >) wins. A boundary whose unit before it is empty is
+// skipped once that earlier boundary was itself a candidate: the set with the
+// earlier boundary in its place has bitwise the same score and comes first,
+// so the winner is the same and a wide sparse histogram stays affordable. With
+// fewer non-empty units than classes it uses as many classes as there are
+// non-empty units: two are otsuThresholdBin() over the bins, and a cut beyond
+// the boundaries it has gets the highest non-empty bin. Empty when nothing
+// was counted.
+std::vector<int64_t> referenceThresholds(const std::vector<int64_t>& hist, int32_t classes) {
+    const SearchUnits units = searchUnitsOf(hist);
+    if (units.first < 0) {
+        return {};
+    }
+    const int64_t n = units.count;
     std::vector<int64_t> p(static_cast<size_t>(n + 1), 0);
     std::vector<double> q(static_cast<size_t>(n + 1), 0.0);
     int64_t nonEmpty = 0;
-    int64_t highest = -2;
-    for (int64_t i = 0; i < n; ++i) {
-        const int64_t c = hist[static_cast<size_t>(i)];
-        p[static_cast<size_t>(i + 1)] = p[static_cast<size_t>(i)] + c;
-        q[static_cast<size_t>(i + 1)] = q[static_cast<size_t>(i)] + static_cast<double>(i) * static_cast<double>(c);
+    for (int64_t j = 0; j < n; ++j) {
+        int64_t c = 0;
+        double s = 0.0;
+        const int64_t end = std::min(units.first + (j + 1) * units.g, units.last + 1);
+        for (int64_t i = units.first + j * units.g; i < end; ++i) {
+            const int64_t count = hist[static_cast<size_t>(i)];
+            c += count;
+            s += static_cast<double>(i) * static_cast<double>(count);
+        }
+        p[static_cast<size_t>(j + 1)] = p[static_cast<size_t>(j)] + c;
+        q[static_cast<size_t>(j + 1)] = q[static_cast<size_t>(j)] + s;
         if (c != 0) {
             ++nonEmpty;
-            highest = i;
         }
     }
-    if (nonEmpty == 0) {
-        return -2;
-    }
+    std::vector<int64_t> thresholds(static_cast<size_t>(classes - 1), units.last);
     const auto k = static_cast<int32_t>(std::min<int64_t>(classes, nonEmpty));
-    if (k < 2 || cut > k - 1) {
-        return highest;
+    if (k < 2) {
+        return thresholds;
+    }
+    if (k == 2) {
+        thresholds[0] = detail::otsuThresholdBin(hist);
+        return thresholds;
     }
     const auto score = [&](int64_t a, int64_t b) {
         return detail::multiOtsuClassScore(static_cast<double>(p[static_cast<size_t>(b)] - p[static_cast<size_t>(a)]),
@@ -122,7 +170,8 @@ int64_t referenceMultiOtsu(const std::vector<int64_t>& hist, int32_t classes, in
         }
         const int64_t previous = bounds[static_cast<size_t>(j - 1)];
         for (int64_t b = previous + 1; b < n; ++b) {
-            if (p[static_cast<size_t>(b)] == p[static_cast<size_t>(previous)]) {
+            if (p[static_cast<size_t>(b)] == p[static_cast<size_t>(previous)] ||
+                (b > previous + 1 && p[static_cast<size_t>(b)] == p[static_cast<size_t>(b - 1)])) {
                 continue;
             }
             bounds[static_cast<size_t>(j)] = b;
@@ -130,7 +179,17 @@ int64_t referenceMultiOtsu(const std::vector<int64_t>& hist, int32_t classes, in
         }
     };
     place(1);
-    return best[static_cast<size_t>(cut)] - 1;
+    for (int32_t cut = 1; cut < k; ++cut) {
+        thresholds[static_cast<size_t>(cut - 1)] = units.first + best[static_cast<size_t>(cut)] * units.g - 1;
+    }
+    return thresholds;
+}
+
+// The multi-class Otsu threshold bin of @p cut by brute force (referenceThresholds);
+// -2 when nothing was counted.
+int64_t referenceMultiOtsu(const std::vector<int64_t>& hist, int32_t classes, int32_t cut) {
+    const std::vector<int64_t> thresholds = referenceThresholds(hist, classes);
+    return thresholds.empty() ? -2 : thresholds[static_cast<size_t>(cut - 1)];
 }
 
 // A random histogram of @p bins bins: counts 0 to 1000, each bin empty with
@@ -491,8 +550,36 @@ TEST(ThresholdMultiOtsu, TrimodalAnalytic) {
     }
 }
 
+namespace {
+
+// Expects the search to equal the brute force on @p hist for every cut of
+// @p classes.
+void expectEqualsReference(const std::vector<int64_t>& hist, int32_t classes, const std::string& label) {
+    const std::vector<int64_t> expected = referenceThresholds(hist, classes);
+    ASSERT_EQ(expected.size(), static_cast<size_t>(classes - 1)) << label;
+    for (int32_t cut = 1; cut < classes; ++cut) {
+        EXPECT_EQ(detail::multiOtsuThresholdBin(hist, classes, cut), expected[static_cast<size_t>(cut - 1)])
+            << label << " classes " << classes << " cut " << cut;
+    }
+}
+
+// A histogram of @p bins bins with @p occupied random non-empty bins, counts 1 to 1000.
+std::vector<int64_t> sparseHistogram(std::mt19937_64& rng, int64_t bins, int32_t occupied) {
+    std::uniform_int_distribution<int64_t> at(0, bins - 1);
+    std::uniform_int_distribution<int64_t> count(1, 1000);
+    std::vector<int64_t> hist(static_cast<size_t>(bins), 0);
+    for (int32_t i = 0; i < occupied; ++i) {
+        hist[static_cast<size_t>(at(rng))] = count(rng);
+    }
+    return hist;
+}
+
+} // namespace
+
 TEST(ThresholdMultiOtsu, GroupsBinsAbove1024) {
-    // A UInt16 per-value histogram: 65536 bins in groups of 64, so a boundary ends a group.
+    // A UInt16 per-value histogram occupying bins 6250 to 53756: 47507 occupied
+    // bins in groups of 47 from the first, so a boundary ends such a group, and
+    // the search equals the grouped brute force.
     const auto pixel = [](int, int64_t x, int64_t y) { return trimodal(0, x, y) * 250.0 + static_cast<double>(x % 7); };
     auto scene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_UInt16}, pixel);
     std::vector<int64_t> hist(65536, 0);
@@ -501,10 +588,15 @@ TEST(ThresholdMultiOtsu, GroupsBinsAbove1024) {
             ++hist[static_cast<size_t>(pixel(0, x, y))];
         }
     }
+    const SearchUnits units = searchUnitsOf(hist);
+    ASSERT_EQ(units.first, 6250);
+    ASSERT_EQ(units.last, 53756);
+    ASSERT_EQ(units.g, 47);
     for (int32_t cut : {1, 2}) {
         SCOPED_TRACE("cut " + std::to_string(cut));
         const int64_t k = detail::multiOtsuThresholdBin(hist, 3, cut);
-        EXPECT_EQ(k % 64, 63) << k;
+        EXPECT_EQ((k - units.first + 1) % units.g, 0) << k;
+        EXPECT_EQ(k, referenceMultiOtsu(hist, 3, cut));
         const ts::Image out =
             ts::runEager(scene, specOf(makeMultiOtsuThreshold(3, cut, ThresholdDirection::Above)), 128, 4);
         int64_t mismatches = 0;
@@ -519,30 +611,114 @@ TEST(ThresholdMultiOtsu, GroupsBinsAbove1024) {
         EXPECT_EQ(mismatches, 0);
     }
 
-    // Random 65536-bin histograms: every boundary ends a group of 64.
+    // Random dense 65536-bin histograms occupied end to end, groups of 64: three
+    // classes equal the grouped brute force, and every boundary ends a group.
     std::mt19937_64 rng(3);
     for (int32_t trial = 0; trial < 4; ++trial) {
-        const std::vector<int64_t> wide = randomHistogram(rng, 65536, 0.3);
+        std::vector<int64_t> wide = randomHistogram(rng, 65536, 0.3);
+        wide.front() = std::max<int64_t>(wide.front(), 1);
+        wide.back() = std::max<int64_t>(wide.back(), 1);
+        ASSERT_EQ(searchUnitsOf(wide).g, 64);
+        expectEqualsReference(wide, 3, "dense trial " + std::to_string(trial));
         for (int32_t classes = 3; classes <= 5; ++classes) {
             for (int32_t cut = 1; cut < classes; ++cut) {
                 EXPECT_EQ(detail::multiOtsuThresholdBin(wide, classes, cut) % 64, 63) << classes << "/" << cut;
             }
         }
     }
-    // 1025 bins: groups of 2.
-    const std::vector<int64_t> justOver = randomHistogram(rng, 1025, 0.3);
+    // Sparse wide histograms, 24 non-empty bins: the brute force over 4 and 5
+    // classes is affordable, and the occupied span decides the grouping.
+    for (int64_t bins : {int64_t{65536}, int64_t{1025}, int64_t{200000}}) {
+        for (int32_t trial = 0; trial < 3; ++trial) {
+            const std::vector<int64_t> sparse = sparseHistogram(rng, bins, 24);
+            for (int32_t classes = 3; classes <= 5; ++classes) {
+                expectEqualsReference(sparse, classes,
+                                      "sparse bins " + std::to_string(bins) + " trial " + std::to_string(trial));
+            }
+        }
+    }
+    // 1025 bins occupied end to end: groups of 2.
+    std::vector<int64_t> justOver = randomHistogram(rng, 1025, 0.3);
+    justOver.front() = std::max<int64_t>(justOver.front(), 1);
+    justOver.back() = std::max<int64_t>(justOver.back(), 1);
+    ASSERT_EQ(searchUnitsOf(justOver).g, 2);
     for (int32_t cut : {1, 2}) {
         EXPECT_EQ(detail::multiOtsuThresholdBin(justOver, 3, cut) % 2, 1) << cut;
     }
+    expectEqualsReference(justOver, 3, "1025 bins");
 
     // 1024 bins are not grouped: the search equals the ungrouped brute force.
     for (double zeros : {0.3, 0.95}) {
         const std::vector<int64_t> atLimit = randomHistogram(rng, 1024, zeros);
-        for (int32_t cut : {1, 2}) {
-            EXPECT_EQ(detail::multiOtsuThresholdBin(atLimit, 3, cut), referenceMultiOtsu(atLimit, 3, cut))
-                << "zeros " << zeros << " cut " << cut;
+        ASSERT_EQ(searchUnitsOf(atLimit).g, 1);
+        expectEqualsReference(atLimit, 3, "1024 bins, zeros " + std::to_string(zeros));
+    }
+}
+
+TEST(ThresholdMultiOtsu, GroupsOverTheOccupiedBins) {
+    // A 16-bit slide holding 8-bit content: the occupied bins are 25 to 215, so
+    // nothing is grouped and five classes are found at full resolution, with the
+    // same mask as on the Byte slide of the same content. (Grouping the whole
+    // 65536-bin range in groups of 64 would see four non-empty groups, drop a
+    // class and make everything background at the top cut.)
+    auto byteScene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_Byte}, trimodal);
+    auto wideScene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_UInt16}, trimodal);
+    const std::vector<int64_t> narrow = trimodalHistogram([](int64_t, int64_t) { return true; });
+    std::vector<int64_t> hist(65536, 0);
+    std::copy(narrow.begin(), narrow.end(), hist.begin());
+    const SearchUnits units = searchUnitsOf(hist);
+    ASSERT_EQ(units.first, 25);
+    ASSERT_EQ(units.last, 215);
+    ASSERT_EQ(units.g, 1);
+    for (int32_t classes = 3; classes <= 5; ++classes) {
+        const std::vector<int64_t> expected = referenceThresholds(hist, classes);
+        for (int32_t cut = 1; cut < classes; ++cut) {
+            SCOPED_TRACE("classes " + std::to_string(classes) + " cut " + std::to_string(cut));
+            const int64_t k = detail::multiOtsuThresholdBin(hist, classes, cut);
+            EXPECT_EQ(k, expected[static_cast<size_t>(cut - 1)]);
+            EXPECT_EQ(k, detail::multiOtsuThresholdBin(narrow, classes, cut));
+            EXPECT_GE(k, 25);
+            EXPECT_LT(k, 215);
+            const PipelineSpec spec = specOf(makeMultiOtsuThreshold(classes, cut, ThresholdDirection::Above));
+            const ts::Image wide = ts::runEager(wideScene, spec, 128, 4);
+            const ts::Image byte = ts::runEager(byteScene, spec, 128, 4);
+            EXPECT_TRUE(wide.planes[0] == byte.planes[0]);
+            const auto foreground = std::count(wide.planes[0].begin(), wide.planes[0].end(), uint8_t{255});
+            EXPECT_GT(foreground, 0);
+            EXPECT_LT(foreground, kWidth * kHeight);
         }
     }
+
+    // Content from 1000 to 1030 of a 16-bit type: 31 occupied bins, ungrouped,
+    // and every threshold lies among them.
+    std::vector<int64_t> offset(65536, 0);
+    for (int64_t i = 0; i <= 30; ++i) {
+        offset[static_cast<size_t>(1000 + i)] = 1 + (i * 37) % 11;
+    }
+    ASSERT_EQ(searchUnitsOf(offset).g, 1);
+    for (int32_t classes = 3; classes <= 5; ++classes) {
+        expectEqualsReference(offset, classes, "offset content");
+        for (int32_t cut = 1; cut < classes; ++cut) {
+            const int64_t k = detail::multiOtsuThresholdBin(offset, classes, cut);
+            EXPECT_GE(k, 1000) << classes << "/" << cut;
+            EXPECT_LT(k, 1030) << classes << "/" << cut;
+        }
+    }
+
+    // Content spanning 1025 bins from bin 5000: groups of 2 counted from there,
+    // so a boundary ends a group counted from bin 5000, not from bin 0.
+    std::mt19937_64 rng(5);
+    std::vector<int64_t> shifted(65536, 0);
+    const std::vector<int64_t> content = randomHistogram(rng, 1025, 0.3);
+    std::copy(content.begin(), content.end(), shifted.begin() + 5000);
+    shifted[5000] = std::max<int64_t>(shifted[5000], 1);
+    shifted[6024] = std::max<int64_t>(shifted[6024], 1);
+    ASSERT_EQ(searchUnitsOf(shifted).g, 2);
+    for (int32_t cut : {1, 2}) {
+        const int64_t k = detail::multiOtsuThresholdBin(shifted, 3, cut);
+        EXPECT_EQ((k - 5000 + 1) % 2, 0) << cut;
+    }
+    expectEqualsReference(shifted, 3, "shifted content");
 }
 
 TEST(ThresholdMultiOtsu, FewerNonEmptyBinsThanClasses) {
@@ -559,6 +735,18 @@ TEST(ThresholdMultiOtsu, FewerNonEmptyBinsThanClasses) {
     single[77] = 3;
     EXPECT_EQ(detail::multiOtsuThresholdBin(single, 3, 1), 77);
     EXPECT_EQ(detail::multiOtsuThresholdBin(single, 4, 3), 77);
+    // Two non-empty groups of a grouped histogram, several bins each: the
+    // two-class search is Otsu's over the bins, not over the groups (whose
+    // first ends at bin 63).
+    std::vector<int64_t> twoGroups(65536, 0);
+    twoGroups[0] = twoGroups[1] = twoGroups[2] = 4;
+    twoGroups[65533] = twoGroups[65534] = twoGroups[65535] = 4;
+    ASSERT_EQ(searchUnitsOf(twoGroups).g, 64);
+    EXPECT_EQ(detail::otsuThresholdBin(twoGroups), 2);
+    EXPECT_EQ(detail::multiOtsuThresholdBin(twoGroups, 3, 1), 2);
+    EXPECT_EQ(detail::multiOtsuThresholdBin(twoGroups, 5, 1), 2);
+    EXPECT_EQ(detail::multiOtsuThresholdBin(twoGroups, 3, 2), 65535);
+    EXPECT_EQ(detail::multiOtsuThresholdBin(twoGroups, 5, 4), 65535);
 
     // Through a run: two values, the default top cut makes all background for Above.
     auto scene = ts::makeSyntheticScene({{90, 70, 0, 0}}, {slideio::DataType::DT_Byte},

@@ -211,24 +211,35 @@ void accumulateOtsuTile(Operation& op, DataType type, int32_t planes) {
 
 void expectOtsuStateBounded(const std::string& name, const char* label, DataType type, int32_t planes,
                             const OperationParameters& parameters) {
-    ts::AllocationMeter meter;
     const OperationPtr run = create(name.c_str(), parameters);
     const int64_t declared = run->accumulatedStateBytes(planes);
-    for (int32_t tile = 0; tile < 3; ++tile) {
-        const int64_t before = meter.liveBytes();
-        const OperationPtr tileInstance = create(name.c_str(), parameters);
-        accumulateOtsuTile(*tileInstance, type, planes);
-        EXPECT_LE(meter.liveBytes() - before, declared) << label << ": a tile instance, after accumulate()";
-        run->combine(*tileInstance);
+    int64_t held = 0;
+    {
+        ts::AllocationMeter meter;
+        for (int32_t tile = 0; tile < 3; ++tile) {
+            const int64_t before = meter.liveBytes();
+            const OperationPtr tileInstance = create(name.c_str(), parameters);
+            accumulateOtsuTile(*tileInstance, type, planes);
+            EXPECT_LE(meter.liveBytes() - before, declared) << label << ": a tile instance, after accumulate()";
+            run->combine(*tileInstance);
+        }
+        held = meter.liveBytes();
+        EXPECT_LE(held, declared) << label << ": the run instance, after combine()";
     }
-    EXPECT_LE(meter.liveBytes(), declared) << label << ": the run instance, after combine()";
+    // Finalising copies one channel's counts at a time and runs the rule's
+    // search on them: what the run instance holds plus that peak is within
+    // the declaration too.
+    ts::AllocationMeter finalising;
+    run->finalizeAccumulation();
+    EXPECT_LE(held + finalising.peakBytes(), declared) << label << ": the run instance, finalising";
     EXPECT_GT(declared, 0) << label;
 }
 
 } // namespace
 
 // What an instance holds between calls, after accumulate() on its tiles and
-// after combine() with the others, is within its declaration.
+// after combine() with the others, is within its declaration, and so is the
+// run instance while it finalises.
 TEST(WorkingSetPixel, OtsuStateBoundsTheMeasuredState) {
     for (const std::string name : kHistogramThresholds) {
         SCOPED_TRACE(name);

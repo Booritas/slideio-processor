@@ -124,27 +124,41 @@ int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classe
     if (classes == 2) {
         return otsuThresholdBin(counts);
     }
+    // The groups cover the occupied bins, first to last, not the histogram:
+    // a 16-bit histogram holding 8- or 12-bit content, or any narrow
+    // content, is then searched bin by bin, and the empty ends never cost
+    // resolution or classes.
     const auto binCount = static_cast<int64_t>(counts.size());
-    const int64_t g = binCount > kMaxSearchGroups ? (binCount + kMaxSearchGroups - 1) / kMaxSearchGroups : 1;
-    const int64_t groups = (binCount + g - 1) / g;
+    int64_t first = -1;
+    int64_t last = -1;
+    for (int64_t i = 0; i < binCount; ++i) {
+        if (counts[static_cast<size_t>(i)] != 0) {
+            if (first < 0) {
+                first = i;
+            }
+            last = i;
+        }
+    }
+    if (first < 0) {
+        return -1;
+    }
+    const int64_t occupied = last - first + 1;
+    const int64_t g = occupied > kMaxSearchGroups ? (occupied + kMaxSearchGroups - 1) / kMaxSearchGroups : 1;
+    const int64_t groups = (occupied + g - 1) / g;
     // Prefix sums over groups: counts exact, index-weighted counts in double,
     // each group summed in ascending bin order, then the groups in ascending
     // order.
     std::vector<int64_t> p(static_cast<size_t>(groups + 1), 0);
     std::vector<double> q(static_cast<size_t>(groups + 1), 0.0);
-    int64_t highest = -1;
     int64_t nonEmpty = 0;
     for (int64_t j = 0; j < groups; ++j) {
         int64_t c = 0;
         double s = 0.0;
-        const int64_t end = std::min((j + 1) * g, binCount);
-        for (int64_t i = j * g; i < end; ++i) {
+        const int64_t end = std::min(first + (j + 1) * g, last + 1);
+        for (int64_t i = first + j * g; i < end; ++i) {
             const int64_t count = counts[static_cast<size_t>(i)];
             c += count;
             s += static_cast<double>(i) * static_cast<double>(count);
-            if (count != 0) {
-                highest = i;
-            }
         }
         if (c != 0) {
             ++nonEmpty;
@@ -155,7 +169,12 @@ int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classe
     const auto k = static_cast<int32_t>(std::min<int64_t>(classes, nonEmpty));
     if (k < 2 || cut > k - 1) {
         // Too few non-empty groups for a class `cut`: all background for Above.
-        return highest;
+        return last;
+    }
+    if (k == 2) {
+        // Two classes are Otsu's rule over the bins, as `classes` 2 is, not a
+        // split between two groups.
+        return otsuThresholdBin(counts);
     }
     // Groups a..b-1; the caller ensures p[b] > p[a].
     const auto score = [&p, &q](int64_t a, int64_t b) {
@@ -198,7 +217,7 @@ int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classe
     for (int32_t m = k, taken = 0; taken < cut; --m, ++taken) {
         boundary = choice[static_cast<size_t>(m - 1) * width + static_cast<size_t>(boundary)];
     }
-    return std::min(boundary * g, binCount) - 1;
+    return first + boundary * g - 1;
 }
 
 // Two rows of F (doubles) and the choices (int32, kMaxSearchClasses rows), at
@@ -271,14 +290,17 @@ int64_t HistogramThresholdOperation::workingSetBytesPerTile() const {
 // channels, and combining adds a channel only when it is new. Then the
 // instance itself: its object, then kBookkeepingBytes for the parameter
 // bag's entries and kBookkeepingBytes for the control block it is made in
-// and the allocator's overhead on each of those blocks. Then whatever a
-// subclass's members beyond the base plus any scratch its thresholdBin()
-// allocates (finaliseScratchBytes()).
+// and the allocator's overhead on each of those blocks. Then what the run
+// instance allocates while it finalises: finalizeChannel() copies one
+// channel's bins at a time into exact counts, 8 bytes per bin, with the
+// allocator's overhead on that copy, and the subclass's members beyond the
+// base plus any scratch its thresholdBin() allocates (finaliseScratchBytes()).
 int64_t HistogramThresholdOperation::accumulatedStateBytes(int32_t planeCount) const {
     const int64_t bins = hasRange_ ? binCount_ : kMaxPerValueBinCount;
     const int64_t perChannel = bins * 8 + kBookkeepingBytes + kAllocatorBlockOverhead;
+    const int64_t finalising = bins * 8 + kAllocatorBlockOverhead + finaliseScratchBytes();
     return std::max<int64_t>(planeCount, 0) * perChannel + static_cast<int64_t>(sizeof(HistogramThresholdOperation)) +
-           2 * kBookkeepingBytes + finaliseScratchBytes();
+           2 * kBookkeepingBytes + finalising;
 }
 
 void HistogramThresholdOperation::accumulate(const OperationContext& context) {
@@ -479,6 +501,8 @@ void HistogramThresholdOperation::accumulatePlane(const BlockView& in, int32_t p
 }
 
 // The channel's counts as exact 64-bit integers, then the subclass's rule.
+// The copy, 8 bytes per bin, is what accumulatedStateBytes() budgets for
+// finalising, one channel at a time.
 void HistogramThresholdOperation::finalizeChannel(ChannelState& state) const {
     const int32_t n = state.shape.binCount;
     std::vector<int64_t> counts(static_cast<size_t>(n));

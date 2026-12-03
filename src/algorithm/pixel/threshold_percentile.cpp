@@ -49,14 +49,10 @@ protected:
         return static_cast<int64_t>(counts.size()) - 1;
     }
 
-    // The percentile_ member, and the "percentile" entry this class adds to the
-    // parameter bag beyond the entries the base's accumulatedStateBytes()
-    // counts: a map node holding a key and a value (112 bytes measured under
-    // MSVC), budgeted as the base budgets a bag entry. thresholdBin() allocates
-    // nothing.
+    // The percentile_ member and the "percentile" entry this class adds to
+    // the parameter bag. thresholdBin() allocates nothing.
     int64_t finaliseScratchBytes() const override {
-        constexpr int64_t kBagEntryBytes = 256;
-        return static_cast<int64_t>(sizeof(double)) + kBagEntryBytes;
+        return static_cast<int64_t>(sizeof(double)) + detail::kBagEntryBytes;
     }
 
 private:

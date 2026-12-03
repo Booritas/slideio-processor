@@ -54,15 +54,25 @@ double multiOtsuClassScore(double count, double weightedSum);
 /// search keeps the smallest boundary among those whose score of the remaining
 /// classes is exactly the largest. The result is k* = b_cut - 1, the last bin
 /// before boundary @p cut (1 to @p classes - 1), the last bin of class @p cut;
-/// classes 1 to @p cut are the Below side. @p classes 2 is otsuThresholdBin(). Above 1024
-/// bins a boundary falls only at the end of a group of ceil(bins / 1024) bins.
+/// classes 1 to @p cut are the Below side. @p classes 2 is otsuThresholdBin().
+/// The search runs over the occupied bins, from the first non-empty to the
+/// last: above 1024 of them, on groups of ceil(occupied / 1024) consecutive
+/// bins counted from the first non-empty bin, so a boundary falls only at the
+/// end of such a group; the histogram's size and its empty ends do not matter.
 /// With fewer non-empty groups than classes it uses as many classes as there
-/// are non-empty groups, and returns the highest non-empty bin when @p cut then
-/// exceeds them. Call it only when the total count is above 0.
+/// are non-empty groups: two are otsuThresholdBin() over the bins, and when
+/// @p cut then exceeds the boundaries it has, the result is the highest
+/// non-empty bin. Call it only when the total count is above 0.
 int64_t multiOtsuThresholdBin(const std::vector<int64_t>& counts, int32_t classes, int32_t cut);
 
 /// The bytes multiOtsuThresholdBin() allocates at most.
 int64_t multiOtsuScratchBytes();
+
+/// The budget of one entry a subclass adds to the parameter bag beyond those
+/// the base's accumulatedStateBytes() counts: a map node holding a key and a
+/// value (112 bytes measured under MSVC), budgeted as the base budgets an
+/// entry. A subclass's finaliseScratchBytes() adds it per key it sets.
+inline constexpr int64_t kBagEntryBytes = 256;
 
 /// The count target of the percentile rule over @p total counted samples,
 /// min(total, max(1, ceil(m * total / 1e8))) for m = round(percentile * 1e6),
@@ -134,8 +144,9 @@ protected:
     virtual int64_t thresholdBin(const std::vector<int64_t>& counts) const = 0;
 
     /// The subclass's own data members beyond the base's (sizeof the base is
-    /// counted already) plus any scratch thresholdBin() allocates beyond its
-    /// counts; added to accumulatedStateBytes().
+    /// counted already), kBagEntryBytes per parameter-bag key it adds, plus any
+    /// scratch thresholdBin() allocates beyond its counts; added to
+    /// accumulatedStateBytes().
     virtual int64_t finaliseScratchBytes() const { return 0; }
 
     /// Throws InvalidArgumentError prefixed by the operation's name.

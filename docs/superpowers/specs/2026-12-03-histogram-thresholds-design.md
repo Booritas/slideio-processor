@@ -124,16 +124,20 @@ sums of counts and of index-weighted counts, O(classes x B^2) for B bins.
   brute-force reference call that function, so both form every sum in the same order.
 
 **Bin reduction (3 to 5 classes only):**
-- When the histogram has more than 1,024 bins, the search runs on groups of
-  g = ceil(B / 1024) consecutive bins, the last group shorter. This is always the case
-  for 16-bit per-value shapes, and for a large `binCount`.
+- The search runs over the occupied bins, from the first non-empty to the last. When
+  more than 1,024 bins are occupied, it runs on groups of g = ceil(occupied / 1024)
+  consecutive bins counted from the first non-empty bin, the last group shorter. This
+  is the case for a 16-bit per-value shape whose content spans more than 1,024 values,
+  and for a large `binCount` with wide content; a 16-bit slide holding 8- or 12-bit
+  content, or any narrow content, is searched bin by bin whatever its histogram's size.
 - A boundary may fall only at the end of a group, and maps back to that group's last
   bin.
 - Class weights and means stay over the original bin indices: a group adds its bins'
   counts and index-weighted counts, so grouping only limits where a boundary can fall.
 - The histogram itself keeps full resolution. 1,024 bins keeps the search at about
   5 million steps for 5 classes.
-- A test documents that with B ≤ 1024 nothing is grouped.
+- A test documents that with 1,024 occupied bins or fewer nothing is grouped, and a
+  grouped brute force over the same groups checks which group end the search picks.
 
 **Determinism:**
 - Counts are exact 64-bit integers, and the sums are formed in double in ascending bin
@@ -142,10 +146,10 @@ sums of counts and of index-weighted counts, O(classes x B^2) for B bins.
   over the whole set: at each step the search keeps the smallest boundary among those whose
   score of the remaining classes is exactly the largest, as Otsu keeps its smallest k. The objective
   is computed in one order everywhere, so this is reproducible.
-- With too few non-empty bins to make `classes` non-empty classes, the search uses as
-  many classes as there are non-empty bins. If `cut` then exceeds that, k* is the
-  highest non-empty bin, so all is background for `Above`. This mirrors Otsu's
-  single-bin rule; a test covers it.
+- With too few non-empty groups to make `classes` non-empty classes, the search uses as
+  many classes as there are non-empty groups; two classes are Otsu's rule over the bins,
+  as `classes` 2 is. If `cut` then exceeds that, k* is the highest non-empty bin, so all
+  is background for `Above`. This mirrors Otsu's single-bin rule; a test covers it.
 
 ## `pixel.threshold_percentile`
 
@@ -172,8 +176,9 @@ OperationPtr makePercentileThreshold(double percentile, ThresholdDirection direc
 Like `makeOtsuThreshold`, these create the operation without a histogram range; a range
 is given by name. Both are registered in `registry.cpp` and declared in
 `builtin_operations.hpp`. Their working-set and instance-state declarations follow
-Otsu's. Multi-Otsu adds the search's working arrays, about 8 x classes x 1024 doubles,
-declared in its finalise budget.
+Otsu's, plus the exact-count copy of one channel's bins that finalising makes. Multi-Otsu
+adds the search's working arrays, about 8 x classes x 1024 doubles, declared in its
+finalise budget.
 
 ## Tests (the builder's call where not listed)
 

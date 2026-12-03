@@ -912,18 +912,22 @@ sum is formed in the same order and the result is reproducible across
 platforms: the classes' scores are added right-nested, score(class 1) +
 (score(class 2) + (…)). A tie means exactly equal doubles, with no tolerance,
 and is broken per suffix: at each step the search keeps the smallest boundary
-among those whose score of the remaining classes is exactly the largest. When
-the histogram has more than 1,024 bins, which is always so for the 16-bit
-per-value shapes and for a large `binCount`, the search runs on groups of
-⌈bins / 1024⌉ consecutive bins, and a boundary can fall only at the end of a
-group and maps back to that group's last bin; the class counts and means stay
-over the original bin indices. The histogram itself keeps full resolution, and
-with 1,024 bins or fewer nothing is grouped. When there are fewer non-empty
-groups than `classes`, the search uses as many classes as there are non-empty
-groups, and if `cut` then exceeds the boundaries it has, k\* is the highest
-non-empty bin, so `Above` makes everything background, as Otsu's single-bin
-rule does. The operation's finishing step allocates the search's working arrays
-and the working-set declaration counts them.
+among those whose score of the remaining classes is exactly the largest. The
+search runs over the occupied bins, from the first non-empty to the last. When
+more than 1,024 bins are occupied, as on a 16-bit per-value shape whose content
+spans more than that, or a large `binCount`, it runs on groups of
+⌈occupied / 1024⌉ consecutive bins counted from the first non-empty bin, and a
+boundary can fall only at the end of a group and maps back to that group's last
+bin; the class counts and means stay over the original bin indices. The
+histogram itself keeps full resolution, and with 1,024 occupied bins or fewer
+nothing is grouped, so a 16-bit slide holding 8- or 12-bit content, or any
+narrow content, is searched bin by bin whatever its histogram's size. When
+there are fewer non-empty groups than `classes`, the search uses as many
+classes as there are non-empty groups: two are Otsu's rule over the bins, and
+if `cut` then exceeds the boundaries it has, k\* is the highest non-empty bin,
+so `Above` makes everything background, as Otsu's single-bin rule does. The
+operation's finishing step copies one channel's counts at a time and allocates
+the search's working arrays, and the instance-state declaration counts both.
 
 **Percentile.** `pixel.threshold_percentile` takes `percentile` (a finite double
 from 0 to 100; default 50) and `direction`. With n samples counted in a channel,
