@@ -11,7 +11,10 @@ namespace slideio::processor::testing_support {
 // Writes an 8-bit, 3-sample (RGB), tiled TIFF of width x height to `file`, through
 // libtiff, and returns `file`. Pixel values are a deterministic gradient. Throws
 // std::runtime_error when libtiff cannot write the file.
-std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t width, int32_t height);
+// `dotsPerInch` > 0 also writes the resolution tags (X, Y, RESUNIT_INCH), so SlideIO reports a
+// pixel size of 25400 / dotsPerInch micrometres; 0 writes none.
+std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t width, int32_t height,
+                                     double dotsPerInch = 0);
 
 // Writes the same TIFF form as writeTestSlide: a white slide with nine dark discs of
 // radius 20 on a 3x3 grid, their centres at 1/6, 3/6 and 5/6 of each side. Colour
@@ -19,9 +22,9 @@ std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t 
 // exactly nine objects in it, given a slide large enough to hold the discs apart.
 // `levels` > 1 appends reduced-resolution pages, each half the size of the one before, and an
 // Aperio-style description; name the file `*.svs` and the SVS driver exposes the pages as
-// pyramid levels (any other extension opens one level).
+// pyramid levels (any other extension opens one level). `dotsPerInch` is as for writeTestSlide.
 std::filesystem::path writeBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height,
-                                     int32_t levels = 1);
+                                     int32_t levels = 1, double dotsPerInch = 0);
 
 // A blob slide whose left half (x < width / 2) is white and whose right half is light grey
 // (200), with the nine discs but the middle column of them: three dark discs on the left, three

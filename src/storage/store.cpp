@@ -9,6 +9,7 @@
 
 #include <exception>
 #include <new>
+#include <optional>
 #include <string>
 
 namespace slideio::processor {
@@ -88,6 +89,28 @@ void Store::setProvenance(const Provenance& provenance) {
     const std::string json = detail::provenanceToJson(provenance);
     impl_->core.withWriteTransaction("Store::setProvenance", [&json](sqlite3* db) {
         detail::StoreImpl::setMetaText(db, detail::kMetaProvenance, json);
+    });
+}
+
+bool Store::pixelSizeOverrideMicrons(double& micrometres) const {
+    return impl_->core.withReadConnection("Store::pixelSizeOverrideMicrons", [&micrometres](sqlite3* db) {
+        const std::optional<double> stored = detail::StoreImpl::metaDouble(db, detail::kMetaPixelSizeOverride);
+        if (stored) micrometres = *stored;
+        return stored.has_value();
+    });
+}
+
+void Store::setPixelSizeOverrideMicrons(double micrometres) {
+    impl_->core.checkWritable("Store::setPixelSizeOverrideMicrons");
+    impl_->core.withWriteTransaction("Store::setPixelSizeOverrideMicrons", [micrometres](sqlite3* db) {
+        detail::StoreImpl::setMetaDouble(db, detail::kMetaPixelSizeOverride, micrometres);
+    });
+}
+
+void Store::clearPixelSizeOverride() {
+    impl_->core.checkWritable("Store::clearPixelSizeOverride");
+    impl_->core.withWriteTransaction("Store::clearPixelSizeOverride", [](sqlite3* db) {
+        detail::StoreImpl::deleteMeta(db, detail::kMetaPixelSizeOverride);
     });
 }
 

@@ -17,6 +17,9 @@ inline constexpr const char* kMetaProvenance = "provenance";
 inline constexpr const char* kMetaImportPolicy = "import_policy";
 inline constexpr const char* kMetaJournalTruncatedBelow = "journal_truncated_below";
 inline constexpr const char* kMetaStoreUuid = "store_uuid";
+// The level-0 pixel size override in micrometres, a REAL; absent when there is none. A meta
+// row only, so the store format stays version 2.
+inline constexpr const char* kMetaPixelSizeOverride = "pixel_size_override_um";
 // Bumped by every change to the layers table, in its transaction, so a LayerRegistry
 // cache sees declarations and drops alike (ruling S28).
 inline constexpr const char* kMetaLayersRevision = "layers_revision";

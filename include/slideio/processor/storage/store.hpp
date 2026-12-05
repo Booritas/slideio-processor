@@ -156,6 +156,35 @@ public:
     void setProvenance(const Provenance& provenance);
 
     /**
+     * @brief Reads the stored level-0 pixel size override.
+     *
+     * Kept in the meta table as a REAL under its own key; a store without the key has no
+     * override, as has one written before the override existed.
+     * @param micrometres Receives the override in micrometres when one is stored;
+     * unchanged otherwise.
+     * @return True when an override is stored.
+     * @throws IoError When the store is closed, or when SQLite fails.
+     */
+    bool pixelSizeOverrideMicrons(double& micrometres) const;
+    /**
+     * @brief Stores the level-0 pixel size override, replacing any stored one.
+     *
+     * One non-durable write transaction, so it joins a StageStateWriter::Batch begun on the
+     * calling thread. The value is not validated here: Workspace checks it first.
+     * @param micrometres The override, stored as a REAL.
+     * @throws IoError When the store is closed or read-only, or when SQLite fails; the
+     * stored value is then unchanged.
+     */
+    void setPixelSizeOverrideMicrons(double micrometres);
+    /**
+     * @brief Removes the stored level-0 pixel size override; does nothing when none is stored.
+     *
+     * A non-durable write transaction, as setPixelSizeOverrideMicrons().
+     * @throws IoError When the store is closed or read-only, or when SQLite fails.
+     */
+    void clearPixelSizeOverride();
+
+    /**
      * @brief Returns the event journal of this store.
      * @return The journal, valid while this store lives. Usable until close().
      * @throws Nothing.

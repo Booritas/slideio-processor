@@ -258,8 +258,13 @@ public:
     // reads as nullopt. Throw IoError.
     static std::optional<std::string> metaText(sqlite3* db, const char* key);
     static std::optional<int64_t> metaInt64(sqlite3* db, const char* key);
+    // A REAL value; nullopt when the key is missing or holds another type.
+    static std::optional<double> metaDouble(sqlite3* db, const char* key);
     static void setMetaText(sqlite3* db, const char* key, const std::string& value);
     static void setMetaInt64(sqlite3* db, const char* key, int64_t value);
+    static void setMetaDouble(sqlite3* db, const char* key, double value);
+    // Removes the row; a missing key is not an error.
+    static void deleteMeta(sqlite3* db, const char* key);
 
     // Called after any write transaction that appended an event has committed, so that
     // subscribers waiting on the CommitWaiter wake at once. Correctness never depends

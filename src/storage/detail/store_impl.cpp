@@ -472,6 +472,13 @@ std::optional<int64_t> StoreImpl::metaInt64(sqlite3* db, const char* key) {
     return select.columnInt64(0);
 }
 
+std::optional<double> StoreImpl::metaDouble(sqlite3* db, const char* key) {
+    Statement select(db, "SELECT value FROM meta WHERE key = ?");
+    select.bindText(1, key);
+    if (!select.step() || sqlite3_column_type(select.get(), 0) != SQLITE_FLOAT) return std::nullopt;
+    return select.columnDouble(0);
+}
+
 void StoreImpl::setMetaText(sqlite3* db, const char* key, const std::string& value) {
     Statement upsert(db, "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)");
     upsert.bindText(1, key);
@@ -484,6 +491,19 @@ void StoreImpl::setMetaInt64(sqlite3* db, const char* key, int64_t value) {
     upsert.bindText(1, key);
     upsert.bindInt64(2, value);
     upsert.run();
+}
+
+void StoreImpl::setMetaDouble(sqlite3* db, const char* key, double value) {
+    Statement upsert(db, "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)");
+    upsert.bindText(1, key);
+    upsert.bindDouble(2, value);
+    upsert.run();
+}
+
+void StoreImpl::deleteMeta(sqlite3* db, const char* key) {
+    Statement remove(db, "DELETE FROM meta WHERE key = ?");
+    remove.bindText(1, key);
+    remove.run();
 }
 
 void CommitWaiter::notify() noexcept {

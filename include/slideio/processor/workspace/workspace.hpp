@@ -1,4 +1,4 @@
-// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-STG-10, UR-STG-12, UR-STG-2, UR-STG-4, UR-EXE-1
+// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-STG-10, UR-STG-12, UR-STG-2, UR-STG-4, UR-EXE-1, UR-SEG-6, UR-STG-8
 #pragma once
 
 /**
@@ -101,6 +101,24 @@ public:
                                const Configuration& configuration);
 
     /**
+     * @brief As create(), with a level-0 pixel size override.
+     *
+     * The value is checked first: it must be finite and above 0, else InvalidArgumentError
+     * names it and nothing is created. It is stored in the new store unless it equals the
+     * slide's own value (then the slide's metadata stays in effect and nothing is stored).
+     * A new workspace has no stage to mark stale. Every other argument, result and error is
+     * that of the overload without it.
+     * @param pixelSizeMicrons The level-0 pixel size in micrometres.
+     * @throws InvalidArgumentError When pixelSizeMicrons is not finite or not above 0.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-1
+     */
+    static WorkspacePtr create(const char* workspacePath, const char* slidePath, int32_t sceneIndex,
+                               const Configuration& configuration, double pixelSizeMicrons);
+
+    /**
      * @brief Creates a workspace over a scene the caller has already opened.
      *
      * Binds the given scene instead of opening the slide file again, so a caller that
@@ -139,6 +157,25 @@ public:
                                const char* slidePath, int32_t sceneIndex, const Configuration& configuration);
 
     /**
+     * @brief As create(), with a level-0 pixel size override.
+     *
+     * The value is checked first: it must be finite and above 0, else InvalidArgumentError
+     * names it and nothing is created. It is stored in the new store unless it equals the
+     * slide's own value (then the slide's metadata stays in effect and nothing is stored).
+     * A new workspace has no stage to mark stale. Every other argument, result and error is
+     * that of the overload without it.
+     * @param pixelSizeMicrons The level-0 pixel size in micrometres.
+     * @throws InvalidArgumentError When pixelSizeMicrons is not finite or not above 0.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-1
+     */
+    static WorkspacePtr create(const char* workspacePath, std::shared_ptr<slideio::Scene> scene,
+                               const char* slidePath, int32_t sceneIndex, const Configuration& configuration,
+                               double pixelSizeMicrons);
+
+    /**
      * @brief Opens an existing workspace for writing, in this or any later process.
      *
      * Takes the store's writer lock, reopens the slide from the provenance, then
@@ -161,6 +198,25 @@ public:
      * UR-STG-1, UR-STG-9
      */
     static WorkspacePtr open(const char* workspacePath, const Configuration& configuration);
+
+    /**
+     * @brief As open(), with a level-0 pixel size override.
+     *
+     * The value is checked first: it must be finite and above 0, else InvalidArgumentError
+     * names it, before the store is opened for writing. Compared with the stored override,
+     * or, when none is stored, with the slide's own value: equal, nothing changes; different,
+     * it is stored and every declared stage (complete or not) is marked stale, in one store
+     * transaction. The overload without a value keeps the stored override and marks nothing.
+     * Every other argument, result and error is that of the overload without it.
+     * @param pixelSizeMicrons The level-0 pixel size in micrometres.
+     * @throws InvalidArgumentError When pixelSizeMicrons is not finite or not above 0.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-8
+     */
+    static WorkspacePtr open(const char* workspacePath, const Configuration& configuration,
+                             double pixelSizeMicrons);
 
     /**
      * @brief Opens an existing workspace for writing over a scene the caller has
@@ -198,6 +254,25 @@ public:
      */
     static WorkspacePtr open(const char* workspacePath, std::shared_ptr<slideio::Scene> scene, int32_t sceneIndex,
                              const Configuration& configuration);
+
+    /**
+     * @brief As open(), with a level-0 pixel size override.
+     *
+     * The value is checked first: it must be finite and above 0, else InvalidArgumentError
+     * names it, before the store is opened for writing. Compared with the stored override,
+     * or, when none is stored, with the slide's own value: equal, nothing changes; different,
+     * it is stored and every declared stage (complete or not) is marked stale, in one store
+     * transaction. The overload without a value keeps the stored override and marks nothing.
+     * Every other argument, result and error is that of the overload without it.
+     * @param pixelSizeMicrons The level-0 pixel size in micrometres.
+     * @throws InvalidArgumentError When pixelSizeMicrons is not finite or not above 0.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-8
+     */
+    static WorkspacePtr open(const char* workspacePath, std::shared_ptr<slideio::Scene> scene, int32_t sceneIndex,
+                             const Configuration& configuration, double pixelSizeMicrons);
 
     /**
      * @brief Opens an existing workspace without a writer lock.
@@ -270,6 +345,48 @@ public:
      * UR-OBS-1
      */
     bool isReadOnly() const noexcept;
+
+    /**
+     * @brief Returns the level-0 pixel size in effect, in micrometres.
+     *
+     * The override when one is stored (see pixelSizeOverridden()), else the slide's own
+     * value: the scene's resolution as pixelSizeMicronsFromResolution() reads it, 0 when
+     * the scene is uncalibrated or anisotropic. An openReadOnly() workspace reports the
+     * stored override too. Answers after close(), with the last value.
+     * @return Micrometres per pixel; 0 when no value is known.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6
+     */
+    double pixelSizeMicrons() const noexcept;
+    /**
+     * @brief Tells whether pixelSizeMicrons() comes from a stored override.
+     * @return True when an override is stored, false when the slide's own value is used.
+     * Answers after close().
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6
+     */
+    bool pixelSizeOverridden() const noexcept;
+    /**
+     * @brief Removes the stored pixel size override, so the slide's own value is used again.
+     *
+     * Deletes the override and marks every declared stage stale (complete or not), in one
+     * store transaction. Does nothing when no override is stored.
+     * @throws IoError When the workspace is read-only or closed, or when SQLite fails.
+     * @throws InvalidArgumentError When a stage is running in this workspace (the message
+     * is "Workspace::clearPixelSize: a stage is running in this workspace"); nothing is
+     * changed.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-8
+     */
+    void clearPixelSize();
 
     /**
      * @brief Returns the workspace's store.
@@ -386,6 +503,18 @@ private:
     // Library-internal: the run slot (run_slot.hpp) reaches its flag through these.
     friend bool detail::takeRunSlot(Workspace& workspace) noexcept;
     friend void detail::releaseRunSlot(Workspace& workspace) noexcept;
+    // The bodies of the create() and open() overloads; a null pixelSizeMicrons is no override
+    // (the public headers carry no std::optional).
+    static WorkspacePtr createWith(const char* workspacePath, const char* slidePath, int32_t sceneIndex,
+                                   const Configuration& configuration, const double* pixelSizeMicrons);
+    static WorkspacePtr createWith(const char* workspacePath, std::shared_ptr<slideio::Scene> scene,
+                                   const char* slidePath, int32_t sceneIndex, const Configuration& configuration,
+                                   const double* pixelSizeMicrons);
+    static WorkspacePtr openWith(const char* workspacePath, const Configuration& configuration,
+                                 const double* pixelSizeMicrons);
+    static WorkspacePtr openWith(const char* workspacePath, std::shared_ptr<slideio::Scene> scene,
+                                 int32_t sceneIndex, const Configuration& configuration,
+                                 const double* pixelSizeMicrons);
     class Impl;
     explicit Workspace(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;

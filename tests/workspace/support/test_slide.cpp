@@ -27,7 +27,7 @@ struct TiffCloser {
 // of the level-0 pixel (x, y).
 template <typename Shade>
 std::filesystem::path writeSlide(const char* caller, const std::filesystem::path& file, int32_t width, int32_t height,
-                                 int32_t levels, Shade shade) {
+                                 int32_t levels, double dotsPerInch, Shade shade) {
     if (width <= 0 || height <= 0) {
         throw std::runtime_error(std::string(caller) + ": width and height must be positive");
     }
@@ -60,6 +60,11 @@ std::filesystem::path writeSlide(const char* caller, const std::filesystem::path
         TIFFSetField(t, TIFFTAG_PHOTOMETRIC, static_cast<uint16_t>(PHOTOMETRIC_RGB));
         TIFFSetField(t, TIFFTAG_PLANARCONFIG, static_cast<uint16_t>(PLANARCONFIG_CONTIG));
         TIFFSetField(t, TIFFTAG_COMPRESSION, static_cast<uint16_t>(COMPRESSION_NONE));
+        if (dotsPerInch > 0) {
+            TIFFSetField(t, TIFFTAG_XRESOLUTION, dotsPerInch);
+            TIFFSetField(t, TIFFTAG_YRESOLUTION, dotsPerInch);
+            TIFFSetField(t, TIFFTAG_RESOLUTIONUNIT, static_cast<uint16_t>(RESUNIT_INCH));
+        }
         TIFFSetField(t, TIFFTAG_TILEWIDTH, kTile);
         TIFFSetField(t, TIFFTAG_TILELENGTH, kTile);
         for (uint32_t ty = 0; ty < levelHeight; ty += kTile) {
@@ -102,8 +107,9 @@ bool insideDisc(int64_t x, int64_t y, int64_t width, int64_t height, bool skipMi
 
 } // namespace
 
-std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t width, int32_t height) {
-    return writeSlide("writeTestSlide", file, width, height, 1, [](uint32_t x, uint32_t y, uint8_t* px) {
+std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t width, int32_t height,
+                                     double dotsPerInch) {
+    return writeSlide("writeTestSlide", file, width, height, 1, dotsPerInch, [](uint32_t x, uint32_t y, uint8_t* px) {
         px[0] = static_cast<uint8_t>(x & 0xFF);
         px[1] = static_cast<uint8_t>(y & 0xFF);
         px[2] = static_cast<uint8_t>((x + y) & 0xFF);
@@ -111,15 +117,15 @@ std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t 
 }
 
 std::filesystem::path writeBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height,
-                                     int32_t levels) {
-    return writeSlide("writeBlobSlide", file, width, height, levels, [=](uint32_t x, uint32_t y, uint8_t* px) {
+                                     int32_t levels, double dotsPerInch) {
+    return writeSlide("writeBlobSlide", file, width, height, levels, dotsPerInch, [=](uint32_t x, uint32_t y, uint8_t* px) {
         const bool inside = insideDisc(x, y, width, height, false);
         px[0] = px[1] = px[2] = inside ? 20 : 255;
     });
 }
 
 std::filesystem::path writeHalfBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height) {
-    return writeSlide("writeHalfBlobSlide", file, width, height, 1, [=](uint32_t x, uint32_t y, uint8_t* px) {
+    return writeSlide("writeHalfBlobSlide", file, width, height, 1, 0.0, [=](uint32_t x, uint32_t y, uint8_t* px) {
         const bool inside = insideDisc(x, y, width, height, true);
         const bool left = static_cast<int64_t>(x) < width / 2;
         px[0] = px[1] = px[2] = inside ? 20 : (left ? 255 : 200);
@@ -127,7 +133,7 @@ std::filesystem::path writeHalfBlobSlide(const std::filesystem::path& file, int3
 }
 
 std::filesystem::path writeStripSlide(const std::filesystem::path& file, int32_t width, int32_t height) {
-    return writeSlide("writeStripSlide", file, width, height, 1, [=](uint32_t x, uint32_t y, uint8_t* px) {
+    return writeSlide("writeStripSlide", file, width, height, 1, 0.0, [=](uint32_t x, uint32_t y, uint8_t* px) {
         const bool strip = (y == 4 || y == 5) && x < 150;
         px[0] = px[1] = px[2] = strip ? static_cast<uint8_t>(255 - x) : 0;
     });
@@ -135,7 +141,7 @@ std::filesystem::path writeStripSlide(const std::filesystem::path& file, int32_t
 
 std::filesystem::path writeEdgeBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height,
                                          int32_t levels, int64_t edgeX) {
-    return writeSlide("writeEdgeBlobSlide", file, width, height, levels, [=](uint32_t x, uint32_t y, uint8_t* px) {
+    return writeSlide("writeEdgeBlobSlide", file, width, height, levels, 0.0, [=](uint32_t x, uint32_t y, uint8_t* px) {
         const int64_t centres[][2] = {{edgeX - 25, 150}, {edgeX + 60, 150}, {100, 450}, {edgeX + 3, 300}};
         bool inside = false;
         for (const auto& c : centres) {
