@@ -495,7 +495,7 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
 
     // Every object, from a tile or merged, reaches the sink through its
     // producer's finishObject(). A layer has one producer (validate() checks).
-    const double pixelSizeMicrons = detail::levelZeroPixelSizeMicrons(*state.scene);
+    const double pixelSizeMicrons = detail::effectivePixelSizeMicrons(*state.scene, state.pixelSizeMicrons);
     std::vector<std::pair<LayerId, const Operation*>> producers;
     for (size_t k = 0; k < operations.size(); ++k) {
         if (operations[k]->producesObjects()) {

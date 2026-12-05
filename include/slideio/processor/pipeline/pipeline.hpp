@@ -218,6 +218,24 @@ public:
     Pipeline& stageName(const char* name);
 
     /**
+     * @brief Replaces the scene's level-0 pixel size for this run, for the
+     * measurements' micrometre twins (`area.um2`, `perimeter.um`, ...) and
+     * for OperationContext::pixelSizeMicrons(). For a slide whose metadata is
+     * wrong (a TIFF's 72 dpi default read as 352.8 um, say). Part of the lazy
+     * scene's snapshot, like the other bindings that matter to pixels.
+     * @param micrometres The pixel size in micrometres: positive and finite to
+     * replace the scene's value, 0 (the default) for the scene's own value.
+     * @return This pipeline, for chaining.
+     * @throws InvalidArgumentError When @p micrometres is negative or not
+     * finite; the pipeline is unchanged.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-SEG-6
+     */
+    Pipeline& pixelSizeMicrons(double micrometres);
+
+    /**
      * @brief The spec this pipeline was constructed from, copied at construction.
      * @return The spec; valid for the pipeline's lifetime.
      * @throws Nothing.

@@ -1,6 +1,7 @@
 // Requirements: UR-SEG-5, UR-SEG-6, UR-EXT-1
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
+#include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_record.hpp>
@@ -14,7 +15,9 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <tuple>
 #include <vector>
@@ -153,4 +156,86 @@ TEST(PixelSize, FinishContextCarriesPixelSizeAndLevel) {
             EXPECT_EQ(seenLevel.value(), static_cast<double>(level));
         }
     }
+}
+
+namespace {
+
+double measurementOf(const ObjectRecord& record, const char* name) {
+    Measurement found;
+    EXPECT_TRUE(record.measurements().find(name, found)) << name;
+    return found.value();
+}
+
+// The objects of a connected-components run over a scene whose own pixel size is
+// 352.8 um, with the pipeline's override (none when @p overrideMicrons is negative).
+std::vector<ObjectRecord> componentRecords(double overrideMicrons) {
+    const auto scene = sceneWith(352.8e-6, 352.8e-6);
+    PipelineSpec spec;
+    spec.operation("segment.connected_components", OperationParameters());
+    Pipeline p(scene, config(), spec);
+    p.bindLayer("objects", kLayer);
+    if (overrideMicrons >= 0.0) {
+        p.pixelSizeMicrons(overrideMicrons);
+    }
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+    return sink.records();
+}
+
+} // namespace
+
+TEST(PixelSize, PipelineOverrideReplacesSceneValue) {
+    const std::vector<ObjectRecord> records = componentRecords(0.25);
+    ASSERT_FALSE(records.empty());
+    for (const ObjectRecord& record : records) {
+        EXPECT_DOUBLE_EQ(measurementOf(record, "area.um2"), measurementOf(record, "area") * 0.0625);
+        EXPECT_DOUBLE_EQ(measurementOf(record, "perimeter.um"), measurementOf(record, "perimeter") * 0.25);
+    }
+}
+
+TEST(PixelSize, PipelineWithoutOverrideUsesScene) {
+    const std::vector<ObjectRecord> records = componentRecords(-1.0);
+    ASSERT_FALSE(records.empty());
+    for (const ObjectRecord& record : records) {
+        EXPECT_DOUBLE_EQ(measurementOf(record, "area.um2"), measurementOf(record, "area") * 352.8 * 352.8);
+    }
+}
+
+TEST(PixelSize, PipelineOverrideZeroMeansSceneValue) {
+    const std::vector<ObjectRecord> records = componentRecords(0.0);
+    ASSERT_FALSE(records.empty());
+    for (const ObjectRecord& record : records) {
+        EXPECT_DOUBLE_EQ(measurementOf(record, "area.um2"), measurementOf(record, "area") * 352.8 * 352.8);
+    }
+}
+
+TEST(PixelSize, PipelineOverrideReachesOperationContext) {
+    const auto scene = sceneWith(352.8e-6, 352.8e-6);
+    ts::PixelSizeProbeOperation::reset();
+    Pipeline eager(scene, config(), probeSpec(-1));
+    eager.pixelSizeMicrons(0.25);
+    eager.run(nullptr, CancellationToken());
+    EXPECT_TRUE(allEqual(ts::PixelSizeProbeOperation::seenPixelSizes(), 0.25));
+
+    ts::PixelSizeProbeOperation::reset();
+    Pipeline lazy(scene, config(), probeSpec(-1));
+    lazy.pixelSizeMicrons(0.25);
+    const std::shared_ptr<slideio::Scene> view = lazy.asScene();
+    const std::tuple<int, int, int, int> rect = view->getRect();
+    std::vector<uint8_t> buffer(static_cast<size_t>(std::get<2>(rect)) * static_cast<size_t>(std::get<3>(rect)) * 4);
+    view->readBlock(std::make_tuple(0, 0, std::get<2>(rect), std::get<3>(rect)), buffer.data(), buffer.size());
+    EXPECT_TRUE(allEqual(ts::PixelSizeProbeOperation::seenPixelSizes(), 0.25));
+}
+
+TEST(PixelSize, PipelineOverrideRejectsInvalid) {
+    const auto scene = sceneWith(0.25e-6, 0.25e-6);
+    Pipeline p(scene, config(), probeSpec(-1));
+    EXPECT_THROW(p.pixelSizeMicrons(-1.0), InvalidArgumentError);
+    EXPECT_THROW(p.pixelSizeMicrons(std::numeric_limits<double>::quiet_NaN()), InvalidArgumentError);
+    EXPECT_THROW(p.pixelSizeMicrons(std::numeric_limits<double>::infinity()), InvalidArgumentError);
+    EXPECT_NO_THROW(p.pixelSizeMicrons(0.0));
+    // A rejected value leaves the pipeline unchanged: the scene's value still applies.
+    ts::PixelSizeProbeOperation::reset();
+    p.run(nullptr, CancellationToken());
+    EXPECT_TRUE(allEqual(ts::PixelSizeProbeOperation::seenPixelSizes(), 0.25));
 }

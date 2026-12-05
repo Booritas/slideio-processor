@@ -10,4 +10,8 @@ namespace slideio::processor::detail {
 /// agree within 10^-6 relative, else 0 (unknown or anisotropic). Never throws.
 double levelZeroPixelSizeMicrons(const slideio::Scene& scene) noexcept;
 
+/// The pixel size a run uses: @p overrideMicrons when it is positive, else the
+/// scene's level-0 value. Never throws.
+double effectivePixelSizeMicrons(const slideio::Scene& scene, double overrideMicrons) noexcept;
+
 } // namespace slideio::processor::detail

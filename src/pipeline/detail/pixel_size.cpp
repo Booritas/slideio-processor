@@ -16,4 +16,8 @@ double levelZeroPixelSizeMicrons(const slideio::Scene& scene) noexcept {
     }
 }
 
+double effectivePixelSizeMicrons(const slideio::Scene& scene, double overrideMicrons) noexcept {
+    return overrideMicrons > 0.0 ? overrideMicrons : levelZeroPixelSizeMicrons(scene);
+}
+
 } // namespace slideio::processor::detail

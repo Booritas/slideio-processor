@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <exception>
 #include <mutex>
 #include <new>
@@ -139,6 +140,16 @@ Pipeline& Pipeline::stageName(const char* name) {
     requireName(name, "stageName");
     impl_->bindingsChanged();
     impl_->stageName = name;
+    return *this;
+}
+
+Pipeline& Pipeline::pixelSizeMicrons(double micrometres) {
+    if (!(std::isfinite(micrometres) && micrometres >= 0.0)) {
+        throw InvalidArgumentError(("Pipeline::pixelSizeMicrons: the pixel size must be finite and not negative, got " +
+                                   std::to_string(micrometres)).c_str());
+    }
+    impl_->bindingsChanged();
+    impl_->pixelSizeMicrons = micrometres;
     return *this;
 }
 

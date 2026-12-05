@@ -47,6 +47,7 @@ public:
     TileMaskSource* maskSource = nullptr;
     std::vector<std::pair<std::string, LayerId>> layers;          ///< In binding order, names unique.
     std::string stageName = "pipeline";
+    double pixelSizeMicrons = 0.0;                                ///< 0: the scene's own.
 
     // Scene metadata, read at the first validate() and kept: it never changes.
     // Shared, so a snapshot outlives the Pipeline.
@@ -104,6 +105,7 @@ struct PipelineSnapshot {
     std::vector<std::pair<std::string, LayerId>> layers;
     MemoryBudgetPtr budget;                        ///< Never null.
     std::string stageName;
+    double pixelSizeMicrons = 0.0;                 ///< The override; 0: the scene's own.
 };
 
 /// The engine's way into a Pipeline's state (the executor and tests use it), so
@@ -128,7 +130,7 @@ struct PipelineAccess {
         const Pipeline::Impl& impl = *pipeline.impl_;
         return PipelineSnapshot{impl.plan,       impl.scene,  impl.config,      impl.spec,
                                 impl.reader,     impl.selector, impl.levels,  impl.auxiliaries,
-                                impl.maskSource, impl.layers, impl.budget,    impl.stageName};
+                                impl.maskSource, impl.layers, impl.budget,    impl.stageName, impl.pixelSizeMicrons};
     }
 };
 

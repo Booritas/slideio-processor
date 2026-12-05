@@ -270,7 +270,7 @@ void PipelineSceneSource::readBlock(int32_t level, const Rect64& region, BlockVi
     bindings.spec = &snapshot_.spec;
     bindings.selector = snapshot_.selector.get();
     bindings.counters = &counters;
-    bindings.pixelSizeMicrons = levelZeroPixelSizeMicrons(*snapshot_.scene);
+    bindings.pixelSizeMicrons = effectivePixelSizeMicrons(*snapshot_.scene, snapshot_.pixelSizeMicrons);
     const TileEvaluator evaluator(plan, plan.operations, *snapshot_.reader, std::move(bindings));
     copy.setRestriction(&evaluator.restriction());
 
