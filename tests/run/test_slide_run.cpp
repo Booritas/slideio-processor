@@ -612,15 +612,20 @@ TEST(SlideRun, LastPixelSizeCallWins) {
 TEST(SlideRun, InvalidPixelSizeRefused) {
     Fixture f;
     SlideRun run(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
-    EXPECT_THROW(run.pixelSizeMicrons(0.0), InvalidArgumentError);
-    EXPECT_THROW(run.pixelSizeMicrons(-1.0), InvalidArgumentError);
-    EXPECT_THROW(run.pixelSizeMicrons(std::numeric_limits<double>::quiet_NaN()), InvalidArgumentError);
-    try {
-        run.pixelSizeMicrons(0.0);
-        FAIL() << "expected InvalidArgumentError";
-    } catch (const InvalidArgumentError& e) {
-        EXPECT_NE(std::string(e.what()).find("0"), std::string::npos) << e.what();
-    }
+    const auto messageOf = [&run](double value) {
+        try {
+            run.pixelSizeMicrons(value);
+        } catch (const InvalidArgumentError& e) {
+            return std::string(e.what());
+        }
+        ADD_FAILURE() << "expected InvalidArgumentError";
+        return std::string();
+    };
+    // The message names the rejected value after "got ".
+    EXPECT_NE(messageOf(0.0).find("got 0"), std::string::npos);
+    EXPECT_NE(messageOf(-1.5).find("got -1.5"), std::string::npos);
+    EXPECT_NE(messageOf(std::numeric_limits<double>::quiet_NaN()).find("got nan"), std::string::npos);
+    EXPECT_NE(messageOf(std::numeric_limits<double>::infinity()).find("got inf"), std::string::npos);
     // Nothing was created by the refusals.
     EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
 }

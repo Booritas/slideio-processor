@@ -77,6 +77,14 @@ LayerId layerOf(Workspace& workspace, const ExportSpec& spec) {
     return layer;
 }
 
+// The level-0 pixel size the TIFF exports are tagged with, in micrometres, 0 for none: the
+// workspace's override when it has one, else the scene's x resolution, as before overrides.
+double levelZeroMicrons(const Workspace& workspace, const std::string& slidePath, slideio::Scene& scene) {
+    if (workspace.pixelSizeOverridden()) return workspace.pixelSizeMicrons();
+    const std::tuple<double, double> metres = fromScene(slidePath, [&] { return scene.getResolution(); });
+    return std::get<0>(metres) > 0.0 ? std::get<0>(metres) * 1e6 : 0.0;
+}
+
 } // namespace
 
 ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const char* path, const char* slideId,
@@ -108,10 +116,11 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
             const LayerId layer = layerOf(workspace, spec);
             const std::shared_ptr<slideio::Scene> scene = workspace.scene();
             const std::tuple<int, int, int, int> rect = fromScene(slidePath, [&] { return scene->getRect(); });
+            const double micrometres = levelZeroMicrons(workspace, slidePath, *scene);
             const Rect64 region{0, 0, std::get<2>(rect), std::get<3>(rect)};
             const std::shared_ptr<slideio::Scene> labels = rasteriseLabels(store, ObjectQuery().layer(layer), region);
             MaskWriter writer(path);
-            if (workspace.pixelSizeMicrons() > 0.0) writer.resolution(workspace.pixelSizeMicrons());
+            if (micrometres > 0.0) writer.resolution(micrometres);
             return writer.write(labels, observer, token);
         }
         case ExportKind::RasterTiff: {
@@ -135,10 +144,11 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
                                         .c_str());
             }
             const double scale = detail::scaleOfLevel(table, level);
+            const double micrometres = levelZeroMicrons(workspace, slidePath, *scene);
             const TileRasterSourcePtr source = rasters.sourceFor(raster);
             RasterTiffWriter writer(path);
             writer.name(spec.raster());
-            if (workspace.pixelSizeMicrons() > 0.0) writer.resolution(workspace.pixelSizeMicrons() * scale);
+            if (micrometres > 0.0) writer.resolution(micrometres * scale);
             const Rect64 region{0, 0, table.front().width, table.front().height};
             return writer.write(*source, region, scale, observer, token);
         }

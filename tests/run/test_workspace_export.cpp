@@ -17,6 +17,7 @@
 #include <slideio/slideio/slideio.hpp>
 
 #include <gtest/gtest.h>
+#include <tiffio.h>
 
 #include <cstdint>
 #include <filesystem>
@@ -320,4 +321,43 @@ TEST(WorkspaceExportPixelSize, RasterTagUsesOverrideTimesScale) {
     const fs::path path = dir.path() / "again" / "prob.ome.tif";
     writeExport(*ws, file.exportAt(0), path.u8string().c_str(), nullptr, nullptr, CancellationToken());
     EXPECT_NEAR(micrometresOf(path), 0.5, 1e-6);
+}
+
+namespace {
+
+// Rewrites the Y resolution tag of a one-directory TIFF, so the slide's pixels are not square.
+void makeAnisotropic(const fs::path& file, double yDotsPerInch) {
+    TIFF* t = TIFFOpen(file.u8string().c_str(), "r+");
+    ASSERT_NE(t, nullptr);
+    TIFFSetField(t, TIFFTAG_YRESOLUTION, yDotsPerInch);
+    ASSERT_NE(TIFFRewriteDirectory(t), 0);
+    TIFFClose(t);
+}
+
+} // namespace
+
+// No override: the TIFF exports keep tagging with the scene's x resolution, even when the scene
+// is anisotropic and so has no single pixel size (Workspace::pixelSizeMicrons() is 0).
+TEST(WorkspaceExportPixelSize, NoOverrideKeepsXResolutionOfAnisotropicSlide) {
+    ts::TempDirectory dir;
+    fs::create_directories(dir.path() / "again");
+    const fs::path slidePath = ts::writeBlobSlide(dir.path() / "slide.tif", 600, 600, 1, 72.0);
+    makeAnisotropic(slidePath, 144.0);
+    const std::string slide = slidePath.u8string();
+    const std::string workspace = (dir.path() / "ws").u8string();
+    const PipelineFile file = threeStageFile();
+    SlideRun(file, slide.c_str(), 0, workspace.c_str(), (dir.path() / "out").u8string().c_str(),
+             Configuration::defaults())
+        .run();
+
+    const WorkspacePtr ws = Workspace::openReadOnly(workspace.c_str(), Configuration::defaults());
+    ASSERT_FALSE(ws->pixelSizeOverridden());
+    ASSERT_EQ(ws->pixelSizeMicrons(), 0.0);
+    const double xMicrons = 25400.0 / 72.0;
+    const char* names[] = {"nuclei-mask.ome.tif", "prob.ome.tif"};
+    for (int32_t i = 0; i < 2; ++i) {
+        const fs::path path = dir.path() / "again" / names[i];
+        writeExport(*ws, file.exportAt(i + 2), path.u8string().c_str(), nullptr, nullptr, CancellationToken());
+        EXPECT_NEAR(micrometresOf(path), xMicrons, 1e-3) << names[i];
+    }
 }
