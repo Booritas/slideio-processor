@@ -107,9 +107,25 @@ public:
     SlideRun& progress(ProgressObserver* observer) noexcept;
     SlideRun& cancellation(const CancellationToken& token) noexcept;
     SlideRun& slideId(const char* id);                 // default ""
+    SlideRun& pixelSizeMicrons(double micrometres);   // level-0 pixel size; finite, above 0
+    SlideRun& useSlidePixelSize() noexcept;           // clear the override; last call wins
     SlideRunResult run();
 };
 ```
+
+**The pixel size (UR-SEG-6, UR-STG-8).** `pixelSizeMicrons(micrometres)` sets the level-0
+pixel size, in micrometres, that the stages measure with and the label-mask and raster TIFF
+exports are tagged with, in place of the slide's own. It is validated at the call: not
+finite or not above 0 is an `InvalidArgumentError` whose message,
+`pixelSizeMicrons: the pixel size must be a finite number above 0, got <value>`, names the
+value (project decision 2026-11-23), and the run is unchanged. At `run()` it is passed to
+`Workspace::create` or `Workspace::open` (04 §4.1), so it is stored in the workspace and a
+change from the stored value marks every stage stale, which step 4 then re-runs.
+`useSlidePixelSize()` makes `run()` clear the stored override after the workspace is
+opened or created (`Workspace::clearPixelSize()`), which marks every stage stale when one was
+stored. The last of the two calls wins; with neither, the workspace keeps what it has.
+Both are ThreadConfined; `useSlidePixelSize` does not throw. `SlideRun.PixelSizeOverrideApplied`,
+`UseSlidePixelSizeClears`, `LastPixelSizeCallWins` and `InvalidPixelSizeRefused` test them.
 
 The slide, the scene index, the workspace directory and the export directory
 are run arguments; the file names none of them. The constructor opens nothing
@@ -177,8 +193,18 @@ and refuses only null or empty paths and a negative scene index.
    | `labelMask` | `rasteriseLabels` over the scene's full level-0 rect, then `MaskWriter` | the layer's objects |
    | `rasterTiff` | `RasterTiffWriter`, named after the raster | `RasterRegistry::sourceFor(raster)` over the whole scene, at the scale of `writtenAtLevel` in the scene's level table |
 
-   The label mask and the raster carry the slide's x pixel size, scaled to the
-   output, when the slide reports one.
+   The label mask and the raster carry the workspace's pixel size when it has one:
+   the override when one is stored, else the slide's x pixel size, which is
+   the x resolution alone, so an anisotropic slide keeps its x tag, when the slide
+   reports one; scaled by the level's scale for the raster. A workspace with no
+   override tags exactly as before the override existed.
+
+   **Exports do not check staleness** (UR-SEG-6; SDS 04 §4.1, "The pixel size
+   override"). `SlideRun` re-runs stale stages in step 4 before it writes, so its
+   exports carry values computed under the pixel size in effect; a direct
+   `writeExport` or Python `Workspace.export` after a pixel-size change and before the
+   stages re-run writes CSV and GeoJSON with the old stored micrometre values and a
+   TIFF with the new tag.
 
    **No slide path in any export.** The workspace records the slide path, and a
    slide file name can carry patient identifiers (PHI under HIPAA, personal data
@@ -222,7 +248,10 @@ on completion.
 is released and a second `SlideRun` over it, or a `Workspace::open`, can follow.
 
 **Messages** name the file's entities — stages, layers, rasters, operations,
-export kinds — never paths, slide names or values. Errors from the workspace,
+export kinds, and, by the project decision of 2026-11-23 (the software runs in a secure
+environment: messages may carry paths and argument values), the paths and argument values
+a refusal concerns, as the workspace refusals of step 2 and the `pixelSizeMicrons`
+refusal do. Errors from the workspace,
 the runner and the writers propagate as they are.
 
 **Determinism (UR-QA-3).** A second run of an unchanged file runs nothing and

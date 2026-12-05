@@ -165,6 +165,31 @@ add_custom_command(TARGET <t> POST_BUILD
 `scripts/check-data-only-consumer.sh build-data/conan` builds and runs it, and CI does
 the same.
 
+## Workspaces and the pixel size
+
+A `Workspace` binds one slide scene to a store. The measurements' micrometre values, the
+pixel size operations read and the resolution tag of the label-mask and raster TIFF exports
+all come from the level-0 pixel size. By default that is what SlideIO reports, which for a
+plain TIFF is often a 72 or 96 dpi default (352.8 or 264.6 um); the library does not guess.
+To set the real value, pass it as the trailing argument of `Workspace::create` or
+`Workspace::open` (each writable overload has a sibling taking `double pixelSizeMicrons`),
+or call `SlideRun::pixelSizeMicrons(double)`:
+
+```cpp
+auto workspace = Workspace::create("ws", "slide.tif", 0, configuration, 0.25);  // 0.25 um per pixel
+workspace->pixelSizeMicrons();     // 0.25
+workspace->pixelSizeOverridden();  // true: stored in the workspace, kept on reopen
+workspace->clearPixelSize();       // back to the slide's value (SlideRun: useSlidePixelSize())
+```
+
+The value must be finite and above 0, else `InvalidArgumentError` names it before anything
+changes. Changing a stored override, or clearing it, marks every stage stale, so the next
+run re-computes with the new pixel size. **Exports do not check staleness**: until the
+stages re-run, a direct export writes CSV and GeoJSON with the values stored under the old
+pixel size (`SlideRun` re-runs stale stages first). The override is not part of a pipeline
+file. `Pipeline::pixelSizeMicrons(double)` is the same setting for a standalone pipeline.
+See `docs/superpowers/specs/sds/04-workspace.md` §4.1.
+
 ## Documentation
 
 `include/slideio/processor/core/core.hpp` includes the whole `core` module, and

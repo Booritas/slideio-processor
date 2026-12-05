@@ -41,6 +41,23 @@ public:
                              int32_t sceneIndex,
                              const Configuration&);
 
+    /// Each writable create/open above has a sibling overload with a trailing
+    /// `double pixelSizeMicrons`, the level-0 pixel size override (no public
+    /// `std::optional`, SDS 00 C-2; "The pixel size override" below):
+    static WorkspacePtr create(const char* workspacePath, const char* slidePath,
+                               int32_t sceneIndex, const Configuration&,
+                               double pixelSizeMicrons);
+    static WorkspacePtr create(const char* workspacePath,
+                               std::shared_ptr<slideio::Scene> scene,
+                               const char* slidePath, int32_t sceneIndex,
+                               const Configuration&, double pixelSizeMicrons);
+    static WorkspacePtr open(const char* workspacePath, const Configuration&,
+                             double pixelSizeMicrons);
+    static WorkspacePtr open(const char* workspacePath,
+                             std::shared_ptr<slideio::Scene> scene,
+                             int32_t sceneIndex, const Configuration&,
+                             double pixelSizeMicrons);
+
     /// Opens without a writer lock: stage state and objects are readable,
     /// nothing may be run. Safe alongside another process's writer.
     static WorkspacePtr openReadOnly(const char* workspacePath,
@@ -51,6 +68,10 @@ public:
     const char* slidePath() const noexcept;
     int32_t     sceneIndex() const noexcept;
     bool        isReadOnly() const noexcept;
+
+    double      pixelSizeMicrons() const noexcept;     // in effect; 0 when unknown
+    bool        pixelSizeOverridden() const noexcept;  // true: a stored override
+    void        clearPixelSize();                      // back to the slide's value
 
     StorePtr          store() noexcept;
     std::shared_ptr<slideio::Scene> scene() noexcept;  // SlideIO's ScenePtr is a macro
@@ -71,7 +92,7 @@ public:
 ```
 
 **Thread-safety:** ThreadSafe for accessors; single-writer for execution
-(Assumption 6). **Requirements:** UR-STG-1, UR-STG-9, UR-EXE-2.
+(Assumption 6). **Requirements:** UR-STG-1, UR-STG-9, UR-EXE-2, UR-SEG-6, UR-STG-8.
 
 A workspace is a directory whose location is a single path, so a complete
 analysis copies or archives as one unit (UR-STG-9). It holds the store, the
@@ -162,6 +183,69 @@ registry follows that process's declarations (4.3).
 raster tiles and object accumulation across them together rather than one
 pipeline alone. `storage` takes no budget today, so store buffers are not
 reserved against this instance.
+
+**The pixel size override (UR-SEG-6, UR-STG-8).** Plain TIFF files often carry a 72 or 96
+dpi default that SlideIO reports as a pixel size of hundreds of micrometres. The caller can
+set the level-0 pixel size of the workspace's scene, in micrometres. It belongs to the
+workspace, not to a pipeline file: it is a property of the scan, not of the analysis. The
+library never guesses: without an override it uses what SlideIO reports. One value serves x
+and y.
+
+- *Setting.* Only through the `create` and `open` overloads with a trailing
+  `double pixelSizeMicrons` (and `SlideRun`, 09 §9.3); there is no live setter. The
+  overloads without it keep the stored override and mark nothing. `openReadOnly` takes none
+  and reports the stored one. The value must be finite and above 0, else
+  `InvalidArgumentError` names it (`<operation>: the pixel size must be a finite number above 0, got <value>`, the value printed
+  to 17 significant digits); the check runs before anything is created, the store is opened for
+  writing or anything is changed, so a refusal changes nothing. Messages carrying an
+  argument value follow the project decision of 2026-11-23.
+- *Stored.* One `meta` row (03 3.2); no DDL change, store format 2. A store without the row,
+  or from a library without the feature, has no override. A library older than the feature
+  ignores the row: stored measurements stay as written and a stage it re-runs uses the
+  slide's value. Documented, not prevented.
+- *Queries.* `pixelSizeMicrons()` is the pixel size in effect: the stored override, else the
+  slide's own value, `pixelSizeMicronsFromResolution` of the scene's resolution (0 when the
+  scene is uncalibrated or anisotropic). `pixelSizeOverridden()` tells which. Both are
+  noexcept, ThreadSafe, and answer after `close()` with the last value.
+- *Changing it.* On a writable `create` or `open` with a value v, compared with the stored
+  override (exact `double` equality):
+
+  | Requested | Stored | Result |
+  |---|---|---|
+  | none (overload without a value) | anything | stored value kept, nothing marked |
+  | v | none, v differs from the slide's own value | v stored, every declared stage marked stale |
+  | v | none, v equals the slide's own value | nothing stored, nothing marked; reported as from the slide |
+  | v | v | nothing changes |
+  | v | w ≠ v | v stored, every declared stage marked stale |
+
+  Every declared stage means all of them, complete or not; the marking is the existing
+  staleness machinery (4.3, 4.5), so a stale stage re-runs on its next `run_stage` or
+  `SlideRun` and its dependents follow. The store write and the marking are one store
+  transaction. `create` has no stage to mark. The slide's own value is 0 for an
+  uncalibrated or anisotropic scene, so any v differs from it.
+- *Clearing.* `clearPixelSize()` deletes the stored override and marks every declared stage
+  stale, in one store transaction; with nothing stored it does nothing. It is the one live
+  mutation. `IoError` when the workspace is read-only or closed or SQLite fails;
+  `InvalidArgumentError` "Workspace::clearPixelSize: a stage is running in this workspace"
+  while a stage run holds the run slot, with nothing changed. In C++ an export does not take
+  the run slot, so `clearPixelSize()` is not refused during one; the Python binding's
+  long-call guard refuses it during an export too (the python package's decision 8).
+- *Used.* A stage run passes the override to its `Pipeline` (`pixelSizeMicrons(double)`,
+  05 5.5) only when one is stored, so the micrometre measurements of every segmenter, and
+  `OperationContext::pixelSizeMicrons()` (and so a Python `TileContext.pixel_size_um`), use
+  it; without one the pipeline keeps the scene's own value, exactly as before. The
+  label-mask and raster TIFF exports are tagged with the override when one is stored (a
+  raster scaled by its level's scale), else with the scene's x resolution, so an anisotropic
+  slide keeps its x tag (07, 09 §9.3).
+- *Exports and staleness.* **Exports do not check staleness**, as before. After a
+  pixel-size change and before the stages re-run, a direct `writeExport` (and the Python
+  `Workspace.export`) writes CSV and GeoJSON with the micrometre values stored under the old
+  pixel size, while a label-mask or raster TIFF export already carries the new resolution
+  tag. `SlideRun` re-runs stale stages before it exports, so it is not exposed.
+- *Out of scope.* Anisotropic pixels; the standalone `Pipeline`/`Executor`, a pipeline used as
+  a scene and the second scene `measure.measure` reads, which keep their scene's metadata.
+
+Tests: `WorkspacePixelSize.*`, `StagePixelSize.*`.
 
 A workspace holds **exactly one** slide — open question 9, closed by UR-EXE-9.
 Batch processing needs N slides to be N independent single-writer stores, which

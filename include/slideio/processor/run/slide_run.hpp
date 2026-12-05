@@ -66,8 +66,9 @@ namespace slideio::processor {
  * CancelledError and leaves no partial file; an export file a previous run completed is
  * left as it was. The workspace is closed when run() returns or throws.
  *
- * Messages name stages, layers, rasters, operations and export kinds of the file, never
- * paths, slide names or values.
+ * Messages name stages, layers, rasters, operations and export kinds of the file, and may
+ * carry the paths and argument values a refusal concerns (project decision 2026-11-23: the
+ * software runs in a secure environment), as the pixelSizeMicrons() refusal names its value.
  * @par Thread-safety
  * ThreadConfined. One run at a time per workspace: the store's writer lock refuses a second.
  * @par Requirements

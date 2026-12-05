@@ -729,6 +729,9 @@ classDiagram
         +events() EventJournal
         +stageStates() StageStateReader
         +provenance() Provenance
+        +pixelSizeOverrideMicrons(double ref) bool
+        +setPixelSizeOverrideMicrons(double) void
+        +clearPixelSizeOverride() void
         +close() void
     }
 
@@ -1068,11 +1071,16 @@ classDiagram
         <<ThreadSafe accessors>>
         +create(cstr wsPath, cstr slidePath, int32_t scene, Configuration) WorkspacePtr
         +open(cstr wsPath, Configuration) WorkspacePtr
+        +open(cstr wsPath, Configuration, double pixelSizeMicrons) WorkspacePtr
+        +create(cstr wsPath, cstr slidePath, int32_t scene, Configuration, double pixelSizeMicrons) WorkspacePtr
         +openReadOnly(cstr wsPath, Configuration) WorkspacePtr
         +path() cstr
         +slidePath() cstr
         +sceneIndex() int32_t
         +isReadOnly() bool
+        +pixelSizeMicrons() double
+        +pixelSizeOverridden() bool
+        +clearPixelSize() void
         +store() StorePtr
         +scene() ScenePtr
         +configuration() Configuration
@@ -1586,6 +1594,7 @@ classDiagram
         +Pipeline(shared_ptr~Scene~, Configuration, PipelineSpec)
         +memoryBudget(MemoryBudgetPtr) Pipeline
         +stageName(cstr) Pipeline
+        +pixelSizeMicrons(double) Pipeline
         +edgeSink(EdgeSink*) Pipeline
         +annotationSink(AnnotationSink*) Pipeline
         +auxiliaryRaster(cstr, TileRasterSource*) Pipeline
@@ -2532,6 +2541,8 @@ classDiagram
         +progress(ProgressObserver*) SlideRun
         +cancellation(CancellationToken) SlideRun
         +slideId(cstr) SlideRun
+        +pixelSizeMicrons(double) SlideRun
+        +useSlidePixelSize() SlideRun
         +run() SlideRunResult
     }
 

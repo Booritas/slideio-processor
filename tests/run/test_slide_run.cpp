@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
 #include "algorithm/support/disks_operation.hpp"
 #include "run/csv_columns.hpp"
 #include "workspace/support/test_slide.hpp"

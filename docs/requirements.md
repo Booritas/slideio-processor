@@ -4,9 +4,22 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.19 (draft) |
-| **Date** | 2026-12-03 |
+| **Version** | 0.20 (draft) |
+| **Date** | 2026-12-05 |
 | **Status** | For review |
+
+**Changes in 0.20** — **UR-SEG-6 amended**: calibrated units use the resolution
+metadata reported by SlideIO, *or the pixel size the caller sets on the workspace*.
+Plain TIFF files often carry a 72 or 96 dpi default in place of a real pixel size,
+which SlideIO reports and the library used, so a 230-pixel nucleus measured 28
+million um^2. The caller can now give the level-0 pixel size when creating or
+opening a workspace (and to `SlideRun`); it is stored in the workspace, replaces the
+scene's value in the micrometre measurements, in `OperationContext::pixelSizeMicrons()`
+and in the resolution tag of the label-mask and raster TIFF exports, and a change
+marks every stage stale (UR-STG-8). No requirement was added or renumbered. Decided
+(§17 table; design `superpowers/specs/2026-12-05-pixel-size-override-design.md`): the
+override lives on the workspace, not in the pipeline file; the library does not guess
+a pixel size; exports do not check staleness.
 
 **Changes in 0.19** — **UR-PIX-5 amended**: the thresholding it requires is now
 "fixed, Otsu (2 to 5 classes), percentile, and adaptive/local", and its
@@ -547,8 +560,9 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
 
 - **UR-SEG-6 (Should)** — Measurements with a physical dimension shall be
   available in both pixels and calibrated physical units, using the resolution
-  metadata reported by SlideIO.
+  metadata reported by SlideIO, or the pixel size the caller sets on the workspace.
   *Acceptance:* area in um^2 equals area in px^2 scaled by the scene resolution;
+  with an override, area in um^2 equals area in px^2 × the override squared;
   a scene lacking resolution metadata yields pixel units and a documented
   indication that calibration was unavailable.
 
@@ -1401,3 +1415,4 @@ issued keeps its number here as a gap and appears in the table below — questio
 | Superpixels in v1 (was question 7) | Excluded, breaking no commitment — no requirement names them. Primitive layers remain supported by store and workspace (UR-RES-16, UR-STG-12); v1 ships no algorithm that populates one, and GeoJSON import reaches them anyway. No architectural obstacle, unlike watershed. |
 | Built-in stain vectors (was question 7) | H&E and H-DAB only, which is exactly UR-PIX-2's floor. Each further built-in vector is published coefficients the library asserts as correct, with a citation and a correctness test to maintain (UR-ALG-6), while `StainVectors::setVector` already covers every other stain at no cost to the caller. |
 | External ontology identifiers (was question 8) | Deferred, surface reserved. `labels.ontology_ref` and `StandardVocabulary::ontologyRef` ship in v1 returning empty, because adding a column later would break UR-RES-18's no-migration promise for every store already written, and because UR-API-2 names ABI stability as a design constraint while question 11 still leaves a stable C ABI possible. Populating the field later is only a vocabulary version bump. The mappings themselves are contested for the looser terms and each is an ongoing maintenance obligation. |
+| Where a wrong pixel size is corrected (2026-12-05, 0.20) | **On the workspace, not in the pipeline file, and the library does not guess.** A plain TIFF's 72 or 96 dpi default reads as 352.8 or 264.6 um, and SlideIO reports it as the slide's resolution. The caller sets the level-0 pixel size when creating or opening a workspace (`Workspace::create`/`open`, `SlideRun::pixelSizeMicrons`); it is stored in the workspace's `meta` table (store format unchanged, version 2), replaces the scene's value everywhere the workspace uses it, and a change marks every stage stale (UR-STG-8). Not in the pipeline file, because pixel size is a property of the scan, not of the analysis: a file reused on a correctly calibrated slide must not carry an override with it. No guessing, because a threshold (values above 20 um treated as unknown) would put a magic number in a general library and drop the calibration of legitimate low-magnification images; the example scripts keep that rule. **Exports do not check staleness** (as before): between a pixel-size change and the re-run of the stages a direct workspace export writes CSV and GeoJSON with the old stored micrometre values and a TIFF export with the new resolution tag; `SlideRun` and the examples re-run stale stages first. SDS `04-workspace.md` §4.1, `09-run.md` §9.3; design `superpowers/specs/2026-12-05-pixel-size-override-design.md`. |

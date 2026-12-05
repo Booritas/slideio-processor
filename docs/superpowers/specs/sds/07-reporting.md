@@ -562,7 +562,7 @@ Every channel must share one type the OME layout holds: a null scene or
 channels of differing types are `InvalidArgumentError`, an unsupported type
 `UnsupportedDataTypeError`, all before a file is created. The pixel size is
 `resolution()`'s when set, otherwise the scene's own x resolution converted from
-metres to µm when it is greater than 0, otherwise none. Only the x resolution is
+metres to µm when it is greater than 0, otherwise none. `writeExport` (09 §9.3) sets `resolution()` to the workspace's pixel size override when one is stored (scaled by the level's scale for a raster), so an overridden workspace's TIFF exports carry the override, and leaves it unset otherwise, so the writers behave as above (UR-SEG-6). Only the x resolution is
 used: `RasterTiffWriter` takes one pixel size and writes it for both axes, so a
 scene with non-square pixels is written as square at its x size. SlideIO failures become
 `IoError` with SlideIO's text as the cause; messages carry no values, names or

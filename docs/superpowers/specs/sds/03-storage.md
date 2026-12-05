@@ -105,6 +105,11 @@ public:
     Provenance provenance() const;
     void       setProvenance(const Provenance& provenance);
 
+    /// The level-0 pixel size override (meta key `pixel_size_override_um`), if stored.
+    bool       pixelSizeOverrideMicrons(double& micrometres) const;
+    void       setPixelSizeOverrideMicrons(double micrometres);
+    void       clearPixelSizeOverride();
+
     EventJournal&             events() noexcept;
     LayerRegistry&            layers() noexcept;
     const LayerRegistry&      layers() const noexcept;
@@ -169,6 +174,20 @@ begins, `ObjectWriter::emit` (and `RasterWriter::writeTile` and `flush`) is
 refused with `IoError` "store is closed" rather than accepted and silently lost
 behind the final flush. A writer or cursor used afterwards throws `IoError`. The
 destructor calls `close()`, logs any error at `Error`, and swallows it.
+
+**The pixel size override is one `meta` row (UR-SEG-6).** The key is
+`pixel_size_override_um`, a REAL in micrometres, written by
+`setPixelSizeOverrideMicrons` (replacing any stored value) and removed by
+`clearPixelSizeOverride` (nothing to do when absent). `pixelSizeOverrideMicrons(double&)`
+returns true and fills the argument when the key is present, and leaves the argument
+unchanged otherwise; a store written before the key existed has none. A row in an existing
+table, not a schema change, so `storeFormatVersion()` stays 2, and a library older than
+the key ignores it. The setters are non-durable write transactions, so they join a
+`StageStateWriter::Batch` begun on the calling thread (`Workspace` marks the stages stale in
+the same transaction, 4.1). They do not validate the value: `Workspace` checks it first. All
+three throw `IoError` when the store is closed or SQLite fails (a failed write leaves the
+stored value unchanged), and the setters also when it is read-only. ThreadSafe, as the rest
+of `Store`. **Requirements:** UR-SEG-6.
 
 **`provenance()` returns the stored record, not the reader's.** `meta`
 holds `Provenance::toJson`, written at creation from a default `Provenance()`
@@ -2177,7 +2196,7 @@ an older release must still read it.
 
 | Table | Holds |
 |---|---|
-| `meta` | Key–value, `WITHOUT ROWID`: `format_version`, `vocabulary_version`, `provenance`, `import_policy`, `journal_truncated_below` (starts at 1), `store_uuid`, `layers_revision` (bumped by every `layers` mutation; the registry cache key, 3.3), `rasters_revision` (bumped by every `rasters` mutation: declare, publish and discard; the registry cache key, 3.8) |
+| `meta` | Key–value, `WITHOUT ROWID`: `format_version`, `vocabulary_version`, `provenance`, `import_policy`, `journal_truncated_below` (starts at 1), `store_uuid`, `pixel_size_override_um` (a REAL; present only while a level-0 pixel size override is stored, 3.2), `layers_revision` (bumped by every `layers` mutation; the registry cache key, 3.3), `rasters_revision` (bumped by every `rasters` mutation: declare, publish and discard; the registry cache key, 3.8) |
 | `layers` | Name, kind, parent, depth, dropped flag, coarsest analysis level, `ever_populated` (set by an `ObjectWriter` commit, never cleared; 3.3) and `dropped_object_count` (objects deleted by `dropPrimitive`; 3.3) |
 | `labels` | Name, origin, `ontology_ref` (reserved, empty in v1 — 02 §2.2). No recognised flag: `isRecognised` is computed (3.4) |
 | `stages` | Name, status, stale flag, configuration, completion time, and (version 2) `stale_since_ms`, when the stale flag was last set (0: not stale, or not known) |

@@ -829,6 +829,13 @@ public:
     /// throws `InvalidArgumentError`. `StageRunner` passes the stage's name.
     Pipeline& stageName(const char* name);
 
+    /// Replaces the scene's level-0 pixel size for this run (UR-SEG-6): the
+    /// micrometre measurements and `OperationContext::pixelSizeMicrons()`. 0, the
+    /// default, is the scene's own value; negative or non-finite throws
+    /// `InvalidArgumentError` naming it. `StageRunner` passes the workspace's
+    /// override, when it has one.
+    Pipeline& pixelSizeMicrons(double micrometres);
+
     /// Where operations assert containment. Borrowed, may be null, must
     /// outlive the run. `StageRunner` passes the stage's `EdgeWriter`.
     /// Called concurrently from the workers; flushed once, after they stop,
@@ -1117,6 +1124,19 @@ each region twice. A chain giving such an operation more than one plane is
 refused, "the operation produces objects and runs per channel, so it must be
 given exactly one channel", with X in `ErrorContext::operationName` — the name
 only. A `Joint` producer is unaffected.
+
+**Pixel size.** `pixelSizeMicrons(micrometres)` replaces the scene's level-0 pixel size for the
+run. A positive finite value is used by the executor, the lazy path (it is part of the lazy
+scene's snapshot, like the other bindings that matter to pixels) and so by the micrometre
+twins of the standard measurements (`area.um2`, `perimeter.um`, ...) and
+`OperationContext::pixelSizeMicrons()` (`TileContext.pixel_size_um` in Python); 0, the
+default, leaves the scene's own value, from `pixelSizeMicronsFromResolution`. A negative or
+non-finite value throws `InvalidArgumentError`, `Pipeline::pixelSizeMicrons: the pixel size
+must be finite and not negative, got <value>`, and the pipeline is unchanged. ThreadConfined,
+like the other setters. A pipeline has no workspace, so the override comes from the caller;
+`StageRunner` passes the workspace's only when one is stored (`04-workspace.md` 4.1). The
+standalone `Pipeline`, a pipeline used as a scene and the second scene `measure.measure` reads
+keep their scene's metadata unless the caller sets it. **Requirements:** UR-SEG-6.
 
 **Stage name.** `stageName(name)` sets the name the run reports: the
 `stageName` of every `ProgressObserver::onProgress` call and the stage in every
