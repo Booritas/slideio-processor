@@ -187,7 +187,10 @@ the key ignores it. The setters are non-durable write transactions, so they join
 the same transaction, 4.1). They do not validate the value: `Workspace` checks it first. All
 three throw `IoError` when the store is closed or SQLite fails (a failed write leaves the
 stored value unchanged), and the setters also when it is read-only. ThreadSafe, as the rest
-of `Store`. **Requirements:** UR-SEG-6.
+of `Store`. The setters are `Workspace`'s writes, documented as such: they change the row only,
+mark no stage stale, and an open `Workspace` keeps reporting the value it read at its open, so
+a caller changes the override through `Workspace::open`/`create` with a value or
+`Workspace::clearPixelSize()` (4.1), never through these directly. **Requirements:** UR-SEG-6.
 
 **`provenance()` returns the stored record, not the reader's.** `meta`
 holds `Provenance::toJson`, written at creation from a default `Provenance()`

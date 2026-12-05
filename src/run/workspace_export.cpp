@@ -80,8 +80,10 @@ LayerId layerOf(Workspace& workspace, const ExportSpec& spec) {
 
 // The level-0 pixel size the TIFF exports are tagged with, in micrometres, 0 for none: the stored
 // override when there is a usable one (finite and above 0), else the scene's x resolution, as
-// before overrides. Read from the store at export time, so a read-only workspace tags with what
-// another process has stored since it opened, as the CSV and GeoJSON values do.
+// before overrides. Read from the store at export time, not from the workspace's query value, so
+// a read-only workspace tags with what another process has stored since it opened. The CSV and
+// GeoJSON do not follow: their micrometre values are the stage's stored measurements, computed
+// with the pixel size of its last run (see writeExport()).
 double levelZeroMicrons(Store& store, const std::string& slidePath, slideio::Scene& scene) {
     double stored = 0.0;
     if (store.pixelSizeOverrideMicrons(stored) && std::isfinite(stored) && stored > 0.0) return stored;

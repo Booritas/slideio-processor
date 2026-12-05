@@ -157,14 +157,51 @@ TEST(WorkspacePixelSize, UnusableStoredIntegerIsNoOverrideAtOpen) {
     EXPECT_FALSE(storedOverride(*ws).has_value());
 }
 
-// clearPixelSize() on an unusable row is the same no-op as on no row: nothing goes stale.
-TEST(WorkspacePixelSize, ClearOnUnusableStoredValueChangesNothing) {
+// clearPixelSize() on an unusable row deletes the row, so the open's warning stops, and marks
+// nothing stale: no override was in effect.
+TEST(WorkspacePixelSize, ClearOnUnusableStoredValueDeletesTheRow) {
     const Prepared t;
     prepareWorkspace(t, std::nullopt);
     writeOverrideRow(t, "-3.0");
     WorkspacePtr ws = t.open();
+    EXPECT_EQ(storedOverride(*ws), std::optional<double>(-3.0));
     ws->clearPixelSize();
+    EXPECT_FALSE(storedOverride(*ws).has_value());
     EXPECT_EQ(staleFlags(*ws), kNoneStale);
+    EXPECT_FALSE(ws->pixelSizeOverridden());
+}
+
+// A row of another type (an INTEGER) reads as absent, and clearPixelSize() deletes it too.
+TEST(WorkspacePixelSize, ClearOnNonRealStoredRowDeletesIt) {
+    const Prepared t;
+    prepareWorkspace(t, std::nullopt);
+    writeOverrideRow(t, "1");
+    {
+        WorkspacePtr ws = t.open();
+        ws->clearPixelSize();
+        EXPECT_EQ(staleFlags(*ws), kNoneStale);
+        ws->close();
+    }
+    EXPECT_EQ(rawCount(t.workspace / "workspace.store", "SELECT count(*) FROM meta WHERE key = 'pixel_size_override_um'"),
+              0);
+}
+
+// clearPixelSize() groups its writes in a StageStateWriter::Batch of its own, so a thread that
+// already holds one on the store is refused (one batch per thread and store), and nothing changes.
+TEST(WorkspacePixelSize, ClearWhileThisThreadHoldsABatchThrows) {
+    const Prepared t;
+    prepareWorkspace(t, 0.25);
+    WorkspacePtr ws = t.open();
+    {
+        StageStateWriter::Batch batch(ws->store()->stageStateWriter());
+        EXPECT_THROW(ws->clearPixelSize(), InvalidArgumentError);
+    }
+    EXPECT_EQ(storedOverride(*ws), std::optional<double>(0.25));
+    EXPECT_TRUE(ws->pixelSizeOverridden());
+    EXPECT_EQ(staleFlags(*ws), kNoneStale);
+    ws->clearPixelSize();  // outside the batch it works
+    EXPECT_FALSE(storedOverride(*ws).has_value());
+    EXPECT_EQ(staleFlags(*ws), kAllStale);
 }
 
 #ifdef _WIN32

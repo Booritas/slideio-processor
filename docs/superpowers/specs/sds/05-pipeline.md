@@ -1136,7 +1136,11 @@ must be finite and not negative, got <value>`, and the pipeline is unchanged. Th
 like the other setters. A pipeline has no workspace, so the override comes from the caller;
 `StageRunner` passes the workspace's only when one is stored (`04-workspace.md` 4.1). The
 standalone `Pipeline`, a pipeline used as a scene and the second scene `measure.measure` reads
-keep their scene's metadata unless the caller sets it. **Requirements:** UR-SEG-6.
+keep their scene's metadata unless the caller sets it. When it is set, the scene `asScene()`
+returns reports it as its resolution, on both axes and scaled to the analysis level as the
+source's own resolution would be ("Two execution modes" above), so a mask or raster written from that scene is tagged
+with the pixel size its objects were measured with; without it the source's resolution, as
+before. **Requirements:** UR-SEG-6.
 
 **Stage name.** `stageName(name)` sets the name the run reports: the
 `stageName` of every `ProgressObserver::onProgress` call and the stage in every

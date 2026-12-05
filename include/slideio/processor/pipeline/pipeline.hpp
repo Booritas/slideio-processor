@@ -222,7 +222,10 @@ public:
      * measurements' micrometre twins (`area.um2`, `perimeter.um`, ...) and
      * for OperationContext::pixelSizeMicrons(). For a slide whose metadata is
      * wrong (a TIFF's 72 dpi default read as 352.8 um, say). Part of the lazy
-     * scene's snapshot, like the other bindings that matter to pixels.
+     * scene's snapshot, like the other bindings that matter to pixels: the
+     * scene asScene() returns reports the override as its resolution (scaled
+     * to the analysis level, on both axes), so a file written from it is
+     * tagged with the pixel size its objects were measured with.
      * @param micrometres The pixel size in micrometres: positive and finite to
      * replace the scene's value, 0 (the default) for the scene's own value.
      * @return This pipeline, for chaining.

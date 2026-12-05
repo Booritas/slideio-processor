@@ -322,7 +322,13 @@ slideio::SceneMetadata PipelineSceneSource::metadata() const {
         m.rect = slideio::Rect(std::get<0>(rect), std::get<1>(rect), static_cast<int32_t>(top.width),
                                static_cast<int32_t>(top.height));
         const double factor = snapshot_.selector->scaleOfLevel(analysis);
-        const std::tuple<double, double> resolution = scene.getResolution();
+        // The pixel-size override is part of the snapshot: the resolution reports it, so a
+        // file written from this scene is tagged with the pixel size its objects were measured
+        // with. Without one, the source's own resolution, as before.
+        const std::tuple<double, double> resolution =
+            snapshot_.pixelSizeMicrons > 0.0
+                ? std::make_tuple(snapshot_.pixelSizeMicrons * 1e-6, snapshot_.pixelSizeMicrons * 1e-6)
+                : scene.getResolution();
         m.resolution = slideio::Resolution(std::get<0>(resolution) * factor, std::get<1>(resolution) * factor);
         m.magnification = scene.getMagnification() / factor;
         m.colorProfile = scene.getColorProfile();

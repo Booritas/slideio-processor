@@ -169,6 +169,13 @@ public:
     /**
      * @brief Stores the level-0 pixel size override, replacing any stored one.
      *
+     * Workspace's write, for its create and open overloads that take a pixel size: it writes
+     * the row only. It marks no stage stale, and an open Workspace on this store keeps
+     * reporting the value it read at its open, so a change made here directly leaves the
+     * workspace's stored micrometre values and its reported pixel size out of step. Change the
+     * override through Workspace::open() or Workspace::create() with a value, which store it
+     * and mark every stage stale in one transaction.
+     *
      * One non-durable write transaction, so it joins a StageStateWriter::Batch begun on the
      * calling thread. The value is not validated here: Workspace checks it first.
      * @param micrometres The override, stored as a REAL.
@@ -179,6 +186,8 @@ public:
     /**
      * @brief Removes the stored level-0 pixel size override; does nothing when none is stored.
      *
+     * Workspace's write, for Workspace::clearPixelSize(), which is the call to make: this one
+     * removes the row only and marks no stage stale (see setPixelSizeOverrideMicrons()).
      * A non-durable write transaction, as setPixelSizeOverrideMicrons().
      * @throws IoError When the store is closed or read-only, or when SQLite fails.
      */

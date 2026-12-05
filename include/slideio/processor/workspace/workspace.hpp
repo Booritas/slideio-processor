@@ -382,12 +382,21 @@ public:
      * @brief Removes the stored pixel size override, so the slide's own value is used again.
      *
      * Deletes the override and marks every declared stage stale (complete or not), in one
-     * store transaction. Does nothing when no override is stored (an unusable stored value
-     * counts as none and is left as found).
+     * store transaction. Does nothing when no override is stored. A stored row that is not a
+     * usable override (not a finite number above 0, or not a REAL: a store edited by hand) was
+     * never in effect, so it is deleted without marking any stage stale, which also stops the
+     * warning a writable open logs for it.
+     *
+     * Until the stale stages re-run, an export of one (writeExport) carries the slide's own
+     * pixel size in its TIFF tag beside the micrometre values the previous run computed with
+     * the override; SlideRun re-runs stale stages before it exports.
      * @throws IoError When the workspace is read-only or closed, or when SQLite fails.
      * @throws InvalidArgumentError When a stage is running in this workspace (the message
-     * is "Workspace::clearPixelSize: a stage is running in this workspace"); nothing is
-     * changed.
+     * is "Workspace::clearPixelSize: a stage is running in this workspace"), or, when an
+     * override is in effect, when the calling thread holds a StageStateWriter::Batch on this
+     * workspace's store (the clear runs in a batch of its own, and a store allows one per
+     * thread); nothing is changed. Deleting an unusable row takes no batch of its own, so in
+     * a caller's batch it joins that batch.
      * @par Thread-safety
      * ThreadSafe.
      * @par Requirements

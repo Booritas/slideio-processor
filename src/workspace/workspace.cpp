@@ -689,8 +689,14 @@ void Workspace::clearPixelSize() {
         Workspace& workspace;
         ~Release() { detail::releaseRunSlot(workspace); }
     } release{*this};
-    // Read from the store, as applyPixelSize() does: an unusable row counts as no override and stays.
-    if (storedOverride(*impl_->store, kOperation) == 0.0) return;
+    // Read from the store, as applyPixelSize() does. A row that is there but unusable (not a
+    // finite number above 0, or not a REAL) was never in effect, so it is deleted without marking
+    // any stage stale: that stops the Warning every writable open logs for it. No warning here,
+    // as removing the row is what the caller asked for.
+    if (storedOverride(*impl_->store) == 0.0) {
+        impl_->store->clearPixelSizeOverride();  // nothing to do when no row is stored
+        return;
+    }
     storeOverrideAndMarkStale(*impl_->store, std::nullopt);
     impl_->overrideMicrons.store(0.0);
 }

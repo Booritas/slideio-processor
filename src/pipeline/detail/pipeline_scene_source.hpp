@@ -53,7 +53,8 @@ public:
     void readBlock(int32_t level, const Rect64& region, BlockView& out) const;
 
     /// What makeScene needs to present the output as a scene. Reads the source
-    /// scene's metadata, never its pixels. Throws IoError when SlideIO fails.
+    /// scene's metadata, never its pixels; the resolution is the snapshot's
+    /// pixel-size override when it has one. Throws IoError when SlideIO fails.
     slideio::SceneMetadata metadata() const;
 
     // slideio::ISceneSource. Scene reads resample to the block size nearest-neighbour;

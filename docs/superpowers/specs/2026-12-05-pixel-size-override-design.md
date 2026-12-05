@@ -35,7 +35,9 @@ instead, so every calibrated output of a workspace-bound run agrees with it.
 - Not for anisotropic pixels: one value, used for x and y.
 - Not for APIs that have no workspace: the standalone `Pipeline`/`Executor`, a pipeline
   used as a scene (`PipelineSceneSource`), and the second scene `measure.measure` reads
-  keep using their scene's metadata.
+  keep using their scene's metadata, unless the caller sets `Pipeline::pixelSizeMicrons`
+  itself; then the lazy scene's resolution metadata reports the override too, so a file
+  written from it agrees with its objects (review of 2026-12-05).
 - Anti-goal: a workspace whose stored micrometre values were computed with one pixel size
   while the workspace now claims another, without any stage being marked stale.
 

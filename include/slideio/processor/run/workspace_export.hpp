@@ -21,7 +21,12 @@ namespace slideio::processor {
  * RasterTiffWriter, by ExportSpec::kind(); see SlideRun for what each writes).
  *
  * Reads the workspace only, so it works on a read-only workspace. The mask and raster
- * carry the slide's pixel size when it has one. The CSV and GeoJSON provenance carries
+ * carry the workspace's pixel size (the stored override, read from the store when the
+ * export runs, else the slide's own x resolution) when there is one. The CSV and GeoJSON
+ * carry the micrometre values the stage's last run stored, so an export of a stage marked
+ * stale by a pixel-size change, before it re-runs, has a TIFF tag of the new pixel size
+ * beside CSV and GeoJSON values computed with the old one: exports do not check staleness.
+ * SlideRun re-runs stale stages before it exports. The CSV and GeoJSON provenance carries
  * `slideId` in place of the slide path.
  * @param workspace An open workspace.
  * @param spec The export; its file name is not used, `path` is.

@@ -207,8 +207,10 @@ and y.
   ignores the row: stored measurements stay as written and a stage it re-runs uses the
   slide's value. Documented, not prevented. A row whose value is not a finite number above 0,
   or is not a REAL (a store edited by hand), counts as no override everywhere: the queries,
-  the change table, `clearPixelSize()` (which then does nothing) and the exports; a writable
-  `open` logs a Warning for such a row and leaves it as found unless a change replaces it.
+  the change table and the exports; a writable `open` logs a Warning for such a row and
+  leaves it as found unless a change replaces it. `clearPixelSize()` deletes such a row
+  without marking any stage stale (nothing was in effect), which is the way to stop the
+  warning.
 - *Queries.* `pixelSizeMicrons()` is the pixel size in effect: the stored override, else the
   slide's own value, `pixelSizeMicronsFromResolution` of the scene's resolution (0 when the
   scene is uncalibrated or anisotropic). `pixelSizeOverridden()` tells which. Both are
@@ -232,10 +234,15 @@ and y.
   transaction. `create` has no stage to mark. The slide's own value is 0 for an
   uncalibrated or anisotropic scene, so any v differs from it.
 - *Clearing.* `clearPixelSize()` deletes the stored override and marks every declared stage
-  stale, in one store transaction; with nothing stored it does nothing. It is the one live
-  mutation. `IoError` when the workspace is read-only or closed or SQLite fails;
+  stale, in one store transaction (a `StageStateWriter::Batch` of its own); with nothing
+  stored it does nothing, and an unusable row it deletes without marking (above). It is the
+  one live mutation. `IoError` when the workspace is read-only or closed or SQLite fails;
   `InvalidArgumentError` "Workspace::clearPixelSize: a stage is running in this workspace"
-  while a stage run holds the run slot, with nothing changed. In C++ an export does not take
+  while a stage run holds the run slot, and, when an override is in effect,
+  `InvalidArgumentError` from the batch when the calling thread already holds a
+  `StageStateWriter::Batch` on the store (03 3.10a: one per thread and store), with nothing
+  changed either way. Deleting an unusable row takes no batch of its own, so in a caller's
+  batch it joins that batch. In C++ an export does not take
   the run slot, so `clearPixelSize()` is not refused during one; the Python binding's
   long-call guard refuses it during an export too (the python package's decision 8).
 - *Used.* A stage run passes the override to its `Pipeline` (`pixelSizeMicrons(double)`,
@@ -251,7 +258,9 @@ and y.
   pixel size, while a label-mask or raster TIFF export already carries the new resolution
   tag. `SlideRun` re-runs stale stages before it exports, so it is not exposed.
 - *Out of scope.* Anisotropic pixels; the standalone `Pipeline`/`Executor`, a pipeline used as
-  a scene and the second scene `measure.measure` reads, which keep their scene's metadata.
+  a scene and the second scene `measure.measure` reads, which keep their scene's metadata
+  unless the caller sets `Pipeline::pixelSizeMicrons` (05 5.5; then the lazy scene's
+  resolution reports it too).
 
 Tests: `WorkspacePixelSize.*`, `StagePixelSize.*`.
 

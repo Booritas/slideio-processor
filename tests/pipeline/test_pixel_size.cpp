@@ -227,6 +227,33 @@ TEST(PixelSize, PipelineOverrideReachesOperationContext) {
     EXPECT_TRUE(allEqual(ts::PixelSizeProbeOperation::seenPixelSizes(), 0.25));
 }
 
+// The lazy scene is a snapshot of the pipeline's bindings, the override included: its
+// resolution metadata reports the override (scaled to the analysis level, as the scene's own
+// value would be), so a mask written from it is tagged with the pixel size its objects were
+// measured with.
+TEST(PixelSize, LazySceneResolutionCarriesOverride) {
+    const auto scene = sceneWith(352.8e-6, 352.8e-6);
+    Pipeline p(scene, config(), probeSpec(-1));
+    p.pixelSizeMicrons(0.25);
+    const std::tuple<double, double> resolution = p.asScene()->getResolution();
+    EXPECT_DOUBLE_EQ(std::get<0>(resolution), 0.25e-6);
+    EXPECT_DOUBLE_EQ(std::get<1>(resolution), 0.25e-6);
+
+    Pipeline coarse(scene, config(), probeSpec(1));
+    coarse.pixelSizeMicrons(0.25);
+    const std::tuple<double, double> coarseResolution = coarse.asScene()->getResolution();
+    EXPECT_DOUBLE_EQ(std::get<0>(coarseResolution), 0.5e-6);
+    EXPECT_DOUBLE_EQ(std::get<1>(coarseResolution), 0.5e-6);
+}
+
+TEST(PixelSize, LazySceneResolutionWithoutOverrideIsTheScenes) {
+    const auto scene = sceneWith(352.8e-6, 300.0e-6);
+    Pipeline p(scene, config(), probeSpec(-1));
+    const std::tuple<double, double> resolution = p.asScene()->getResolution();
+    EXPECT_DOUBLE_EQ(std::get<0>(resolution), 352.8e-6);
+    EXPECT_DOUBLE_EQ(std::get<1>(resolution), 300.0e-6);
+}
+
 TEST(PixelSize, PipelineOverrideRejectsInvalid) {
     const auto scene = sceneWith(0.25e-6, 0.25e-6);
     Pipeline p(scene, config(), probeSpec(-1));
