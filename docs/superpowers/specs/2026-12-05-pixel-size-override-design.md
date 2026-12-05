@@ -127,8 +127,11 @@ before exporting, so they are not exposed. The workspace and export documentatio
 ## 5. The example scripts (slideio-processor-python)
 
 `nucleus_segmentation.py` and `tissue_detection.py` make the workspace use the pixel size
-they use themselves (from `--pixel-size-um`, or the 0.25 µm assumption for a value above
-20 µm, else the slide's):
+they use themselves (from `--pixel-size-um`, else the slide's). They differ for a slide that
+reports an implausible or no pixel size: `nucleus_segmentation.py` assumes 0.25 µm for a
+value above 20 µm; `tissue_detection.py` makes no assumption (owner decision 2026-12-05): it
+ignores its size filters, leaves the workspace on the slide's value and warns that the µm
+columns follow it unless `--pixel-size-um` is given. Otherwise:
 
 - when it differs from what the slide reports, they pass it to `Workspace.create`/`open`;
 - otherwise they pass none, and on a reused workspace that holds an override they call
