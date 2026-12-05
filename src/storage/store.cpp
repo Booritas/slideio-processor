@@ -1,3 +1,4 @@
+// Requirements: UR-SEG-6
 #include <slideio/processor/storage/store.hpp>
 
 #include "core/detail/diagnostics.hpp"

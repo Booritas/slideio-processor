@@ -19,6 +19,7 @@
 
 #include <slideio/slideio/scene.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <memory>
@@ -77,10 +78,13 @@ LayerId layerOf(Workspace& workspace, const ExportSpec& spec) {
     return layer;
 }
 
-// The level-0 pixel size the TIFF exports are tagged with, in micrometres, 0 for none: the
-// workspace's override when it has one, else the scene's x resolution, as before overrides.
-double levelZeroMicrons(const Workspace& workspace, const std::string& slidePath, slideio::Scene& scene) {
-    if (workspace.pixelSizeOverridden()) return workspace.pixelSizeMicrons();
+// The level-0 pixel size the TIFF exports are tagged with, in micrometres, 0 for none: the stored
+// override when there is a usable one (finite and above 0), else the scene's x resolution, as
+// before overrides. Read from the store at export time, so a read-only workspace tags with what
+// another process has stored since it opened, as the CSV and GeoJSON values do.
+double levelZeroMicrons(Store& store, const std::string& slidePath, slideio::Scene& scene) {
+    double stored = 0.0;
+    if (store.pixelSizeOverrideMicrons(stored) && std::isfinite(stored) && stored > 0.0) return stored;
     const std::tuple<double, double> metres = fromScene(slidePath, [&] { return scene.getResolution(); });
     return std::get<0>(metres) > 0.0 ? std::get<0>(metres) * 1e6 : 0.0;
 }
@@ -116,7 +120,7 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
             const LayerId layer = layerOf(workspace, spec);
             const std::shared_ptr<slideio::Scene> scene = workspace.scene();
             const std::tuple<int, int, int, int> rect = fromScene(slidePath, [&] { return scene->getRect(); });
-            const double micrometres = levelZeroMicrons(workspace, slidePath, *scene);
+            const double micrometres = levelZeroMicrons(store, slidePath, *scene);
             const Rect64 region{0, 0, std::get<2>(rect), std::get<3>(rect)};
             const std::shared_ptr<slideio::Scene> labels = rasteriseLabels(store, ObjectQuery().layer(layer), region);
             MaskWriter writer(path);
@@ -144,7 +148,7 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
                                         .c_str());
             }
             const double scale = detail::scaleOfLevel(table, level);
-            const double micrometres = levelZeroMicrons(workspace, slidePath, *scene);
+            const double micrometres = levelZeroMicrons(store, slidePath, *scene);
             const TileRasterSourcePtr source = rasters.sourceFor(raster);
             RasterTiffWriter writer(path);
             writer.name(spec.raster());

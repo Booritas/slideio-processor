@@ -92,7 +92,8 @@ extension); any string holding a NUL (`\u0000`), which read as a C string would
 end early; a stage record naming a layer or raster the file
 does not declare (the message names the stage and the member); and an export
 naming a layer or raster the file does not declare. Messages name stages,
-layers, rasters, export kinds and members, never values or paths.
+layers, rasters, export kinds and members at fault; project decision 2026-11-23 lets messages carry
+paths and argument values, but these validation messages need neither.
 
 ---
 
@@ -126,6 +127,11 @@ opened or created (`Workspace::clearPixelSize()`), which marks every stage stale
 stored. The last of the two calls wins; with neither, the workspace keeps what it has.
 Both are ThreadConfined; `useSlidePixelSize` does not throw. `SlideRun.PixelSizeOverrideApplied`,
 `UseSlidePixelSizeClears`, `LastPixelSizeCallWins` and `InvalidPixelSizeRefused` test them.
+
+The pixel size is committed, with its stale-marking, when the workspace is opened or created in
+step 2 of `run()`, before the file's layers and stages are declared (step 3). A later refusal (for
+example a declaration that conflicts with the workspace) therefore leaves the change stored and
+the stages stale; the next run re-runs them.
 
 The slide, the scene index, the workspace directory and the export directory
 are run arguments; the file names none of them. The constructor opens nothing

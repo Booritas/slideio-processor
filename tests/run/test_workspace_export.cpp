@@ -295,6 +295,22 @@ TEST(WorkspaceExportPixelSize, LabelMaskTagUsesOverride) {
     EXPECT_NEAR(micrometresOf(path), 0.25, 1e-6);
 }
 
+// A read-only workspace answers pixelSizeMicrons() as of its open, but its exports read the stored
+// value: another process changed the override after the reader opened.
+TEST(WorkspaceExportPixelSize, ReadOnlyExportReadsTheStoredValueAtExportTime) {
+    OverrideFixture f;
+    const WorkspacePtr reader = f.openReadOnly();
+    ASSERT_EQ(reader->pixelSizeMicrons(), 0.25);
+    {
+        const WorkspacePtr writer = Workspace::open(f.workspace.c_str(), Configuration::defaults(), 0.5);
+        EXPECT_EQ(writer->pixelSizeMicrons(), 0.5);
+    }
+    EXPECT_EQ(reader->pixelSizeMicrons(), 0.25);
+    const fs::path path = f.again("nuclei-mask.ome.tif");
+    writeExport(*reader, f.file.exportAt(2), path.u8string().c_str(), nullptr, nullptr, CancellationToken());
+    EXPECT_NEAR(micrometresOf(path), 0.5, 1e-6);
+}
+
 TEST(WorkspaceExportPixelSize, RasterTagUsesOverrideTimesScale) {
     ts::TempDirectory dir;
     fs::create_directories(dir.path() / "again");

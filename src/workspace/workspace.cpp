@@ -20,8 +20,8 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
-#include <optional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -162,7 +162,6 @@ std::optional<double> overrideToStore(const std::optional<double>& requested, co
     return requested;
 }
 
-
 // The stored override, if any.
 std::optional<double> readOverride(const Store& store) {
     double value = 0.0;
@@ -176,10 +175,17 @@ std::optional<double> optionalOf(const double* value) {
 }
 
 // The stored override as the workspace holds it: 0 for none. A stored value that is not above 0
-// (a store edited by hand) counts as none, as the validation refuses to write one.
-double storedOverride(Store& store) {
+// (a store edited by hand) counts as none, as the validation refuses to write one; a row of
+// another type reads as absent. With `operation`, a row that is there but unusable is logged.
+double storedOverride(Store& store, const char* operation = nullptr) {
     const std::optional<double> stored = readOverride(store);
-    return stored && std::isfinite(*stored) && *stored > 0.0 ? *stored : 0.0;
+    if (stored && std::isfinite(*stored) && *stored > 0.0) return *stored;
+    if (stored && operation != nullptr) {
+        logMessage(LogLevel::Warning,
+                   "%s: the stored pixel size override (%.17g) is not a finite number above 0; it is ignored",
+                   operation, *stored);
+    }
+    return 0.0;
 }
 
 // Marks every declared stage stale and removes or replaces the override, in one transaction,
@@ -200,11 +206,13 @@ void storeOverrideAndMarkStale(Store& store, std::optional<double> overrideMicro
     batch.commit();
 }
 
-// Applies the change table of a writable open (design §4.3) to the stored override.
-void applyPixelSize(Store& store, const slideio::Scene& scene, const std::optional<double>& requested) {
+// Applies the change table of a writable open (design §4.3) to the stored override. An unusable
+// stored value counts as no override and is left as found unless the change replaces it.
+void applyPixelSize(Store& store, const slideio::Scene& scene, const std::optional<double>& requested,
+                    const char* operation) {
+    const double stored = storedOverride(store, operation);
     if (!requested) return;
-    const std::optional<double> stored = readOverride(store);
-    const double current = stored ? *stored : detail::levelZeroPixelSizeMicrons(scene);
+    const double current = stored > 0.0 ? stored : detail::levelZeroPixelSizeMicrons(scene);
     if (*requested == current) return;
     storeOverrideAndMarkStale(store, requested);
 }
@@ -416,7 +424,7 @@ WorkspacePtr createBound(const fs::path& directory, bool existed, const std::str
 } // namespace
 
 WorkspacePtr Workspace::createWith(const char* workspacePath, const char* slidePath, int32_t sceneIndex,
-                               const Configuration& configuration, const double* pixelSizeMicronsArg) {
+                                   const Configuration& configuration, const double* pixelSizeMicronsArg) {
     constexpr const char* kOperation = "Workspace::create";
     const std::optional<double> pixelSizeMicrons = optionalOf(pixelSizeMicronsArg);
     requirePixelSize(pixelSizeMicrons, kOperation);
@@ -446,8 +454,8 @@ WorkspacePtr Workspace::createWith(const char* workspacePath, const char* slideP
 }
 
 WorkspacePtr Workspace::createWith(const char* workspacePath, std::shared_ptr<slideio::Scene> scene,
-                               const char* slidePath, int32_t sceneIndex, const Configuration& configuration,
-                               const double* pixelSizeMicronsArg) {
+                                   const char* slidePath, int32_t sceneIndex, const Configuration& configuration,
+                                   const double* pixelSizeMicronsArg) {
     constexpr const char* kOperation = "Workspace::create";
     const std::optional<double> pixelSizeMicrons = optionalOf(pixelSizeMicronsArg);
     requirePixelSize(pixelSizeMicrons, kOperation);
@@ -551,23 +559,26 @@ void reclaimAfterCrash(const fs::path& directory, Store& store, const char* oper
 } // namespace
 
 WorkspacePtr Workspace::openWith(const char* workspacePath, const Configuration& configuration,
-                             const double* pixelSizeMicronsArg) {
+                                 const double* pixelSizeMicronsArg) {
     constexpr const char* kOperation = "Workspace::open";
     const std::optional<double> pixelSizeMicrons = optionalOf(pixelSizeMicronsArg);
     requirePixelSize(pixelSizeMicrons, kOperation);
     requirePath(workspacePath, kOperation, "workspace");
     const fs::path directory = fs::u8path(workspacePath);
     Opened opened = openExisting(directory, OpenMode::ReadWrite, configuration, kOperation);
-    applyPixelSize(*opened.store, *opened.scene, pixelSizeMicrons);
     reclaimAfterCrash(directory, *opened.store, kOperation);
-    return WorkspacePtr(new Workspace(std::make_unique<Impl>(directory, std::move(opened.slidePath),
-                                                             opened.sceneIndex, false, configuration,
-                                                             std::move(opened.store), std::move(opened.slide),
-                                                             std::move(opened.scene))));
+    WorkspacePtr workspace(new Workspace(std::make_unique<Impl>(directory, std::move(opened.slidePath),
+                                                                opened.sceneIndex, false, configuration,
+                                                                std::move(opened.store), std::move(opened.slide),
+                                                                std::move(opened.scene))));
+    // Last, so an open that fails above leaves no committed change; a failure here changes nothing.
+    applyPixelSize(*workspace->impl_->store, *workspace->impl_->scene, pixelSizeMicrons, kOperation);
+    workspace->impl_->overrideMicrons.store(storedOverride(*workspace->impl_->store));
+    return workspace;
 }
 
 WorkspacePtr Workspace::openWith(const char* workspacePath, std::shared_ptr<slideio::Scene> scene, int32_t sceneIndex,
-                             const Configuration& configuration, const double* pixelSizeMicronsArg) {
+                                 const Configuration& configuration, const double* pixelSizeMicronsArg) {
     constexpr const char* kOperation = "Workspace::open";
     const std::optional<double> pixelSizeMicrons = optionalOf(pixelSizeMicronsArg);
     requirePixelSize(pixelSizeMicrons, kOperation);
@@ -576,12 +587,15 @@ WorkspacePtr Workspace::openWith(const char* workspacePath, std::shared_ptr<slid
     const fs::path directory = fs::u8path(workspacePath);
     const GivenScene given{std::move(scene), sceneIndex};
     Opened opened = openExisting(directory, OpenMode::ReadWrite, configuration, kOperation, &given);
-    applyPixelSize(*opened.store, *opened.scene, pixelSizeMicrons);
     reclaimAfterCrash(directory, *opened.store, kOperation);
-    return WorkspacePtr(new Workspace(std::make_unique<Impl>(directory, std::move(opened.slidePath),
-                                                             opened.sceneIndex, false, configuration,
-                                                             std::move(opened.store), nullptr,
-                                                             std::move(opened.scene))));
+    WorkspacePtr workspace(new Workspace(std::make_unique<Impl>(directory, std::move(opened.slidePath),
+                                                                opened.sceneIndex, false, configuration,
+                                                                std::move(opened.store), nullptr,
+                                                                std::move(opened.scene))));
+    // Last, so an open that fails above leaves no committed change; a failure here changes nothing.
+    applyPixelSize(*workspace->impl_->store, *workspace->impl_->scene, pixelSizeMicrons, kOperation);
+    workspace->impl_->overrideMicrons.store(storedOverride(*workspace->impl_->store));
+    return workspace;
 }
 
 WorkspacePtr Workspace::openReadOnly(const char* workspacePath, const Configuration& configuration) {
@@ -611,7 +625,7 @@ WorkspacePtr Workspace::create(const char* workspacePath, std::shared_ptr<slidei
 }
 
 WorkspacePtr Workspace::create(const char* workspacePath, std::shared_ptr<slideio::Scene> scene,
-                               const char* slidePath, int32_t sceneIndex, const Configuration& configuration,
+                                   const char* slidePath, int32_t sceneIndex, const Configuration& configuration,
                                double pixelSizeMicrons) {
     return createWith(workspacePath, std::move(scene), slidePath, sceneIndex, configuration, &pixelSizeMicrons);
 }
@@ -675,7 +689,8 @@ void Workspace::clearPixelSize() {
         Workspace& workspace;
         ~Release() { detail::releaseRunSlot(workspace); }
     } release{*this};
-    if (!(impl_->overrideMicrons.load() > 0.0)) return;
+    // Read from the store, as applyPixelSize() does: an unusable row counts as no override and stays.
+    if (storedOverride(*impl_->store, kOperation) == 0.0) return;
     storeOverrideAndMarkStale(*impl_->store, std::nullopt);
     impl_->overrideMicrons.store(0.0);
 }

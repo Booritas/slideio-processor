@@ -195,18 +195,26 @@ and y.
   `double pixelSizeMicrons` (and `SlideRun`, 09 §9.3); there is no live setter. The
   overloads without it keep the stored override and mark nothing. `openReadOnly` takes none
   and reports the stored one. The value must be finite and above 0, else
-  `InvalidArgumentError` names it (`<operation>: the pixel size must be a finite number above 0, got <value>`, the value printed
-  to 17 significant digits); the check runs before anything is created, the store is opened for
-  writing or anything is changed, so a refusal changes nothing. Messages carrying an
-  argument value follow the project decision of 2026-11-23.
+  `InvalidArgumentError` names it
+  (`<operation>: the pixel size must be a finite number above 0, got <value>`, the value
+  printed to 17 significant digits); the check runs before anything is created, the store is
+  opened for writing or anything is changed, so a refusal changes nothing. A writable `open`
+  applies the change as its last step, after the crash reclaim, so an open that fails leaves
+  no committed change. Messages carrying an argument value follow the project decision of
+  2026-11-23.
 - *Stored.* One `meta` row (03 3.2); no DDL change, store format 2. A store without the row,
   or from a library without the feature, has no override. A library older than the feature
   ignores the row: stored measurements stay as written and a stage it re-runs uses the
-  slide's value. Documented, not prevented.
+  slide's value. Documented, not prevented. A row whose value is not a finite number above 0,
+  or is not a REAL (a store edited by hand), counts as no override everywhere: the queries,
+  the change table, `clearPixelSize()` (which then does nothing) and the exports; a writable
+  `open` logs a Warning for such a row and leaves it as found unless a change replaces it.
 - *Queries.* `pixelSizeMicrons()` is the pixel size in effect: the stored override, else the
   slide's own value, `pixelSizeMicronsFromResolution` of the scene's resolution (0 when the
   scene is uncalibrated or anisotropic). `pixelSizeOverridden()` tells which. Both are
-  noexcept, ThreadSafe, and answer after `close()` with the last value.
+  noexcept, ThreadSafe, and answer after `close()` with the last value. They report the value
+  as of the open (or of this object's own last change): a read-only workspace does not see
+  another process's later change. Exports read the stored value at export time instead.
 - *Changing it.* On a writable `create` or `open` with a value v, compared with the stored
   override (exact `double` equality):
 
@@ -234,9 +242,9 @@ and y.
   05 5.5) only when one is stored, so the micrometre measurements of every segmenter, and
   `OperationContext::pixelSizeMicrons()` (and so a Python `TileContext.pixel_size_um`), use
   it; without one the pipeline keeps the scene's own value, exactly as before. The
-  label-mask and raster TIFF exports are tagged with the override when one is stored (a
-  raster scaled by its level's scale), else with the scene's x resolution, so an anisotropic
-  slide keeps its x tag (07, 09 §9.3).
+  label-mask and raster TIFF exports are tagged with the override stored when the export runs
+  (a raster scaled by its level's scale), read from the store rather than from the query value,
+  else with the scene's x resolution, so an anisotropic slide keeps its x tag (07, 09 §9.3).
 - *Exports and staleness.* **Exports do not check staleness**, as before. After a
   pixel-size change and before the stages re-run, a direct `writeExport` (and the Python
   `Workspace.export`) writes CSV and GeoJSON with the micrometre values stored under the old

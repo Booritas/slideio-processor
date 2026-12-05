@@ -1,4 +1,4 @@
-// Requirements: UR-RES-12, UR-BLD-5, UR-OBS-1, UR-RES-11
+// Requirements: UR-RES-12, UR-BLD-5, UR-OBS-1, UR-RES-11, UR-SEG-6
 #pragma once
 
 /**
@@ -61,7 +61,7 @@ using StorePtr = std::shared_ptr<Store>;
  * ThreadSafe: every member may be called from any thread with no external locking.
  * Each concurrent reader uses its own connection; writes are serialised.
  * @par Requirements
- * UR-RES-12, UR-BLD-5, UR-OBS-1, UR-RES-11
+ * UR-RES-12, UR-BLD-5, UR-OBS-1, UR-RES-11, UR-SEG-6
  */
 class SLIDEIO_PROCESSOR_DATA_EXPORTS Store {
 public:

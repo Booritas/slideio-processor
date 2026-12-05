@@ -1,4 +1,4 @@
-// Requirements: UR-RES-12
+// Requirements: UR-RES-12, UR-SEG-6
 #pragma once
 
 // The store schema, format version 2, its migration from version 1 (SDS 03 §3.12),

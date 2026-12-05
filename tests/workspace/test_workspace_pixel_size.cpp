@@ -1,6 +1,7 @@
 // Requirements: UR-SEG-6, UR-STG-1, UR-STG-8
 // The level-0 pixel-size override on a workspace: stored in the store's meta table, applied by
 // the change table of the design (§4.3), cleared by clearPixelSize().
+#include "common/raw_sqlite.hpp"
 #include "common/temp_path.hpp"
 #include "storage/store_format_golden.hpp"
 #include "workspace/support/test_slide.hpp"
@@ -27,6 +28,7 @@
 #include <atomic>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <optional>
 #include <string>
@@ -122,7 +124,65 @@ void prepareWorkspace(const Prepared& t, std::optional<double> pixelSize) {
     ws->close();
 }
 
+
+// Writes `value` (an SQL literal) into the override's meta row, as a store edited by hand would hold it.
+void writeOverrideRow(const Prepared& t, const char* value) {
+    rawExec(t.workspace / "workspace.store",
+            (std::string("INSERT OR REPLACE INTO meta(key, value) VALUES ('pixel_size_override_um', ") + value + ")")
+                .c_str());
+}
+
 }  // namespace
+
+// An unusable stored value (0, not finite, not a REAL) is no override, as the queries treat it:
+// opening with the slide's own value stores nothing and marks no stage stale.
+TEST(WorkspacePixelSize, UnusableStoredZeroIsNoOverrideAtOpen) {
+    const Prepared t;
+    prepareWorkspace(t, std::nullopt);
+    writeOverrideRow(t, "0.0");
+    WorkspacePtr ws = t.open(kSlideMicrons);
+    EXPECT_FALSE(ws->pixelSizeOverridden());
+    EXPECT_NEAR(ws->pixelSizeMicrons(), kSlideMicrons, 1e-6);
+    EXPECT_EQ(staleFlags(*ws), kNoneStale);
+    EXPECT_EQ(storedOverride(*ws), std::optional<double>(0.0));  // the row is left as found
+}
+
+TEST(WorkspacePixelSize, UnusableStoredIntegerIsNoOverrideAtOpen) {
+    const Prepared t;
+    prepareWorkspace(t, std::nullopt);
+    writeOverrideRow(t, "1");
+    WorkspacePtr ws = t.open(kSlideMicrons);
+    EXPECT_FALSE(ws->pixelSizeOverridden());
+    EXPECT_EQ(staleFlags(*ws), kNoneStale);
+    EXPECT_FALSE(storedOverride(*ws).has_value());
+}
+
+// clearPixelSize() on an unusable row is the same no-op as on no row: nothing goes stale.
+TEST(WorkspacePixelSize, ClearOnUnusableStoredValueChangesNothing) {
+    const Prepared t;
+    prepareWorkspace(t, std::nullopt);
+    writeOverrideRow(t, "-3.0");
+    WorkspacePtr ws = t.open();
+    ws->clearPixelSize();
+    EXPECT_EQ(staleFlags(*ws), kNoneStale);
+}
+
+#ifdef _WIN32
+// A failure after the pixel size would have been applied (here the scratch directory cannot be
+// cleared, one of its files being held open) leaves the stored override and the stages as they were.
+TEST(WorkspacePixelSize, FailedOpenChangesNothing) {
+    const Prepared t;
+    prepareWorkspace(t, 0.25);
+    {
+        std::ofstream held(t.workspace / "scratch" / "held.tmp");
+        ASSERT_TRUE(held.is_open());
+        EXPECT_THROW(t.open(0.5), IoError);
+    }
+    WorkspacePtr ws = t.open();
+    EXPECT_EQ(storedOverride(*ws), std::optional<double>(0.25));
+    EXPECT_EQ(staleFlags(*ws), kNoneStale);
+}
+#endif
 
 TEST(WorkspacePixelSize, SeventyTwoDpiSlideReports352Micrometres) {
     const Prepared t;

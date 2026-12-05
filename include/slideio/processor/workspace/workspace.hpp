@@ -351,8 +351,13 @@ public:
      *
      * The override when one is stored (see pixelSizeOverridden()), else the slide's own
      * value: the scene's resolution as pixelSizeMicronsFromResolution() reads it, 0 when
-     * the scene is uncalibrated or anisotropic. An openReadOnly() workspace reports the
-     * stored override too. Answers after close(), with the last value.
+     * the scene is uncalibrated or anisotropic. A stored value that is not a finite number
+     * above 0 counts as no override. An openReadOnly() workspace reports the
+     * override stored when it opened. Answers after close(), with the last value.
+     *
+     * The value is as of the open, or of this object's own last change: a change made
+     * through another Workspace object or process is not seen here, even by a read-only
+     * workspace. Exports (writeExport) read the stored value when they run instead.
      * @return Micrometres per pixel; 0 when no value is known.
      * @throws Nothing.
      * @par Thread-safety
@@ -363,7 +368,8 @@ public:
     double pixelSizeMicrons() const noexcept;
     /**
      * @brief Tells whether pixelSizeMicrons() comes from a stored override.
-     * @return True when an override is stored, false when the slide's own value is used.
+     * @return True when an override was stored as of the open or this object's own last change
+     * (see pixelSizeMicrons()), false when the slide's own value is used.
      * Answers after close().
      * @throws Nothing.
      * @par Thread-safety
@@ -376,7 +382,8 @@ public:
      * @brief Removes the stored pixel size override, so the slide's own value is used again.
      *
      * Deletes the override and marks every declared stage stale (complete or not), in one
-     * store transaction. Does nothing when no override is stored.
+     * store transaction. Does nothing when no override is stored (an unusable stored value
+     * counts as none and is left as found).
      * @throws IoError When the workspace is read-only or closed, or when SQLite fails.
      * @throws InvalidArgumentError When a stage is running in this workspace (the message
      * is "Workspace::clearPixelSize: a stage is running in this workspace"); nothing is
