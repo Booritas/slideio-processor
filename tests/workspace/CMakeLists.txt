@@ -21,6 +21,7 @@ add_executable(slideio_processor_workspace_tests
     test_stage_runner.cpp
     test_workspace.cpp
     test_workspace_pixel_size.cpp
+    test_stage_pixel_size.cpp
     test_paths_in_diagnostics.cpp
 )
 target_link_libraries(slideio_processor_workspace_tests PRIVATE

@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
 #include <slideio/processor/run/slide_run.hpp>
 #include <slideio/processor/run/workspace_export.hpp>
 #include "core/detail/diagnostics.hpp"
@@ -21,7 +21,9 @@
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
 
+#include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -125,6 +127,9 @@ public:
     ProgressObserver* observer = nullptr;
     CancellationToken token;
     std::string slideId; // written in place of the slide path in CSV and GeoJSON
+    enum class PixelSize { Workspace, Value, Slide };
+    PixelSize pixelSize = PixelSize::Workspace; // keep what the workspace has, set it, or clear it
+    double pixelSizeMicrons = 0.0;              // the value, when pixelSize is Value
 
     WorkspacePtr openOrCreate() const;
     void declare(Workspace& workspace, std::vector<StageId>& stages) const;
@@ -152,7 +157,13 @@ WorkspacePtr SlideRun::Impl::openOrCreate() const {
             refuse(detail::withPath("the workspace", workspacePath) + " belongs to another slide or scene than " +
                    detail::withPath("the slide", slidePath) + ", scene " + std::to_string(sceneIndex));
         }
+        if (pixelSize == PixelSize::Value) {
+            return Workspace::open(workspacePath.c_str(), configuration, pixelSizeMicrons);
+        }
         return Workspace::open(workspacePath.c_str(), configuration);
+    }
+    if (pixelSize == PixelSize::Value) {
+        return Workspace::create(workspacePath.c_str(), slidePath.c_str(), sceneIndex, configuration, pixelSizeMicrons);
     }
     return Workspace::create(workspacePath.c_str(), slidePath.c_str(), sceneIndex, configuration);
 }
@@ -315,6 +326,22 @@ SlideRun& SlideRun::slideId(const char* id) {
     return *this;
 }
 
+SlideRun& SlideRun::pixelSizeMicrons(double micrometres) {
+    if (!std::isfinite(micrometres) || !(micrometres > 0.0)) {
+        char text[40];
+        std::snprintf(text, sizeof text, "%.17g", micrometres);
+        refuse(std::string("pixelSizeMicrons: the pixel size must be a finite number above 0, got ") + text);
+    }
+    impl_->pixelSize = Impl::PixelSize::Value;
+    impl_->pixelSizeMicrons = micrometres;
+    return *this;
+}
+
+SlideRun& SlideRun::useSlidePixelSize() noexcept {
+    impl_->pixelSize = Impl::PixelSize::Slide;
+    return *this;
+}
+
 SlideRun& SlideRun::cancellation(const CancellationToken& token) noexcept {
     impl_->token = token;
     return *this;
@@ -326,6 +353,7 @@ SlideRunResult SlideRun::run() {
     SlideRunResult result;
     try {
         std::vector<StageId> stages;
+        if (impl_->pixelSize == Impl::PixelSize::Slide) workspace->clearPixelSize();
         impl_->declare(*workspace, stages);
         impl_->runStages(*workspace, stages, result);
         impl_->writeExports(*workspace, result);

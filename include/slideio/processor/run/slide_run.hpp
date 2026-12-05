@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
 #pragma once
 
 /**
@@ -56,9 +56,10 @@ namespace slideio::processor {
  *    CSV with CsvWriter, GeoJSON with GeoJsonExporter, a label mask with rasteriseLabels()
  *    over the scene's whole level-0 rect and MaskWriter, and a raster with
  *    RasterTiffWriter over RasterRegistry::sourceFor(), for the whole scene, at the
- *    scale of the level it was written at. The mask and raster carry the slide's pixel
- *    size when it has one. The CSV and GeoJSON provenance carries slideId(), empty by
- *    default, in place of the slide path; the mask and raster carry no identifier.
+ *    scale of the level it was written at. The mask and raster carry the workspace's pixel
+ *    size (the override of pixelSizeMicrons(), else the slide's own) when it has one. The
+ *    CSV and GeoJSON provenance carries slideId(), empty by default, in place of the slide
+ *    path; the mask and raster carry no identifier.
  *
  * The progress observer and cancellation token are forwarded to every StageRunner and
  * export writer, and the token is also checked before each export. A cancelled run throws
@@ -138,6 +139,36 @@ public:
      * UR-RES-11
      */
     SlideRun& slideId(const char* id);
+
+    /**
+     * @brief Sets the level-0 pixel size, in micrometres, the stages measure with and the
+     * label-mask and raster TIFF exports are tagged with, in place of the slide's own. It is
+     * passed to Workspace::create() or Workspace::open(), so it is stored in the workspace
+     * and a change from the stored value makes every stage stale (see Workspace). Without
+     * this call or useSlidePixelSize() the workspace keeps what it has. The last of the
+     * two calls wins.
+     * @param micrometres The pixel size; finite and above 0.
+     * @return This run, for chaining.
+     * @throws InvalidArgumentError When micrometres is not finite or not above 0 (the message
+     * names it); the run is unchanged.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-1, UR-STG-8
+     */
+    SlideRun& pixelSizeMicrons(double micrometres);
+    /**
+     * @brief Makes the run use the slide's own pixel size: after the workspace is opened or
+     * created, its stored override is cleared (Workspace::clearPixelSize()), which makes
+     * every stage stale when one was stored. The last of this and pixelSizeMicrons() wins.
+     * @return This run, for chaining.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-SEG-6, UR-STG-1, UR-STG-8
+     */
+    SlideRun& useSlidePixelSize() noexcept;
 
     /**
      * @brief Runs the file against the slide: validates, opens or creates the workspace,

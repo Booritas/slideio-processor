@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11
+// Requirements: UR-API-2, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6
 #include <slideio/processor/run/workspace_export.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -108,11 +108,10 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
             const LayerId layer = layerOf(workspace, spec);
             const std::shared_ptr<slideio::Scene> scene = workspace.scene();
             const std::tuple<int, int, int, int> rect = fromScene(slidePath, [&] { return scene->getRect(); });
-            const std::tuple<double, double> metres = fromScene(slidePath, [&] { return scene->getResolution(); });
             const Rect64 region{0, 0, std::get<2>(rect), std::get<3>(rect)};
             const std::shared_ptr<slideio::Scene> labels = rasteriseLabels(store, ObjectQuery().layer(layer), region);
             MaskWriter writer(path);
-            if (std::get<0>(metres) > 0.0) writer.resolution(std::get<0>(metres) * 1e6);
+            if (workspace.pixelSizeMicrons() > 0.0) writer.resolution(workspace.pixelSizeMicrons());
             return writer.write(labels, observer, token);
         }
         case ExportKind::RasterTiff: {
@@ -136,11 +135,10 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
                                         .c_str());
             }
             const double scale = detail::scaleOfLevel(table, level);
-            const std::tuple<double, double> metres = fromScene(slidePath, [&] { return scene->getResolution(); });
             const TileRasterSourcePtr source = rasters.sourceFor(raster);
             RasterTiffWriter writer(path);
             writer.name(spec.raster());
-            if (std::get<0>(metres) > 0.0) writer.resolution(std::get<0>(metres) * 1e6 * scale);
+            if (workspace.pixelSizeMicrons() > 0.0) writer.resolution(workspace.pixelSizeMicrons() * scale);
             const Rect64 region{0, 0, table.front().width, table.front().height};
             return writer.write(*source, region, scale, observer, token);
         }

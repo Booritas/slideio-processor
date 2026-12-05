@@ -1,5 +1,6 @@
 // Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11
 #include "algorithm/support/disks_operation.hpp"
+#include "run/csv_columns.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/algorithm/segment/segment.hpp>
@@ -34,6 +35,7 @@
 #include <functional>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <map>
 #include <memory>
 #include <regex>
@@ -553,4 +555,72 @@ TEST(SlideRun, AMovedSlideNamesItsPath) {
     const std::string lead = "IoError: Workspace::create: cannot open the slide (" + f.slide + "); cause: ";
     EXPECT_EQ(message.rfind(lead, 0), 0u) << message;
     EXPECT_NE(message.find(f.slide, lead.size()), std::string::npos) << message;
+}
+
+namespace {
+
+constexpr double kSlideMicrons = 25400.0 / 72.0;
+
+// The exported CSV's area column is the stored pixel area times areaScale (um2 per pixel).
+void expectCsvScale(const Fixture& f, double areaScale) {
+    const WorkspacePtr ws = Workspace::openReadOnly(f.workspace.c_str(), Configuration::defaults());
+    ts::expectCsvAreasScaled(fs::u8path(f.out) / kCsv, *ws, "nuclei", areaScale);
+    ws->close();
+}
+
+// A fixture whose slide is 72 dpi (the Fixture's own has no resolution).
+struct CalibratedFixture : Fixture {
+    CalibratedFixture() { slide = ts::writeBlobSlide(dir.path() / "dpi.tif", 600, 600, 1, 72.0).u8string(); }
+};
+
+} // namespace
+
+TEST(SlideRun, PixelSizeOverrideApplied) {
+    Fixture f;
+    SlideRun run(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
+    run.pixelSizeMicrons(0.25);
+    run.run();
+    expectCsvScale(f, 0.0625);
+}
+
+TEST(SlideRun, UseSlidePixelSizeClears) {
+    CalibratedFixture f;
+    {
+        SlideRun first(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(),
+                       Configuration::defaults());
+        first.pixelSizeMicrons(0.25);
+        first.run();
+    }
+    expectCsvScale(f, 0.0625);
+    SlideRun second(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(),
+                    Configuration::defaults());
+    second.pixelSizeMicrons(0.5).useSlidePixelSize();
+    const SlideRunResult result = second.run();
+    EXPECT_TRUE(ran(result, "tissue"));
+    EXPECT_TRUE(ran(result, "nuclei"));
+    expectCsvScale(f, kSlideMicrons * kSlideMicrons);
+}
+
+TEST(SlideRun, LastPixelSizeCallWins) {
+    Fixture f;
+    SlideRun run(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
+    run.useSlidePixelSize().pixelSizeMicrons(0.25);
+    run.run();
+    expectCsvScale(f, 0.0625);
+}
+
+TEST(SlideRun, InvalidPixelSizeRefused) {
+    Fixture f;
+    SlideRun run(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
+    EXPECT_THROW(run.pixelSizeMicrons(0.0), InvalidArgumentError);
+    EXPECT_THROW(run.pixelSizeMicrons(-1.0), InvalidArgumentError);
+    EXPECT_THROW(run.pixelSizeMicrons(std::numeric_limits<double>::quiet_NaN()), InvalidArgumentError);
+    try {
+        run.pixelSizeMicrons(0.0);
+        FAIL() << "expected InvalidArgumentError";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("0"), std::string::npos) << e.what();
+    }
+    // Nothing was created by the refusals.
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
 }

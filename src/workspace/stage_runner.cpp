@@ -184,6 +184,8 @@ public:
                                                            definition.pipeline());
             Pipeline& pipeline = *prepared.pipeline;
             pipeline.memoryBudget(workspace.memoryBudget()).stageName(name.c_str()).maskSource(prepared.mask.get());
+            // Only a stored override: without one the pipeline keeps the scene's own value.
+            if (workspace.pixelSizeOverridden()) pipeline.pixelSizeMicrons(workspace.pixelSizeMicrons());
             for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
                 pipeline.bindLayer(layers.name(definition.writtenLayerAt(i)), definition.writtenLayerAt(i));
             }

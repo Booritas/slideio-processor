@@ -1,4 +1,5 @@
 // Requirements: UR-API-2, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11
+#include "run/csv_columns.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/config/configuration.hpp>
@@ -11,6 +12,10 @@
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
 
+#include <slideio/slideio/scene.hpp>
+#include <slideio/slideio/slide.hpp>
+#include <slideio/slideio/slideio.hpp>
+
 #include <gtest/gtest.h>
 
 #include <cstdint>
@@ -18,8 +23,11 @@
 #include <fstream>
 #include <functional>
 #include <iterator>
+#include <memory>
+#include <limits>
 #include <sstream>
 #include <string>
+#include <tuple>
 
 using namespace slideio::processor;
 namespace fs = std::filesystem;
@@ -225,4 +233,91 @@ TEST(WorkspaceExport, CancelledLeavesNoFile) {
     EXPECT_TRUE(result.wasCancelled());
     EXPECT_FALSE(fs::exists(fs::u8path(path)));
     EXPECT_FALSE(fs::exists(fs::u8path(path + ".partial")));
+}
+
+namespace {
+
+// The three-stage file run over a slide with no resolution of its own, with the override 0.25 um.
+struct OverrideFixture {
+    OverrideFixture() {
+        fs::create_directories(dir.path() / "again");
+        slide = ts::writeBlobSlide(dir.path() / "slide.tif", 600, 600).u8string();
+        workspace = (dir.path() / "ws").u8string();
+        file = threeStageFile();
+        SlideRun run(file, slide.c_str(), 0, workspace.c_str(), (dir.path() / "out").u8string().c_str(),
+                     Configuration::defaults());
+        run.pixelSizeMicrons(0.25);
+        run.run();
+    }
+    WorkspacePtr openReadOnly() const { return Workspace::openReadOnly(workspace.c_str(), Configuration::defaults()); }
+    fs::path again(const char* name) const { return dir.path() / "again" / name; }
+
+    ts::TempDirectory dir;
+    std::string slide;
+    std::string workspace;
+    PipelineFile file;
+};
+
+std::shared_ptr<slideio::Scene> reopen(const fs::path& file) {
+    std::shared_ptr<slideio::Slide> slide = slideio::openSlide(file.u8string(), "OMETIFF");
+    if (!slide || slide->getNumScenes() != 1) return nullptr;
+    return slide->getScene(0);
+}
+
+// The resolution of a written TIFF, in micrometres.
+double micrometresOf(const fs::path& file) {
+    const std::shared_ptr<slideio::Scene> scene = reopen(file);
+    EXPECT_NE(scene, nullptr);
+    if (!scene) return 0.0;
+    return std::get<0>(scene->getResolution()) * 1e6;
+}
+
+} // namespace
+
+TEST(WorkspaceExportPixelSize, CsvAndGeoJsonCarryOverride) {
+    OverrideFixture f;
+    const WorkspacePtr ws = f.openReadOnly();
+    const std::string csv = f.again("nuclei.csv").u8string();
+    writeExport(*ws, f.file.exportAt(0), csv.c_str(), "", nullptr, CancellationToken());
+    ts::expectCsvAreasScaled(fs::u8path(csv), *ws, "nuclei", 0.0625);
+    const std::string geoJson = f.again("nuclei.geojson").u8string();
+    writeExport(*ws, f.file.exportAt(1), geoJson.c_str(), "", nullptr, CancellationToken());
+    const std::string text = readFile(fs::u8path(geoJson));
+    EXPECT_NE(text.find("area.um2"), std::string::npos);
+}
+
+TEST(WorkspaceExportPixelSize, LabelMaskTagUsesOverride) {
+    OverrideFixture f;
+    const WorkspacePtr ws = f.openReadOnly();
+    const fs::path path = f.again("nuclei-mask.ome.tif");
+    writeExport(*ws, f.file.exportAt(2), path.u8string().c_str(), nullptr, nullptr, CancellationToken());
+    EXPECT_NEAR(micrometresOf(path), 0.25, 1e-6);
+}
+
+TEST(WorkspaceExportPixelSize, RasterTagUsesOverrideTimesScale) {
+    ts::TempDirectory dir;
+    fs::create_directories(dir.path() / "again");
+    // A two-level slide and a stage that analyses at level 1, whose raster is written at scale 2.
+    const std::string slide = ts::writeBlobSlide(dir.path() / "slide.svs", 600, 600, 2).u8string();
+    PipelineSpec prob = probChain();
+    prob.analysisLevel(1);
+    const std::string json =
+        std::string("{\"formatVersion\":1,\"requires\":[],\"layers\":[],"
+                    "\"rasters\":[{\"name\":\"prob\",\"type\":\"Float32\",\"planes\":1}],\"stages\":[") +
+        record("prob", "", "null", "\"prob\"", prob) +
+        "],\"exports\":[{\"kind\":\"rasterTiff\",\"file\":\"prob.ome.tif\",\"raster\":\"prob\"}]}";
+    const PipelineFile file = PipelineFile::fromJson(json.c_str());
+    const std::string workspace = (dir.path() / "ws").u8string();
+    const std::string out = (dir.path() / "out").u8string();
+    SlideRun run(file, slide.c_str(), 0, workspace.c_str(), out.c_str(), Configuration::defaults());
+    run.pixelSizeMicrons(0.25);
+    run.run();
+
+    const WorkspacePtr ws = Workspace::openReadOnly(workspace.c_str(), Configuration::defaults());
+    RasterId raster;
+    ASSERT_TRUE(ws->store()->rasters().find("prob", raster));
+    ASSERT_EQ(ws->store()->rasters().writtenAtLevel(raster), 1);
+    const fs::path path = dir.path() / "again" / "prob.ome.tif";
+    writeExport(*ws, file.exportAt(0), path.u8string().c_str(), nullptr, nullptr, CancellationToken());
+    EXPECT_NEAR(micrometresOf(path), 0.5, 1e-6);
 }
