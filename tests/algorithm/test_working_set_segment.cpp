@@ -693,6 +693,18 @@ TEST(WorkingSetSegment, MultiresolutionBoundedOnTheMosaic) {
     }
 }
 
+// The measurements cost per plane and every band is measured, so four planes,
+// the operation's most, at seed scales 2 and 8 on the shared pattern.
+TEST(WorkingSetSegment, MultiresolutionBoundedOnFourPlanes) {
+    for (const int32_t s : {2, 8}) {
+        const auto make = [s] { return latticeMultiresolution(s, 8); };
+        for (const DataType type : {DataType::Byte, DataType::UInt16}) {
+            ts::expectGlobalBounded(kMultiresolution, make, {type, type, type, type},
+                                    ts::WorkingSetPlacement::Interior);
+        }
+    }
+}
+
 // apply() after a finalisation that merged next to nothing, so that nearly
 // every seed is its own region: the most regions, rings and fragments. The
 // lattice at seed scales 1 and 2 (the most seeds per pixel, and every pixel

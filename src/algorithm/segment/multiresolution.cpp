@@ -111,10 +111,11 @@ static_assert(2 * kMaximumSpacingPx + 2 <= std::numeric_limits<int32_t>::max(), 
 //   20 + 4 + 120 + 192 = 336 per tile pixel (344 under doubling).
 // 352 covers that. The meter, which sees the core library's allocations too,
 // measures at most 330 per halo'd pixel (335 per tile pixel, MSVC) on the
-// adversarial inputs of test_working_set_segment.cpp: the supplied partition
-// of one-pixel cells, four planes, a 257-pixel tile; the lattice at seed
-// scale 1 reaches 305 per halo'd pixel (334 per tile pixel) on the same
-// cells. At seed scale 8 on the shared pattern it measures under 25.
+// adversarial inputs of test_working_set_segment.cpp, at the most planes, four:
+// the supplied partition of one-pixel cells, a 257-pixel tile; the lattice at
+// seed scale 1 reaches 305 per halo'd pixel (334 per tile pixel) on the same
+// cells. On the shared pattern, four Byte or UInt16 planes measure at most 71
+// per halo'd pixel at seed scale 2 and 25 at 8; three planes at 8, under 25.
 // accumulate() measures the seeding alone against this figure; the region
 // graph it builds is the tile instance's accumulated state, declared below.
 constexpr int64_t kBytesPerPixel = 352;
@@ -137,7 +138,9 @@ constexpr int64_t kStateBytes = 4096;
 // a 1028 x 1028 level combined from 16 tiles of 257 pixels on texture, 347
 // bytes per seed at seed scale 2, 362 at 8 and 392 at 32 (the coarser cells
 // have more neighbours each, and the containers' fixed bytes weigh more);
-// 448 covers both. AuxiliaryRaster declares twice per lattice seed.
+// 448 covers both. AuxiliaryRaster declares twice per lattice seed. A supplied
+// partition whose keys appear in disconnected places need not be planar, so
+// its edges per node are covered only by that doubling and the density check.
 constexpr int64_t kBytesPerSeed = 448;
 
 [[noreturn]] void fail(const std::string& problem) {
