@@ -4,11 +4,14 @@
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/measurement.hpp>
+#include <slideio/processor/core/memory_budget.hpp>
 #include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
+#include <pipeline/detail/pipeline_impl.hpp>
+#include <pipeline/detail/run_plan.hpp>
 #include <segment/detail/region_graph.hpp>
 
 #include <algorithm/support/harness.hpp>
@@ -25,6 +28,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <string>
 #include <utility>
@@ -844,4 +848,189 @@ TEST(Multiresolution, ThinEdgeTileAcceptsADeclaredDensityPartition) {
     ASSERT_NO_THROW(objects = ts::runWithAnchors(scene, spec, 200, cells));
     EXPECT_GE(objects.size(), 1u);
     ts::expectSameObjects(ts::runWithAnchors(scene, spec, 256, cells), objects, "one 256-pixel tile");
+}
+
+namespace {
+
+class Collector : public ObjectSink {
+public:
+    void emit(const ObjectRecord& record) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        records_.push_back(record);
+    }
+    void flush() override {}
+    int64_t emittedCount() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return static_cast<int64_t>(records_.size());
+    }
+    std::vector<ObjectRecord> take() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        std::vector<ObjectRecord> records = std::move(records_);
+        std::sort(records.begin(), records.end(),
+                  [](const ObjectRecord& a, const ObjectRecord& b) { return a.id() < b.id(); });
+        return records;
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<ObjectRecord> records_;
+};
+
+// 40 x 40 tiles divide the 240 x 200 mosaic: every halo'd tile has the
+// largest tile's area, so the pixels the seed scale is resolved over are the
+// plan's.
+constexpr int32_t kBudgetTile = 40;
+constexpr int64_t kMiB = int64_t(1) << 20;
+
+// A pipeline over @p scene at @p tile with "objects" bound, four workers and
+// a memory ceiling of @p ceiling bytes.
+std::unique_ptr<Pipeline> budgeted(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
+                                   int64_t ceiling, int32_t tile = kBudgetTile) {
+    const Configuration config =
+        ConfigurationBuilder().tileSize(tile, tile).tileSizeFromSlide(false).workerCount(4).build();
+    auto pipeline = std::make_unique<Pipeline>(scene, config, spec);
+    pipeline->bindLayer("objects", ts::objectsLayer());
+    pipeline->memoryBudget(makeMemoryBudget(ceiling));
+    return pipeline;
+}
+
+std::vector<ObjectRecord> runObjects(Pipeline& pipeline) {
+    Collector sink;
+    pipeline.runInto(sink, nullptr, CancellationToken());
+    return sink.take();
+}
+
+int64_t resolvedSeedScale(const Pipeline& pipeline) {
+    int64_t scale = -1;
+    EXPECT_TRUE(pipeline.resolvedParameters(0).getInt("seedScalePx", scale));
+    return scale;
+}
+
+// The level pixels counted once per halo'd tile that sees them, rounded up.
+int64_t duplicatedPixels(int64_t levelPixels, int64_t tileWidth, int64_t tileHeight, int64_t halo) {
+    const int64_t haloed = (tileWidth + 2 * halo) * (tileHeight + 2 * halo);
+    return (levelPixels * haloed + tileWidth * tileHeight - 1) / (tileWidth * tileHeight);
+}
+
+// The cheap 4096 x 4096 scene: pixels are computed only when read, and
+// validate() reads none.
+std::shared_ptr<slideio::Scene> largeScene() {
+    return ts::makeSyntheticScene({{4096, 4096, 0, 0}}, kRgb, [](int, int64_t, int64_t) { return 0.0; });
+}
+
+// One byte above the tile bytes of a spacing-4 chain over @p scene at
+// 256-pixel tiles, read from a generous validation.
+int64_t justAboveTheTile(const std::shared_ptr<slideio::Scene>& scene) {
+    MultiresolutionParameters explicitScale;
+    explicitScale.seedScalePx(4).maximumMarkerSpacingPx(4);
+    const auto generous = budgeted(scene, specOf(explicitScale), int64_t(1) << 40, 256);
+    generous->validate();
+    return detail::PipelineAccess::plan(*generous).tileBytes + 1;
+}
+
+std::string validateMessage(Pipeline& pipeline) {
+    try {
+        pipeline.validate();
+    } catch (const InvalidArgumentError& e) {
+        return e.what();
+    }
+    return {};
+}
+
+} // namespace
+
+TEST(Multiresolution, AutomaticSeedScaleIsResolvedAndExposed) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    const auto pipeline = budgeted(scene, specOf(parametersFor(0, 100.0)), 64 * kMiB);
+    ASSERT_NO_THROW(pipeline->validate());
+    const int64_t resolved = resolvedSeedScale(*pipeline);
+    EXPECT_GE(resolved, 1);
+    EXPECT_LE(resolved, 32);
+    int64_t spec = -1;
+    ASSERT_TRUE(pipeline->spec().operationParameters(0).getInt("seedScalePx", spec));
+    EXPECT_EQ(spec, 0);
+    EXPECT_EQ(runObjects(*pipeline).size(), 4u);
+}
+
+TEST(Multiresolution, AutomaticSeedScaleFollowsTheCeiling) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    MultiresolutionParameters p;
+    p.maximumMarkerSpacingPx(8).scale(100.0); // halo 18: a tile fits under 8 MiB
+    std::vector<int64_t> scales;
+    for (const int64_t ceiling : {8 * kMiB, 2048 * kMiB}) {
+        SCOPED_TRACE(ceiling);
+        const auto pipeline = budgeted(scene, specOf(p), ceiling);
+        ASSERT_NO_THROW(pipeline->validate());
+        const int64_t tileBytes = detail::PipelineAccess::plan(*pipeline).tileBytes;
+        scales.push_back(resolvedSeedScale(*pipeline));
+        const OperationPtr resolved = OperationCatalog::instance().create(kName, pipeline->resolvedParameters(0));
+        const int64_t duplicated = duplicatedPixels(240 * 200, kBudgetTile, kBudgetTile, 2 * 8 + 2);
+        EXPECT_LE(resolved->accumulatedStateBytesOver(duplicated, 3), ceiling - tileBytes);
+    }
+    ASSERT_EQ(scales.size(), 2u);
+    EXPECT_GE(scales[0], scales[1]);
+}
+
+TEST(Multiresolution, ResolvedBagRoundTrips) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    const auto first = budgeted(scene, specOf(parametersFor(0, 100.0)), 64 * kMiB);
+    first->validate();
+    const OperationParameters resolvedBag = first->resolvedParameters(0);
+    const std::vector<ObjectRecord> reference = runObjects(*first);
+    ASSERT_FALSE(reference.empty());
+
+    PipelineSpec again;
+    again.then(OperationCatalog::instance().create(kName, resolvedBag));
+    const auto second = budgeted(scene, again, 64 * kMiB);
+    second->validate();
+    // The resolved bag resolves nothing further.
+    EXPECT_EQ(jsonOf(second->resolvedParameters(0)), jsonOf(resolvedBag));
+    ts::expectSameObjects(reference, runObjects(*second), "the resolved bag");
+}
+
+TEST(Multiresolution, NoFittingSeedScaleIsRefused) {
+    const auto scene = largeScene();
+    MultiresolutionParameters automatic;
+    automatic.maximumMarkerSpacingPx(4);
+    const auto pipeline = budgeted(scene, specOf(automatic), justAboveTheTile(scene), 256);
+    const std::string message = validateMessage(*pipeline);
+    EXPECT_NE(message.find(kName), std::string::npos) << message;
+    EXPECT_NE(message.find("no seedScalePx up to maximumMarkerSpacingPx"), std::string::npos) << message;
+}
+
+TEST(Multiresolution, ExplicitSeedScaleAboveTheBudgetIsRefused) {
+    const auto scene = largeScene();
+    MultiresolutionParameters explicitScale;
+    explicitScale.seedScalePx(1).maximumMarkerSpacingPx(4);
+    const auto pipeline = budgeted(scene, specOf(explicitScale), justAboveTheTile(scene), 256);
+    const std::string message = validateMessage(*pipeline);
+    const std::string named = "seedScalePx 1 needs ";
+    const size_t at = message.find(named);
+    ASSERT_NE(at, std::string::npos) << message;
+    // The implied bytes, then the budget.
+    const size_t needs = message.find_first_of("0123456789", at + named.size());
+    ASSERT_EQ(needs, at + named.size()) << message;
+    const size_t gap = message.find_first_not_of("0123456789", needs);
+    ASSERT_NE(gap, std::string::npos) << message;
+    const size_t budget = message.find("above the budget of ", gap);
+    ASSERT_NE(budget, std::string::npos) << message;
+    EXPECT_NE(message.find_first_of("0123456789", budget), std::string::npos) << message;
+}
+
+TEST(Multiresolution, MinimumRegionBelowResolvedSeedScaleIsRefused) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    {
+        // The same parameters without the minimum resolve a seed scale of at least 2.
+        MultiresolutionParameters unchecked;
+        unchecked.maximumMarkerSpacingPx(8);
+        const auto pipeline = budgeted(scene, specOf(unchecked), 8 * kMiB);
+        pipeline->validate();
+        ASSERT_GE(resolvedSeedScale(*pipeline), 2);
+    }
+    MultiresolutionParameters p;
+    p.maximumMarkerSpacingPx(8).minimumRegionSizePx(1);
+    const auto pipeline = budgeted(scene, specOf(p), 8 * kMiB);
+    const std::string message = validateMessage(*pipeline);
+    EXPECT_NE(message.find("minimumRegionSizePx 1 is below seedScalePx "), std::string::npos) << message;
+    EXPECT_NE(message.find("the seed scale bounds the finest region"), std::string::npos) << message;
 }

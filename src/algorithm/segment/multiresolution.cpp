@@ -151,6 +151,35 @@ int64_t seedsIn(int64_t pixels, int32_t scale) {
     return multiplySaturating(side, side);
 }
 
+// The minimum region the seed scale bounds: the finest region holds at least
+// one seed's cell. Names both values (design §6).
+void checkMinimumRegion(int64_t minimumRegionSizePx, int64_t seedScalePx) {
+    if (minimumRegionSizePx > 0 && seedScalePx > 0 && minimumRegionSizePx < seedScalePx) {
+        fail("minimumRegionSizePx " + std::to_string(minimumRegionSizePx) + " is below seedScalePx " +
+             std::to_string(seedScalePx) + ": the seed scale bounds the finest region");
+    }
+}
+
+// The level pixels counted once per halo'd tile that sees them, rounded up:
+// levelPixels * (tileWidth + 2 halo) * (tileHeight + 2 halo) / (tileWidth *
+// tileHeight). Saturates.
+int64_t duplicatedPixels(int64_t levelPixels, int64_t tileWidth, int64_t tileHeight, int64_t halo) {
+    if (levelPixels <= 0) {
+        return 0;
+    }
+    if (tileWidth <= 0 || tileHeight <= 0) {
+        return levelPixels;
+    }
+    constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
+    const int64_t haloed = multiplySaturating(tileWidth + 2 * halo, tileHeight + 2 * halo);
+    const int64_t counted = multiplySaturating(levelPixels, haloed);
+    if (haloed == kMax || counted == kMax) {
+        return kMax;
+    }
+    const int64_t tileArea = tileWidth * tileHeight;
+    return counted / tileArea + (counted % tileArea != 0 ? 1 : 0);
+}
+
 // One lattice seed of a context, in context coordinates: its marker and its
 // lattice point. Its index among the context's seeds orders it as its key does.
 struct LatticeSeed {
@@ -360,9 +389,46 @@ public:
     // The region graph holds one node per seed. A supplied partition is let
     // through at up to twice the lattice's density, so it declares twice.
     int64_t accumulatedStateBytesOver(int64_t levelPixels, int32_t) const override {
-        const int64_t perSeed =
-            values_.partition == PartitionSource::AuxiliaryRaster ? 2 * kBytesPerSeed : kBytesPerSeed;
-        return multiplySaturating(seedsIn(levelPixels, values_.seedScalePx), perSeed);
+        return stateBytesOver(levelPixels, values_.seedScalePx);
+    }
+
+    // The seed scale against the state budget the ceiling leaves: the region
+    // graph's figure over the level pixels each halo'd tile counts. A derived
+    // scale (0) becomes the finest that fits, found by bisection since the
+    // figure does not grow with the scale, and is written to the bag, so an
+    // operation created from parameters() resolves nothing further. A given
+    // scale is checked, never changed. The halo does not depend on the scale.
+    void resolveForRun(const RunResolution& r) override {
+        const int64_t width = halo().left;
+        const int64_t duplicated = duplicatedPixels(r.levelPixels, r.tileWidth, r.tileHeight, width);
+        const auto bytesAt = [&](int32_t scale) { return stateBytesOver(duplicated, scale); };
+        if (values_.seedScalePx == 0) {
+            int32_t high = values_.maximumMarkerSpacingPx;
+            if (bytesAt(high) > r.stateBudgetBytes) {
+                fail("no seedScalePx up to maximumMarkerSpacingPx fits the accumulated-state budget of " +
+                     std::to_string(r.stateBudgetBytes) +
+                     " bytes; raise the memory ceiling or maximumMarkerSpacingPx");
+            }
+            int32_t low = 1; // the smallest fitting scale lies in [low, high]
+            while (low < high) {
+                const int32_t middle = low + (high - low) / 2;
+                if (bytesAt(middle) <= r.stateBudgetBytes) {
+                    high = middle;
+                } else {
+                    low = middle + 1;
+                }
+            }
+            values_.seedScalePx = high;
+            parameters_.setInt("seedScalePx", high);
+        } else {
+            const int64_t bytes = bytesAt(values_.seedScalePx);
+            if (bytes > r.stateBudgetBytes) {
+                fail("seedScalePx " + std::to_string(values_.seedScalePx) + " needs " + std::to_string(bytes) +
+                     " bytes of accumulated state, above the budget of " + std::to_string(r.stateBudgetBytes) +
+                     " bytes left by the memory ceiling");
+            }
+        }
+        checkMinimumRegion(values_.minimumRegionSizePx, values_.seedScalePx);
     }
 
     // The first pass: each pixel of the tile inside the level (and admitted by
@@ -549,6 +615,13 @@ public:
     }
 
 private:
+    // The region graph's bytes over @p levelPixels at seed scale @p scale.
+    int64_t stateBytesOver(int64_t levelPixels, int32_t scale) const {
+        const int64_t perSeed =
+            values_.partition == PartitionSource::AuxiliaryRaster ? 2 * kBytesPerSeed : kBytesPerSeed;
+        return multiplySaturating(seedsIn(levelPixels, scale), perSeed);
+    }
+
     // The seeds' partition of one halo'd context: each pixel's seed, an index
     // into keyOfSeed, or -1 for none.
     struct Seeding {
@@ -938,11 +1011,7 @@ OperationPtr makeMultiresolutionSegmentation(const MultiresolutionParameters& pa
         fail("parameter 'minimumRegionSizePx' must not be negative");
     }
     // A derived seed scale is checked when the run resolves it.
-    if (p->minimumRegionSizePx > 0 && p->seedScalePx > 0 && p->minimumRegionSizePx < p->seedScalePx) {
-        fail("minimumRegionSizePx " +
-             std::to_string(p->minimumRegionSizePx) + " is below seedScalePx " + std::to_string(p->seedScalePx) +
-             ": the seed scale bounds the finest region");
-    }
+    checkMinimumRegion(p->minimumRegionSizePx, p->seedScalePx);
     return std::make_shared<MultiresolutionOperation>(*p);
 }
 
