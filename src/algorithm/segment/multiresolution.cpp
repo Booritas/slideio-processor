@@ -90,16 +90,55 @@ constexpr const char* const kPartitionSpellings[] = {"InternalWatershed", "Auxil
 constexpr int64_t kMaximumSpacingPx = 536870911;
 static_assert(2 * kMaximumSpacingPx + 2 <= std::numeric_limits<int32_t>::max(), "the halo fits an int32");
 
-// Placeholders Task 9 tunes against the allocation meter: the working set of
-// one accumulate() or apply() call per halo'd pixel, and what does not scale
-// with the tile.
-constexpr int64_t kBytesPerPixel = 320;
+// The working set of one accumulate() or apply() call, per halo'd pixel. Both
+// passes seed the context in two phases.
+// - Seeding, freed before labelling. The lattice: the gradient (4), the int32
+//   copies of up to four bands (16, freed once the gradient is taken), then,
+//   while flooding, the lattice seeds (32) and their keys (8) at a seed scale
+//   of 1, where every pixel is a seed, each pixel's seed (4) and best cost
+//   (16): 64. The ball's scratch block, (2R + 1)^2 costs of 16 bytes with
+//   R <= the spacing, fits within the halo'd rect (side 4 * spacing + 5 at
+//   least), so at most 16 more, and the heap, its improvements within one
+//   ball, likewise. A supplied partition: each pixel's seed (4), the keys
+//   (8, 16 under doubling) and the key index, an unordered_map entry of up
+//   to 64 bytes with its buckets at one seed per pixel: under 100.
+// - Labelling, tracing and emission, as segment.watershed (see its figure),
+//   with the seeding's result kept: each pixel's seed and the seeds' keys
+//   and region keys (20; 28 under doubling); the union-find parents (4); the
+//   traced arrays and join keys (120); and, the regions being as small as one
+//   pixel each, one IntensityPartial (48) per region and measured plane. Every
+//   band is measured, up to four, not segment.watershed's three: 192. In all
+//   20 + 4 + 120 + 192 = 336 per tile pixel (344 under doubling).
+// 352 covers that. The meter, which sees the core library's allocations too,
+// measures at most 330 per halo'd pixel (335 per tile pixel, MSVC) on the
+// adversarial inputs of test_working_set_segment.cpp: the supplied partition
+// of one-pixel cells, four planes, a 257-pixel tile; the lattice at seed
+// scale 1 reaches 305 per halo'd pixel (334 per tile pixel) on the same
+// cells. At seed scale 8 on the shared pattern it measures under 25.
+// accumulate() measures the seeding alone against this figure; the region
+// graph it builds is the tile instance's accumulated state, declared below.
+constexpr int64_t kBytesPerPixel = 352;
+// What does not scale with the tile: one object being emitted, its record and
+// the finishing sink's copy, as for segment.watershed, plus the small arrays
+// of a tile with few seeds.
 constexpr int64_t kBytesPerTile = 16384;
-// The state an instance holds beyond its seeds: the graph's containers.
+// The state an instance holds beyond its seeds: the operation itself, its
+// parameter bag and measurement plan, the graph's empty containers and the
+// mapping's header. The meter measures 2076 bytes for an empty instance
+// (MSVC); 4096 leaves room for another standard library's layouts.
 constexpr int64_t kStateBytes = 4096;
-// The state one seed adds to the region graph: its aggregates, its adjacency
-// and the bookkeeping of growth. A placeholder Task 9 tunes.
-constexpr int64_t kBytesPerSeed = 384;
+// The state one seed adds to the region graph: its RegionNode (120; 180 when
+// the node vector has just grown by half, MSVC, or 240 by doubling), its
+// index entry (an unordered_map node of 32 with its share of the buckets, up
+// to 64), and its share of the edges. The seeds' adjacency through shared
+// pixel sides is planar, so a graph holds at most 3 edges per node, each an
+// unordered_map node of 32 with its buckets, up to 64: 192. In all at most
+// 180 + 64 + 192 = 436 (MSVC). The meter measures, over the exact lattice of
+// a 1028 x 1028 level combined from 16 tiles of 257 pixels on texture, 347
+// bytes per seed at seed scale 2, 362 at 8 and 392 at 32 (the coarser cells
+// have more neighbours each, and the containers' fixed bytes weigh more);
+// 448 covers both. AuxiliaryRaster declares twice per lattice seed.
+constexpr int64_t kBytesPerSeed = 448;
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());

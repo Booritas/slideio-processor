@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -12,10 +12,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -585,4 +588,234 @@ TEST(WorkingSetSegment, TissueDetectTriangleStateBoundsTheMeasuredState) {
         EXPECT_LE(meter.liveBytes(), declared) << dataTypeName(type) << ": the run instance, after combine()";
         run->finalizeAccumulation();
     }
+}
+
+namespace {
+
+constexpr const char* kMultiresolution = "segment.multiresolution";
+
+// Byte planes of a checkerboard of square cells of side @p cell, cut from the
+// halo'd origin, so with an Interior placement each cell is one lattice seed's
+// at seed scale @p cell (1 or 2): the gradient is the same everywhere, so each
+// pixel joins the lattice point nearest along a path, the smaller key on a
+// tie. Adjacent cells differ in every plane, so no pair fits; but the cell
+// holding the centre takes its neighbours' colours, so that it and one of them
+// merge at a fusion factor of 0 and the finalisation, which refuses a lattice
+// that merges nothing, goes ahead.
+std::vector<std::vector<uint8_t>> cellPlanesOf(int64_t side, int64_t cell, int32_t planes) {
+    static const uint8_t dark[4] = {40, 90, 140, 190};
+    static const uint8_t light[4] = {200, 30, 220, 60};
+    const int64_t centre = side / 2 / cell;
+    std::vector<std::vector<uint8_t>> out(static_cast<size_t>(planes), std::vector<uint8_t>(static_cast<size_t>(side * side)));
+    for (int64_t y = 0; y < side; ++y) {
+        for (int64_t x = 0; x < side; ++x) {
+            const int64_t cx = x / cell;
+            const int64_t cy = y / cell;
+            const bool flipped = cx == centre && cy == centre;
+            const bool isDark = ((cx + cy) % 2 == 0) != flipped;
+            for (int32_t p = 0; p < planes; ++p) {
+                out[static_cast<size_t>(p)][static_cast<size_t>(y * side + x)] = isDark ? dark[p] : light[p];
+            }
+        }
+    }
+    return out;
+}
+
+// Every pixel of @p cell x @p cell cells keyed by its cell: the supplied
+// partition of the same cells.
+ts::WorkingSetAuxiliary cellAnchorsOf(int64_t side, int64_t cell) {
+    return anchorsOf([cell](int64_t x, int64_t y) { return (y / cell) * 1000000 + x / cell; }, side, side);
+}
+
+// One tile of a grid of tile x tile tiles over a level of @p levelSide pixels
+// a side, three Byte planes of texture over its halo'd rect (unclipped: the
+// halo of an edge tile reaches beyond the level, as the input reads it), and
+// the context accumulate() reads.
+class GridTile {
+public:
+    GridTile(int64_t tile, int64_t halo, int64_t gx, int64_t gy, int64_t levelSide) {
+        const Rect64 tileRect{gx * tile, gy * tile, tile, tile};
+        const Rect64 haloRect{tileRect.x - halo, tileRect.y - halo, tile + 2 * halo, tile + 2 * halo};
+        area_ = haloRect.width * haloRect.height;
+        for (int32_t p = 0; p < 3; ++p) {
+            std::vector<uint8_t>& bytes = bytes_[static_cast<size_t>(p)];
+            bytes.resize(static_cast<size_t>(area_));
+            for (int64_t y = 0; y < haloRect.height; ++y) {
+                for (int64_t x = 0; x < haloRect.width; ++x) {
+                    const int64_t lx = haloRect.x + x + 1000;
+                    const int64_t ly = haloRect.y + y + 1000;
+                    bytes[static_cast<size_t>(y * haloRect.width + x)] =
+                        static_cast<uint8_t>((lx * 37 + ly * 101 + p * 53) % 251);
+                }
+            }
+            planes_[static_cast<size_t>(p)] = BlockPlane{bytes.data(), DataType::Byte, haloRect.width, p};
+        }
+        input_ = std::make_unique<BlockView>(haloRect.width, haloRect.height, haloRect, 0, planes_.data(), 3);
+        detail::OperationContextState state;
+        state.input = input_.get();
+        state.output = nullptr;
+        state.level = 0;
+        state.tileRectAtLevel = state.tileRect = tileRect;
+        state.haloRectAtLevel = state.haloRect = haloRect;
+        state.levelRectAtLevel = Rect64{0, 0, levelSide, levelSide};
+        state.levelScale = 1.0;
+        state.tileIndex = gy * (levelSide / tile) + gx;
+        context_ = detail::OperationContextAccess::make(std::move(state));
+    }
+    GridTile(const GridTile&) = delete;
+    GridTile& operator=(const GridTile&) = delete;
+
+    const OperationContext& context() const { return *context_; }
+    int64_t haloedArea() const { return area_; }
+
+private:
+    std::array<std::vector<uint8_t>, 3> bytes_;
+    std::array<BlockPlane, 3> planes_{};
+    std::unique_ptr<BlockView> input_;
+    std::unique_ptr<OperationContext> context_;
+    int64_t area_ = 0;
+};
+
+OperationPtr latticeMultiresolution(int32_t seedScale, int32_t spacing) {
+    return makeMultiresolutionSegmentation(
+        MultiresolutionParameters().seedScalePx(seedScale).maximumMarkerSpacingPx(spacing));
+}
+
+} // namespace
+
+// accumulate() on a fresh instance and apply() once finalised, on the shared
+// pattern in every supported type, an interior tile (the operation reads the
+// level's rect and seeds a lattice at non-negative level coordinates).
+TEST(WorkingSetSegment, MultiresolutionBoundedOnTheMosaic) {
+    const auto make = [] { return latticeMultiresolution(8, 8); };
+    for (const DataType type : {DataType::Byte, DataType::Int8, DataType::UInt16, DataType::Int16}) {
+        ts::expectGlobalBounded(kMultiresolution, make, {type, type, type}, ts::WorkingSetPlacement::Interior);
+    }
+}
+
+// apply() after a finalisation that merged next to nothing, so that nearly
+// every seed is its own region: the most regions, rings and fragments. The
+// lattice at seed scales 1 and 2 (the most seeds per pixel, and every pixel
+// its own seed at 1) and the same cells supplied as a partition, with one,
+// three and four planes. accumulate() is checked too, against the working
+// set and the tile instance's state together.
+TEST(WorkingSetSegment, MultiresolutionBoundedOnAdversarialInputs) {
+    for (const int64_t tile : ts::kWorkingSetTileSizes) {
+        for (const int32_t cell : {1, 2}) {
+            for (const bool supplied : {false, true}) {
+                MultiresolutionParameters parameters;
+                parameters.seedScalePx(cell).maximumMarkerSpacingPx(2).scale(1e-3).compactnessWeight(0.0);
+                if (supplied) {
+                    parameters.partitionSource(PartitionSource::AuxiliaryRaster).auxiliaryName("anchors");
+                }
+                const OperationPtr probe = makeMultiresolutionSegmentation(parameters);
+                const int64_t side = tile + probe->halo().left + probe->halo().right;
+                const ts::WorkingSetAuxiliary anchors = cellAnchorsOf(side, cell);
+                for (const int32_t planeCount : {1, 3, 4}) {
+                    const std::vector<DataType> types(static_cast<size_t>(planeCount), DataType::Byte);
+                    const std::vector<std::vector<uint8_t>> planes = cellPlanesOf(side, cell, planeCount);
+                    const OperationPtr op = makeMultiresolutionSegmentation(parameters);
+                    const std::string label = std::string(supplied ? "supplied" : "lattice") + " cells of " +
+                                              std::to_string(cell) + ", tile " + std::to_string(tile) + ", " +
+                                              std::to_string(planeCount) + " planes";
+                    const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                    // accumulate() also builds the tile instance's region graph,
+                    // which the run plan reserves as that instance's state.
+                    const int64_t tileInstance =
+                        op->accumulatedStateBytes(planeCount) + op->accumulatedStateBytesOver(side * side, planeCount);
+                    int64_t accumulatePeak = 0;
+                    int64_t applyPeak = 0;
+                    try {
+                        accumulatePeak =
+                            ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Accumulate,
+                                                        &anchors, ts::WorkingSetPlacement::Interior);
+                        op->finalizeAccumulation();
+                        applyPeak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile,
+                                                                ts::WorkingSetCall::Apply, &anchors,
+                                                                ts::WorkingSetPlacement::Interior);
+                    } catch (const std::exception& e) {
+                        ADD_FAILURE() << label << ": " << e.what();
+                        continue;
+                    }
+                    EXPECT_LE(accumulatePeak, declared + tileInstance)
+                        << label << ", accumulate: measured " << accumulatePeak << ", declared " << declared
+                        << " and a tile instance's state " << tileInstance;
+                    EXPECT_LE(applyPeak, declared)
+                        << label << ", apply: measured " << applyPeak << ", declared " << declared;
+                }
+            }
+        }
+    }
+}
+
+// What an instance holds between calls, measured by the meter: a tile
+// instance after accumulate(), and a run instance after combine() with two
+// such instances, within the per-instance figure plus the figure over the
+// tile's halo'd area; and the region graph a run instance holds after
+// combining the 16 tile instances of a 4 x 4 grid, within the figure over the
+// 16 halo'd areas, which the pipeline declares for the run instance.
+TEST(WorkingSetSegment, MultiresolutionStateBoundsTheGraph) {
+    const int64_t tile = ts::kWorkingSetTileSizes[1];
+    const int64_t levelSide = 4 * tile;
+    for (const int32_t s : {2, 8, 32}) {
+        const auto make = [s] { return latticeMultiresolution(s, s); };
+        const int64_t halo = 2 * s + 2;
+        const OperationPtr probe = make();
+        const int64_t fixed = probe->accumulatedStateBytes(3);
+
+        // An interior tile of the grid.
+        const GridTile inner(tile, halo, 1, 1, levelSide);
+        const int64_t area = inner.haloedArea();
+        const int64_t declared = fixed + probe->accumulatedStateBytesOver(area, 3);
+        {
+            ts::AllocationMeter meter;
+            const OperationPtr op = make();
+            op->accumulate(inner.context());
+            const int64_t retained = meter.liveBytes();
+            EXPECT_LE(retained, declared) << "seed scale " << s << ", a tile instance after accumulate(): retained "
+                                          << retained << ", declared " << declared;
+        }
+        {
+            const OperationPtr a = make();
+            const OperationPtr b = make();
+            a->accumulate(inner.context());
+            b->accumulate(inner.context());
+            ts::AllocationMeter meter;
+            const OperationPtr run = make();
+            run->combine(*a);
+            run->combine(*b);
+            const int64_t retained = meter.liveBytes();
+            EXPECT_LE(retained, declared) << "seed scale " << s << ", a run instance after combine(): retained "
+                                          << retained << ", declared " << declared;
+        }
+        {
+            ts::AllocationMeter meter;
+            const OperationPtr run = make();
+            const int64_t empty = meter.liveBytes();
+            for (int64_t gy = 0; gy < 4; ++gy) {
+                for (int64_t gx = 0; gx < 4; ++gx) {
+                    const GridTile grid(tile, halo, gx, gy, levelSide);
+                    const OperationPtr tileInstance = make();
+                    tileInstance->accumulate(grid.context());
+                    run->combine(*tileInstance);
+                }
+            }
+            const int64_t graph = meter.liveBytes() - empty;
+            const int64_t over = probe->accumulatedStateBytesOver(16 * area, 3);
+            EXPECT_LE(graph, over) << "seed scale " << s << ", the graph of 16 combined tiles: held " << graph
+                                   << ", declared " << over;
+            EXPECT_LE(empty, fixed) << "seed scale " << s << ", an empty instance: held " << empty << ", declared "
+                                    << fixed;
+        }
+    }
+}
+
+TEST(WorkingSetSegment, CatalogMirrorsMultiresolution) {
+    const OperationPtr op = makeMultiresolutionSegmentation(MultiresolutionParameters());
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel(kMultiresolution), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile(kMultiresolution), op->workingSetBytesPerTile());
+    EXPECT_EQ(catalog.accumulatedStateBytes(kMultiresolution, 3), op->accumulatedStateBytes(3));
+    EXPECT_EQ(catalog.accumulatedStateBytesOver(kMultiresolution, int64_t{1} << 20, 3),
+              op->accumulatedStateBytesOver(int64_t{1} << 20, 3));
 }

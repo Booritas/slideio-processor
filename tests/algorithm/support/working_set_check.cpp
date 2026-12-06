@@ -85,21 +85,28 @@ std::string typeNames(const std::vector<DataType>& types) {
 } // namespace
 
 int64_t measureWorkingSetPeak(Operation& op, const std::vector<DataType>& types, int64_t width, int64_t height,
-                              WorkingSetCall call) {
+                              WorkingSetCall call, WorkingSetPlacement placement) {
     const Halo halo = op.halo();
     std::vector<std::vector<uint8_t>> in;
     for (DataType type : types) {
         in.push_back(patternBytes(type, width + halo.left + halo.right, height + halo.top + halo.bottom));
     }
-    return measureWorkingSetPeakOn(op, types, in, width, height, call);
+    return measureWorkingSetPeakOn(op, types, in, width, height, call, nullptr, placement);
 }
 
 int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& types,
                                 const std::vector<std::vector<uint8_t>>& in, int64_t width, int64_t height,
-                                WorkingSetCall call, const WorkingSetAuxiliary* auxiliary) {
+                                WorkingSetCall call, const WorkingSetAuxiliary* auxiliary,
+                                WorkingSetPlacement placement) {
     const Halo halo = op.halo();
     const int64_t inWidth = width + halo.left + halo.right;
     const int64_t inHeight = height + halo.top + halo.bottom;
+    // The tile and its halo'd rect in level coordinates, and the level's rect.
+    const bool interior = placement == WorkingSetPlacement::Interior;
+    const Rect64 tileRect = interior ? Rect64{halo.left, halo.top, width, height} : Rect64{0, 0, width, height};
+    const Rect64 haloRect =
+        interior ? Rect64{0, 0, inWidth, inHeight} : Rect64{-halo.left, -halo.top, inWidth, inHeight};
+    const Rect64 levelRect = interior ? haloRect : Rect64{0, 0, 0, 0};
     const bool joint = op.arity() == ChannelArity::Joint;
     std::vector<DataType> outTypes;
     if (joint) {
@@ -120,7 +127,7 @@ int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& type
     DiscardSink store;
     detail::RunCounters counters;
     detail::FinishingSink finishing(store, {{LayerId(1), &op}}, 0.5, 0, 1.0, &counters.droppedByFilter);
-    detail::TileObjectFilter objects(&finishing, Rect64{0, 0, width, height}, nullptr, nullptr, counters);
+    detail::TileObjectFilter objects(&finishing, tileRect, nullptr, nullptr, counters);
     detail::SeamFragmentCallback fragments = [](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t,
                                                 int64_t) {};
     int64_t peak = 0;
@@ -135,23 +142,21 @@ int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& type
             outPlanes.push_back(BlockPlane{out[p].data(), outTypes[p], width * dataTypeSizeBytes(outTypes[p]),
                                            static_cast<int32_t>(std::min(p, types.size() - 1))});
         }
-        const BlockView input(inWidth, inHeight, Rect64{-halo.left, -halo.top, inWidth, inHeight}, 0,
-                              inPlanes.data(), static_cast<int32_t>(inPlanes.size()));
-        BlockView output(width, height, Rect64{0, 0, width, height}, 0, outPlanes.data(),
-                         static_cast<int32_t>(outPlanes.size()));
+        const BlockView input(inWidth, inHeight, haloRect, 0, inPlanes.data(), static_cast<int32_t>(inPlanes.size()));
+        BlockView output(width, height, tileRect, 0, outPlanes.data(), static_cast<int32_t>(outPlanes.size()));
         std::vector<BlockView> auxiliaryView;
         if (auxiliary != nullptr) {
             BlockPlane plane{const_cast<uint8_t*>(auxiliary->bytes.data()), auxiliary->type,
                              inWidth * dataTypeSizeBytes(auxiliary->type), 0};
-            auxiliaryView.emplace_back(inWidth, inHeight, Rect64{-halo.left, -halo.top, inWidth, inHeight}, 0,
-                                       &plane, 1);
+            auxiliaryView.emplace_back(inWidth, inHeight, haloRect, 0, &plane, 1);
         }
         detail::OperationContextState state;
         state.input = &input;
         state.output = call == WorkingSetCall::Apply ? &output : nullptr;
         state.level = 0;
-        state.tileRectAtLevel = state.tileRect = Rect64{0, 0, width, height};
-        state.haloRectAtLevel = state.haloRect = Rect64{-halo.left, -halo.top, inWidth, inHeight};
+        state.tileRectAtLevel = state.tileRect = tileRect;
+        state.haloRectAtLevel = state.haloRect = haloRect;
+        state.levelRectAtLevel = levelRect;
         state.levelScale = 1.0;
         state.tileIndex = 0;
         if (op.producesObjects()) {
@@ -209,15 +214,16 @@ void expectApplyBounded(const std::string& label, const std::function<OperationP
 }
 
 void expectGlobalBounded(const std::string& label, const std::function<OperationPtr()>& make,
-                         const std::vector<DataType>& types) {
+                         const std::vector<DataType>& types, WorkingSetPlacement placement) {
     for (int64_t tile : kWorkingSetTileSizes) {
         const OperationPtr op = make();
-        const int64_t accumulatePeak = measureWorkingSetPeak(*op, types, tile, tile, WorkingSetCall::Accumulate);
+        const int64_t accumulatePeak =
+            measureWorkingSetPeak(*op, types, tile, tile, WorkingSetCall::Accumulate, placement);
         EXPECT_LE(accumulatePeak, declaredWorkingSet(*op, tile, tile))
             << label << " accumulate on " << typeNames(types) << " at tile " << tile << ": measured "
             << accumulatePeak;
         op->finalizeAccumulation();
-        const int64_t applyPeak = measureWorkingSetPeak(*op, types, tile, tile, WorkingSetCall::Apply);
+        const int64_t applyPeak = measureWorkingSetPeak(*op, types, tile, tile, WorkingSetCall::Apply, placement);
         EXPECT_LE(applyPeak, declaredWorkingSet(*op, tile, tile))
             << label << " apply on " << typeNames(types) << " at tile " << tile << ": measured " << applyPeak;
     }

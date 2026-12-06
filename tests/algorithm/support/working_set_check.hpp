@@ -27,6 +27,17 @@ extern const DataType kAllDataTypes[11];
 /// The call measured.
 enum class WorkingSetCall { Apply, Accumulate };
 
+/// Where the measured tile lies in its level.
+enum class WorkingSetPlacement {
+    /// The level is unknown (its rect empty); the tile starts at the origin,
+    /// its halo at negative coordinates.
+    LevelUnknown,
+    /// An interior tile: the halo'd rect starts at the level's origin and lies
+    /// inside the level, so every coordinate is non-negative and every halo
+    /// pixel is a level pixel. For an operation that reads the level rect.
+    Interior
+};
+
 /// Calls @p op once per plane (PerChannel) or once on every plane (Joint) on a
 /// width x height tile grown by its halo, filled with a pattern that crosses
 /// every type's range, and returns the largest peak any one call allocates
@@ -36,7 +47,7 @@ enum class WorkingSetCall { Apply, Accumulate };
 /// filter and finishing sink, as within apply() in a run, into a sink that drops
 /// it, and each seam fragment to a callback that drops it.
 int64_t measureWorkingSetPeak(Operation& op, const std::vector<DataType>& types, int64_t width, int64_t height,
-                              WorkingSetCall call);
+                              WorkingSetCall call, WorkingSetPlacement placement = WorkingSetPlacement::LevelUnknown);
 
 /// A raster bound to the run under a name, as OperationContext::auxiliary()
 /// gives it: one plane of tightly packed samples over the tile grown by the
@@ -49,10 +60,12 @@ struct WorkingSetAuxiliary {
 
 /// As measureWorkingSetPeak, on the given input: one plane per type, tightly
 /// packed samples of the tile grown by the operation's halo; with
-/// @p auxiliary, that raster is bound too.
+/// @p auxiliary, that raster is bound too; the tile lies in its level as
+/// @p placement says.
 int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& types,
                                 const std::vector<std::vector<uint8_t>>& planes, int64_t width, int64_t height,
-                                WorkingSetCall call, const WorkingSetAuxiliary* auxiliary = nullptr);
+                                WorkingSetCall call, const WorkingSetAuxiliary* auxiliary = nullptr,
+                                WorkingSetPlacement placement = WorkingSetPlacement::LevelUnknown);
 
 /// What @p op declares for one call on a width x height tile: the halo'd area
 /// times its per-pixel figure, plus its per-call figure.
@@ -74,8 +87,11 @@ void expectApplyBounded(const std::string& label, const std::function<OperationP
                                                                                  std::end(kWorkingSetTileSizes)));
 
 /// As expectApplyBounded, for accumulate() on a fresh operation (whose first
-/// call creates the channel's histogram), and for apply() once finalised.
+/// call creates the channel's histogram), and for apply() once finalised; the
+/// tile lies in its level as @p placement says (Interior for an operation
+/// that reads the level rect, such as a Joint segmenter seeding a lattice).
 void expectGlobalBounded(const std::string& label, const std::function<OperationPtr()>& make,
-                         const std::vector<DataType>& types);
+                         const std::vector<DataType>& types,
+                         WorkingSetPlacement placement = WorkingSetPlacement::LevelUnknown);
 
 } // namespace slideio::processor::testing_support
