@@ -476,11 +476,12 @@ TEST(Multiresolution, NoMergeIsRejected) {
     EXPECT_NE(message.find("seedScalePx"), std::string::npos) << message;
 }
 
-TEST(Multiresolution, ReachExceededThrows) {
+TEST(Multiresolution, WalledSeedsStayBounded) {
     // Square rings at Chebyshev distance exactly 3 around four lattice points,
     // 0 at even x + y and 255 at odd, on a flat 128: each walls its seed in, so
-    // the pixel between them, (48, 48), is flooded from an unwalled lattice
-    // point 48 away.
+    // an unbounded flood would claim the pixel between them, (48, 48), from an
+    // unwalled lattice point 48 away. Bounded at the spacing, the walled seeds
+    // claim it once their walls are crossed, and the run completes.
     const auto scene =
         ts::makeSyntheticScene({{128, 128, 0, 0}}, {slideio::DataType::DT_Byte}, [](int, int64_t x, int64_t y) {
             const int64_t centres[4][2] = {{32, 32}, {64, 32}, {32, 64}, {64, 64}};
@@ -493,14 +494,11 @@ TEST(Multiresolution, ReachExceededThrows) {
         });
     MultiresolutionParameters p;
     p.seedScalePx(32).maximumMarkerSpacingPx(32);
-    const std::string message = runMessage(scene, specOf(p), 64);
-    EXPECT_EQ(message.rfind("segment.multiresolution: the pixel at level pixel (", 0), 0u) << message;
-    EXPECT_NE(message.find("maximumMarkerSpacingPx"), std::string::npos) << message;
-
-    p.maximumMarkerSpacingPx(64);
+    const PipelineSpec spec = specOf(p);
     std::vector<ObjectRecord> objects;
-    EXPECT_NO_THROW(objects = ts::runEagerObjects(scene, specOf(p), 64, 4));
+    ASSERT_NO_THROW(objects = ts::runEagerObjects(scene, spec, 64, 4));
     EXPECT_GE(objects.size(), 1u);
+    ts::expectSameObjects(objects, ts::runEagerObjects(scene, spec, 257, 4), "257-pixel tiles");
 }
 
 TEST(Multiresolution, RestrictedRunDropsSeedsOutsideTheRegion) {

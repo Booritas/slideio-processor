@@ -1,8 +1,13 @@
 // Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8
 // InternalWatershed seeding is the "lattice flood": gradient first, then distance to the claiming seed's lattice
-// point, markers nudged to the 3 x 3 gradient minimum when s >= 3; a static surface of distance to the nearest
+// point, markers nudged to the 3 x 3 gradient minimum when s >= 3, and no front claiming a pixel further than
+// maximumMarkerSpacingPx (Chebyshev) from its seed's lattice point. A static surface of distance to the nearest
 // lattice point was rejected because pixels beside an edge rise towards a point across it that floods nothing,
-// and joined along the edge they carry the first front to touch them its whole length (see floodFromSeeds()).
+// and joined along the edge they carry the first front to touch them its whole length; an unbounded flood was
+// rejected because on texture a front runs along connected low-gradient channels far from its seed. Bounded,
+// fronts stay in balls of radius spacing, so a tile pixel's claim depends only on seeds within spacing of it and
+// on their balls, all inside the halo of 2 * spacing + 2; and as seedScalePx <= spacing, every level pixel lies
+// within spacing of a lattice point and is claimed, so the reach check after the flood is defensive.
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -142,7 +147,9 @@ int64_t seedsIn(int64_t pixels, int32_t scale) {
 // never flooded) from the pixels of @p seeds marked with their own index; the
 // rest hold detail::kUnreached. Afterwards each reached pixel holds its seed
 // pixel's index. @p latticePoint gives a seed pixel's lattice point, as a
-// (column, row) pair in the same coordinates; a marker may lie beside it.
+// (column, row) pair in the same coordinates; a marker may lie beside it. No
+// pixel further than @p bound (Chebyshev) from a seed's lattice point is
+// offered that seed, so each front stays within that ball.
 //
 // A seeded flood in the order of the surface -g - 1 - d / (s + 1): pixels
 // flood by gradient g, ascending. Among the offers for one pixel the one
@@ -167,7 +174,7 @@ int64_t seedsIn(int64_t pixels, int32_t scale) {
 // first offer to leave the queue.
 template <typename LatticePoint>
 void floodFromSeeds(const std::vector<int32_t>& gradient, std::vector<int32_t>& seeds, int64_t width,
-                    int64_t height, LatticePoint latticePoint) {
+                    int64_t height, LatticePoint latticePoint, int64_t bound) {
     // How good an offer is, best first: via, then the distances.
     struct Rank {
         int32_t via; // the lower of the offering pixel's gradient and the pixel's
@@ -219,6 +226,9 @@ void floodFromSeeds(const std::vector<int32_t>& gradient, std::vector<int32_t>& 
             }
             const int64_t dx = std::abs(n % width - point.first);
             const int64_t dy = std::abs(n / width - point.second);
+            if (dx > bound || dy > bound) {
+                return;
+            }
             const Rank rank{std::min(from, gradient[at]), static_cast<int32_t>(std::max(dx, dy)), dx * dx + dy * dy};
             if (best[at] < rank) {
                 return;
@@ -628,11 +638,12 @@ private:
             return std::pair<int64_t, int64_t>((lx - firstX + reach) / s * s + firstX - halo.x,
                                                (ly - firstY + reach) / s * s + firstY - halo.y);
         };
-        floodFromSeeds(gradient, seeding.seedOfPixel, width, height, latticePoint);
-
-        // The reach: every tile pixel inside the level flooded from a seed
-        // within the spacing, checked in row order.
         const int64_t spacing = values_.maximumMarkerSpacingPx;
+        floodFromSeeds(gradient, seeding.seedOfPixel, width, height, latticePoint, spacing);
+
+        // The reach, defensive: the bounded flood claims every tile pixel inside
+        // the level from a seed whose lattice point lies within the spacing, so
+        // a pixel failing it is a fault in the flood. Checked in row order.
         for (int64_t ly = tile.y; ly < tile.y + tile.height; ++ly) {
             for (int64_t lx = tile.x; lx < tile.x + tile.width; ++lx) {
                 if (!level.contains(Point64{lx, ly})) {
@@ -641,8 +652,14 @@ private:
                 const int64_t x = lx - halo.x;
                 const int64_t y = ly - halo.y;
                 const int32_t seed = seeding.seedOfPixel[static_cast<size_t>(y * width + x)];
-                if (seed < 0 || std::max(std::abs(seed % width - x), std::abs(seed / width - y)) > spacing) {
-                    fail("the pixel at level pixel (" + std::to_string(lx) + ", " + std::to_string(ly) +
+                if (seed < 0) {
+                    internal("the pixel at level pixel (" + std::to_string(lx) + ", " + std::to_string(ly) +
+                             ") is flooded from a seed further than maximumMarkerSpacingPx away; set "
+                             "maximumMarkerSpacingPx to at least twice seedScalePx, or seedScalePx lower");
+                }
+                const std::pair<int64_t, int64_t> point = latticePoint(seed);
+                if (std::max(std::abs(point.first - x), std::abs(point.second - y)) > spacing) {
+                    internal("the pixel at level pixel (" + std::to_string(lx) + ", " + std::to_string(ly) +
                          ") is flooded from a seed further than maximumMarkerSpacingPx away; set "
                          "maximumMarkerSpacingPx to at least twice seedScalePx, or seedScalePx lower");
                 }
