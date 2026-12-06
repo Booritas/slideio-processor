@@ -22,6 +22,7 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -402,6 +403,36 @@ TEST(Multiresolution, TilingInvariantAtThreeSizes) {
         ts::expectSameObjects(reference, ts::runEagerObjects(scene, spec, tile, 4),
                               std::to_string(tile) + "-pixel tiles");
     }
+}
+
+TEST(Multiresolution, TilingInvariantOnTexture) {
+    // The staircase plus noise in [0, 40) from a fixed-seed generator, filled
+    // in row order, so the gradient varies everywhere and the flood's order
+    // matters at every pixel.
+    constexpr int64_t kWidth = 237;
+    constexpr int64_t kHeight = 203;
+    auto noise = std::make_shared<std::vector<int>>(static_cast<size_t>(kWidth * kHeight));
+    std::mt19937 generator(7);
+    std::uniform_int_distribution<int> draw(0, 39);
+    for (int& value : *noise) {
+        value = draw(generator);
+    }
+    // Read only once filled, so the scene's concurrent reads are safe.
+    const auto scene = ts::makeSyntheticScene(
+        {{kWidth, kHeight, 0, 0}}, {slideio::DataType::DT_Byte}, [noise](int, int64_t x, int64_t y) {
+            if (x < 0 || y < 0 || x >= kWidth || y >= kHeight) {
+                return 0.0;
+            }
+            return static_cast<double>((x / 20 + y / 20) * 10 + (*noise)[static_cast<size_t>(y * kWidth + x)]);
+        });
+    const PipelineSpec spec = specOf(parametersFor(10, 30.0));
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 64, 4);
+    EXPECT_GT(reference.size(), 4u);
+    for (const int32_t tile : {100, 257}) {
+        ts::expectSameObjects(reference, ts::runEagerObjects(scene, spec, tile, 4),
+                              std::to_string(tile) + "-pixel tiles");
+    }
+    ts::expectSameObjects(reference, ts::runEagerObjects(scene, spec, 64, 1), "1 worker");
 }
 
 TEST(Multiresolution, WorkerCountDoesNotChangeTheResult) {

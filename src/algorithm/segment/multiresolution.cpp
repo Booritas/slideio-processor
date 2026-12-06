@@ -1,4 +1,8 @@
 // Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8
+// InternalWatershed seeding is the "lattice flood": gradient first, then distance to the claiming seed's lattice
+// point, markers nudged to the 3 x 3 gradient minimum when s >= 3; a static surface of distance to the nearest
+// lattice point was rejected because pixels beside an edge rise towards a point across it that floods nothing,
+// and joined along the edge they carry the first front to touch them its whole length (see floodFromSeeds()).
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
