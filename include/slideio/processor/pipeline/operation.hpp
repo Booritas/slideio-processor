@@ -584,6 +584,25 @@ private:
 };
 
 /**
+ * @brief What validate() has resolved when it gives an operation its one chance to
+ * resolve a parameter of its own (seedScalePx of segment.multiresolution).
+ *
+ * Passed to Operation::resolveForRun() once the analysis level and the grid are laid
+ * out and one tile's bytes are known.
+ * @par Thread-safety
+ * A plain value; ThreadCompatible.
+ * @par Requirements
+ * UR-EXE-2, UR-EXT-4
+ */
+struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS RunResolution {
+    int32_t level;             ///< The analysis level.
+    int64_t levelPixels;       ///< The run's region at that level, in pixels: the rect the grid tiles.
+    int64_t tileWidth;         ///< The grid's largest tile, in level pixels.
+    int64_t tileHeight;        ///< The grid's largest tile, in level pixels.
+    int64_t stateBudgetBytes;  ///< ceilingBytes() less one tile's bytes: what accumulated state may take.
+};
+
+/**
  * @brief The per-tile computation an operation author writes; the framework
  * supplies tiling, halo, threading, budgeting and emission (UR-EXT-4).
  *
@@ -592,7 +611,8 @@ private:
  * arity(), requiresUniformTypes(), supportedTypes(), halo(), outputType(),
  * tileRequirement(), workingSetBytesPerLevelPixel(), producesObjects(),
  * outputPlaneCount() and workingSetBytesPerTile() are the contract the framework checks before a run
- * starts; they must be constant for the life of the operation.
+ * starts; they must be constant for the life of the operation. resolveForRun() is
+ * the one call that may change parameters() and the state declarations.
  * @par Thread-safety
  * Implementations must be reentrant: apply() is called concurrently on
  * different tiles.
@@ -746,6 +766,29 @@ public:
      * UR-EXT-4
      */
     virtual void finalizeAccumulation();
+    /**
+     * @brief Gives the operation its one chance to resolve a parameter of its own
+     * from what validate() has laid out. Does nothing by default.
+     *
+     * Called once per validate(), on the plan's instance of every operation in chain
+     * order, after the analysis level and the grid are laid out and one tile's bytes
+     * are known, and before the state declarations (accumulatedStateBytes(),
+     * accumulatedStateBytesOver()) are read for the budget check. It is the only call
+     * that may change what parameters() and the state declarations return. Every
+     * other declaration, halo() and the working sets included, has been read by then
+     * and must not change: the grid and one tile's bytes are laid out with them. A
+     * value it resolves must be written into the bag, so that
+     * `OperationCatalog::create(name(), parameters())` yields an operation that
+     * resolves nothing further; the run creates its instances that way.
+     * @param resolution The level, the run's region, the grid's largest tile and the
+     * bytes left for accumulated state beside one tile.
+     * @throws InvalidArgumentError To refuse the run; validate() then fails with it.
+     * @par Thread-safety
+     * Called once, from one thread, before any other instance of the run exists.
+     * @par Requirements
+     * UR-EXE-2, UR-EXT-4
+     */
+    virtual void resolveForRun(const RunResolution& resolution);
 
     /**
      * @brief Tells whether the operation is applied per tile with a halo or

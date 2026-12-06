@@ -48,6 +48,7 @@ add_executable(slideio_processor_pipeline_tests
     test_operation_parameters.cpp
     test_pipeline_spec.cpp
     test_pipeline_validate.cpp
+    test_resolve_for_run.cpp
     test_restriction.cpp
     test_reduction.cpp
     test_scene_reader.cpp

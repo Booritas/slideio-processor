@@ -35,6 +35,8 @@ void Operation::combine(const Operation&) {}
 
 void Operation::finalizeAccumulation() {}
 
+void Operation::resolveForRun(const RunResolution&) {}
+
 TileRequirement Operation::tileRequirement() const {
     return TileRequirement::Halo;
 }

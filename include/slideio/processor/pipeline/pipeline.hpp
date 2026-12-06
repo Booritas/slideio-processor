@@ -269,6 +269,22 @@ public:
     int32_t analysisLevel() const;
 
     /**
+     * @brief The parameters operation @p index runs with: the spec's bag with what
+     * the operation resolved for this run (Operation::resolveForRun()) written in.
+     * Valid after validate(); spec().operationParameters() stays the bag the spec
+     * was given.
+     * @param index The operation's position in the chain, in [0, spec().operationCount()).
+     * @return The bag; valid until the next validate() or binding call.
+     * @throws InvalidArgumentError When validate() has not succeeded since
+     * construction or the last binding call, or when @p index is out of range.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXE-1, UR-EXT-4
+     */
+    const OperationParameters& resolvedParameters(int32_t index) const;
+
+    /**
      * @brief Lazy: evaluated per requested block. Construction computes no pixels,
      * and the result is a valid input to another Pipeline.
      *

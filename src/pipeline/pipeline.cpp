@@ -162,6 +162,18 @@ int32_t Pipeline::analysisLevel() const {
     return impl_->plan->level;
 }
 
+const OperationParameters& Pipeline::resolvedParameters(int32_t index) const {
+    if (!impl_->plan) {
+        throw InvalidArgumentError("Pipeline::resolvedParameters: call validate() first");
+    }
+    if (index < 0 || index >= impl_->spec.operationCount()) {
+        throw InvalidArgumentError(("Pipeline::resolvedParameters: operation " + std::to_string(index) +
+                                    " is out of range [0, " + std::to_string(impl_->spec.operationCount()) + ")")
+                                       .c_str());
+    }
+    return impl_->plan->operations[static_cast<size_t>(index)]->parameters();
+}
+
 std::shared_ptr<slideio::Scene> Pipeline::asScene() const {
     std::shared_ptr<detail::PipelineSceneSource> source = lazySource(*this);
     const slideio::SceneMetadata metadata = source->metadata();

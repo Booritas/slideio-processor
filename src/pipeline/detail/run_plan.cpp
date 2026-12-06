@@ -508,6 +508,29 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                 " bytes" + decidedBy(mulSat(area, tilePixelBytes), area, nullptr));
     }
 
+    // The grid's largest tile, and the areas its tiles cover grown by the chain's halo:
+    // the largest and their sum.
+    int64_t largestTileWidth = 0;
+    int64_t largestTileHeight = 0;
+    int64_t largestTileArea = 0;
+    int64_t gridArea = 0;
+    for (int64_t i = 0; i < grid.tileCount(); ++i) {
+        const Rect64 tile = grid.tileRectAtLevel(i);
+        largestTileWidth = std::max(largestTileWidth, tile.width);
+        largestTileHeight = std::max(largestTileHeight, tile.height);
+        const int64_t area = haloArea(tile.width, tile.height);
+        largestTileArea = std::max(largestTileArea, area);
+        gridArea = addSat(gridArea, area);
+    }
+
+    // Each operation's one chance to resolve a parameter of its own, before its state
+    // declarations are read. The tile check above leaves the state budget non-negative.
+    const RunResolution resolution{level, mulSat(gridRect.width, gridRect.height), largestTileWidth,
+                                   largestTileHeight, std::max<int64_t>(0, inputs.ceilingBytes - tileBytes)};
+    for (const OperationPtr& op : operations) {
+        op->resolveForRun(resolution);
+    }
+
     // The state a global-context operation's instances keep between calls. A tile instance
     // covers at most the largest tile grown by the chain's halo; the run's instance covers
     // every tile so grown. A run holds every operation's run instance, and a pass holds one
@@ -520,14 +543,6 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     int64_t largestState = 0;
     int64_t largestRunState = 0;
     const char* largestStateName = nullptr;
-    int64_t largestTileArea = 0;
-    int64_t gridArea = 0;
-    for (int64_t i = 0; i < grid.tileCount(); ++i) {
-        const Rect64 tile = grid.tileRectAtLevel(i);
-        const int64_t area = haloArea(tile.width, tile.height);
-        largestTileArea = std::max(largestTileArea, area);
-        gridArea = addSat(gridArea, area);
-    }
     for (size_t k = 0; k < operations.size(); ++k) {
         if (operations[k]->needsGlobalContext()) {
             globalContextPositions.push_back(k);

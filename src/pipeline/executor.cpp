@@ -24,6 +24,7 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -43,6 +44,11 @@ namespace {
     context.cause = causeText.c_str();
     throw InternalError((std::string(where) + ": a synchronisation primitive failed").c_str(), context);
 }
+
+constexpr int64_t kInt64Max = std::numeric_limits<int64_t>::max();
+
+// Non-negative addition that saturates at int64's maximum instead of overflowing.
+int64_t addSat(int64_t a, int64_t b) noexcept { return a > kInt64Max - b ? kInt64Max : a + b; }
 
 // Two grids lay out the same tiles.
 bool sameGrid(const TileGrid& a, const TileGrid& b) {
@@ -461,13 +467,14 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
 
     // Each run accumulates into fresh instances of its own, never on top of an
     // earlier run's and never in the plan: the run applies the plan's operations
-    // with its fresh instances in their positions.
+    // with its fresh instances in their positions. They are created from the plan
+    // operation's bag, which holds what resolveForRun() resolved.
     std::vector<OperationPtr> operations = plan.operations;
     for (size_t g : globalPositions) {
         const auto k = static_cast<int32_t>(g);
         const char* name = state.spec.operationName(k);
         try {
-            operations[g] = catalog.create(name, state.spec.operationParameters(k));
+            operations[g] = catalog.create(plan.operations[g]->name(), plan.operations[g]->parameters());
         } catch (...) {
             reportFailure(std::current_exception(), stageName, name, impl_->grid, -1);
         }
@@ -659,20 +666,24 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
     // the largest tile, so each has its own figure. One reservation covers the run's
     // instances and the pass that may hold the most, taken in one wait while the run
     // holds nothing else from the budget, so two runs never each hold part of what
-    // the other waits for. The plan bounds the sum, so it cannot overflow.
+    // the other waits for. The sums saturate, and a saturated need is refused even
+    // under a ceiling of int64's maximum, so the arithmetic after the check cannot
+    // overflow.
     const std::vector<int64_t>& stateBytes = plan.accumulatedStateBytes;
     int64_t stateSum = 0;
     for (int64_t bytes : plan.runInstanceStateBytes) {
-        stateSum += bytes;
+        stateSum = addSat(stateSum, bytes);
     }
     int64_t largestState = 0;
     for (int64_t bytes : stateBytes) {
         largestState = std::max(largestState, bytes);
     }
-    if (tileBytes + stateSum + largestState > budget.ceilingBytes()) {
+    const int64_t stateNeed = addSat(tileBytes, addSat(stateSum, largestState));
+    if (stateNeed == kInt64Max || stateNeed > budget.ceilingBytes()) {
         throw InvalidArgumentError(
-            ("TileExecutor::run: one tile with the global-context operations' accumulated state needs " +
-             std::to_string(tileBytes + stateSum + largestState) + " bytes, above the pool's memory ceiling of " +
+            (std::string("TileExecutor::run: one tile with the global-context operations' accumulated state needs ") +
+             (stateNeed == kInt64Max ? "more than " : "") + std::to_string(stateNeed) +
+             " bytes, above the pool's memory ceiling of " +
              std::to_string(budget.ceilingBytes()) + " bytes")
                 .c_str());
     }
@@ -697,7 +708,8 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
         Operation& runInstance = *operations[g];
         const auto k = static_cast<int32_t>(g);
         const char* name = state.spec.operationName(k);
-        const OperationParameters& parameters = state.spec.operationParameters(k);
+        const char* planName = plan.operations[g]->name();
+        const OperationParameters& parameters = plan.operations[g]->parameters();
         // One slot per tile instance alive, from before its tile is taken until the
         // fold has combined and destroyed it.
         detail::InstanceSlots slots(caps[i]);
@@ -710,7 +722,7 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
         runPass(
             [&](int64_t tile, const char** operation, SlotHold& slot) {
                 *operation = name;
-                OperationPtr instance = catalog.create(name, parameters);
+                OperationPtr instance = catalog.create(planName, parameters);
                 detail::Accumulation accumulation{g, instance.get()};
                 const detail::TileOutcome outcome = evaluator.evaluate(tile, token, operation, &accumulation);
                 *operation = name;
