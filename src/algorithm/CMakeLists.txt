@@ -32,6 +32,7 @@ add_library(slideio-processor-algorithm OBJECT
     pixel/threshold_multi_otsu.cpp
     pixel/threshold_otsu.cpp
     pixel/threshold_percentile.cpp
+    segment/detail/region_graph.cpp
     segment/connected_components.cpp
     segment/contours.cpp
     segment/label_image.cpp

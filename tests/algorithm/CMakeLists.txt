@@ -46,6 +46,7 @@ add_executable(slideio_processor_algorithm_tests
     test_tissue_detect.cpp
     test_tissue_simplify_real.cpp
     test_label_image.cpp
+    test_region_graph.cpp
     support/harness.cpp
     support/flood_model.cpp
     support/polygon_validity.cpp
@@ -61,6 +62,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/ring_simplify.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/segment/detail/region_graph.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/operation_context_state.cpp
 )
 target_link_libraries(slideio_processor_algorithm_tests PRIVATE
