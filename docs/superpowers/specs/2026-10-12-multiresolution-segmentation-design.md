@@ -368,12 +368,12 @@ instead be derived and reported. §10.
 | Condition | Where | Error |
 |---|---|---|
 | `minimumRegionSizePx < seedScalePx` (resolved) | `validate()` | `InvalidArgumentError`, naming both values |
-| Accumulator exceeds the budget at an explicit seed scale | `validate()` | `InvalidArgumentError`, naming the seed scale, the implied bytes and the ceiling |
+| Accumulator exceeds the budget at an explicit seed scale | `validate()` | `InvalidArgumentError`, naming the seed scale, the implied bytes and the ceiling (amended, see Amendments) |
 | Float, or 32/64-bit integer, input | `validate()` | UR-IMG-11's existing error, naming the operation and the type |
-| A basin boundary depends on a marker beyond `maximumMarkerSpacingPx` | runtime, in `accumulate` | `segment.watershed`'s existing reach error, unchanged |
+| A basin boundary depends on a marker beyond `maximumMarkerSpacingPx` | runtime, in `accumulate` | `segment.watershed`'s existing reach error, unchanged (amended, see Amendments) |
 | `seedScalePx(0)` with `AuxiliaryRaster` | `validate()` | `InvalidArgumentError`: nothing to derive the scale from before reading |
-| A supplied partition materially finer than the declared `seedScalePx` | runtime, in `accumulate` | `InvalidArgumentError`, naming declared and realised seed counts |
-| Growth merged essentially nothing | after `finalizeAccumulation` | `InvalidArgumentError`, naming `scale` and the resolved seed scale |
+| A supplied partition materially finer than the declared `seedScalePx` | runtime, in `accumulate` | `InvalidArgumentError`, naming declared and realised seed counts (amended, see Amendments) |
+| Growth merged essentially nothing | after `finalizeAccumulation` | `InvalidArgumentError`, naming `scale` and the resolved seed scale: "segment.multiresolution: no seeds merged at scale <scale> with seedScalePx <s>: scale is finer than seedScalePx can express; raise scale or lower seedScalePx" (amended, see Amendments) |
 
 The first and last are the two halves of UR-SEG-9's bound, and they are two
 halves rather than one because `scale` is not a length. `f < scale²` compares
@@ -582,8 +582,9 @@ computed from the old estimate and is not reproduced here.
 **The settled thresholds of §11.**
 
 - **The zero-merge rejection is exact and `InternalWatershed` only.** A graph
-  that has an edge and merged nothing fails with "no seeds merged: scale is
-  finer than seedScalePx can express; raise scale or lower seedScalePx". With
+  that has an edge and merged nothing fails with "segment.multiresolution: no seeds merged at scale <scale> with seedScalePx <s>: scale is finer than seedScalePx can express; raise scale or lower seedScalePx", where
+  <scale> is `scale` with up to 15 significant digits (1e-06, 50) and <s> the
+  resolved seed scale, so it names both values as UR-SEG-9 requires. With
   `AuxiliaryRaster` no merge is legal, since the supplied partition may already
   be the answer. It is exact in what it counts, but a heuristic as a guard:
   h_colour is never negative, while h_cmpct and h_smooth can be, so a merge that

@@ -2078,8 +2078,9 @@ value, except where stated.
   than declared, both above. The run fails with `TileError`, the operation's
   `InvalidArgumentError` as its cause.
 - *After growth:* with `"InternalWatershed"`, a graph that has an edge and
-  merged nothing fails the run: "no seeds merged: scale is finer than
-  seedScalePx can express; raise scale or lower seedScalePx". The test is
+  merged nothing fails the run with "segment.multiresolution: no seeds merged at scale <scale> with seedScalePx <s>: scale is finer than seedScalePx can express; raise scale or lower seedScalePx", naming both values as
+  UR-SEG-9 requires: <scale> is `scale` with up to 15 significant digits in the
+  classic locale (1e-06, 50) and <s> the resolved seed scale. The test is
   exact, zero merges rather than a fraction, and it is UR-SEG-9's second half,
   catching a `scale` the seed scale cannot express. It is a heuristic all the
   same: h_colour is never negative, but h_cmpct and h_smooth can be, so a pair
