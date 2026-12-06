@@ -2,18 +2,32 @@
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/measurement.hpp>
+#include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
+#include <slideio/processor/pipeline/pipeline.hpp>
+#include <slideio/processor/pipeline/pipeline_spec.hpp>
+
+#include <algorithm/support/harness.hpp>
+#include <pipeline/test_support/synthetic_scene.hpp>
+
+#include <slideio/slideio/scene.hpp>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace slideio::processor;
+namespace ts = slideio::processor::testing_support;
 
 namespace {
 
@@ -275,8 +289,292 @@ TEST(Multiresolution, Registered) {
     EXPECT_TRUE(catalog.create(kName, OperationParameters())->needsGlobalContext());
 }
 
-TEST(Multiresolution, AlgorithmNotYetImplemented) {
-    const OperationPtr op = makeMultiresolutionSegmentation(MultiresolutionParameters());
-    EXPECT_THROW(op->finalizeAccumulation(), InternalError);
-    EXPECT_THROW(op->combine(*op), InternalError);
+namespace {
+
+// The four blocks' colours, top-left, top-right, bottom-left, bottom-right,
+// over three planes; one plane takes kBlockSingle.
+constexpr double kBlockColours[4][3] = {{200, 30, 30}, {30, 200, 30}, {30, 30, 200}, {180, 180, 40}};
+constexpr double kBlockSingle[4] = {200, 30, 120, 180};
+
+int blockOf(int64_t width, int64_t height, int64_t x, int64_t y) {
+    return (x < width / 2 ? 0 : 1) + (y < height / 2 ? 0 : 2);
+}
+
+// Four constant blocks, the quadrants split at width / 2 and height / 2,
+// coloured from kBlockColours (kBlockSingle with one plane), each sample
+// passed through @p map when given.
+std::shared_ptr<slideio::Scene> mosaicScene(int64_t width, int64_t height, std::vector<slideio::DataType> types,
+                                            double (*map)(double) = nullptr) {
+    const bool single = types.size() == 1;
+    return ts::makeSyntheticScene({{width, height, 0, 0}}, std::move(types),
+                                  [width, height, single, map](int channel, int64_t x, int64_t y) {
+                                      const int block = blockOf(width, height, x, y);
+                                      const double value =
+                                          single ? kBlockSingle[block] : kBlockColours[block][channel];
+                                      return map != nullptr ? map(value) : value;
+                                  });
+}
+
+const std::vector<slideio::DataType> kRgb = {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte,
+                                             slideio::DataType::DT_Byte};
+
+MultiresolutionParameters parametersFor(int32_t seedScale, double scale) {
+    MultiresolutionParameters p;
+    p.seedScalePx(seedScale).maximumMarkerSpacingPx(32).scale(scale);
+    return p;
+}
+
+PipelineSpec specOf(const MultiresolutionParameters& parameters) {
+    PipelineSpec spec;
+    spec.then(makeMultiresolutionSegmentation(parameters));
+    return spec;
+}
+
+double measurement(const ObjectRecord& record, const char* name) {
+    Measurement m;
+    return record.measurements().find(name, m) ? m.value() : std::numeric_limits<double>::quiet_NaN();
+}
+
+double area(const ObjectRecord& record) { return measurement(record, "area"); }
+
+std::vector<Point64> ringOf(const Polygon& polygon, int32_t ring) {
+    std::vector<Point64> points(static_cast<size_t>(polygon.ringPointCount(ring)));
+    polygon.ringPoints(ring, points.data(), static_cast<int64_t>(points.size()));
+    return points;
+}
+
+// The staircase: 100 steps of 20 x 20 pixels over 200 x 200, value
+// (x / 20 + y / 20) * 10.
+std::shared_ptr<slideio::Scene> staircaseScene() {
+    return ts::makeSyntheticScene({{200, 200, 0, 0}}, {slideio::DataType::DT_Byte}, [](int, int64_t x, int64_t y) {
+        return static_cast<double>((x / 20 + y / 20) * 10);
+    });
+}
+
+// The operation's own message when a run at 4 workers fails: the run reports
+// the InvalidArgumentError the operation throws as its failure's cause. Empty
+// if the run succeeds.
+std::string runMessage(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec, int32_t tile) {
+    try {
+        ts::runEagerObjects(scene, spec, tile, 4);
+    } catch (const ProcessorError& e) {
+        return e.cause() != nullptr && e.cause()[0] != '\0' ? e.cause() : e.what();
+    }
+    return {};
+}
+
+} // namespace
+
+TEST(Multiresolution, MosaicGivesOneRegionPerBlock) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    const ts::EagerRun run = ts::runEagerAll(scene, specOf(parametersFor(10, 100.0)), 64, 4);
+    ASSERT_EQ(run.objects.size(), 4u);
+    std::vector<double> reds;
+    for (const ObjectRecord& object : run.objects) {
+        EXPECT_EQ(area(object), 12000.0);
+        reds.push_back(measurement(object, "intensity.0.mean"));
+    }
+    // Each object's red mean is a block's red, one object per block.
+    std::vector<double> expected = {kBlockColours[0][0], kBlockColours[1][0], kBlockColours[2][0],
+                                    kBlockColours[3][0]};
+    std::sort(reds.begin(), reds.end());
+    std::sort(expected.begin(), expected.end());
+    for (size_t i = 0; i < 4; ++i) {
+        EXPECT_NEAR(reds[i], expected[i], 1e-9) << i;
+    }
+    ASSERT_EQ(run.raster.width, 240);
+    ASSERT_EQ(run.raster.height, 200);
+    int64_t zeros = 0;
+    for (int64_t y = 0; y < 200; ++y) {
+        for (int64_t x = 0; x < 240; ++x) {
+            zeros += run.raster.at(0, x, y) == 0.0 ? 1 : 0;
+        }
+    }
+    EXPECT_EQ(zeros, 0);
+}
+
+TEST(Multiresolution, TilingInvariantAtThreeSizes) {
+    const auto scene = mosaicScene(237, 203, kRgb); // blocks split at 118 and 101
+    const PipelineSpec spec = specOf(parametersFor(10, 100.0));
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 64, 4);
+    EXPECT_EQ(reference.size(), 4u);
+    for (const int32_t tile : {100, 257}) {
+        ts::expectSameObjects(reference, ts::runEagerObjects(scene, spec, tile, 4),
+                              std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+TEST(Multiresolution, WorkerCountDoesNotChangeTheResult) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    const PipelineSpec spec = specOf(parametersFor(10, 100.0));
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 64, 1);
+    EXPECT_EQ(reference.size(), 4u);
+    for (const int32_t workers : {4, 8}) {
+        ts::expectSameObjects(reference, ts::runEagerObjects(scene, spec, 64, workers),
+                              std::to_string(workers) + " workers");
+    }
+}
+
+TEST(Multiresolution, ScaleIsMonotone) {
+    const auto scene = staircaseScene();
+    std::vector<size_t> counts;
+    for (const double scale : {2.0, 8.0, 30.0, 120.0, 1000.0}) {
+        counts.push_back(ts::runEagerObjects(scene, specOf(parametersFor(10, scale)), 64, 4).size());
+    }
+    for (size_t i = 1; i < counts.size(); ++i) {
+        EXPECT_LE(counts[i], counts[i - 1]) << i;
+    }
+    EXPECT_GT(counts.front(), counts.back());
+}
+
+TEST(Multiresolution, NoMergeIsRejected) {
+    // The staircase moved 6 pixels left, so that its steps' edges fall between
+    // the seeds' cells: every cell is then 10 x 10 (6 or 14 wide at the
+    // borders) and every merge of two cells has a fusion factor above 0. On the
+    // staircase itself the steps' edges lie on lattice lines and cut the cells
+    // 6 and 14 wide inside the level, and a 6 x 14 cell merging with the
+    // 14 x 14 one beside it is more compact than the two (fusion factor below
+    // 0), so it merges at every scale.
+    const auto shifted = ts::makeSyntheticScene({{200, 200, 0, 0}}, {slideio::DataType::DT_Byte},
+                                                [](int, int64_t x, int64_t y) {
+                                                    return static_cast<double>(((x + 14) / 20 + (y + 14) / 20) * 10);
+                                                });
+    const std::string message = runMessage(shifted, specOf(parametersFor(10, 1e-6)), 64);
+    EXPECT_NE(message.find("no seeds merged"), std::string::npos) << message;
+    EXPECT_NE(message.find("scale"), std::string::npos) << message;
+    EXPECT_NE(message.find("seedScalePx"), std::string::npos) << message;
+}
+
+TEST(Multiresolution, ReachExceededThrows) {
+    // Square rings at Chebyshev distance exactly 3 around four lattice points,
+    // 0 at even x + y and 255 at odd, on a flat 128: each walls its seed in, so
+    // the pixel between them, (48, 48), is flooded from an unwalled lattice
+    // point 48 away.
+    const auto scene =
+        ts::makeSyntheticScene({{128, 128, 0, 0}}, {slideio::DataType::DT_Byte}, [](int, int64_t x, int64_t y) {
+            const int64_t centres[4][2] = {{32, 32}, {64, 32}, {32, 64}, {64, 64}};
+            for (const auto& c : centres) {
+                if (std::max(std::abs(x - c[0]), std::abs(y - c[1])) == 3) {
+                    return (x + y) % 2 == 0 ? 0.0 : 255.0;
+                }
+            }
+            return 128.0;
+        });
+    MultiresolutionParameters p;
+    p.seedScalePx(32).maximumMarkerSpacingPx(32);
+    const std::string message = runMessage(scene, specOf(p), 64);
+    EXPECT_EQ(message.rfind("segment.multiresolution: the pixel at level pixel (", 0), 0u) << message;
+    EXPECT_NE(message.find("maximumMarkerSpacingPx"), std::string::npos) << message;
+
+    p.maximumMarkerSpacingPx(64);
+    std::vector<ObjectRecord> objects;
+    EXPECT_NO_THROW(objects = ts::runEagerObjects(scene, specOf(p), 64, 4));
+    EXPECT_GE(objects.size(), 1u);
+}
+
+TEST(Multiresolution, RestrictedRunDropsSeedsOutsideTheRegion) {
+    const auto scene = mosaicScene(240, 200, kRgb);
+    PipelineSpec spec = specOf(parametersFor(10, 100.0));
+    const Point64 corners[] = {{20, 20}, {140, 20}, {140, 120}, {20, 120}};
+    Polygon rectangle;
+    rectangle.addRing(corners, 4, false);
+    spec.restrictToPolygon(rectangle);
+    std::vector<ObjectRecord> objects;
+    ASSERT_NO_THROW(objects = ts::runEagerObjects(scene, spec, 64, 4));
+    ASSERT_FALSE(objects.empty());
+    // Every object within the rectangle widened by one seed scale, 10.
+    bool covered[4] = {};
+    for (const ObjectRecord& object : objects) {
+        const Rect64 box = object.boundingBox();
+        EXPECT_GE(box.x, 10) << box.x;
+        EXPECT_GE(box.y, 10) << box.y;
+        EXPECT_LE(box.x + box.width, 150) << box.x << " + " << box.width;
+        EXPECT_LE(box.y + box.height, 130) << box.y << " + " << box.height;
+        const double red = measurement(object, "intensity.0.mean");
+        const double green = measurement(object, "intensity.1.mean");
+        for (int b = 0; b < 4; ++b) {
+            covered[b] = covered[b] || (red == kBlockColours[b][0] && green == kBlockColours[b][1]);
+        }
+    }
+    // The rectangle meets every block, split at x = 120 and y = 100.
+    for (int b = 0; b < 4; ++b) {
+        EXPECT_TRUE(covered[b]) << b;
+    }
+}
+
+TEST(Multiresolution, SingleSeedLevelIsOneRegion) {
+    const auto scene = ts::makeSyntheticScene({{8, 6, 0, 0}}, {slideio::DataType::DT_Byte},
+                                              [](int, int64_t, int64_t) { return 90.0; });
+    MultiresolutionParameters p;
+    p.seedScalePx(10).maximumMarkerSpacingPx(10);
+    std::vector<ObjectRecord> objects;
+    ASSERT_NO_THROW(objects = ts::runEagerObjects(scene, specOf(p), 64, 4));
+    ASSERT_EQ(objects.size(), 1u);
+    EXPECT_EQ(area(objects[0]), 48.0);
+}
+
+TEST(Multiresolution, SignedTypesGiveTheBytePartition) {
+    const PipelineSpec spec = specOf(parametersFor(10, 100.0));
+    const auto byPosition = [](std::vector<ObjectRecord> objects) {
+        std::sort(objects.begin(), objects.end(), [](const ObjectRecord& a, const ObjectRecord& b) {
+            const Rect64 p = a.boundingBox();
+            const Rect64 q = b.boundingBox();
+            return p.y != q.y ? p.y < q.y : p.x < q.x;
+        });
+        return objects;
+    };
+    const std::vector<ObjectRecord> bytes =
+        byPosition(ts::runEagerObjects(mosaicScene(240, 200, kRgb), spec, 64, 4));
+    ASSERT_EQ(bytes.size(), 4u);
+    const std::vector<slideio::DataType> int16(3, slideio::DataType::DT_Int16);
+    const std::vector<slideio::DataType> int8(3, slideio::DataType::DT_Int8);
+    const std::vector<std::pair<std::string, std::vector<ObjectRecord>>> runs = {
+        {"Int16", byPosition(ts::runEagerObjects(
+                      mosaicScene(240, 200, int16, [](double v) { return v - 100.0; }), spec, 64, 4))},
+        {"Int8", byPosition(ts::runEagerObjects(
+                     mosaicScene(240, 200, int8, [](double v) { return std::floor(v / 2.0) - 60.0; }), spec, 64,
+                     4))}};
+    for (const auto& run : runs) {
+        ASSERT_EQ(run.second.size(), 4u) << run.first;
+        for (size_t i = 0; i < 4; ++i) {
+            const Polygon& expected = bytes[i].geometry();
+            const Polygon& actual = run.second[i].geometry();
+            EXPECT_EQ(area(run.second[i]), area(bytes[i])) << run.first << " " << i;
+            ASSERT_EQ(actual.ringCount(), expected.ringCount()) << run.first << " " << i;
+            for (int32_t r = 0; r < expected.ringCount(); ++r) {
+                EXPECT_EQ(ringOf(actual, r), ringOf(expected, r)) << run.first << " " << i << " ring " << r;
+            }
+        }
+    }
+}
+
+TEST(Multiresolution, ZeroBandWeightIgnoresTheBand) {
+    // Two 60 x 60 blocks side by side, equal in planes 0 and 1, different in plane 2.
+    const auto scene = ts::makeSyntheticScene({{120, 60, 0, 0}}, kRgb, [](int channel, int64_t x, int64_t) {
+        if (channel < 2) {
+            return 100.0;
+        }
+        return x < 60 ? 50.0 : 200.0;
+    });
+    const double ignore[] = {1.0, 1.0, 0.0};
+    const double every[] = {1.0, 1.0, 1.0};
+    EXPECT_EQ(ts::runEagerObjects(scene, specOf(parametersFor(10, 100.0).bandWeights(ignore, 3)), 64, 4).size(),
+              1u);
+    EXPECT_EQ(ts::runEagerObjects(scene, specOf(parametersFor(10, 100.0).bandWeights(every, 3)), 64, 4).size(),
+              2u);
+}
+
+TEST(Multiresolution, FloatInputIsRefusedByValidation) {
+    const auto scene = ts::makeSyntheticScene({{64, 64, 0, 0}}, {slideio::DataType::DT_Float32},
+                                              [](int, int64_t x, int64_t) { return static_cast<double>(x); });
+    const Configuration config =
+        ConfigurationBuilder().tileSize(64, 64).tileSizeFromSlide(false).workerCount(1).build();
+    Pipeline pipeline(scene, config, specOf(parametersFor(10, 100.0)));
+    pipeline.bindLayer("objects", ts::objectsLayer());
+    try {
+        pipeline.validate();
+        ADD_FAILURE() << "validate() accepted a Float32 scene";
+    } catch (const UnsupportedDataTypeError& e) {
+        EXPECT_NE(std::string(e.what()).find(kName), std::string::npos) << e.what();
+    }
 }

@@ -1,17 +1,28 @@
 // Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
+#include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/raster_mask.hpp>
 
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/flood.hpp"
 #include "detail/measurement_finish.hpp"
+#include "detail/region_emit.hpp"
+#include "detail/region_label.hpp"
+#include "detail/region_trace.hpp"
+#include "detail/sample_codec.hpp"
+#include "segment/detail/region_graph.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 #include <memory>
+#include <queue>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,8 +88,8 @@ constexpr int64_t kBytesPerSeed = 384;
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
 }
 
-[[noreturn]] void notImplemented() {
-    throw InternalError((std::string(kName) + ": not implemented").c_str());
+[[noreturn]] void internal(const std::string& problem) {
+    throw InternalError((std::string(kName) + ": " + problem).c_str());
 }
 
 void checkNotMovedFrom(const void* impl) {
@@ -121,6 +132,125 @@ int64_t seedsIn(int64_t pixels, int32_t scale) {
     const int64_t s = scale < 1 ? 1 : scale;
     const int64_t side = ceilSqrt(pixels) / s + 2;
     return multiplySaturating(side, side);
+}
+
+// Floods @p gradient (width x height, index y * width + x; -1 is background,
+// never flooded) from the pixels of @p seeds marked with their own index; the
+// rest hold detail::kUnreached. Afterwards each reached pixel holds its seed
+// pixel's index. @p latticePoint gives a seed pixel's lattice point, as a
+// (column, row) pair in the same coordinates; a marker may lie beside it.
+//
+// A seeded flood in the order of the surface -g - 1 - d / (s + 1): pixels
+// flood by gradient g, ascending. Among the offers for one pixel the one
+// through the lower gradient wins, then the nearer seed: d (Chebyshev), then
+// the squared Euclidean distance; then the smaller seed index. Pixel and seed
+// indices order pixels as level coordinates do, so the order does not depend
+// on where the context lies.
+// - An offer's gradient is the lower of the offering pixel's and the
+//   pixel's own: a pixel on an edge joins the side of its flat neighbour,
+//   as a watershed pixel joins its neighbour of highest precedence, while a
+//   marker on an edge (or on the level's border, where samples beyond read
+//   0) still grows into the flat side next to it.
+// - d is measured to the lattice point of the seed offering the pixel, not
+//   to the nearest lattice point: a pixel whose nearest lattice point lies
+//   across an edge, or beyond the level, would otherwise rise towards a point
+//   that floods nothing, and such pixels, joined along a straight edge, would
+//   carry the first front to reach them along the whole edge. Measured to
+//   the lattice point rather than to the marker, and with Chebyshev ties
+//   (where one axis dominates for both seeds) broken by the Euclidean
+//   distance, the cells of a flat area are the lattice's own squares.
+// Each flooded pixel offers its side neighbours its seed; a pixel takes the
+// first offer to leave the queue.
+template <typename LatticePoint>
+void floodFromSeeds(const std::vector<int32_t>& gradient, std::vector<int32_t>& seeds, int64_t width,
+                    int64_t height, LatticePoint latticePoint) {
+    // How good an offer is, best first: via, then the distances.
+    struct Rank {
+        int32_t via; // the lower of the offering pixel's gradient and the pixel's
+        int32_t chebyshev;
+        int64_t squared;
+        bool operator<(const Rank& other) const {
+            if (via != other.via) {
+                return via < other.via;
+            }
+            if (chebyshev != other.chebyshev) {
+                return chebyshev < other.chebyshev;
+            }
+            return squared < other.squared;
+        }
+    };
+    struct Offer {
+        int32_t g;
+        int32_t pixel;
+        int32_t seed;
+        Rank rank;
+    };
+    const auto later = [](const Offer& a, const Offer& b) {
+        if (a.g != b.g) {
+            return a.g > b.g;
+        }
+        if (a.rank < b.rank || b.rank < a.rank) {
+            return b.rank < a.rank;
+        }
+        if (a.pixel != b.pixel) {
+            return a.pixel > b.pixel;
+        }
+        return a.seed > b.seed;
+    };
+    std::priority_queue<Offer, std::vector<Offer>, decltype(later)> queue(later);
+    // The best offer each pixel has had so far: a worse one is not queued.
+    std::vector<Rank> best(seeds.size(), Rank{std::numeric_limits<int32_t>::max(),
+                                              std::numeric_limits<int32_t>::max(),
+                                              std::numeric_limits<int64_t>::max()});
+    const auto offerNeighbours = [&](int64_t i) {
+        const int32_t seed = seeds[static_cast<size_t>(i)];
+        // A marker on the background ring offers through the pixel's own gradient.
+        const int32_t from = gradient[static_cast<size_t>(i)] < 0 ? std::numeric_limits<int32_t>::max()
+                                                                   : gradient[static_cast<size_t>(i)];
+        const std::pair<int64_t, int64_t> point = latticePoint(seed);
+        const auto offer = [&](int64_t n) {
+            const auto at = static_cast<size_t>(n);
+            if (seeds[at] != detail::kUnreached || gradient[at] < 0) {
+                return;
+            }
+            const int64_t dx = std::abs(n % width - point.first);
+            const int64_t dy = std::abs(n / width - point.second);
+            const Rank rank{std::min(from, gradient[at]), static_cast<int32_t>(std::max(dx, dy)), dx * dx + dy * dy};
+            if (best[at] < rank) {
+                return;
+            }
+            best[at] = rank;
+            queue.push(Offer{gradient[at], static_cast<int32_t>(n), seed, rank});
+        };
+        const int64_t x = i % width;
+        const int64_t y = i / width;
+        if (y > 0) {
+            offer(i - width);
+        }
+        if (x > 0) {
+            offer(i - 1);
+        }
+        if (x + 1 < width) {
+            offer(i + 1);
+        }
+        if (y + 1 < height) {
+            offer(i + width);
+        }
+    };
+    for (size_t i = 0; i < seeds.size(); ++i) {
+        if (seeds[i] >= 0) {
+            offerNeighbours(static_cast<int64_t>(i));
+        }
+    }
+    while (!queue.empty()) {
+        const Offer top = queue.top();
+        queue.pop();
+        if (seeds[static_cast<size_t>(top.pixel)] != detail::kUnreached) {
+            continue;
+        }
+        seeds[static_cast<size_t>(top.pixel)] = top.seed;
+        offerNeighbours(top.pixel);
+    }
 }
 
 class MultiresolutionOperation : public Operation {
@@ -192,15 +322,353 @@ public:
         return multiplySaturating(seedsIn(levelPixels, values_.seedScalePx), perSeed);
     }
 
-    void accumulate(const OperationContext&) override { notImplemented(); }
-    void combine(const Operation&) override { notImplemented(); }
-    void finalizeAccumulation() override { notImplemented(); }
-    void apply(OperationContext&) override { notImplemented(); }
+    // The first pass: each pixel of the tile inside the level (and admitted by
+    // the run's restriction, when there is one) adds itself to its seed's
+    // node, and each pair of such side neighbours of different seeds one pixel
+    // edge to their shared boundary, counted for the tile pixel's right and
+    // lower neighbour only, so every edge is counted by one tile. A seed seen
+    // only in the halo enters the graph empty, as an edge's end, and a seed
+    // owning no admitted pixel is dropped before growth: a restricted run
+    // segments the restriction alone.
+    void accumulate(const OperationContext& context) override {
+        const Seeding seeding = seedTile(context);
+        const BlockView& in = context.input();
+        const int32_t planes = in.planeCount();
+        if (bands_ != 0 && bands_ != planes) {
+            internal("the tiles do not have the same planes");
+        }
+        bands_ = planes;
+        const Rect64 tile = context.tileRectAtLevel();
+        const Rect64 halo = context.haloRectAtLevel();
+        const Rect64 level = context.levelRectAtLevel();
+        const int64_t width = halo.width;
+        const RasterMask* admitted = context.mask();
+        // A pixel outside the level, or outside the run's restriction, has no seed.
+        const auto seedOf = [&](int64_t lx, int64_t ly) -> int32_t {
+            if (!level.contains(Point64{lx, ly}) || (admitted != nullptr && !admitted->test(Point64{lx, ly}))) {
+                return -1;
+            }
+            return seeding.seedOfPixel[static_cast<size_t>((ly - halo.y) * width + lx - halo.x)];
+        };
+        for (int64_t ly = tile.y; ly < tile.y + tile.height; ++ly) {
+            for (int64_t lx = tile.x; lx < tile.x + tile.width; ++lx) {
+                const int32_t seed = seedOf(lx, ly);
+                if (seed < 0) {
+                    continue;
+                }
+                const int64_t key = seeding.keyOfSeed[static_cast<size_t>(seed)];
+                {
+                    detail::RegionNode& node = graph_.node(key);
+                    ++node.pixels;
+                    for (int32_t c = 0; c < planes; ++c) {
+                        const int64_t value = sampleAt(in, c, lx - halo.x, ly - halo.y);
+                        node.sum[c] += value;
+                        node.sumOfSquares[c] += value * value;
+                    }
+                    node.minX = std::min(node.minX, lx);
+                    node.minY = std::min(node.minY, ly);
+                    node.maxX = std::max(node.maxX, lx);
+                    node.maxY = std::max(node.maxY, ly);
+                    // Outside the level, or another seed's (or none).
+                    node.perimeter += (seedOf(lx - 1, ly) != seed ? 1 : 0) + (seedOf(lx + 1, ly) != seed ? 1 : 0) +
+                                      (seedOf(lx, ly - 1) != seed ? 1 : 0) + (seedOf(lx, ly + 1) != seed ? 1 : 0);
+                }
+                // The node reference is not used past here: addShared may move it.
+                for (const int32_t neighbour : {seedOf(lx + 1, ly), seedOf(lx, ly + 1)}) {
+                    if (neighbour >= 0 && neighbour != seed) {
+                        graph_.addShared(key, seeding.keyOfSeed[static_cast<size_t>(neighbour)], 1);
+                    }
+                }
+            }
+        }
+    }
+
+    void combine(const Operation& other) override {
+        const auto* o = dynamic_cast<const MultiresolutionOperation*>(&other);
+        if (o == nullptr) {
+            internal("cannot combine with an operation of another kind");
+        }
+        if (bands_ != 0 && o->bands_ != 0 && bands_ != o->bands_) {
+            internal("the tiles do not have the same planes");
+        }
+        if (bands_ == 0) {
+            bands_ = o->bands_;
+        }
+        graph_.combine(o->graph_);
+    }
+
+    // Grows the seeds into regions and keeps only which region each seed
+    // joined; the graph is freed.
+    void finalizeAccumulation() override {
+        graph_.dropEmptyNodes();
+        detail::GrowthWeights weights{};
+        weights.scale = values_.scale;
+        weights.colourWeight = values_.colourWeight;
+        weights.compactnessWeight = values_.compactnessWeight;
+        // No tile accumulated: no node either, and the band count is moot.
+        weights.bands = bands_ == 0 ? 1 : bands_;
+        for (int32_t c = 0; c < detail::kMaxBands; ++c) {
+            if (values_.bandWeights.empty()) {
+                weights.bandWeights[c] = 1.0;
+            } else {
+                weights.bandWeights[c] =
+                    static_cast<size_t>(c) < values_.bandWeights.size() ? values_.bandWeights[static_cast<size_t>(c)]
+                                                                        : 0.0;
+            }
+        }
+        const int64_t edges = graph_.edgeCount();
+        const detail::RegionGraph::Growth growth = graph_.grow(weights);
+        if (values_.partition == PartitionSource::InternalWatershed && edges > 0 && growth.merges == 0) {
+            fail("no seeds merged: scale is finer than seedScalePx can express; raise scale or lower seedScalePx");
+        }
+        mapping_ = graph_.mapping();
+        graph_ = detail::RegionGraph();
+        finalized_ = true;
+    }
+
+    // The second pass: the same seeding, each seed's pixels labelled with its
+    // region's key, the regions traced and emitted with that key as the join
+    // key, so the parts tiles emit of one region are joined. Pixels the run's
+    // restriction does not admit are background, as accumulate() left them
+    // out of the regions.
+    void apply(OperationContext& context) override {
+        if (!finalized_) {
+            internal("apply() before finalizeAccumulation()");
+        }
+        BlockView& out = context.output();
+        const Rect64 tile = context.tileRectAtLevel();
+        if (out.planeCount() != 1 || out.planeType(0) != DataType::Int32 || out.width() != tile.width ||
+            out.height() != tile.height || out.planeRowStrideBytes(0) % 4 != 0) {
+            internal("the output is not one Int32 plane of the tile");
+        }
+        const Seeding seeding = seedTile(context);
+        const Rect64 halo = context.haloRectAtLevel();
+        const Rect64 level = context.levelRectAtLevel();
+        // Each seed's region key; -1 for a seed absent from the mapping, which
+        // owned no pixel of the run's region: its pixels are background.
+        std::vector<int64_t> regionOfSeed(seeding.keyOfSeed.size(), -1);
+        for (size_t k = 0; k < regionOfSeed.size(); ++k) {
+            const int64_t key = seeding.keyOfSeed[k];
+            const auto found = std::lower_bound(
+                mapping_.begin(), mapping_.end(), key,
+                [](const std::pair<int64_t, int64_t>& entry, int64_t value) { return entry.first < value; });
+            if (found != mapping_.end() && found->first == key) {
+                regionOfSeed[k] = found->second;
+            }
+        }
+        const RasterMask* admitted = context.mask();
+        const auto regionAt = [&](int64_t x, int64_t y) -> int64_t {
+            const Point64 at{tile.x + x, tile.y + y};
+            if (!level.contains(at) || (admitted != nullptr && !admitted->test(at))) {
+                return -1;
+            }
+            const int32_t seed =
+                seeding.seedOfPixel[static_cast<size_t>((at.y - halo.y) * halo.width + at.x - halo.x)];
+            return seed < 0 ? -1 : regionOfSeed[static_cast<size_t>(seed)];
+        };
+        auto* labels = static_cast<int32_t*>(out.planeData(0));
+        const int64_t stride = out.planeRowStrideBytes(0) / 4;
+        detail::labelRegions(
+            labels, stride, tile.width, tile.height, false, tile.width * tile.height, kName,
+            [&](int64_t x, int64_t y) { return regionAt(x, y) >= 0; },
+            [&](int64_t x, int64_t y, int64_t nx, int64_t ny) { return regionAt(x, y) == regionAt(nx, ny); });
+        const detail::TracedRegions traced = detail::traceRegions(labels, tile.width, tile.height, stride, false);
+        // A region's first outer ring starts at the top-left corner of its
+        // first pixel, so that pixel gives its key.
+        std::vector<int64_t> keys(traced.regions.size());
+        for (size_t r = 0; r < keys.size(); ++r) {
+            const Point64 first = *traced.ringPoints(traced.ring(static_cast<int32_t>(r), 0));
+            if (labels[first.y * stride + first.x] != traced.regions[r].label) {
+                internal("a traced ring does not start at its region");
+            }
+            keys[r] = regionAt(first.x, first.y);
+        }
+        detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 0, kName), 0,
+                            keys.data());
+    }
 
 private:
+    // The lattice seeds' partition of one halo'd context: each pixel's seed,
+    // an index into keyOfSeed, or -1 for none.
+    struct Seeding {
+        std::vector<int32_t> seedOfPixel;
+        std::vector<int64_t> keyOfSeed;
+    };
+
+    // Sample (x, y) of plane @p plane of @p in; every supported type fits.
+    static int64_t sampleAt(const BlockView& in, int32_t plane, int64_t x, int64_t y) {
+        const auto* row = static_cast<const uint8_t*>(in.planeData(plane)) + y * in.planeRowStrideBytes(plane);
+        return detail::readSample(row, x, in.planeType(plane)).s;
+    }
+
+    // The seeding both passes share, so they see the same partition: a
+    // marker at every lattice point inside the level, flooded over the
+    // gradient by floodFromSeeds(), then the reach check over the tile.
+    Seeding seedTile(const OperationContext& context) const {
+        if (values_.partition != PartitionSource::InternalWatershed) {
+            internal("only the InternalWatershed partition is implemented");
+        }
+        if (values_.seedScalePx < 1) {
+            internal("the seed scale was not resolved before the run");
+        }
+        const BlockView& in = context.input();
+        const Rect64 tile = context.tileRectAtLevel();
+        const Rect64 halo = context.haloRectAtLevel();
+        const Rect64 level = context.levelRectAtLevel();
+        const int32_t planes = in.planeCount();
+        if (planes < 1 || planes > detail::kMaxBands) {
+            internal("the input does not hold one to four planes");
+        }
+        if (in.width() != halo.width || in.height() != halo.height) {
+            internal("the input does not cover the halo rect");
+        }
+        if (level.isEmpty()) {
+            internal("the context does not know the level");
+        }
+        const int64_t width = halo.width;
+        const int64_t height = halo.height;
+        // Seeds are pixel indices within the context, held as int32.
+        if (width * height >= std::numeric_limits<int32_t>::max()) {
+            fail("the tile has too many pixels to label");
+        }
+        const int64_t s = values_.seedScalePx;
+        const auto inLevel = [&](int64_t x, int64_t y) { return level.contains(Point64{halo.x + x, halo.y + y}); };
+
+        // The gradient: g = sum over the planes of |v(x+1) - v(x-1)| + |v(y+1) -
+        // v(y-1)|; -1 (background, never flooded) on the outer ring, where a
+        // neighbour is missing, and beyond the level.
+        std::vector<int32_t> gradient(static_cast<size_t>(width * height), -1);
+        {
+            std::vector<std::vector<int32_t>> samples(static_cast<size_t>(planes));
+            for (int32_t c = 0; c < planes; ++c) {
+                std::vector<int32_t>& plane = samples[static_cast<size_t>(c)];
+                plane.resize(static_cast<size_t>(width * height));
+                for (int64_t y = 0; y < height; ++y) {
+                    for (int64_t x = 0; x < width; ++x) {
+                        plane[static_cast<size_t>(y * width + x)] = static_cast<int32_t>(sampleAt(in, c, x, y));
+                    }
+                }
+            }
+            const size_t w = static_cast<size_t>(width);
+            for (int64_t y = 1; y + 1 < height; ++y) {
+                for (int64_t x = 1; x + 1 < width; ++x) {
+                    if (!inLevel(x, y)) {
+                        continue;
+                    }
+                    const size_t i = static_cast<size_t>(y * width + x);
+                    int64_t g = 0;
+                    for (const std::vector<int32_t>& plane : samples) {
+                        g += std::abs(static_cast<int64_t>(plane[i + 1]) - plane[i - 1]) +
+                             std::abs(static_cast<int64_t>(plane[i + w]) - plane[i - w]);
+                    }
+                    // At most 4 planes * 2 * 65535: an int32 holds it.
+                    gradient[i] = static_cast<int32_t>(g);
+                }
+            }
+        }
+
+        // The lattice points inside both the context and the level: columns
+        // firstX, firstX + s, ... (columns of them), rows likewise.
+        const auto firstOf = [s](int64_t from) { return (from + s - 1) / s * s; };
+        const int64_t firstX = firstOf(std::max(halo.x, level.x));
+        const int64_t firstY = firstOf(std::max(halo.y, level.y));
+        const int64_t endX = std::min(halo.x + width, level.x + level.width);
+        const int64_t endY = std::min(halo.y + height, level.y + level.height);
+        const int64_t columns = endX > firstX ? (endX - firstX + s - 1) / s : 0;
+        const int64_t rows = endY > firstY ? (endY - firstY + s - 1) / s : 0;
+
+        Seeding seeding;
+        seeding.seedOfPixel.assign(static_cast<size_t>(width * height), detail::kUnreached);
+        seeding.keyOfSeed.resize(static_cast<size_t>(columns * rows));
+        // A lattice point's marker moves to the pixel of least gradient in its
+        // 3 x 3 neighbourhood inside the level (the point itself on a tie, then
+        // the first in row order), as SLIC moves its seeds: a marker left on an
+        // edge's corner would have edge pixels on every side and flood only
+        // itself. With a seed scale below 3 the neighbourhoods would overlap, so
+        // the markers stay. The seed keeps its lattice point's key.
+        const int64_t reach = s >= 3 ? 1 : 0;
+        const auto gradientAt = [&](int64_t lx, int64_t ly) -> int32_t {
+            const int64_t x = lx - halo.x;
+            const int64_t y = ly - halo.y;
+            if (x < 0 || y < 0 || x >= width || y >= height) {
+                return -1;
+            }
+            return gradient[static_cast<size_t>(y * width + x)];
+        };
+        for (int64_t j = 0; j < rows; ++j) {
+            for (int64_t k = 0; k < columns; ++k) {
+                const int64_t lx = firstX + k * s;
+                const int64_t ly = firstY + j * s;
+                seeding.keyOfSeed[static_cast<size_t>(j * columns + k)] = (ly << 32) | lx;
+                int64_t mx = lx;
+                int64_t my = ly;
+                int32_t least = gradientAt(lx, ly);
+                for (int64_t dy = -reach; dy <= reach; ++dy) {
+                    for (int64_t dx = -reach; dx <= reach; ++dx) {
+                        const int32_t g = gradientAt(lx + dx, ly + dy);
+                        if (g >= 0 && (least < 0 || g < least)) {
+                            least = g;
+                            mx = lx + dx;
+                            my = ly + dy;
+                        }
+                    }
+                }
+                const int64_t i = (my - halo.y) * width + mx - halo.x;
+                seeding.seedOfPixel[static_cast<size_t>(i)] = static_cast<int32_t>(i);
+            }
+        }
+        // The lattice point of a marker, in context coordinates.
+        const auto latticePoint = [&](int64_t marker) {
+            const int64_t lx = halo.x + marker % width;
+            const int64_t ly = halo.y + marker / width;
+            return std::pair<int64_t, int64_t>((lx - firstX + reach) / s * s + firstX - halo.x,
+                                               (ly - firstY + reach) / s * s + firstY - halo.y);
+        };
+        floodFromSeeds(gradient, seeding.seedOfPixel, width, height, latticePoint);
+
+        // The reach: every tile pixel inside the level flooded from a seed
+        // within the spacing, checked in row order.
+        const int64_t spacing = values_.maximumMarkerSpacingPx;
+        for (int64_t ly = tile.y; ly < tile.y + tile.height; ++ly) {
+            for (int64_t lx = tile.x; lx < tile.x + tile.width; ++lx) {
+                if (!level.contains(Point64{lx, ly})) {
+                    continue;
+                }
+                const int64_t x = lx - halo.x;
+                const int64_t y = ly - halo.y;
+                const int32_t seed = seeding.seedOfPixel[static_cast<size_t>(y * width + x)];
+                if (seed < 0 || std::max(std::abs(seed % width - x), std::abs(seed / width - y)) > spacing) {
+                    fail("the pixel at level pixel (" + std::to_string(lx) + ", " + std::to_string(ly) +
+                         ") is flooded from a seed further than maximumMarkerSpacingPx away; set "
+                         "maximumMarkerSpacingPx to at least twice seedScalePx, or seedScalePx lower");
+                }
+            }
+        }
+
+        // Each pixel's seed pixel becomes that seed's index in keyOfSeed: a
+        // marker lies within `reach` of its lattice point, and the lattice
+        // points are at least 3 apart when it moved.
+        for (int32_t& seed : seeding.seedOfPixel) {
+            if (seed >= 0) {
+                const int64_t lx = halo.x + seed % width;
+                const int64_t ly = halo.y + seed / width;
+                seed = static_cast<int32_t>((ly - firstY + reach) / s * columns + (lx - firstX + reach) / s);
+            }
+        }
+        return seeding;
+    }
+
     detail::MultiresolutionValues values_;
     detail::MeasurementPlan plan_;
     OperationParameters parameters_;
+    // The bands the tiles carried; 0 before any tile.
+    int32_t bands_ = 0;
+    // Accumulation's state, freed once grown.
+    detail::RegionGraph graph_;
+    // After finalizeAccumulation(): each seed key with its region key, sorted
+    // by seed key.
+    std::vector<std::pair<int64_t, int64_t>> mapping_;
+    bool finalized_ = false;
 };
 
 int32_t int32Parameter(detail::BagReader& bag, const char* key, int32_t fallback) {
