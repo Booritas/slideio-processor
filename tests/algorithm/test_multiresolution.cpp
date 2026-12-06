@@ -480,8 +480,8 @@ TEST(Multiresolution, NoMergeIsRejected) {
                                                 });
     const std::string message = runMessage(shifted, specOf(parametersFor(10, 1e-6)), 64);
     EXPECT_NE(message.find("no seeds merged"), std::string::npos) << message;
-    EXPECT_NE(message.find("scale"), std::string::npos) << message;
-    EXPECT_NE(message.find("seedScalePx"), std::string::npos) << message;
+    // Both values, as UR-SEG-9 requires.
+    EXPECT_NE(message.find("at scale 1e-06 with seedScalePx 10:"), std::string::npos) << message;
 }
 
 TEST(Multiresolution, WalledSeedsStayBounded) {

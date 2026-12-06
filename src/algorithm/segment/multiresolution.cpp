@@ -37,8 +37,11 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <iomanip>
 #include <limits>
+#include <locale>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -164,6 +167,15 @@ void checkNotMovedFrom(const void* impl) {
     if (impl == nullptr) {
         throw InvalidArgumentError("MultiresolutionParameters: the parameters were moved from");
     }
+}
+
+// @p value with up to 15 significant digits in the classic locale (1e-06, 50,
+// 0.1): std::to_string's fixed six decimals would print a small scale as 0.
+std::string doubleText(double value) {
+    std::ostringstream text;
+    text.imbue(std::locale::classic());
+    text << std::setprecision(15) << value;
+    return text.str();
 }
 
 int64_t multiplySaturating(int64_t a, int64_t b) {
@@ -583,7 +595,10 @@ public:
         const int64_t edges = graph_.edgeCount();
         const detail::RegionGraph::Growth growth = graph_.grow(weights);
         if (values_.partition == PartitionSource::InternalWatershed && edges > 0 && growth.merges == 0) {
-            fail("no seeds merged: scale is finer than seedScalePx can express; raise scale or lower seedScalePx");
+            // Names both values, as UR-SEG-9 requires of this rejection.
+            fail("no seeds merged at scale " + doubleText(values_.scale) + " with seedScalePx " +
+                 std::to_string(values_.seedScalePx) +
+                 ": scale is finer than seedScalePx can express; raise scale or lower seedScalePx");
         }
         mapping_ = graph_.mapping();
         graph_ = detail::RegionGraph();
