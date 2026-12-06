@@ -338,8 +338,9 @@ seed at seed scales 2, 8 and 32, over the exact lattice of a 1028 × 1028 level
 combined from 16 tiles of 257 pixels on texture. The margin also absorbs
 `seedsIn()`'s blindness to shape, which counts fewer seeds over the sum of the
 grid's adjacent halo'd tiles than their lattices hold. A supplied partition
-whose keys appear in disconnected places need not be planar; its edges are
-covered only by the doubling and the density check.
+whose keys appear in disconnected places need not be planar, up to two edges
+per pixel, so `accumulate()` refuses a tile whose edges exceed three per
+declared seed, the planar bound the 512 bytes assume.
 
 ## 6.3 Colour and stains — `algorithm/pixel/colour.hpp`
 
@@ -1902,8 +1903,8 @@ and the markers stay.
 
 Each seed then computes, on its own, a **bounded minimax field** over its
 ball: the pixels within R = min(`maximumMarkerSpacingPx`, 2s), Chebyshev, of
-its lattice point, clipped to the context. A pixel's cost is the least cost of
-a 4-connected path inside the ball from the marker, whose cost is (0, 0); the
+its lattice point, clipped to the context. A pixel's cost is the cost of a
+4-connected path inside the ball from the marker, whose cost is (0, 0); the
 cost of a path is the largest gradient it enters, then the sum of the
 gradients it enters, compared in that order. The largest is the watershed's
 minimax, so a seed reaches a pixel cheaply only if no edge lies between. The
@@ -1911,8 +1912,10 @@ sum breaks its ties: a pixel on an edge, or where four blocks meet, that both
 sides reach over the same largest gradient joins the side that reaches it
 through flat pixels, not along the edge. Extending a path does not preserve
 this order in every case, so the search is label-correcting: it re-expands a
-pixel whose cost falls after it was expanded, and settles where no cost falls
-further, the same from the same ball every time. Every pixel goes to the seed
+pixel whose cost falls after it was expanded, and settles each pixel at a fixed
+point of the (largest gradient, gradient sum) order. That is deterministic and
+independent of the context, and need not be the minimum over all paths. Every
+pixel goes to the seed
 of least (cost, Chebyshev distance to the seed's lattice point, squared
 Euclidean distance to it, key). Distances are to the lattice point, not the
 marker, so the cells of a flat area are the lattice's own squares.
@@ -1934,7 +1937,7 @@ marker, so the cells of a flat area are the lattice's own squares.
   the search is Dijkstra's when no pixel is re-expanded, O(m log m) for a ball
   of m pixels; with re-expansion under the (largest, sum) order no such bound
   is established, and the catalog's complexity note, "O(n log n) per halo'd
-  tile for the flood", assumes one settle per pixel.
+  tile for the flood when no pixel is re-expanded", says so.
 
 Two seeders were built and rejected on the way. A static surface ordered by
 distance to the *nearest* lattice point, flooded once, fails along a straight
@@ -1962,7 +1965,11 @@ crosses, judged by its shape so that a thin tile at the level's edge is judged
 by the cells it crosses, not by its area. More fails the tile with "the
 partition is finer than seedScalePx declares: N seeds where at most M were
 declared in one tile". The bound never exceeds what the largest tile's square
-rect holds, which the doubled state declaration (6.2) covers.
+rect holds, which the doubled state declaration (6.2) covers. Each key should
+label one connected region: keys that recur in scattered places make a graph
+that is not planar, so after the tile's pixels are counted, more edges added by
+the tile than three per declared seed fail it with "the partition is denser
+than seedScalePx declares: E edges where at most B were declared in one tile".
 
 **Accumulation, and who counts what.** Both passes seed a context the same
 way, so they see the same partition. In `accumulate()`, each pixel of the tile
@@ -2019,7 +2026,11 @@ the merger (`05-pipeline.md` 5.7). Both passes honour the restriction, so a
 restricted run segments the restriction alone: a seed with no admitted pixel
 joins no region. A region the restriction cuts into disconnected parts, which a
 non-convex restriction can do, is emitted as two objects with the same join
-key, as other segmenters' objects are clipped by the mask. The measurements are
+key, as other segmenters' objects are clipped by the mask. The lattice flood can
+do the same without a restriction: a seed may win a pixel whose path runs
+through another seed's pixel, so its territory need not be connected, and the
+definition of a region as a maximal 4-connected set, with the merger joining
+parts by seam contact, keeps the output the same at every tiling. The measurements are
 those of `segment.connected_components` over the regions' own pixels and every
 band, holes kept and no area filter (`minimumRegionSizePx` is not one). The
 output plane holds each region pixel's 1-based index among the regions of its

@@ -566,8 +566,9 @@ shared flood, unbounded because on texture a front runs along low-gradient
 channels far from its seed, bounded because a front that stops blocks another's
 path, so a pixel's seed depends on a chain of blockers no finite halo closes.
 Each pixel lies in at most 25 balls. The search may re-expand a pixel under the
-(largest, sum) order, so the catalog note's "O(n log n) per halo'd tile for the
-flood" assumes one settle per pixel and is not an established bound.
+(largest, sum) order, so the catalog note reads "O(n log n) per halo'd tile for
+the flood when no pixel is re-expanded"; with re-expansion no bound is
+established.
 
 **Memory as declared.** Per call, 352 bytes per pixel of the halo'd tile and
 16384 per call, against a measured peak of at most 330 per halo'd pixel at four
@@ -593,14 +594,24 @@ computed from the old estimate and is not reproduced here.
   halo'd rect's shape: at most 2 · (⌈w / s⌉ + 1) · (⌈h / s⌉ + 1) seeds in a w × h
   rect, not twice `seedsIn` of its area, which refused a legal partition on a
   thin tile at the level's edge. `seedsIn` stays the memory declaration, and the
-  per-rect bound never exceeds what the largest tile's figure covers.
+  per-rect bound never exceeds what the largest tile's figure covers. The 512
+  bytes per seed assume a planar graph, so a tile whose own edges exceed three
+  per declared seed is refused too, naming both counts: keys recurring in
+  scattered places can make up to two edges per pixel.
 - **Band weights default to equal**, normalised to sum 1 over the bands present.
 
 **Other rulings.**
 
 - Both passes honour the run's restriction, so a restricted run segments the
   restriction alone; a non-convex restriction may cut one region into two
-  objects with the same join key.
+  objects with the same join key. The lattice flood can do so without a
+  restriction, since a seed may win a pixel whose path runs through another
+  seed's pixel; a region being a maximal 4-connected set, joined by the merger
+  on seam contact, keeps the output the same at every tiling.
+- The refusal at an explicit seed scale (§6's second row) names the seed
+  scale, the implied bytes and "the budget of <B> bytes left by the memory
+  ceiling", the ceiling less one tile's bytes and the other operations'
+  figures, rather than the ceiling itself.
 - `minimumRegionSizePx` is an `int64_t`, a linear figure in level pixels compared
   with the resolved seed scale as §6's first row does, and not an area filter:
   regions are measured with holes kept and no area bound.
