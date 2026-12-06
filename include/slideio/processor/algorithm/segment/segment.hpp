@@ -1321,7 +1321,9 @@ enum class PartitionSource : int32_t {
     InternalWatershed,
     /// One seed per distinct value other than -1 of an `Int64` raster bound to
     /// the run under `auxiliaryName`, normally LayerRasterContent::ObjectAnchor
-    /// of an earlier stage's objects.
+    /// of an earlier stage's objects. Each key should label one connected
+    /// region; a partition denser than `seedScalePx` declares is refused, by
+    /// two checks per tile: its distinct seeds and its seed-adjacency edges.
     AuxiliaryRaster
 };
 
@@ -1504,6 +1506,11 @@ public:
      * @brief Names the bound raster the partition is read from with
      * `AuxiliaryRaster`; empty by default, and ignored with
      * `InternalWatershed`.
+     *
+     * Each key of the raster should label one connected region. A partition
+     * denser than `seedScalePx` declares is refused when the run executes, by
+     * two checks per tile: its distinct seeds, and the edges between seeds
+     * that share a pixel side.
      * @param bindingName The binding's name, UTF-8; not null; copied.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When @p bindingName is null or these
@@ -1537,13 +1544,14 @@ public:
      */
     MultiresolutionParameters& seedScalePx(int32_t scalePx);
     /**
-     * @brief Sets the reach of a seed, in level pixels and Chebyshev distance,
-     * as for `segment.watershed`; 64 by default.
+     * @brief Sets the bound on a seed's reach, in level pixels and Chebyshev
+     * distance; 64 by default.
      *
-     * The bound that makes the internal partition tileable: every pixel must
-     * lie within this distance of the marker its seed grew from. It derives
-     * the halo, 2 * spacing + 2, with `InternalWatershed`; with
-     * `AuxiliaryRaster` the halo is 1.
+     * The bound that makes the internal partition tileable: each seed floods
+     * only its ball, the pixels within min(maximumMarkerSpacingPx,
+     * 2 * seedScalePx) of its lattice point, and no pixel is refused for lying
+     * beyond it. The spacing derives the halo, 2 * spacing + 2, with
+     * `InternalWatershed`; with `AuxiliaryRaster` the halo is 1.
      * @param spacingPx The distance; checked by
      * makeMultiresolutionSegmentation(): 1 to 536870911, the bound
      * `segment.watershed` sets with `unreachedForeground` `"Drop"`.

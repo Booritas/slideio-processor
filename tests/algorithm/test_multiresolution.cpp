@@ -804,9 +804,36 @@ TEST(Multiresolution, SuppliedPartitionWithNoMergeIsLegal) {
 TEST(Multiresolution, FinerPartitionThanDeclaredIsRejected) {
     ts::AnchorSource pixels([](int64_t x, int64_t y) { return y * 4096 + x; });
     const std::string message = anchoredRunMessage(referenceScene(), specOf(auxiliary().seedScalePx(10)), pixels);
+    // The distinct-seed check runs before the edge budget is counted.
+    EXPECT_EQ(message.find("denser than seedScalePx"), std::string::npos) << message;
     const size_t at = message.find("finer than seedScalePx");
     ASSERT_NE(at, std::string::npos) << message;
     // The realised and the declared seed counts.
+    const size_t first = message.find_first_of("0123456789", at);
+    ASSERT_NE(first, std::string::npos) << message;
+    const size_t gap = message.find_first_not_of("0123456789", first);
+    ASSERT_NE(gap, std::string::npos) << message;
+    EXPECT_NE(message.find_first_of("0123456789", gap), std::string::npos) << message;
+}
+
+TEST(Multiresolution, ScatteredPartitionDenserThanDeclaredIsRejected) {
+    // A 64 x 64 one-plane Byte scene at tile 64, seed scale 10: the halo'd rect
+    // declares 2 * (ceil(66 / 10) + 1)^2 = 128 seeds, so at most 384 edges. A
+    // two-key checkerboard has one distinct edge however its keys alternate, so
+    // the keys here are a hash of the pixel into 100 values: within the seed
+    // count, but scattered so most of the 4950 pairs touch somewhere.
+    const auto scene = ts::makeSyntheticScene({{64, 64, 0, 0}}, {slideio::DataType::DT_Byte},
+                                              [](int, int64_t x, int64_t y) { return double((x * 7 + y * 3) % 256); });
+    ts::AnchorSource scattered([](int64_t x, int64_t y) {
+        uint64_t h = static_cast<uint64_t>(x + 1000) * 0x9E3779B97F4A7C15ull ^
+                     static_cast<uint64_t>(y + 1000) * 0xC2B2AE3D27D4EB4Full;
+        h ^= h >> 29;
+        return static_cast<int64_t>(h % 100);
+    });
+    const std::string message = anchoredRunMessage(scene, specOf(auxiliary().seedScalePx(10)), scattered);
+    const size_t at = message.find("denser than seedScalePx");
+    ASSERT_NE(at, std::string::npos) << message;
+    // The tile's edges and the declared bound.
     const size_t first = message.find_first_of("0123456789", at);
     ASSERT_NE(first, std::string::npos) << message;
     const size_t gap = message.find_first_not_of("0123456789", first);

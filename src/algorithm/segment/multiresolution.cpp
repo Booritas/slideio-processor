@@ -150,9 +150,9 @@ constexpr int64_t kStateBytes = 4096;
 // the measured 392 with 30%; the margin also absorbs seedsIn()'s shape
 // blindness, which counts fewer seeds over the sum of many tiles' halo'd
 // areas than their lattices hold. AuxiliaryRaster declares twice per lattice
-// seed. A supplied
-// partition whose keys appear in disconnected places need not be planar, so
-// its edges per node are covered only by that doubling and the density check.
+// seed. A supplied partition whose keys appear in disconnected places need not
+// be planar, up to two edges per pixel, so accumulate() refuses a tile whose
+// edges exceed 3 per declared seed, the planar bound this figure assumes.
 constexpr int64_t kBytesPerSeed = 512;
 
 [[noreturn]] void fail(const std::string& problem) {
@@ -254,11 +254,13 @@ struct PathCost {
 // outer ring and beyond the level), which no seed enters.
 //
 // Each seed computes, on its own, a field over its ball: the pixels within
-// @p radius (Chebyshev) of its lattice point. A pixel's cost is the least
-// PathCost of the 4-connected paths from the marker inside the ball, found by
-// Dijkstra's search from the marker (cost {0, 0}). Each pixel takes the seed
-// of least (cost, Chebyshev distance to the lattice point, squared Euclidean
-// distance, key).
+// @p radius (Chebyshev) of its lattice point. A pixel's cost is the PathCost
+// of a 4-connected path from the marker inside the ball: a label-correcting
+// search from the marker (cost {0, 0}) settles each pixel at a fixed point of
+// the (largest gradient, gradient sum) order. It is deterministic and
+// independent of the context, and need not be the minimum over all paths.
+// Each pixel takes the seed of least (cost, Chebyshev distance to the lattice
+// point, squared Euclidean distance, key).
 // - No seed's field depends on another's: there is no blocking, so a pixel's
 //   seed depends only on the seeds whose ball holds it and on the gradient in
 //   those balls. A seed's field is computed the same way from the same ball
@@ -498,11 +500,8 @@ public:
         // figure of accumulatedStateBytesOver() covers; seedsIn() stays the
         // memory declaration.
         if (values_.partition == PartitionSource::AuxiliaryRaster) {
-            const Rect64 rect = context.haloRectAtLevel();
-            const int64_t s = values_.seedScalePx;
             const auto realised = static_cast<int64_t>(seeding.keyOfSeed.size());
-            const int64_t declared =
-                multiplySaturating(2, multiplySaturating((rect.width + s - 1) / s + 1, (rect.height + s - 1) / s + 1));
+            const int64_t declared = declaredSeeds(context.haloRectAtLevel());
             if (realised > declared) {
                 fail("the partition is finer than seedScalePx declares: " + std::to_string(realised) +
                      " seeds where at most " + std::to_string(declared) + " were declared in one tile");
@@ -519,6 +518,8 @@ public:
         const Rect64 level = context.levelRectAtLevel();
         const int64_t width = halo.width;
         const RasterMask* admitted = context.mask();
+        // The edges this call adds, for the supplied partition's edge budget.
+        const int64_t edgesBefore = graph_.edgeCount();
         // A pixel outside the level, or outside the run's restriction, has no seed.
         const auto seedOf = [&](int64_t lx, int64_t ly) -> int32_t {
             if (!level.contains(Point64{lx, ly}) || (admitted != nullptr && !admitted->test(Point64{lx, ly}))) {
@@ -555,6 +556,18 @@ public:
                         graph_.addShared(key, seeding.keyOfSeed[static_cast<size_t>(neighbour)], 1);
                     }
                 }
+            }
+        }
+        // kBytesPerSeed covers a planar graph, 3 edges per seed. A supplied
+        // partition whose keys recur in scattered places can hold up to two edges
+        // per pixel, so its edges are held to 3 per seed the density check above
+        // declares for the halo'd rect.
+        if (values_.partition == PartitionSource::AuxiliaryRaster) {
+            const int64_t edges = graph_.edgeCount() - edgesBefore;
+            const int64_t bound = multiplySaturating(3, declaredSeeds(halo));
+            if (edges > bound) {
+                fail("the partition is denser than seedScalePx declares: " + std::to_string(edges) +
+                     " edges where at most " + std::to_string(bound) + " were declared in one tile");
             }
         }
     }
@@ -685,6 +698,14 @@ private:
     static int64_t sampleAt(const BlockView& in, int32_t plane, int64_t x, int64_t y) {
         const auto* row = static_cast<const uint8_t*>(in.planeData(plane)) + y * in.planeRowStrideBytes(plane);
         return detail::readSample(row, x, in.planeType(plane)).s;
+    }
+
+    // The seeds a supplied partition may hold in the halo'd rect @p rect: twice
+    // the lattice's (ceil(w / s) + 1) * (ceil(h / s) + 1). Saturates.
+    int64_t declaredSeeds(const Rect64& rect) const {
+        const int64_t s = values_.seedScalePx;
+        return multiplySaturating(2,
+                                  multiplySaturating((rect.width + s - 1) / s + 1, (rect.height + s - 1) / s + 1));
     }
 
     // The seeding both passes share, so they see the same partition.
@@ -1076,8 +1097,9 @@ OperationFactoryPtr makeMultiresolutionFactory() {
         "image segmentation. Angewandte Geographische Informationsverarbeitung XII, 2000:12–23; the published "
         "fusion factor applied to a supplied partition on a synthetic mosaic of known regions, region count and "
         "per-region area exact",
-        "two streaming passes at the analysis level, O(n log n) per halo'd tile for the flood; growth O(E log E) "
-        "per iteration over the seed graph's E edges, the node count falling geometrically");
+        "two streaming passes at the analysis level, O(n log n) per halo'd tile for the flood when no pixel is "
+        "re-expanded; growth O(E log E) per iteration over the seed graph's E edges, the node count falling "
+        "geometrically");
 }
 
 } // namespace detail
