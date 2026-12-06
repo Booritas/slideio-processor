@@ -165,9 +165,12 @@ public:
      * it writes no sink. Results therefore do not depend on the worker count.
      *
      * A global-context operation's instances keep the state its
-     * Operation::accumulatedStateBytes() declares. Before the first pass, the run
-     * reserves from the pool's budget, in one wait, the state of every such
-     * operation's run instance plus the most the tile instances of any one
+     * Operation::accumulatedStateBytes() and Operation::accumulatedStateBytesOver()
+     * declare: the run instance the fixed figure plus the growth over the sum of
+     * the grid's tiles grown by the chain's halo, each tile instance the fixed
+     * figure plus the growth over the largest such tile. Before the first pass,
+     * the run reserves from the pool's budget, in one wait, the state of every
+     * such operation's run instance plus the most the tile instances of any one
      * accumulation pass may hold, and releases it when run() returns, on every
      * path. A pass holds at most 2 x workers tile instances, fewer when what the
      * ceiling leaves beside one tile and the run instances' state holds fewer;

@@ -1,11 +1,14 @@
 # Shipping `segment.multiresolution` — design
 
-**Status:** design, approved for planning. Supersedes the proposal half of the
-[feasibility note](2026-10-11-multiresolution-segmentation.md).
+**Status:** design, approved for planning; implemented 2026-12-06. Supersedes
+the proposal half of the
+[feasibility note](2026-10-11-multiresolution-segmentation.md). The closing
+section, "Amendments, 2026-12-06", records where the implementation departs
+from the body, which is kept as approved.
 **Date:** 2026-10-12
 **Decision:** scale-controlled region segmentation **enters the v1 catalog**,
 which becomes twenty-three operations. UR-SEG-9 gains the entry it lacked and
-SDS 06 §6.10's requirement mapping is a derivation again.
+SDS 06 §6.10's requirement mapping is a derivation again. (amended, see Amendments)
 **Touches:** SDS [05](sds/05-pipeline.md) §5.1, §5.5, §5.7, §5.8 ·
 [06](sds/06-algorithm.md) §6.7, §6.9, §6.10 · [08](sds/08-class-diagrams.md)
 D.6.1 · `requirements.md` UR-SEG-9, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-IMG-11 ·
@@ -26,7 +29,7 @@ note left open and corrects two things it got wrong.
 | **Partition source** | either internal or external, internal by default | the external path makes UR-ALG-6 satisfiable; it costs one enum and one string |
 | **Seed scale vs scale parameter** | both declared, checked before the run *and* after growth | `segment.watershed`'s existing pattern, applied unchanged |
 | **Accumulator type** | integer inputs only; float callers convert explicitly | the quantisation belongs in `pixel.convert_type`, which already owns it |
-| **Memory** | declared per level pixel, enforced in `validate()`, seed scale derivable from the budget | UR-EXE-2 requires independence from slide size |
+| **Memory** | declared per level pixel, enforced in `validate()`, seed scale derivable from the budget (amended, see Amendments) | UR-EXE-2 requires independence from slide size |
 
 Each is argued where it lands below. The one place a reader should look first
 is §5, because it is the decision that stops the operation violating a Must.
@@ -83,7 +86,7 @@ OperationPtr makeMultiresolutionSegmentation(const MultiresolutionParameters&);
 **Declarations.** `arity()` is `Joint` and `requiresUniformTypes()` is `true`,
 because `h_color` sums over bands and one accumulator type must serve all of
 them. `supportedTypes()` is `{Byte, Int8, UInt16, Int16}` — §4. `halo()` is
-`maximumMarkerSpacingPx`. `needsGlobalContext()` is `true`.
+`maximumMarkerSpacingPx`. `needsGlobalContext()` is `true`. (amended, see Amendments)
 
 **The name.** `segment.multiresolution` is the literature's name, so a reader
 who has the Baatz & Schäpe paper in hand finds it. The cost is that
@@ -108,7 +111,7 @@ stating because one is a control and the other is a claim.
 
 | | `seedScalePx` is | Verified by |
 |---|---|---|
-| `InternalWatershed` | **the marker suppression radius**, which is what sets basin size — so MRS does not expose `minimumMarkerDistancePx` separately; this is that parameter, named for what it means here | construction: the seeder is given it |
+| `InternalWatershed` | **the marker suppression radius**, which is what sets basin size — so MRS does not expose `minimumMarkerDistancePx` separately; this is that parameter, named for what it means here (amended, see Amendments) | construction: the seeder is given it |
 | `AuxiliaryRaster` | **a declaration about a partition MRS did not compute**, used to budget memory before reading a pixel | measurement during `accumulate` (§6) |
 
 Collapsing them into one name on the internal path is deliberate. Exposing both
@@ -123,7 +126,7 @@ case the budget of §5 is simply wrong and the run would exceed the ceiling.
 `accumulate` therefore counts the seeds it actually finds and throws when the
 realised density materially exceeds the declared one. For the same reason
 `seedScalePx(0)` is rejected on this path: there is nothing to derive it from
-without reading the partition, and `validate()` runs before any pixel is read.
+without reading the partition, and `validate()` runs before any pixel is read. (amended, see Amendments)
 
 ### Why the partition may come from outside
 
@@ -165,7 +168,7 @@ seed straddling a tile boundary is computed identically by both tiles with no
 communication. Double counting is prevented by the two ownership rules of the
 note's §4.3: node attributes count only pixels inside the owning tile's rect,
 never its halo; an adjacent pixel pair is counted by the tile holding the pixel
-on the canonical side.
+on the canonical side. (amended, see Amendments)
 
 ### `apply` re-seeds, and that doubles the pixel cost
 
@@ -289,7 +292,7 @@ which this operation needs. MRS returns:
 1.5–2× mutable-adjacency allowance; merging takes the union of two neighbour
 lists, so a static CSR figure would understate it. At a 40 px seed scale that is
 0.2 bytes per level pixel, or 1.6 GB for the reference slide's 8×10⁹ pixels,
-which reproduces the note's five-million-seed estimate.
+which reproduces the note's five-million-seed estimate. (amended, see Amendments)
 
 ### What the framework adds
 
@@ -304,7 +307,7 @@ D(s) ≈ 1 + 2s / tileEdge
 
 At a 40 px seed scale against 512 px tiles, 1.16×. The framework knows both
 numbers; the operation knows neither. That division is why the member declares
-per level pixel rather than a total.
+per level pixel rather than a total. (amended, see Amendments)
 
 ### Automatic resolution, and what it costs
 
@@ -320,7 +323,7 @@ less the per-worker tile blocks and store-buffer reservation that `validate()`
 already computes for the existing budget check. On the reference slide at a
 2 GiB ceiling that resolves to **about 44 px**, or 11 µm at 0.25 µm/px —
 nucleus-to-small-cluster scale, which is the right primitive for tissue
-architecture.
+architecture. (amended, see Amendments)
 
 An explicitly given seed scale is never adjusted. It is checked against the same
 inequality and rejected before a pixel is read.
@@ -344,16 +347,16 @@ run, permanently (04 §4.5). The resolved seed scale goes into the run's
 **resolved configuration**, a second record that is written once per run and
 never compared — see
 [analysis resolution](2026-10-13-analysis-resolution.md) §5, which proposes it
-for `analysisLevel` and finds the same need here.
+for `analysisLevel` and finds the same need here. (amended, see Amendments)
 
 With that in place, a run under automatic mode records the number it chose and
-replaying that record reproduces the partition even against a different ceiling.
+replaying that record reproduces the partition even against a different ceiling. (amended, see Amendments)
 
 **There is also an ordering dependency.** `seedScalePx(0)` solves against
 `levelPixels`, so the analysis level must be resolved first. That ordering is
 specified in [analysis resolution](2026-10-13-analysis-resolution.md) §4, and
 until the level request of that note exists, the default level is undefined and
-so is the derived seed scale.
+so is the derived seed scale. (amended, see Amendments)
 
 It also discharges UR-SEG-9's "reported with the result" clause with no new
 mechanism — though the requirement's wording needs amending, since it currently
@@ -378,11 +381,11 @@ against a weighted heterogeneity increase whose units are variance × pixel
 count, so no arithmetic comparison between `scale` and a pixel distance is
 possible. The declared floor catches the stated mistake cheaply, before a pixel
 is read; the post-growth check catches the case where the floor was satisfied
-and the scale still resolved nothing.
+and the scale still resolved nothing. (amended, see Amendments)
 
 That two-level shape is not new. 06 §6.7 declares `maximumMarkerSpacingPx` up
 front *and* throws at runtime when an actual pixel violates it, for the same
-reason: the declaration is checkable and the violation is not.
+reason: the declaration is checkable and the violation is not. (amended, see Amendments)
 
 ## 7. Framework changes
 
@@ -403,7 +406,7 @@ operation-private state per level pixel, excluding input and output blocks — a
 the difference between a whole-level working set and a cross-tile accumulator is
 how `validate()` sums it, which `needsGlobalContext()` and `tileRequirement()`
 already tell it. One member, two users, and §8 of the feasibility note called
-them siblings for this reason.
+them siblings for this reason. (amended, see Amendments)
 
 Adopting §3.2 alone leaves the whole-level note's own fate untouched. It stands
 or falls on 06 §6.7's coarse watershed, as its 2026-10-11 amendment says.
@@ -430,7 +433,7 @@ Beyond it:
 - **Monotonicity** — increasing `scale` decreases region count, on the synthetic
   mosaic and on a real slide.
 - **The seven rejections of §6**, each asserted to fail with its own error rather
-  than to produce a plausible partition.
+  than to produce a plausible partition. (amended, see Amendments)
 - **Round-trip** — `create(name(), parameters())` after `validate()` has
   resolved an automatic seed scale yields an operation that reproduces the run,
   which is the conformance test of 05 §5.1 extended to the write-back.
@@ -458,7 +461,7 @@ a pair, with `readsLayerAsRaster` refining its regions.
 
 | Document | Change |
 |---|---|
-| `requirements.md` | → 0.12. The catalog size appears twice: line 1259 is live and changes; **line 66 is inside the 0.5 changelog and stays at twenty-two on purpose**, because a changelog records what was true then. UR-SEG-9's "v1 ships nothing for it" rationale rewritten; **the "declared by the caller" clause amended** to admit the derived-and-reported case of §5; question 7's amendment row reverted — the mapping is a derivation again |
+| `requirements.md` | → 0.12 (amended, see Amendments). The catalog size appears twice: line 1259 is live and changes; **line 66 is inside the 0.5 changelog and stays at twenty-two on purpose**, because a changelog records what was true then. UR-SEG-9's "v1 ships nothing for it" rationale rewritten; **the "declared by the caller" clause amended** to admit the derived-and-reported case of §5; question 7's amendment row reverted — the mapping is a derivation again |
 | `sds/06-algorithm.md` | catalog table → twenty-three; mapping row UR-SEG-9 → `segment.multiresolution`; the "One row no longer holds" paragraph removed; "Not in v1: scale-controlled region segmentation" replaced by the operation's specification in §6.7; §6.9 row |
 | `sds/05-pipeline.md` | §5.1 member and rule, §5.5 validation, §5.7 seam-load note |
 | `sds/08-class-diagrams.md` | D.6.1 member |
@@ -473,16 +476,141 @@ a pair, with `readsLayerAsRaster` refining its regions.
 - **Band weights default.** Equal weighting across bands is the obvious default
   and is what the paper assumes, but H&E after deconvolution has two meaningful
   channels and a residual, and weighting the residual equally is probably wrong.
-  Left to implementation with a documented default.
+  Left to implementation with a documented default. (amended, see Amendments)
 - **`D(s) ≈ 1 + 2s/tileEdge` is a first-order estimate.** It is the fraction of
   seeds whose extent crosses a tile edge. It is conservative for small seeds and
   should be replaced by a measured figure once an implementation exists, which
-  is what the declared member makes checkable.
+  is what the declared member makes checkable. (amended, see Amendments)
 - **The 320 bytes per seed is an estimate**, carried from the feasibility note's
-  §5 at the pessimistic end of its range. Same remedy.
+  §5 at the pessimistic end of its range. Same remedy. (amended, see Amendments)
 - **Two "materially" thresholds are unquantified.** The post-growth "merged
   essentially nothing" check and the `AuxiliaryRaster` partition-density check
   both reject on a margin this document does not set. A fraction of unmerged
   seeds and a ratio of realised to declared seed count are the obvious forms;
   the numbers, and whether either is a parameter, are not settled here. They
-  are the only two places in §6 where a rejection is not exact.
+  are the only two places in §6 where a rejection is not exact. (amended, see Amendments)
+
+## Amendments, 2026-12-06
+
+`segment.multiresolution` was built on `feat/multiresolution-segmentation` by
+[the plan of 2026-12-06](../plans/2026-12-06-multiresolution-segmentation.md).
+Where it departs from the body above, the body is kept as approved and marked,
+and these rulings hold. The operation as built is specified in SDS
+[06](sds/06-algorithm.md) §6.7, its framework changes in
+[05](sds/05-pipeline.md) §5.1 and §5.5.
+
+**The plan's three decisions.**
+
+1. **The automatic seed scale is resolved by `validate()` through a hook, and
+   the spec's bag is never written.** `Operation::resolveForRun(const
+   RunResolution&)` is called once per `validate()` on the plan's instance of
+   every operation, in chain order, after the level and the grid are laid out
+   and one tile's bytes are known, and before the state declarations are read.
+   `RunResolution` carries the level, the region's level pixels, the grid's
+   largest tile, `haloedPixels` (the sum over the grid's tiles of each tile
+   grown by the chain's halo), `largestHaloedTileArea`, the input plane count
+   and `stateBudgetBytes`: the ceiling less one tile's bytes and less every
+   other global-context operation's figures as they stand at the call. The
+   operation bisects over 1 to `maximumMarkerSpacingPx` on `validate()`'s own
+   inequality, 2 · `accumulatedStateBytes` + `accumulatedStateBytesOver(haloedPixels)`
+   + `accumulatedStateBytesOver(largestHaloedTileArea)` ≤ the budget, and writes
+   the scale into its **own** bag; the run creates its instances from that bag,
+   and `Pipeline::resolvedParameters(index)` exposes it. The spec keeps 0, so
+   §5's staleness argument stands. The inequality is exact for one
+   global-context operation and sufficient but not necessary with several; of
+   two operations that both resolve, the earlier sees the later one's figures
+   unresolved, so all but one should be given an explicit value. §5's ordering dependency is met by construction:
+   the hook runs after the level is resolved. §5's "recorded in the run's
+   resolved configuration" is half done: persisting the resolved bag on the
+   stage record is a follow-up, and [analysis
+   resolution](2026-10-13-analysis-resolution.md) §5 stays open.
+2. **The internal seeder starts from lattice markers, not local maxima**:
+   every level pixel whose x and y are multiples of `seedScalePx`. A flat area
+   has no local maximum inside a tile and would fail the reach check.
+   `seedScalePx` is therefore the lattice's spacing, not a marker suppression
+   radius, and a seed's key is its lattice point, `(y << 32) | x` in level
+   coordinates, not the topmost-leftmost pixel of decision 8; a region keeps its
+   smallest seed key.
+3. **`workingSetBytesPerLevelPixel()` keeps its per-call meaning, and the graph
+   is declared through a new member, `accumulatedStateBytesOver(levelPixels,
+   planeCount)`**, the growth of a global-context operation's state with the
+   level pixels it has seen. The run charges its own instance the figure over
+   the sum of the grid's halo'd tile areas and each tile instance the figure
+   over the largest, and `validate()` refuses a run when one tile's bytes, the
+   sum of the run-instance figures and the largest tile-instance figure exceed
+   the ceiling. That sum replaces §5's D(s): a level pixel near a seam is counted
+   once per tile that sees it, which is what the combined instance holds. This
+   is the role the [whole-level note](2026-10-11-whole-level-operations.md)
+   §3.2's member was given in §5 and §7.
+
+**The seeder as built: the lattice flood.** Each lattice point's marker moves
+to the least gradient of its 3 × 3 neighbourhood when the seed scale s is at
+least 3, the key staying the lattice point's. Each seed then computes its own
+bounded minimax field over a ball of radius R = min(`maximumMarkerSpacingPx`,
+2s), Chebyshev, around its lattice point: a path's cost is the largest gradient
+it enters, then the gradient sum, found by a label-correcting search. No seed
+blocks another. A pixel goes to the candidate seed of least (cost, Chebyshev
+distance to the lattice point, squared Euclidean distance, key). A tile pixel's
+seed therefore depends only on seeds within R and samples within 2R + 1, inside
+the halo of 2 · spacing + 2, not the spacing §2 gave; and every level pixel lies
+in its nearest lattice point's ball, so every pixel has a seed. There is **no
+reach error**: §6's third row, and the "two-level shape" its closing paragraph
+borrows from `segment.watershed`, do not apply to this operation, and
+`maximumMarkerSpacingPx` bounds the balls instead. The watershed's flood is not
+used (it moved to `src/algorithm/detail/flood.hpp` for `segment.watershed`).
+Rejected on the way: the plan's static surface ordered by distance to the
+nearest lattice point, flooded once, because along a straight edge the strip of
+flat pixels whose nearest point lies across the edge outranks the middle of the
+cell, and the first front to touch it floods the strip's whole length; and one
+shared flood, unbounded because on texture a front runs along low-gradient
+channels far from its seed, bounded because a front that stops blocks another's
+path, so a pixel's seed depends on a chain of blockers no finite halo closes.
+Each pixel lies in at most 25 balls. The search may re-expand a pixel under the
+(largest, sum) order, so the catalog note's "O(n log n) per halo'd tile for the
+flood" assumes one settle per pixel and is not an established bound.
+
+**Memory as declared.** Per call, 352 bytes per pixel of the halo'd tile and
+16384 per call, against a measured peak of at most 330 per halo'd pixel at four
+planes and 11983 for a whole call on a 6 × 6 tile. Between calls,
+`accumulatedStateBytes` 4096 plus `seedsIn(pixels)` × 512, with `seedsIn(A)` =
+(⌈√A⌉ / s + 2)², twice per seed with `AuxiliaryRaster`. The 512 replaces §5's
+estimated 320: the meter measures 347, 362 and 392 bytes per seed at seed
+scales 2, 8 and 32, and the analytic bound is 496 under libstdc++'s and libc++'s
+doubling. §5's figure of about 44 px for the reference slide at 2 GiB was
+computed from the old estimate and is not reproduced here.
+
+**The settled thresholds of §11.**
+
+- **The zero-merge rejection is exact and `InternalWatershed` only.** A graph
+  that has an edge and merged nothing fails with "no seeds merged: scale is
+  finer than seedScalePx can express; raise scale or lower seedScalePx". With
+  `AuxiliaryRaster` no merge is legal, since the supplied partition may already
+  be the answer. It is exact in what it counts, but a heuristic as a guard:
+  h_colour is never negative, while h_cmpct and h_smooth can be, so a merge that
+  makes the shape more regular can happen at any scale.
+- **The density rejection is twice the lattice count per tile**, judged by the
+  halo'd rect's shape: at most 2 · (⌈w / s⌉ + 1) · (⌈h / s⌉ + 1) seeds in a w × h
+  rect, not twice `seedsIn` of its area, which refused a legal partition on a
+  thin tile at the level's edge. `seedsIn` stays the memory declaration, and the
+  per-rect bound never exceeds what the largest tile's figure covers.
+- **Band weights default to equal**, normalised to sum 1 over the bands present.
+
+**Other rulings.**
+
+- Both passes honour the run's restriction, so a restricted run segments the
+  restriction alone; a non-convex restriction may cut one region into two
+  objects with the same join key.
+- `minimumRegionSizePx` is an `int64_t`, a linear figure in level pixels compared
+  with the resolved seed scale as §6's first row does, and not an area filter:
+  regions are measured with holes kept and no area bound.
+- `maximumMarkerSpacingPx` runs from 1 to 536870911, the bound
+  `segment.watershed` sets with `"Drop"`; it is a plan value, not derived from
+  the halo's fit in an `int32_t`.
+- The aggregates are exact while they fit: a `UInt16` region above about
+  2.1 × 10⁹ pixels saturates its sum of squares.
+- A failure in a tile surfaces as a `TileError` whose cause is the operation's
+  `InvalidArgumentError`.
+- The catalog is twenty-seven operations, not twenty-three, because other
+  operations landed first; requirements went to 0.21, not 0.12, and UR-SEG-9's
+  clause now reads "declared by the caller, or derived from the memory ceiling
+  and reported with the result".

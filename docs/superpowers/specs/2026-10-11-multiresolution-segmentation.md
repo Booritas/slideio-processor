@@ -1,6 +1,9 @@
 # Multiresolution segmentation — partition-seeded, as a global-context operation
 
-**Status:** design note. Nothing amended; §3–§7 are a proposal.
+**Status:** decided, see [the design](2026-10-12-multiresolution-segmentation-design.md),
+which ships the proposal as `segment.multiresolution` (implemented 2026-12-06)
+and corrects §7's cost table; its closing section records the amendments made
+while building it. The note below is kept as written.
 **Date:** 2026-10-11
 **Question:** can Baatz & Schäpe multiresolution segmentation be implemented in
 the current design, and how?

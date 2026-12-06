@@ -115,6 +115,16 @@ outright. The sentinel stays out of the arithmetic type.
 virtual int64_t workingSetBytesPerLevelPixel() const;   // default 0
 ```
 
+> **Amended 2026-12-06.** The multiresolution segmentation design (2026-10-12
+> §5) adopted this member alone, to declare its region graph per level pixel.
+> That role is now taken by `Operation::accumulatedStateBytesOver(levelPixels,
+> planeCount)`, the growth of a global-context operation's state with the level
+> pixels it has seen, charged over the grid's halo'd tiles (SDS
+> [05](sds/05-pipeline.md) §5.1, §5.5). `workingSetBytesPerLevelPixel()` keeps
+> the meaning SDS 05 §5.1 gives it, one call's working memory per pixel of its
+> rect, and the multiresolution row of the table below is history: that
+> operation is not whole-level.
+
 This is the member that turns *"it fits at level 4"* from folklore into
 something checkable, and it is what separates two whole-level algorithms that
 differ by an order of magnitude:

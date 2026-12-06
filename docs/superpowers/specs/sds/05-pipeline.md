@@ -158,6 +158,19 @@ public:
                           int64_t joinKey);
 };
 
+/// What validate() has laid out when it gives an operation its one chance to
+/// resolve a parameter of its own (seedScalePx of segment.multiresolution).
+/// A plain value.
+struct RunResolution {
+    int32_t level;                  // the analysis level
+    int64_t levelPixels;            // the rect the grid tiles, in level pixels
+    int64_t tileWidth, tileHeight;  // the grid's largest tile
+    int64_t haloedPixels;           // Σ over the grid's tiles of each tile grown by the chain's halo
+    int64_t largestHaloedTileArea;  // the largest tile grown by the chain's halo
+    int32_t planeCount;             // the operation's input plane count at its chain position
+    int64_t stateBudgetBytes;       // what this operation's state may take; never negative
+};
+
 class Operation {
 public:
     virtual ~Operation();
@@ -182,6 +195,9 @@ public:
     virtual void accumulate(const OperationContext& context);
     virtual void combine(const Operation& other);
     virtual void finalizeAccumulation();
+    // Called once per validate(), before the state declarations are read; the
+    // only call that may change parameters() and those declarations.
+    virtual void resolveForRun(const RunResolution& resolution);      // nothing
 
     // Layout and output declarations; the defaults are those of an ordinary
     // tiled, raster-only operation.
@@ -193,6 +209,8 @@ public:
     virtual const char* origin() const;                               // ""
     virtual int64_t workingSetBytesPerTile() const;                   // 0
     virtual int64_t accumulatedStateBytes(int32_t planeCount) const;  // 0
+    virtual int64_t accumulatedStateBytesOver(int64_t levelPixels,
+                                              int32_t planeCount) const;  // 0
     virtual bool objectsAreEightConnected() const;                    // false
 
     // Object-producing operations only: called once for every object the
@@ -283,6 +301,46 @@ produces a raster overrides none of them:
   working-set figures cover during a call, and defaults to 0. The run reserves
   it for the instances it keeps (5.5, "Memory"; 5.9) and is refused before it
   starts when it does not fit the memory ceiling.
+- `accumulatedStateBytesOver(levelPixels, planeCount)` — for a global-context
+  operation whose state grows with the level it has seen, the bytes one
+  instance's state grows by beyond `accumulatedStateBytes()`: after
+  `accumulate()` on tiles covering `levelPixels` level pixels in all, halos
+  included, and after `combine()` with instances that together cover that
+  many. It must not decrease as `levelPixels` grows, a negative count counts
+  as 0, and it defaults to 0, so every operation that keeps bounded state is
+  unchanged. The run charges each tile instance the figure over the grid's
+  largest tile grown by the chain's halo, and its own instance the figure over
+  the sum of every tile of the grid so grown (5.5, "Memory"). It is what makes
+  a region graph declarable: `segment.multiresolution` holds one node per seed,
+  and the seeds grow with the level (`06-algorithm.md` 6.7).
+- `resolveForRun(resolution)` — the operation's one chance to resolve a
+  parameter of its own from what `validate()` has laid out; it does nothing by
+  default. `validate()` calls it once, on the plan's instance of every operation
+  in chain order, after the level and the grid are laid out and one tile's bytes
+  are known, and before the state declarations are read for the budget check
+  (5.5). It is the only call that may change `parameters()` and the two state
+  declarations; every other declaration, `halo()` and the working sets
+  included, has been read by then and must not change. A value it resolves is
+  written into the operation's own bag, so that
+  `OperationCatalog::create(name(), parameters())` yields an operation that
+  resolves nothing further; the run creates its global-context instances that
+  way, and `Pipeline::resolvedParameters` exposes the bag (5.5). The spec's bag
+  is never written: it defines staleness ([analysis
+  resolution](../2026-10-13-analysis-resolution.md) §5). An
+  `InvalidArgumentError` it throws refuses the run. `RunResolution` carries the
+  level, the region's level pixels, the grid's largest tile, the halo'd pixels
+  `validate()` evaluates the state declarations at (`haloedPixels`, the sum over
+  the grid's tiles, and `largestHaloedTileArea`), the operation's input plane
+  count, and `stateBudgetBytes`: the ceiling less one tile's bytes and less every
+  other global-context operation's run-instance and tile-instance figures as
+  they stand at the call, never negative. `validate()` accepts the operation's
+  state when `accumulatedStateBytes` plus the growth over `haloedPixels`, plus
+  `accumulatedStateBytes` plus the growth over `largestHaloedTileArea`, fits in
+  that budget. The inequality is exact for one global-context operation in a
+  chain, and sufficient but not necessary with several: two operations that
+  both resolve each see the other's figures as they stand, an operation later
+  in the chain still unresolved, so all but one of them should be given an
+  explicit value.
 - `objectsAreEightConnected()` — for an operation producing objects, true
   when two of its pixels touching only at a corner belong to one object. The
   executor tells the seam merger, per target layer, so that fragments of such
@@ -296,13 +354,28 @@ allocations it cannot see, such as the backend's internal buffers, declares
 that library's share from the library's source; when the backend gives each of
 its threads its own buffers, the figure includes one share per backend thread.
 The two working-set figures are per call; memory an operation keeps between
-calls is what `accumulatedStateBytes()` declares, an upper bound the
-reservation trusts. A global-context operation whose state grows with the
-tiles it has seen cannot declare an honest bound and must keep its state
+calls is what `accumulatedStateBytes()` and `accumulatedStateBytesOver()`
+declare, upper bounds the reservation trusts. A global-context operation whose
+state grows with the tiles it has seen declares that growth through
+`accumulatedStateBytesOver()`; one whose state grows with anything else, such as
+the objects it has seen, cannot declare an honest bound and must keep its state
 bounded.
 
+**A global-context accumulator must be exactly associative under `combine`**,
+or the operation restricts `supportedTypes()` until it is. The run folds the
+per-tile instances in canonical tile order (5.8), but an operation whose state
+is a graph cannot afford to hold one instance per tile until the fold, so the
+fold order cannot be what keeps its result independent of the worker count
+(UR-QA-3); its arithmetic must. It is 5.8's rule for reductions, written for
+the group that lacked it. `segment.multiresolution` accumulates integer
+aggregates in `int64_t` and therefore takes `Byte`, `Int8`, `UInt16` and
+`Int16` only: a sum of squares of wider integers could overflow, and float
+sums regroup with the tiles (`06-algorithm.md` 6.7).
+
 Every declaration, these included, must be constant for the life of the
-operation; the framework reads them once, before the run.
+operation; the framework reads them once, before the run. The one exception is
+`resolveForRun()`, which runs before the framework reads `parameters()` and the
+state declarations, and may change them then.
 
 **Every object passes through its producer's `finishObject`.** An object found
 whole in one tile and the same object merged from seam fragments (5.7) reach
@@ -563,6 +636,8 @@ public:
     virtual int32_t outputPlaneCount(int32_t inputPlaneCount) const;  // inputPlaneCount
     virtual int64_t workingSetBytesPerTile() const;                   // 0
     virtual int64_t accumulatedStateBytes(int32_t planeCount) const;  // 0
+    virtual int64_t accumulatedStateBytesOver(int64_t levelPixels,
+                                              int32_t planeCount) const;  // 0
 };
 using OperationFactoryPtr = std::shared_ptr<OperationFactory>;
 
@@ -591,6 +666,8 @@ public:
     int32_t outputPlaneCount(const char* name, int32_t inputPlaneCount) const;
     int64_t workingSetBytesPerTile(const char* name) const;
     int64_t accumulatedStateBytes(const char* name, int32_t planeCount) const;
+    int64_t accumulatedStateBytesOver(const char* name, int64_t levelPixels,
+                                      int32_t planeCount) const;
 
     /// Emits the operation-by-type support matrix as CSV, generated from the
     /// same declarations the runtime enforces.
@@ -647,11 +724,13 @@ operation's `name()`, `arity()`, `requiresUniformTypes()`, `supportedTypes()` or
 `producesObjects()` differs from the factory's, naming the field. Those five do
 not depend on the parameters, so the factory can state them exactly. `halo()`,
 `tileRequirement()`, `workingSetBytesPerLevelPixel()`, `outputPlaneCount()`,
-`workingSetBytesPerTile()` and `accumulatedStateBytes()` can — a box filter's
+`workingSetBytesPerTile()`, `accumulatedStateBytes()` and
+`accumulatedStateBytesOver()` can — a box filter's
 halo is its `radius` parameter, a median's window copy grows with its kernel,
-a histogram's state with its bin count — and a factory sees no
+a histogram's state with its bin count, a region graph with its seed scale —
+and a factory sees no
 parameters when asked. On a factory, and through the matching catalog queries,
-those six therefore describe the operation built from **default** parameters,
+those seven therefore describe the operation built from **default** parameters,
 and are not compared; the operation instance is authoritative for its own
 parameters, and `Pipeline::validate()` asks the instance. An exception other
 than a `ProcessorError` thrown by a factory surfaces as `InternalError` with the
@@ -883,6 +962,14 @@ public:
     /// (`03-storage.md` 3.3).
     int32_t analysisLevel() const;
 
+    /// The parameters operation `index` runs with: the spec's bag with what the
+    /// operation resolved for this run (`Operation::resolveForRun`, 5.1)
+    /// written in. Valid after validate() and until the next validate() or
+    /// binding call; `spec().operationParameters(index)` stays the bag the spec
+    /// was given. Before a successful validate(), or for an index out of
+    /// range, throws `InvalidArgumentError`.
+    const OperationParameters& resolvedParameters(int32_t index) const;
+
     /// Lazy: evaluated per requested block. Construction computes no pixels,
     /// and the result is a valid input to another Pipeline.
     std::shared_ptr<slideio::Scene> asScene() const;
@@ -1087,11 +1174,17 @@ mis-specified stage fails in seconds rather than hours. Each failure is an
    size; otherwise the message names its binding. An auxiliary that would
    fail on its first tile is refused here instead.
 10. Whole-level layout, budget and level, then the per-tile memory check (below).
+11. Each operation's `resolveForRun()` (5.1), in chain order, given the level,
+    the grid and the budget left beside one tile and the other global-context
+    operations' state; an `InvalidArgumentError` it throws refuses the run.
+12. The accumulated-state check (below, "Memory"), over the declarations as
+    the operations resolved them.
 
 The results (resolved level, target layer per operation, plane types per step,
-the grid) are cached until the next binding call or the next `validate()`.
-`run` and `runInto` call `validate()` first, and `analysisLevel()` before a
-successful `validate()` throws `InvalidArgumentError`.
+the grid, the operations as they resolved themselves) are cached until the next binding call or the next `validate()`.
+`run` and `runInto` call `validate()` first, and `analysisLevel()` and
+`resolvedParameters()` before a successful `validate()` throw
+`InvalidArgumentError`.
 
 **Target layers.** For an operation whose `producesObjects()` (5.1) is true,
 the `"targetLayer"` string parameter must name a layer bound with `bindLayer`.
@@ -1225,22 +1318,37 @@ largest working set.
 The working-set figures do not cover memory an operation keeps between calls.
 A global-context operation's instances do: the run's instance and the per-tile
 instances the ordered fold holds while they wait for their predecessors (5.8),
-each with the state `accumulatedStateBytes(planeCount)` declares, such as a
-thresholding operation's per-channel histograms. `planeCount` is the plane
-count of the operation's input step, and the plan records the figure of every
-global-context operation, clamped at 0. The state is accounted in three ways.
+such as a thresholding operation's per-channel histograms or a region graph.
+Each operation has two figures, read after `resolveForRun()`, with `planeCount`
+the plane count of its input step and each declaration clamped at 0:
 
-- `validate()` refuses a run when one tile's bytes, the sum of those states and
-  one more instance of the largest exceed the ceiling (the sum saturates).
-  The `InvalidArgumentError` names the operation with the largest state, the
-  bytes and the ceiling. With no global-context operation the term is 0.
-- The run reserves the sum of the states, for the run's instances, and the most
-  the tile instances of any one accumulation pass may hold, with one
-  `reserveOrWait` before its first pass, and releases it when `run()` returns,
-  on every path (5.9).
+```
+haloArea(t)   = tile t's area grown by the chain's halo
+tileInstance  = accumulatedStateBytes(planeCount)
+              + accumulatedStateBytesOver(max over t of haloArea(t), planeCount)
+runInstance   = accumulatedStateBytes(planeCount)
+              + accumulatedStateBytesOver(Σ over t of haloArea(t), planeCount)
+```
+
+A tile instance covers at most the largest halo'd tile; the run's instance
+covers every halo'd tile, so a level pixel near a seam is counted once per tile
+that sees it, which is what an instance combined from those tiles holds. The
+plan records both figures of every global-context operation (the sums
+saturate). The state is accounted in three ways.
+
+- `validate()` refuses a run when one tile's bytes, the sum of the run-instance
+  figures and the largest tile-instance figure exceed the ceiling, or when that
+  sum saturates, even under a ceiling of `int64_t`'s maximum. The
+  `InvalidArgumentError` names the operation with the largest run-instance
+  figure, the bytes and the ceiling. With no global-context operation the term
+  is 0.
+- The run reserves the sum of the run-instance figures, for the run's
+  instances, and the most the tile instances of any one accumulation pass may
+  hold, with one `reserveOrWait` before its first pass, and releases it when
+  `run()` returns, on every path (5.9).
 - A pass admits at most as many live tile instances, in flight or held by the
   fold, as that figure allows: twice the worker count, or fewer when what the
-  ceiling leaves beside one tile and the sum of the states holds fewer (5.8).
+  ceiling leaves beside one tile and the run instances hold fewer (5.8).
 
 An instance's state beyond its declaration is not covered by the ceiling.
 
@@ -2031,6 +2139,16 @@ spans two to four tiles, so under incremental close its fragments live only
 until those tiles finish: the resident set is proportional to the frontier of
 in-flight tiles, which is bounded by worker count, not by slide size.
 
+**A global-context segmentation inverts that load.** The 5% figure is a
+nucleus's: objects tens of pixels across against tiles of hundreds.
+`segment.multiresolution` at level 0 produces regions of hundreds of pixels
+across, the size of the tiles themselves, so nearly every region it emits
+touches a seam and goes through the merger. That is not a correctness problem,
+since residency is bounded by the frontier and spilling (below) still applies,
+but it is the opposite of the load this section was sized against, and a
+profile of such a run should expect the merger, not the operation, to dominate
+the final pass.
+
 This also removes the tension between UR-SEG-3 and UR-EXE-2 that the
 end-of-pass design created. UR-SEG-3's acceptance criterion requires identical
 results across at least three tile sizes, so the test suite deliberately runs
@@ -2243,7 +2361,8 @@ completion order.
 g₁ < g₂ < …, a run makes one accumulation pass per gᵢ, then the final pass.
 Pass *i* evaluates operations 1…gᵢ−1, which are already finalised, and calls
 `accumulate` on a fresh instance of operation gᵢ per tile
-(`OperationCatalog::create(name, parameters)`). The per-tile instances fold into
+(`OperationCatalog::create(name, parameters)`, with the bag of the plan's
+instance, which holds what `resolveForRun()` resolved, never the spec's). The per-tile instances fold into
 the run's instance in canonical order, then `finalizeAccumulation()` is called.
 The final pass applies the whole chain with the finalised instances, and
 `tilesTotal` counts every pass (passes × `tileCount`). Each run creates fresh
@@ -2332,9 +2451,11 @@ order, so dispatch is ordered and completion is free.
 
 **Reservations of a global-context run.** Beside each tile's own reservation
 (5.5), a run with global-context operations takes one run-level reservation of
-`Σ state + max over passes (cap × state)`, where *state* is the operation's
-`accumulatedStateBytes()` and *cap* is the pass's bound on live tile instances
-(5.8). It makes one `reserveOrWait` before the first pass and holds the bytes
+`Σ runState + max over passes (cap × tileState)`, where *runState* and
+*tileState* are the operation's run-instance and tile-instance figures (5.5,
+"Memory"), `accumulatedStateBytes()` plus `accumulatedStateBytesOver()` over the
+grid's halo'd tiles and over its largest halo'd tile, and *cap* is the pass's
+bound on live tile instances (5.8). It makes one `reserveOrWait` before the first pass and holds the bytes
 until `run()` returns, on every path; no pass reserves anything of its own.
 Concurrent runs with global-context operations whose executors share one
 budget, through one pool, whose ceiling is below the sum of their run

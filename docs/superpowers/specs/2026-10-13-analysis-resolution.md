@@ -177,6 +177,15 @@ The declared form stays exactly as it is. The resolved form is a second JSON
 column on the stage record (03 §3.12), written once per run, never compared.
 Replay reads the resolved form; staleness compares the declared form.
 
+> **Amended 2026-12-06.** Part of the resolved form exists, for operation
+> parameters: `Operation::resolveForRun()` lets an operation resolve a value of
+> its own in `validate()` and write it into its own bag, never the spec's, and
+> `Pipeline::resolvedParameters(index)` returns that bag; the run creates its
+> instances from it (SDS [05](sds/05-pipeline.md) §5.1, §5.5).
+> `segment.multiresolution` resolves its seed scale this way. Persisting the
+> resolved bag on the stage record, the second column above, is open: until it
+> is done a derived value is reported by the pipeline and not recorded.
+
 **04 §4.4 has a related bug.** It records
 
 ```cpp

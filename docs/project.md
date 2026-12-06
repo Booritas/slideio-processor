@@ -148,7 +148,7 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
   regions touching across a seam stay apart. The segmenters measure at most
   three channels besides the one they segment. The catalog closes at
   twenty-four operations (it grew by two in requirements 0.14: the distance
-  transform and hole filling; it has since grown to twenty-six, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
+  transform and hole filling; it has since grown to twenty-seven, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
   (`OperationContext::sourceInput()`), not planes earlier steps transformed.
   **Delivered** as PR #15 (merged 2026-11-19).
 - **Plan C review follow-up** — the PR #15 review findings deferred to one PR
@@ -536,7 +536,23 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
   — whether Baatz & Schäpe region merging fits this design. It does, seeded
   from a partition rather than from pixels: the fusion factor depends only on
   additive per-segment aggregates, so growth needs no pixels and the existing
-  global-context contract carries it at level 0. Design note; nothing amended.
+  global-context contract carries it at level 0. **Decided** by
+  [the design](superpowers/specs/2026-10-12-multiresolution-segmentation-design.md),
+  which ships it as `segment.multiresolution`, the catalog's twenty-seventh
+  operation (requirements 0.21 amends UR-SEG-9), with
+  [its plan](superpowers/plans/2026-12-06-multiresolution-segmentation.md). The
+  framework gains `Operation::accumulatedStateBytesOver`, so a state that grows
+  with the level is reserved and refused before a run, and
+  `Operation::resolveForRun`, through which `validate()` lets the operation
+  derive its seed scale from the memory ceiling; `Pipeline::resolvedParameters`
+  exposes it. The design's closing section records the amendments made while
+  building it: lattice seeds with bounded per-seed minimax fields, the state
+  declaration, the settled thresholds. **Implemented** on
+  `feat/multiresolution-segmentation` (2026-12-06), not yet merged.
+  - **Follow-up: persist the resolved bag** on the stage record, the resolved
+    configuration of the
+    [analysis-resolution note](superpowers/specs/2026-10-13-analysis-resolution.md)
+    §5; until then a derived seed scale is reported by the pipeline only.
 - [Label rasters as geometry](superpowers/specs/2026-10-11-label-raster-geometry.md)
   — whether objects should be stored as an id-filled raster in HDF5 instead of
   polygons. Yes as a persisted companion to the object table: the anchor raster

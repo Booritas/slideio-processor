@@ -4,9 +4,27 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.20 (draft) |
-| **Date** | 2026-12-05 |
+| **Version** | 0.21 (draft) |
+| **Date** | 2026-12-06 |
 | **Status** | For review |
+
+**Changes in 0.21** — **UR-SEG-9 amended and answered**: the seed scale is
+"declared by the caller, *or derived from the memory ceiling and reported with
+the result*". The v1 catalog grew by one operation, `segment.multiresolution`,
+from twenty-six to twenty-seven: partition-seeded Baatz & Schäpe region merging
+as a global-context operation (SDS `06-algorithm.md` §6.7, §6.10; design
+`superpowers/specs/2026-10-12-multiresolution-segmentation-design.md`, with its
+amendments of 2026-12-06). When the caller gives no seed scale, validating the
+run derives the finest one whose region graph fits the memory ceiling, and
+`Pipeline::resolvedParameters` reports it (SDS `05-pipeline.md` §5.1, §5.5);
+recording it on the stage record is a follow-up. The amendment, not a new
+requirement, because what the clause protects, a seed scale the caller can see
+and a request finer than it refused, is unchanged; a derived scale is the
+answer UR-EXE-2 needs, since at a fixed scale the graph grows with the slide.
+The 0.11 entry's "first **Should** with no entry in the v1 catalog" stays as
+written: it records what was true then. Open question 7's resolution is amended
+accordingly: the two columns of SDS 06 §6.10 exhaust each other again. No
+requirement was added or renumbered.
 
 **Changes in 0.20** — **UR-SEG-6 amended**: calibrated units use the resolution
 metadata reported by SlideIO, *or the pixel size the caller sets on the workspace*.
@@ -630,9 +648,9 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   under caller control.
 
   The segmentation shall be **initialised from a partition rather than from
-  individual pixels**, and the **seed scale shall be declared by the caller and
-  reported with the result**, because it bounds the finest boundary the output
-  can express. A scale parameter finer than the declared seed scale can express
+  individual pixels**, and the **seed scale shall be declared by the caller, or
+  derived from the memory ceiling and reported with the result**, because it
+  bounds the finest boundary the output can express. A scale parameter finer than the declared seed scale can express
   shall be **rejected with a diagnostic naming both values**, and never
   satisfied approximately.
   *Acceptance:* on synthetic mosaics whose regions are coarser than the seed
@@ -661,16 +679,21 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > reveals.
 
   > **This requirement states a capability, not an algorithm.** Baatz & Schäpe
-  > region merging seeded from a partition is the assessed candidate
-  > (`superpowers/specs/2026-10-11-multiresolution-segmentation.md`); nothing
-  > here obliges that choice.
+  > region merging seeded from a partition is what v1 ships for it,
+  > `segment.multiresolution` (SDS `06-algorithm.md` §6.7; design
+  > `superpowers/specs/2026-10-12-multiresolution-segmentation-design.md`, after
+  > the assessment in `superpowers/specs/2026-10-11-multiresolution-segmentation.md`);
+  > nothing here obliges that choice.
 
   > **No documented user need drives this** — unlike every other requirement in
   > this document, it was raised by a design assessment. It is recorded as a
-  > *Should*, and **v1 ships nothing for it** (SDS `06-algorithm.md` §6.10),
-  > which makes it the first Should here without a catalog entry. The gap is
-  > deliberate and should be closed in one direction or the other — an
-  > operation, or a downgrade — before v1 ships.
+  > *Should*. Until 0.21 v1 shipped nothing for it, which made it the first
+  > Should here without a catalog entry; the gap was closed in the direction of
+  > an operation, `segment.multiresolution` (SDS `06-algorithm.md` §6.10).
+  > When the caller gives no seed scale the run derives the finest one whose
+  > state fits the memory ceiling, so the same slide at another ceiling gives
+  > another partition; the derived value is reported with the result
+  > (`Pipeline::resolvedParameters`, SDS `05-pipeline.md` §5.5).
 
 - **UR-SEG-10 (Should)** — Tissue regions' outlines shall be simplifiable to
   a caller-given tolerance and their holes below a caller-given area removable,
@@ -1407,7 +1430,7 @@ issued keeps its number here as a gap and appears in the table below — questio
 | Conditions on question 3's closure | The direction holds **only if** three things are done, and the closure should be reopened if any is refused. **(1)** The scene-source plan lands in SlideIO. **Delivered**: merged as SlideIO PR #86 on 2026-10-17. **(2)** `CVScene::initializeSceneBlock` is fixed upstream: it sizes a block from channel **0**'s type regardless of which channels were asked for, so a mixed-type scene silently returns a mis-sized block, and for a source-backed scene that is a buffer overrun rather than a wrong answer. **Partly met in the same PR**: a block is now typed by the first channel requested (`CVScene::blockDataType`), for every driver, so a same-type request on a channel other than 0 is correct. A request mixing types is rejected only by the computed-scene adapter; every other driver still returns a block typed by the first channel. **Open**: filed as SlideIO #90. **(3)** `makeTransformationCopy`'s undiagnosed downcast is fixed: a public abstract class whose misuse is silent undefined behaviour must either reject unknown subclasses or stop being public. **Open**: filed as SlideIO #89. **Amended in 0.12:** the closure stands while (2) and (3) are open, and is reopened only if either fix is refused. Neither gap reaches `slideio-processor`: computed scenes already reject mixed-type requests, and the library never subclasses `Transformation`. |
 | OME-TIFF and mixed channel types (was question 16) | **Not accepted.** One OME-XML `Pixels` element states one type for every channel it holds, so `convertScene` raises `slideio::RuntimeError` for an OME-TIFF channel range of mixed types (SlideIO PR #86; before it, such a file was written and its metadata contradicted its pixels). A computed scene with mixed output types exports to OME-TIFF one same-type channel range per file through `ConverterParameters::setChannelRange`. SVS is stricter: it checks every channel of the scene and ignores the channel range, so a mixed-type scene cannot be exported to SVS at all. UR-IMG-9 is unaffected: it constrains what the library carries, not what one file format can hold. |
 | Mixed channel types are read one channel per call | Not a loss, and worth recording because it looks like one. `cv::Mat` carries one depth for all its channels, so no single `readBlock` can deliver a block spanning `Byte` and `Float32` — a restriction of every SlideIO scene, not of computed ones. Each channel reads back losslessly on its own call, `SceneMetadata::channelDataTypes` declares the mix so a consumer can group its requests, and `core::BlockView` is planar with a `DataType` per plane for exactly this reason (SDS 01 §1.8, SDS 05). |
-| The v1 algorithm catalog (was question 7) | **Amended 2026-12-03 (0.19):** twenty-six operations; UR-PIX-5 now covers multi-class Otsu and percentile thresholding, and `pixel.threshold_multi_otsu` and `pixel.threshold_percentile` were added, histogram thresholds like `pixel.threshold_otsu` that take the cut-off from the slide's own histogram. **Amended 2026-11-26 (0.16):** twenty-four operations; UR-PIX-9 added `pixel.remove_large_objects`, which drops stained areas too large to be nuclei before `segment.watershed`. **Amended 2026-11-25 (0.14):** twenty-three operations; UR-PIX-7 and UR-PIX-8 added `pixel.distance_transform` and `pixel.fill_holes`, which `segment.watershed` and the mask-cleaning pipelines need. The counts and the requirement ranges in the older entries below are as they stood then. **Amended 2026-11-19 (0.13):** twenty-one operations; `measure.object_measurements` was withdrawn because the segmenters measure their own objects, and UR-SEG-5 now maps to their measurement selection; see SDS `06-algorithm.md` §6.10. As first resolved: closed at twenty-two operations, enumerated with arity and halo in SDS `06-algorithm.md` §6.10. The list is UR-PIX-1..6, UR-IMG-13 and UR-SEG-1..7 exhausted rather than a selection from them — every entry answers a Must or Should, and every Must and Should has an entry or a framework mechanism. Ten filter and morphology operations received catalog names for the first time, which is durable contract because a stage records the name and replays it (UR-STG-4). **Amended in 0.11:** UR-SEG-9 was added after this resolution was taken, and v1 ships no operation for it, so the two columns no longer exhaust each other. The catalog remains closed at twenty-two; what changed is that the closure is now a decision rather than a derivation, and SDS 06 §6.10 records it as such. |
+| The v1 algorithm catalog (was question 7) | **Amended 2026-12-06 (0.21):** twenty-seven operations; UR-SEG-9 is answered by `segment.multiresolution`, partition-seeded Baatz & Schäpe region merging, so the two columns of SDS `06-algorithm.md` §6.10 exhaust each other again and the closure is a derivation once more, not only a decision. **Amended 2026-12-03 (0.19):** twenty-six operations; UR-PIX-5 now covers multi-class Otsu and percentile thresholding, and `pixel.threshold_multi_otsu` and `pixel.threshold_percentile` were added, histogram thresholds like `pixel.threshold_otsu` that take the cut-off from the slide's own histogram. **Amended 2026-11-26 (0.16):** twenty-four operations; UR-PIX-9 added `pixel.remove_large_objects`, which drops stained areas too large to be nuclei before `segment.watershed`. **Amended 2026-11-25 (0.14):** twenty-three operations; UR-PIX-7 and UR-PIX-8 added `pixel.distance_transform` and `pixel.fill_holes`, which `segment.watershed` and the mask-cleaning pipelines need. The counts and the requirement ranges in the older entries below are as they stood then. **Amended 2026-11-19 (0.13):** twenty-one operations; `measure.object_measurements` was withdrawn because the segmenters measure their own objects, and UR-SEG-5 now maps to their measurement selection; see SDS `06-algorithm.md` §6.10. As first resolved: closed at twenty-two operations, enumerated with arity and halo in SDS `06-algorithm.md` §6.10. The list is UR-PIX-1..6, UR-IMG-13 and UR-SEG-1..7 exhausted rather than a selection from them — every entry answers a Must or Should, and every Must and Should has an entry or a framework mechanism. Ten filter and morphology operations received catalog names for the first time, which is durable contract because a stage records the name and replays it (UR-STG-4). **Amended in 0.11:** UR-SEG-9 was added after this resolution was taken, and v1 ships no operation for it, so the two columns no longer exhaust each other. The catalog remains closed at twenty-two; what changed is that the closure is now a decision rather than a derivation, and SDS 06 §6.10 records it as such. |
 | Watershed in v1 (was question 7) | **Marker-controlled watershed is in v1**; unseeded watershed is not. The earlier exclusion rested on basin reach being unbounded, which is true only of the unseeded variant. With markers, a basin grows until it meets a neighbour, so reach is bounded by marker spacing (~28 px for nuclei at 0.25 µm/px) rather than by component size — a clump inside a fifty-tile sheet is still a local decision. `maximumMarkerSpacingPx` derives the halo and is enforced: a pixel further than that from any marker in context throws, which keeps UR-QA-2 exact rather than letting the result depend on tile position. Unseeded watershed stays out, and not as a deferral — it needs a post-merge pass the design does not have. |
 | Multi-resolution coarse-to-fine (arising from question 7) | A supported pattern, not a user-assembled workaround. A coarse stage runs at a level where the whole slide fits (10⁸ px at level 3–4) and writes regions; a fine stage binds those regions as an auxiliary **raster** — pixels, not a go/no-go mask — and segments detail the coarse level could not resolve. New `core::TileRasterSource` and `makeLayerRasterSource`, `Pipeline::auxiliaryRaster`, `OperationContext::auxiliary`, `StageDefinition::readsLayerAsRaster`. Per-tile and lazy, like the restriction mask it sits beside. The two halves are correct for different reasons — the coarse because the slide fits, the fine because marker flooding is local — and neither inherits the other's argument. Topology is fixed by the coarse pass: refinement moves boundaries, never adds or removes them. |
 | Persisted rasters have no parent requirement | Open action. UR-RES-7 requires label and probability maps be *obtainable* as a multi-resolution raster — a lazy scene or a pyramidal TIFF — and the design satisfies it. It does not require them to be **stored as stage products**, with attribution, discard-on-re-run and derived staleness, which is what SDS §3.8 adds. The capability exists because products without a contour — a distance transform, a probability surface, a background estimate — cannot be expressed as objects and so had no way to cross a stage boundary at all. Two consequences need requirement-level decisions rather than design ones: **UR-STG-9's archivable unit changes** from one `.store` file to the workspace directory, and **there is no disk budget anywhere** to bound what rasters may consume, against UR-EXE-2's memory ceiling. |

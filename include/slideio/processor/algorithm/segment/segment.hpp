@@ -1545,8 +1545,8 @@ public:
      * the halo, 2 * spacing + 2, with `InternalWatershed`; with
      * `AuxiliaryRaster` the halo is 1.
      * @param spacingPx The distance; checked by
-     * makeMultiresolutionSegmentation(): 1 to 536870911, so the halo fits an
-     * `int32_t`.
+     * makeMultiresolutionSegmentation(): 1 to 536870911, the bound
+     * `segment.watershed` sets with `unreachedForeground` `"Drop"`.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When these parameters are moved-from.
      * @par Thread-safety

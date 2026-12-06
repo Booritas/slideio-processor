@@ -187,6 +187,17 @@ the operation and the parameter.
 | | `simplifyTolerancePx` | double | 0 (off) | finite, 0 to 64; analysis-level pixels, the unit of `closingRadiusPx`; recorded only when above 0, so a bag without it is what it was before the parameter existed |
 | | `minimumHoleAreaPx` | int | 0 (keep every hole) | 0 to 2^53; square level-0 pixels, the unit of `minimumRegionAreaPx`; recorded only when above 0; also the minimum region area (an object below it is discarded, standalone ones included) |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
+| `segment.multiresolution` | `scale` | double | 50 | finite, above 0 |
+| | `colourWeight` | double | 0.9 | 0 to 1 |
+| | `compactnessWeight` | double | 0.5 | 0 to 1 |
+| | `bandWeights` | double array | absent: every band weighs the same | each finite and at least 0, the sum finite and above 0; one per input plane, checked when the run is validated; an empty array is the same as absent |
+| | `partitionSource` | string | `"InternalWatershed"` | a `PartitionSource` spelling |
+| | `auxiliaryName` | string | `""` | with `"AuxiliaryRaster"`, not empty: the name of a bound raster |
+| | `seedScalePx` | int | 0: derived when the run is validated | 0 (`"InternalWatershed"` only) or 1 to `maximumMarkerSpacingPx` |
+| | `maximumMarkerSpacingPx` | int | 64 | 1 to 536870911, the bound `segment.watershed` sets with `"Drop"` |
+| | `minimumRegionSizePx` | int | 0: no check | at least 0; when above 0, at least the resolved `seedScalePx` |
+| | `measurements` | string | every `MeasurementKind` | as `segment.connected_components` |
+| | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 
 The range of the histogram thresholds (`pixel.threshold_otsu` and the two like it) is the one exception to completeness: the three
 range keys are present only when the operation was created with a range, since
@@ -252,8 +263,9 @@ beside it saying which buffers it counts:
 | `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096 |
 | `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail) | 16384 |
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
+| `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
 
-The catalog's parameter-free figures for `segment.tissue_detect` (`accumulatedStateBytes`, `workingSetBytesPerTile`, the supported types and the plane count) describe the default, brightfield operation; a run uses the figures of its own instance.
+The catalog's parameter-free figures for `segment.tissue_detect` (`accumulatedStateBytes`, `workingSetBytesPerTile`, the supported types and the plane count) describe the default, brightfield operation; a run uses the figures of its own instance. Those of `segment.multiresolution` describe the default bag, whose seed scale of 0 is not yet derived: the factory evaluates `accumulatedStateBytesOver()` at a seed scale of 1, the most seeds a level can hold.
 
 **The backend's share is bounded from its source.** OpenCV allocates part of
 its memory through its own allocator, which no test in this module can count.
@@ -306,6 +318,28 @@ hold, and refuses a run whose tile, states and one more instance do not fit the
 ceiling (5.5, 5.8, 5.9). A test measures the instances' live bytes under the
 meter against the declaration, for a `Byte`, a `UInt16` and a ranged `Float32`
 input.
+
+`segment.multiresolution`'s state is a region graph, one node per seed, and the
+seeds grow with the level, so it declares that growth through
+`accumulatedStateBytesOver(levelPixels, planeCount)` (5.1): `seedsIn(levelPixels)`
+× 512 bytes, where `seedsIn(A)` is (⌈√A⌉ / `seedScalePx` + 2)², the division an
+integer one and the + 2 covering partial cells on either side, whatever the
+shape. With `"AuxiliaryRaster"` it declares twice per seed, since a supplied
+partition is let through at up to twice the lattice's density (6.7).
+`accumulatedStateBytes` is a fixed 4096: the instance, its bag and measurement
+plan, and the graph's empty containers, which the meter measures at 2076 bytes
+(MSVC). The 512 bytes per seed are its node (120 bytes; 180 when the node vector
+has just grown by half under MSVC, 240 when it has doubled under libstdc++ and
+libc++), its index entry (up to 64 with its share of the buckets) and its share
+of the edges: the seeds' adjacency through shared pixel sides is planar, so at
+most three edges per node of up to 64 bytes each. That is at most 436 bytes
+under MSVC and 496 under doubling; the meter measures 347, 362 and 392 bytes per
+seed at seed scales 2, 8 and 32, over the exact lattice of a 1028 × 1028 level
+combined from 16 tiles of 257 pixels on texture. The margin also absorbs
+`seedsIn()`'s blindness to shape, which counts fewer seeds over the sum of the
+grid's adjacent halo'd tiles than their lattices hold. A supplied partition
+whose keys appear in disconnected places need not be planar; its edges are
+covered only by the doubling and the density check.
 
 ## 6.3 Colour and stains — `algorithm/pixel/colour.hpp`
 
@@ -1089,6 +1123,32 @@ public:
     TissueDetectParameters& targetLayer(const char*);
 };
 OperationPtr makeTissueDetect(const TissueDetectParameters&);
+
+enum class PartitionSource : int32_t {
+    InternalWatershed,  // the lattice flood over the bands' gradient (below)
+    AuxiliaryRaster     // one seed per distinct value other than -1 of a bound
+                        // Int64 raster, normally LayerRasterContent::ObjectAnchor
+};
+
+/// segment.multiresolution — Joint over one to four bands of one type, Byte,
+/// Int8, UInt16 or Int16; halo 2 * maximumMarkerSpacingPx + 2 (1 with
+/// AuxiliaryRaster); global context; one Int32 plane; writes objects.
+class MultiresolutionParameters {
+public:
+    MultiresolutionParameters();
+    MultiresolutionParameters& scale(double);                        // 50
+    MultiresolutionParameters& colourWeight(double);                 // 0.9
+    MultiresolutionParameters& compactnessWeight(double);            // 0.5
+    MultiresolutionParameters& bandWeights(const double*, int32_t);  // absent: equal
+    MultiresolutionParameters& partitionSource(PartitionSource);     // InternalWatershed
+    MultiresolutionParameters& auxiliaryName(const char*);           // for AuxiliaryRaster
+    MultiresolutionParameters& seedScalePx(int32_t);                 // 0 = derived
+    MultiresolutionParameters& maximumMarkerSpacingPx(int32_t);      // 64
+    MultiresolutionParameters& minimumRegionSizePx(int64_t);         // 0 = no check
+    MultiresolutionParameters& measurements(const MeasurementSelection&); // standard()
+    MultiresolutionParameters& targetLayer(const char*);
+};
+OperationPtr makeMultiresolutionSegmentation(const MultiresolutionParameters&);
 ```
 
 Each parameters class is pimpl'd with the full copy and move set; a
@@ -1096,7 +1156,7 @@ moved-from object may only be assigned to or destroyed, and a setter or
 factory given one throws `InvalidArgumentError`.
 
 **Requirements:** UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6,
-UR-SEG-7, UR-SEG-8, UR-STG-4, UR-STG-10.
+UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-STG-4, UR-STG-10.
 
 **The target layer is named, never passed as a `LayerId`.** An earlier draft
 took `LayerId target` as a constructor argument on each of these factories,
@@ -1129,15 +1189,18 @@ guess (4.4). Two operations of one run may not target the same layer
 
 ### One tracer, one finisher
 
-The four operations share their structure, and so the guarantees below hold
-for all of them alike.
+The segmentation operations share their structure, and so the guarantees
+below hold for all of them alike.
 
 **Foreground.** A pixel of plane 0 is foreground when its sample is neither 0
 nor NaN; -0 is background, as 0 is, and an infinite sample is foreground. For
 `segment.contours` a region is a maximal 4-connected set of pixels of one
 **equal** foreground value, compared exactly (a `Float32` label and the next
 `Float32` are two labels); for the others, a maximal connected set of
-foreground pixels.
+foreground pixels. `segment.multiresolution` has no foreground test: every pixel
+inside the level, and admitted by the run's restriction, belongs to a region,
+and a region is a maximal 4-connected set of pixels whose seeds grew into one
+merged region (**`segment.multiresolution`**, below).
 
 **Labelling and tracing.** Each operation labels the regions of its tile rect
 at level coordinates — a two-pass union–find, regions numbered 1 to K in the
@@ -1166,7 +1229,7 @@ touch: `segment.connected_components` and `segment.tissue_detect` use 0,
 since their regions are separated by background (or, for 8-connected
 components, joined anyway); `segment.contours` uses the region's sample value,
 its bit pattern as an `int64_t` for `Float32`; `segment.watershed` uses its
-basin's identity (below).
+basin's identity (below); `segment.multiresolution` its merged region's key.
 
 **Finishing.** Every object, whole or merged, passes through its operation's
 `finishObject` (`05-pipeline.md` 5.1), which applies one
@@ -1213,6 +1276,9 @@ samples they then are.
 one channel, the label raster: per channel over several, every region would
 be stored once per channel under one id, so validation refuses a run giving
 it more than one plane (`05-pipeline.md` 5.5).
+`segment.multiresolution` is **Joint** over one to four bands of one integer
+type and segments them all together, so it measures every band, up to four:
+the scene's samples, as for the others.
 `segment.tissue_detect` is **Joint** over planes of one type, `Byte`, `UInt16`
 or `Float32`. In brightfield mode it takes exactly three planes; in
 fluorescence mode one or more. Another count throws `ChannelArityError`, the
@@ -1229,7 +1295,7 @@ to the tile, not an object's identity. `segment.tissue_detect` writes one
 its own tile rect, so a run in which an operation with a halo follows one of
 these is refused (`05-pipeline.md` 5.5).
 
-### The four operations
+### The five operations
 
 **`segment.connected_components`** labels the foreground of plane 0 under
 `connectivity`, `EightConnected` by default because nuclei touch at corners
@@ -1247,6 +1313,10 @@ default (`includeHoles`).
 
 **`segment.watershed`** separates touching objects (UR-SEG-8); the next
 subsection describes it.
+
+**`segment.multiresolution`** partitions tissue into homogeneous regions at a
+chosen scale (UR-SEG-9); its own subsection, after the watershed's, describes
+it.
 
 **`segment.tissue_detect`** marks a pixel as tissue when its HSV saturation,
 (max − min) / max over its three samples in any order, exceeds
@@ -1800,6 +1870,230 @@ test of 6.9 floods exactly that), or a smoothed intensity. The distance
 transform is `pixel.distance_transform` (6.4), which clamps at its parameter
 `maximumDistancePx`, so that should be at least the objects' radius for a peak to survive.
 
+### `segment.multiresolution`
+
+Partition-seeded region merging after Baatz and Schäpe (2000), as the design
+specifies it
+([2026-10-12](../2026-10-12-multiresolution-segmentation-design.md), with its
+amendments of 2026-12-06): the analysis level is cut into **seeds**, each
+seed's exact aggregates and the boundaries seeds share are accumulated over
+the whole slide, and the seeds then grow into regions by local mutual best
+fitting without touching a pixel. It is a global-context operation (5.1 of
+`05-pipeline.md`), so a run makes two passes over the tiles: `accumulate()`
+seeds each tile and adds it to a graph, and `apply()` seeds each tile again,
+maps each seed to its region and emits the regions. The name is the
+literature's; it does not mean pyramid levels. The operation runs at one
+analysis level like every other, and coarse-to-fine (below) stays a separate
+mechanism.
+
+**Seeds from a lattice, `"InternalWatershed"`.** The gradient of a halo'd
+context is g = Σ over the bands of |v(x+1) − v(x−1)| + |v(y+1) − v(y−1)|,
+computed in `int32`; it is −1, background that no seed enters, on the context's
+outer ring, where a neighbour is missing, and beyond the level. Every level
+pixel whose x and y are multiples of `seedScalePx` (s) and that lies inside the
+context and the level is a lattice point, and each is one seed, keyed
+`(y << 32) | x` from its level coordinates, so the key is the same in every
+tile. When s ≥ 3 the seed's marker moves to the pixel of least gradient in the
+point's 3 × 3 neighbourhood inside the level (the point itself on a tie, then
+the first in row order), as SLIC moves its seeds: a marker left on the corner
+of an edge would have edge pixels on every side and reach nothing cheaply. The
+seed keeps its lattice point's key. Below 3 the neighbourhoods would overlap,
+and the markers stay.
+
+Each seed then computes, on its own, a **bounded minimax field** over its
+ball: the pixels within R = min(`maximumMarkerSpacingPx`, 2s), Chebyshev, of
+its lattice point, clipped to the context. A pixel's cost is the least cost of
+a 4-connected path inside the ball from the marker, whose cost is (0, 0); the
+cost of a path is the largest gradient it enters, then the sum of the
+gradients it enters, compared in that order. The largest is the watershed's
+minimax, so a seed reaches a pixel cheaply only if no edge lies between. The
+sum breaks its ties: a pixel on an edge, or where four blocks meet, that both
+sides reach over the same largest gradient joins the side that reaches it
+through flat pixels, not along the edge. Extending a path does not preserve
+this order in every case, so the search is label-correcting: it re-expands a
+pixel whose cost falls after it was expanded, and settles where no cost falls
+further, the same from the same ball every time. Every pixel goes to the seed
+of least (cost, Chebyshev distance to the seed's lattice point, squared
+Euclidean distance to it, key). Distances are to the lattice point, not the
+marker, so the cells of a flat area are the lattice's own squares.
+
+- **Locality.** No seed blocks another: each field depends only on its own
+  ball's gradient, computed the same way in every context. A pixel's seed
+  therefore depends only on the seeds within R of it and on samples within
+  2R + 1 of it, inside the halo of 2 · `maximumMarkerSpacingPx` + 2 by
+  construction. A lattice point within 1 of the context's outer ring, whose
+  3 × 3 neighbourhood is cut short, lies at least 2 · spacing + 1 from the
+  tile, so its ball holds no tile pixel nor a tile pixel's neighbour.
+- **Totality.** Every pixel's nearest lattice point lies within s / 2 of it,
+  or within s − 1 beside the level's right or bottom edge, where the lattice
+  stops short; R is at least s, so that seed's ball holds the pixel, and the
+  ball meets the level in a rectangle, which is connected, so every level pixel
+  away from the context's edge is reached. There is no reach error and no
+  fallback.
+- **Work.** Each pixel lies in at most (2R / s + 1)² ≤ 25 balls. Within a ball
+  the search is Dijkstra's when no pixel is re-expanded, O(m log m) for a ball
+  of m pixels; with re-expansion under the (largest, sum) order no such bound
+  is established, and the catalog's complexity note, "O(n log n) per halo'd
+  tile for the flood", assumes one settle per pixel.
+
+Two seeders were built and rejected on the way. A static surface ordered by
+distance to the *nearest* lattice point, flooded once, fails along a straight
+edge: the strip of flat pixels whose nearest lattice point lies across the
+edge outranks the middle of the cell, and the first front to touch the strip
+floods it along the edge's whole length. One shared flood fails either way: a
+front left unbounded runs along the low-gradient channels of a texture far
+from its seed, and a bounded front that stops still blocks another's path, so
+a pixel's seed depends on a chain of blockers that no finite halo closes.
+Markers at local maxima, as `segment.watershed` uses, were never adopted: a
+flat area has no local maximum inside a tile.
+
+**Seeds from a raster, `"AuxiliaryRaster"`.** A pixel's seed is its value in
+the `Int64` raster bound under `auxiliaryName`, normally the
+`LayerRasterContent::ObjectAnchor` of an earlier stage's objects; −1 and every
+pixel outside the level are no seed. Nothing is flooded: the partition is taken
+as it is, so the output **is** the published algorithm on that partition,
+which is what makes the operation testable (6.9). A run that binds no raster
+under that name, or one that is not a single `Int64` plane, fails its first
+tile with `InvalidArgumentError` naming `auxiliaryName`. `seedScalePx` must
+then be given, since nothing derives it before a pixel is read, and it is a
+declaration the operation checks: a halo'd context of w × h pixels may hold at
+most 2 · (⌈w / s⌉ + 1) · (⌈h / s⌉ + 1) seeds, twice the lattice cells the rect
+crosses, judged by its shape so that a thin tile at the level's edge is judged
+by the cells it crosses, not by its area. More fails the tile with "the
+partition is finer than seedScalePx declares: N seeds where at most M were
+declared in one tile". The bound never exceeds what the largest tile's square
+rect holds, which the doubled state declaration (6.2) covers.
+
+**Accumulation, and who counts what.** Both passes seed a context the same
+way, so they see the same partition. In `accumulate()`, each pixel of the tile
+rect, never of its halo, that lies inside the level and is admitted by the
+run's restriction (`mask()`) adds itself to its seed's node: its pixel count n,
+for each band c the sum Σ_c and the sum of squares Σ²_c, and the bounding box,
+all `int64_t`. Its perimeter counts each of its four sides that faces a pixel
+of another seed, of no seed, outside the level or outside the restriction. A
+pair of side neighbours of different seeds adds one pixel edge to the two
+seeds' shared boundary, counted for the tile pixel's right and lower neighbour
+only, so every edge is counted by exactly one tile. A seed seen only in the
+halo enters the graph empty, as an edge's end. Every aggregate is an integer,
+so `combine()` (`detail::RegionGraph::combine`: nodes of one key add field by
+field and their boxes unite, edges add) is exactly associative and
+commutative, and neither the worker count nor the tile size can change a merge
+decision (UR-QA-3, the rule of `05-pipeline.md` 5.1). This is why the
+supported types are `Byte`, `Int8`, `UInt16` and `Int16`: their sums of
+squares stay exact in `int64_t` up to a stated size. The sums saturate, so a
+`UInt16` region above about 2.1 × 10⁹ pixels (65535² × n beyond `int64_t`), or
+an `Int16` one above about 8.6 × 10⁹, no longer has an exact colour term;
+`Byte` and `Int8` reach that only beyond 1.4 × 10¹⁴ pixels. A float input is
+refused by validation with the error UR-IMG-11 prescribes; the caller converts
+it with `pixel.convert_type`, which owns the quantisation and records it.
+
+**Growth.** `finalizeAccumulation()` drops the seeds that own no admitted
+pixel, with their edges, then grows. The fusion factor of merging neighbours 1
+and 2 into 3, sharing `shared` pixel edges, is the published one:
+h_colour = Σ_c w_c (n₃σ₃c − n₁σ₁c − n₂σ₂c), with σ = √max(0, Σ²/n − (Σ/n)²);
+h_cmpct = n₃l₃/√n₃ − n₁l₁/√n₁ − n₂l₂/√n₂; h_smooth = n₃l₃/b₃ − n₁l₁/b₁ −
+n₂l₂/b₂, with l₃ = l₁ + l₂ − 2 · shared and b the inclusive bounding box's
+perimeter 2(w + h); and f = w_colour h_colour + (1 − w_colour)(w_cmpct h_cmpct +
+(1 − w_cmpct) h_smooth), with w_colour = `colourWeight` and w_cmpct =
+`compactnessWeight`. The band weights `bandWeights` are normalised to sum 1 over
+the bands present, and default to equal; a zero weight ignores its band in the
+colour term. The factor is symmetric bit for bit. Each iteration computes every
+region's best partner, its neighbour of least factor, ties to the smaller key;
+the pairs that are each other's best and whose factor is below `scale`² merge,
+the merged region keeping the smaller key and the perimeter l₁ + l₂ − 2 ·
+shared; the edges are rebuilt on the regions, parallel edges summed. The loop
+ends after the first iteration that merges nothing. Mutual best fitting makes
+an iteration's merges independent of the visiting order by construction, and
+the nodes are ordered by key first, so nothing depends on the order of
+insertion. Only the mapping from each seed key to its region's key is kept;
+the graph is freed.
+
+**Emission.** `apply()` seeds the tile again and labels each pixel of the tile
+rect, inside the level and admitted by the restriction, with its seed's region
+key; a seed absent from the mapping, which owned no admitted pixel, is
+background. The labelled regions are cut into 4-connected parts within the
+tile, traced, and emitted with the region's key as the join key, so the parts
+tiles emit of one region join across seams (`objectsAreEightConnected()` is
+false). Nearly every region of a level-0 run touches a seam and goes through
+the merger (`05-pipeline.md` 5.7). Both passes honour the restriction, so a
+restricted run segments the restriction alone: a seed with no admitted pixel
+joins no region. A region the restriction cuts into disconnected parts, which a
+non-convex restriction can do, is emitted as two objects with the same join
+key, as other segmenters' objects are clipped by the mask. The measurements are
+those of `segment.connected_components` over the regions' own pixels and every
+band, holes kept and no area filter (`minimumRegionSizePx` is not one). The
+output plane holds each region pixel's 1-based index among the regions of its
+tile, and 0 elsewhere.
+
+**The seed scale, declared or derived.** `seedScalePx` is the lattice's
+spacing with `"InternalWatershed"`, so it sets the seeds' size, and the figure
+the state grows with: the graph holds one node per seed, `seedsIn(A)` =
+(⌈√A⌉ / s + 2)² seeds over A pixels (6.2). At a fixed seed scale the graph grows
+with the slide, which UR-EXE-2 forbids, so 0, the default, lets validating the
+run derive the scale through `resolveForRun()` (`05-pipeline.md` 5.1, 5.5). The
+operation bisects s over 1 to `maximumMarkerSpacingPx` for the finest scale at
+which 2 · 4096 + `accumulatedStateBytesOver(haloedPixels)` +
+`accumulatedStateBytesOver(largestHaloedTileArea)` fits `stateBudgetBytes`,
+which is `validate()`'s own check, the figure falling as s grows; it writes the
+scale into its own bag, which `Pipeline::resolvedParameters` exposes and from
+which the run's instances are created. The spec's bag keeps 0. The same slide
+at another ceiling can therefore give another partition, and the derived value
+is what the caller reads to know which; recording it on the stage record is a
+follow-up ([analysis resolution](../2026-10-13-analysis-resolution.md) §5). An
+explicit scale is checked against the same inequality and never changed. The
+halo does not depend on the scale, so the grid laid out before the resolution
+stays valid. With `"AuxiliaryRaster"` the scale is a declaration and must be
+given.
+
+**`maximumMarkerSpacingPx`** bounds the balls (R ≤ the spacing) and so derives
+the halo, 2 · spacing + 2: a tile pixel's seed depends on markers within the
+spacing, whose fields read the gradient one pixel further, and the one more
+keeps the pixels just beyond in view. With `"AuxiliaryRaster"` the halo is 1,
+since a seed's perimeter and shared boundaries need the side neighbours only.
+Its upper bound, 536870911, is the one `segment.watershed` sets with `"Drop"`;
+the halo it gives fits an `int32_t`.
+
+**Rejections.** Messages name the operation and the parameter, never its
+value, except where stated.
+
+- *Before the run, by the factory:* `scale` not finite or not above 0; a weight
+  out of its range; band weights not finite, negative, or not summing above 0;
+  `partitionSource` not an enumerator; an empty `auxiliaryName` with
+  `"AuxiliaryRaster"`; `seedScalePx` negative, 0 with `"AuxiliaryRaster"`, or
+  above `maximumMarkerSpacingPx`; `maximumMarkerSpacingPx` outside 1 to
+  536870911; `minimumRegionSizePx` negative, or above 0 and below an explicit
+  `seedScalePx`: "minimumRegionSizePx N is below seedScalePx M: the seed scale
+  bounds the finest region", naming both values. `minimumRegionSizePx` is a
+  linear figure in level pixels, compared with the seed scale, not an area.
+- *At validation:* fewer than one or more than four planes, or a plane count
+  other than the band weights given (`outputPlaneCount`); a type outside the
+  four (UR-IMG-11's `UnsupportedDataTypeError`); planes of mixed types
+  (`ChannelArityError`); from `resolveForRun()`, no scale up to the spacing that
+  fits ("no seedScalePx up to maximumMarkerSpacingPx fits the
+  accumulated-state budget of B bytes; raise the memory ceiling or
+  maximumMarkerSpacingPx"), an explicit scale that does not ("seedScalePx S
+  needs N bytes of accumulated state, above the budget of B bytes left by the
+  memory ceiling"), and `minimumRegionSizePx` below a derived scale.
+- *In a tile:* a missing or mistyped raster, and a supplied partition finer
+  than declared, both above. The run fails with `TileError`, the operation's
+  `InvalidArgumentError` as its cause.
+- *After growth:* with `"InternalWatershed"`, a graph that has an edge and
+  merged nothing fails the run: "no seeds merged: scale is finer than
+  seedScalePx can express; raise scale or lower seedScalePx". The test is
+  exact, zero merges rather than a fraction, and it is UR-SEG-9's second half,
+  catching a `scale` the seed scale cannot express. It is a heuristic all the
+  same: h_colour is never negative, but h_cmpct and h_smooth can be, so a pair
+  whose merge makes the shape more regular can merge at any scale and the test
+  then passes. With `"AuxiliaryRaster"` no merge is legal, since the caller's
+  partition may already be the answer.
+
+**What it is not.** Boundaries fall only on seed edges, so it is not the
+published algorithm run on pixels; with `"InternalWatershed"` the seeds' edges
+follow the gradient at the analysis level, a constrained choice among real
+boundaries, and the seed scale is the declared bound on the precision the
+output can reach. It adds no multi-pass stage: the iteration lives inside
+`finalizeAccumulation()`.
+
 ### Coarse-to-fine, as a supported pattern
 
 `WatershedMarkers::AuxiliaryRaster` is the fine half of a two-stage
@@ -1995,6 +2289,7 @@ that the result is right.
 | Measurements | Analytic values for synthetic objects of known dimensions |
 | Tissue detect | Labelled test corpus, area within documented tolerance; in v1 analytic on synthetic tissue and glass (below) |
 | Watershed | Synthetic touching discs of known centres and radii; recovered count, area and centroid within tolerance |
+| Multiresolution segmentation | Published fusion-factor definition applied to a supplied partition, on a synthetic mosaic of known regions; region count and per-region area exact |
 
 The operations that exist state their reference through
 `OperationCatalog::correctnessReference` and are tested to these tolerances:
@@ -2022,6 +2317,7 @@ The operations that exist state their reference through
 | `segment.contours` | Analytic: label rasters of touching regions, holes filled by other labels or by background, `Float32` labels one ulp apart | Exact counts, shared rings, areas and perimeters; `Float32` labels compared exactly, -0 and NaN background; fragments keyed by their value; objects identical to one tile at tile sizes 64, 100 and 257 with regions of different values touching across seams, and at 25, 50 and 64 on a checkerboard of two adjacent `Float32` labels |
 | `segment.watershed` | Analytic: two touching discs of radius 10, centres 16 apart, whose distance transform is flooded | Two objects, each with an area within 5% of the disc less half the shared lens and a centroid within 1 pixel of the analytic one, their areas summing exactly to the union; plateau markers at their topmost-leftmost pixel; anchor-raster markers; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 over thirty pairs of touching discs; a region beyond the spacing fails with the reach error at every tile size, never a partial segmentation. With `unreachedForeground` `"Drop"`: a strip longer than the spacing keeps the part within reach and drops the rest, an unmarked object is dropped whole, the dropped count equals the analytic one, Drop equals Fail on every input Fail runs at every tile size, and the random-input harness of 6.7 finds tiled Drop identical to single-tile Drop and to a whole-image model |
 | `segment.tissue_detect` | Analytic: pink ellipses with one-pixel holes on grey-noise glass with dust | Detected area within 1% of the ellipses' analytic area at level 0, the holes closed; a 2-pixel gap bridged at radius 2 and left open at 0; at analysis level 2 areas in level-0 pixels (16 per level-2 pixel) within the staircase bound 16 · 4 · (a + b + 1) of the analytic area; calibrated area and perimeter exact; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 and closing radii 0, 2 and 5, across bars and gaps on seams at every phase; `UInt16` samples (the `Byte` slide × 257) giving the same objects as `Byte`; fluorescence: two blobs bright in different channels over 0 to 4 glass noise and an exact-zero band give the blobs' area within 1% with a fixed and a triangle cut-off, the triangle equal to OpenCV's on `Byte` (random and shaped histograms), identical objects at tile sizes 64, 100 and 257 and 1 or 4 workers, only admitted pixels counted, the empty histogram finding nothing, `UInt16` with just two values (0 and 1000) found as `Byte` with 0 and 200 is and as `"Fixed"` at 500, a single counted value under a polygon restriction giving exactly the restricted rectangle in `Byte` and `UInt16`, `Float32` accepted with `"Fixed"` and refused with `"Triangle"` by validation, before any tile runs |
+| `segment.multiresolution` | Baatz and Schäpe, *Angewandte Geographische Informationsverarbeitung XII*, 2000:12–23; the published fusion factor applied to a supplied partition (the 10-pixel lattice cells of a 120 × 80 four-block mosaic with an off-lattice 20 × 20 patch), against the test's own region growing, which rebuilds every region's aggregates from the image's pixels at every iteration | Exact: region count and the sorted per-region areas equal to the reference at scales 30 and 300, both merging and the larger more; the fusion factor by hand and a brute-force growth over random cells (`RegionGraph`); on a 240 × 200 four-block mosaic at seed scale 10, four objects of exactly 12000 pixels, each block's mean colour within 10⁻⁹, no background pixel; objects identical, exactly, at tile sizes 64, 100 and 257 on a mosaic whose blocks split off the tile grid, on a textured staircase (and at 1 worker) and with a supplied partition, and at 1, 4 and 8 workers; region count non-increasing over scales 2, 8, 30, 120 and 1000; each rejection with its own error; a one-pixel edge tile accepting a partition at the declared density; a derived seed scale validating when given explicitly and the next finer one refused |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
 Exact agreement is asserted wherever the computation is defined in a fixed
@@ -2041,7 +2337,7 @@ open item; until it is done UR-SEG-1 is covered only analytically.
 
 ## 6.10 Scope of v1 — the catalog, closed
 
-**The v1 catalog is twenty-six operations.** This resolves open question 7 in
+**The v1 catalog is twenty-seven operations.** This resolves open question 7 in
 `requirements.md`, which the requirements call the choice that decides the size
 of v1 more than any other. It was closed at twenty-two; the twenty-second,
 `measure.object_measurements`, left it when the segmentation operations took
@@ -2049,7 +2345,7 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 `pixel.distance_transform` (UR-PIX-7), for the watershed's input, and
 `pixel.fill_holes` (UR-PIX-8), for cleaning masks, which makes it twenty-three.
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
-stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six.
+stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven.
 
 | Name | Section | Arity | Halo |
 |---|---|---|---|
@@ -2079,6 +2375,7 @@ stained areas too large to be nuclei, which makes it twenty-four. Requirements 0
 | `segment.connected_components` | 6.7 | Joint: plane 0 segmented, up to three planes measured | 1 |
 | `segment.watershed` | 6.7 | Joint: plane 0 flooded, up to three planes measured | 2 · `maximumMarkerSpacingPx` + 1; 4 · `maximumMarkerSpacingPx` + 1 with `unreachedForeground` `"Drop"` |
 | `segment.contours` | 6.7 | PerChannel | 1 |
+| `segment.multiresolution` | 6.7 | Joint, uniform types, one to four planes, global context | 2 · `maximumMarkerSpacingPx` + 2; 1 with `AuxiliaryRaster` |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per
 object as it was emitted, the objects an earlier operation produced. A chain
@@ -2120,26 +2417,29 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-2 connected components | `segment.connected_components` |
 | UR-SEG-3 seam merging | `SeamMerger`, not an operation |
 | UR-SEG-4 contours with holes | `segment.contours` |
-| UR-SEG-5 per-object measurements | the `measurements` selection of `segment.connected_components` and `segment.watershed`, finished per object (6.8) |
+| UR-SEG-5 per-object measurements | the `measurements` selection of `segment.connected_components`, `segment.watershed` and `segment.multiresolution`, finished per object (6.8) |
 | UR-SEG-6 calibrated units | `sceneIsCalibrated`, `scenePixelSizeMicrons` |
 | UR-SEG-7 filtering during extraction | `minimumAreaPx` / `maximumAreaPx` on 6.7 |
 | UR-SEG-8 separation of touching objects | `segment.watershed` |
-| UR-SEG-9 scale-controlled region segmentation | **nothing in v1** — see below |
+| UR-SEG-9 scale-controlled region segmentation | `segment.multiresolution` |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already
 said, in fifteen Musts and Shoulds, and the interfaces of 6.3 to 6.8 had
 already implemented every one.
 
-**One row no longer holds, and it is the last one.** UR-SEG-9 was added to
-`requirements.md` in version 0.11, after this section was written and after
-question 7 was closed. The catalog did not grow for it — it was twenty-one
-operations, after `measure.object_measurements` left, until UR-PIX-7 and
-UR-PIX-8 added two more, UR-PIX-9 one more and UR-PIX-5's amendment two more — so the mapping is now
-nineteen requirements against twenty-six entries with one requirement
-unanswered. The closure of question 7 survives as a *decision*
-rather than as a derivation from the requirements, which is a weaker thing and
-is recorded here as such.
+**The last row holds again.** UR-SEG-9 was added to `requirements.md` in
+version 0.11, after this section was written and after question 7 was closed,
+and until 0.21 nothing answered it: the closure survived as a decision rather
+than a derivation, and this section said so, with three ways out. The one
+taken was to ship it. `segment.multiresolution` (6.7) is partition-seeded
+Baatz & Schäpe region merging on the global-context contract, with no new
+execution model: the fusion factor needs only additive per-seed aggregates,
+so the growth touches no pixel, and the graph is declared through
+`accumulatedStateBytesOver()` and its seed scale derived from the memory
+ceiling when the caller gives none (`05-pipeline.md` 5.1, 5.5). The mapping is
+a derivation again: every Must and Should here has an entry or a framework
+mechanism.
 
 **One of those fifteen exists because this table was built.** An earlier draft
 of it had `segment.watershed` in the right-hand column with nothing on the
@@ -2172,30 +2472,6 @@ separating feature is gone at every level coarse enough for the slide to fit in
 memory, *and* which exceeds any practical halo. A confluent sheet treated as a
 single region is the honest example. It is rare enough to defer and specific
 enough to document.
-
-### Not in v1: scale-controlled region segmentation (UR-SEG-9)
-
-The only Must or Should in `requirements.md` §7 or §8 with no catalog entry.
-Unlike superpixels below, it is not unclaimed territory — a requirement names
-it, so this is a gap rather than an omission.
-
-It is out of v1 for sequencing, not for feasibility.
-`superpowers/specs/2026-10-11-multiresolution-segmentation.md` assessed
-partition-seeded Baatz & Schäpe region merging and found it needs **no new
-execution model**: the fusion factor depends only on additive per-segment
-aggregates, so the growth phase touches no pixels and the existing
-global-context contract of 05 §5.1 carries it at level 0, within the memory
-ceiling, inside UR-EXE-8's budget. What it does need first is in §8 and §11 of
-that note — the global-context contract declares no accumulator memory cost,
-the `Σ²` accumulator type is undecided for the wider input types and bears on
-UR-QA-3, and the relationship between seed scale and scale parameter is
-unresolved and is the main thing blocking an API.
-
-Three ways out, and the choice belongs to whoever sets v1's scope: ship
-`segment.multiresolution` and make the catalog one operation larger; downgrade UR-SEG-9
-to a *May*; or leave it a *Should* against a later release and say so in the
-release notes. Leaving it unstated is the only wrong answer, because a Should
-with nothing behind it reads as an oversight rather than a plan.
 
 ### Not in v1: superpixels
 

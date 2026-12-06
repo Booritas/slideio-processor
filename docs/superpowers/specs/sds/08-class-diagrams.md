@@ -1339,15 +1339,29 @@ classDiagram
         +accumulate(OperationContext) void
         +combine(Operation other) void
         +finalizeAccumulation() void
+        +resolveForRun(RunResolution) void
         +tileRequirement() TileRequirement
         +workingSetBytesPerLevelPixel() int64_t
         +producesObjects() bool
         +outputPlaneCount(int32_t inputPlanes) int32_t
         +workingSetBytesPerTile() int64_t
         +accumulatedStateBytes(int32_t planeCount) int64_t
+        +accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) int64_t
         +objectsAreEightConnected() bool
         +finishObject(ObjectRecord, ObjectFinishContext) bool
         +finishesObjects() bool
+    }
+
+    class RunResolution {
+        <<POD>>
+        +int32_t level
+        +int64_t levelPixels
+        +int64_t tileWidth
+        +int64_t tileHeight
+        +int64_t haloedPixels
+        +int64_t largestHaloedTileArea
+        +int32_t planeCount
+        +int64_t stateBudgetBytes
     }
 
     class ObjectFinishContext {
@@ -1448,6 +1462,7 @@ classDiagram
         +outputPlaneCount(int32_t inputPlanes) int32_t
         +workingSetBytesPerTile() int64_t
         +accumulatedStateBytes(int32_t planeCount) int64_t
+        +accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) int64_t
     }
 
     class OperationCatalog {
@@ -1465,6 +1480,7 @@ classDiagram
         +outputPlaneCount(cstr name, int32_t inputPlanes) int32_t
         +workingSetBytesPerTile(cstr name) int64_t
         +accumulatedStateBytes(cstr name, int32_t planeCount) int64_t
+        +accumulatedStateBytesOver(cstr name, int64_t levelPixels, int32_t planeCount) int64_t
         +writeSupportMatrix(cstr path) int64_t
     }
 
@@ -1499,6 +1515,7 @@ classDiagram
     Operation ..> ChannelArity
     Operation ..> TileRequirement : whole-level layout, forced and budgeted at validate
     Operation ..> ObjectFinishContext : finishObject, once per object
+    Operation ..> RunResolution : resolveForRun, once per validate
     OperationContext ..> IntensityPartial : carried by a seam fragment
     StandardMeasurements ..> IntensityPartial : one formula, in-tile and merged
     OperationFactory ..> Operation : creates
@@ -1545,7 +1562,8 @@ answer before constructing anything, but only five of them are checked on every
 `create`: `name`, `arity`, `requiresUniformTypes`, `supportedTypes` and
 `producesObjects`, which cannot depend on parameters. `halo`,
 `tileRequirement`, `workingSetBytesPerLevelPixel`, `outputPlaneCount`,
-`workingSetBytesPerTile` and `accumulatedStateBytes` can, so on the factory and
+`workingSetBytesPerTile`, `accumulatedStateBytes` and
+`accumulatedStateBytesOver` can, so on the factory and
 through the catalog they
 describe the operation built from default parameters, and the instance is
 authoritative (`05-pipeline.md` 5.3).
@@ -1564,6 +1582,16 @@ instance holds between calls. The run reserves it for the run's instance and
 for the per-tile instances the fold may hold, bounds those instances by slots,
 and is refused before it starts when a tile, the states and one more instance
 do not fit the ceiling (`05-pipeline.md` 5.5, 5.8, 5.9).
+`accumulatedStateBytesOver(levelPixels, planeCount)` is the growth of that state
+with the level pixels an instance has seen, for an operation whose state is a
+region graph: each tile instance is charged it over the grid's largest tile
+grown by the chain's halo, and the run's instance over the sum of every tile so
+grown. `resolveForRun` is the one call that may change `parameters()` and the
+two state declarations: `validate()` makes it once per operation, in chain
+order, with a `RunResolution` of the level, the grid and the state budget left,
+so that `segment.multiresolution` can derive its seed scale from the memory
+ceiling and write it into its own bag, which the run's instances are created
+from and `Pipeline::resolvedParameters` exposes (`05-pipeline.md` 5.1, 5.5).
 `IntensityPartial` lives beside `Operation` because a seam fragment carries it
 and `applyStandardMeasurements` consumes it: one formula measures an object
 finished in one tile and the same object merged from fragments, which UR-SEG-3
@@ -1603,6 +1631,7 @@ classDiagram
         +bindLayer(cstr name, LayerId) Pipeline
         +spec() PipelineSpec
         +analysisLevel() int32_t
+        +resolvedParameters(int32_t index) OperationParameters
         +asScene() shared_ptr~Scene~
         +runInto(ObjectSink, ProgressObserver*, CancellationToken) void
         +run(ProgressObserver*, CancellationToken) void
@@ -1975,6 +2004,7 @@ classDiagram
         +makeContourExtraction(ContourParameters) OperationPtr
         +makeWatershed(WatershedParameters) OperationPtr
         +makeTissueDetect(TissueDetectParameters) OperationPtr
+        +makeMultiresolutionSegmentation(MultiresolutionParameters) OperationPtr
     }
 
     class Connectivity {
@@ -2047,6 +2077,27 @@ classDiagram
         +targetLayer(cstr) TissueDetectParameters
     }
 
+    class PartitionSource {
+        <<enumeration>>
+        InternalWatershed
+        AuxiliaryRaster
+    }
+
+    class MultiresolutionParameters {
+        <<ThreadCompatible>>
+        +scale(double) MultiresolutionParameters
+        +colourWeight(double) MultiresolutionParameters
+        +compactnessWeight(double) MultiresolutionParameters
+        +bandWeights(const double*, int32_t) MultiresolutionParameters
+        +partitionSource(PartitionSource) MultiresolutionParameters
+        +auxiliaryName(cstr) MultiresolutionParameters
+        +seedScalePx(int32_t) MultiresolutionParameters
+        +maximumMarkerSpacingPx(int32_t) MultiresolutionParameters
+        +minimumRegionSizePx(int64_t) MultiresolutionParameters
+        +measurements(MeasurementSelection) MultiresolutionParameters
+        +targetLayer(cstr) MultiresolutionParameters
+    }
+
     class calibration {
         <<free functions>>
         +sceneIsCalibrated(shared_ptr~Scene~) bool
@@ -2100,6 +2151,9 @@ classDiagram
     segmentFactories ..> ContourParameters
     segmentFactories ..> WatershedParameters
     segmentFactories ..> TissueDetectParameters
+    segmentFactories ..> MultiresolutionParameters
+    MultiresolutionParameters ..> PartitionSource
+    MultiresolutionParameters ..> MeasurementSelection : measured per object
     ConnectedComponentsParameters ..> Connectivity
     WatershedParameters ..> WatershedMarkers
     WatershedParameters ..> WatershedUnreached
@@ -2123,11 +2177,11 @@ library.
 `OverflowMode` are built, in `registry.hpp`, `pixel/colour.hpp`,
 `pixel/filter.hpp`, `pixel/threshold.hpp` and `pixel/convert.hpp`;
 `registerPixelOperations()` registers their twenty-two operations. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
-`segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`
-and the four parameters classes, in `segment/segment.hpp`, and `MeasurementSelection`,
+`segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`,
+`PartitionSource` and the five parameters classes, in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
-`registerSegmentationOperations()` registers the four `segment.*` operations,
-and the catalog closes at twenty-six (`06-algorithm.md` 6.10). There is no
+`registerSegmentationOperations()` registers the five `segment.*` operations,
+and the catalog closes at twenty-seven (`06-algorithm.md` 6.10). There is no
 measurement factory: the segmenters that see intensity take a
 `MeasurementSelection` and measure their own objects as each is finished, so
 `registerMeasurementOperations()` registers nothing (`06-algorithm.md` 6.8).
