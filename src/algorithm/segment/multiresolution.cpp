@@ -1,15 +1,21 @@
 // Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8
-// InternalWatershed seeding is the "lattice flood": gradient first, then distance to the claiming seed's lattice
-// point, markers nudged to the 3 x 3 gradient minimum when s >= 3, and no front claiming a pixel further than
-// maximumMarkerSpacingPx (Chebyshev) from its seed's lattice point. A static surface of distance to the nearest
-// lattice point was rejected because pixels beside an edge rise towards a point across it that floods nothing,
-// and joined along the edge they carry the first front to touch them its whole length; an unbounded flood was
-// rejected because on texture a front runs along connected low-gradient channels far from its seed. Bounded,
-// fronts stay in balls of radius spacing, so a tile pixel's claim depends only on seeds within spacing of it and
-// on their balls, all inside the halo of 2 * spacing + 2; and as seedScalePx <= spacing, every level pixel lies
-// within spacing of a lattice point. A pixel the bounded flood still leaves unclaimed (its near seeds cut off by
-// fronts that may not claim it) joins its nearest lattice point (Chebyshev, ties to the smaller key); the fallback
-// keeps the assignment total and local, a pure function of the pixel's level coordinates, so no reach error exists.
+// InternalWatershed seeding is the "lattice flood" (assignFromSeeds()): every lattice point inside the level is a
+// seed, its marker nudged to the 3 x 3 gradient minimum when s >= 3; each seed computes on its own a minimax field
+// over its ball, the pixels within R = min(maximumMarkerSpacingPx, 2 * s) (Chebyshev) of its lattice point; each
+// pixel takes the seed of least (path cost: largest gradient, then gradient sum; distance to the seed's lattice
+// point; key).
+// - Locality: no seed's field depends on any other seed's (there is no blocking), so the assignment of a pixel p
+//   depends only on seeds within R of p and on samples within 2R + 1 of p, inside the halo of 2 * spacing + 2 by
+//   construction. A lattice point within 1 of the context's outer ring, whose 3 x 3 nudge is truncated, lies at
+//   least 2 * spacing + 1 from the tile, so its ball (R <= spacing) holds no tile pixel nor a tile pixel's neighbour.
+// - Totality: p's nearest lattice point lies within s / 2 <= R of it, and that seed's ball meets the level in a
+//   rectangle, which is connected, so every pixel inside the level (away from the context's edge) is reached.
+// - Work: the bound is 2 * s (capped by the spacing), so each pixel lies in at most (2R / s + 1)^2 <= 25 balls:
+//   O(n log n) for n pixels, with that constant.
+// Rejected: a static surface of distance to the nearest lattice point (pixels beside an edge rise towards a point
+// across it that floods nothing, and joined along the edge they carry the first front to touch them its whole
+// length); one shared flood, unbounded (on texture a front runs along low-gradient channels far from its seed) or
+// bounded (a front that stops blocks another's path, so a pixel's seed depends on seeds beyond any finite halo).
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -19,7 +25,6 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
-#include "detail/flood.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
@@ -33,7 +38,6 @@
 #include <cstdlib>
 #include <limits>
 #include <memory>
-#include <queue>
 #include <string>
 #include <utility>
 #include <vector>
@@ -145,127 +149,148 @@ int64_t seedsIn(int64_t pixels, int32_t scale) {
     return multiplySaturating(side, side);
 }
 
-// Floods @p gradient (width x height, index y * width + x; -1 is background,
-// never flooded) from the pixels of @p seeds marked with their own index; the
-// rest hold detail::kUnreached. Afterwards each reached pixel holds its seed
-// pixel's index. @p latticePoint gives a seed pixel's lattice point, as a
-// (column, row) pair in the same coordinates; a marker may lie beside it. No
-// pixel further than @p bound (Chebyshev) from a seed's lattice point is
-// offered that seed, so each front stays within that ball.
-//
-// A seeded flood in the order of the surface -g - 1 - d / (s + 1): pixels
-// flood by gradient g, ascending. Among the offers for one pixel the one
-// through the lower gradient wins, then the nearer seed: d (Chebyshev), then
-// the squared Euclidean distance; then the smaller seed index. Pixel and seed
-// indices order pixels as level coordinates do, so the order does not depend
-// on where the context lies.
-// - An offer's gradient is the lower of the offering pixel's and the
-//   pixel's own: a pixel on an edge joins the side of its flat neighbour,
-//   as a watershed pixel joins its neighbour of highest precedence, while a
-//   marker on an edge (or on the level's border, where samples beyond read
-//   0) still grows into the flat side next to it.
-// - d is measured to the lattice point of the seed offering the pixel, not
-//   to the nearest lattice point: a pixel whose nearest lattice point lies
-//   across an edge, or beyond the level, would otherwise rise towards a point
-//   that floods nothing, and such pixels, joined along a straight edge, would
-//   carry the first front to reach them along the whole edge. Measured to
-//   the lattice point rather than to the marker, and with Chebyshev ties
-//   (where one axis dominates for both seeds) broken by the Euclidean
-//   distance, the cells of a flat area are the lattice's own squares.
-// Each flooded pixel offers its side neighbours its seed; a pixel takes the
-// first offer to leave the queue.
-template <typename LatticePoint>
-void floodFromSeeds(const std::vector<int32_t>& gradient, std::vector<int32_t>& seeds, int64_t width,
-                    int64_t height, LatticePoint latticePoint, int64_t bound) {
-    // How good an offer is, best first: via, then the distances.
-    struct Rank {
-        int32_t via; // the lower of the offering pixel's gradient and the pixel's
-        int32_t chebyshev;
-        int64_t squared;
-        bool operator<(const Rank& other) const {
-            if (via != other.via) {
-                return via < other.via;
-            }
-            if (chebyshev != other.chebyshev) {
-                return chebyshev < other.chebyshev;
-            }
-            return squared < other.squared;
-        }
-    };
-    struct Offer {
-        int32_t g;
-        int32_t pixel;
-        int32_t seed;
-        Rank rank;
-    };
-    const auto later = [](const Offer& a, const Offer& b) {
-        if (a.g != b.g) {
-            return a.g > b.g;
-        }
-        if (a.rank < b.rank || b.rank < a.rank) {
-            return b.rank < a.rank;
-        }
-        if (a.pixel != b.pixel) {
-            return a.pixel > b.pixel;
-        }
-        return a.seed > b.seed;
-    };
-    std::priority_queue<Offer, std::vector<Offer>, decltype(later)> queue(later);
-    // The best offer each pixel has had so far: a worse one is not queued.
-    std::vector<Rank> best(seeds.size(), Rank{std::numeric_limits<int32_t>::max(),
-                                              std::numeric_limits<int32_t>::max(),
-                                              std::numeric_limits<int64_t>::max()});
-    const auto offerNeighbours = [&](int64_t i) {
-        const int32_t seed = seeds[static_cast<size_t>(i)];
-        // A marker on the background ring offers through the pixel's own gradient.
-        const int32_t from = gradient[static_cast<size_t>(i)] < 0 ? std::numeric_limits<int32_t>::max()
-                                                                   : gradient[static_cast<size_t>(i)];
-        const std::pair<int64_t, int64_t> point = latticePoint(seed);
-        const auto offer = [&](int64_t n) {
-            const auto at = static_cast<size_t>(n);
-            if (seeds[at] != detail::kUnreached || gradient[at] < 0) {
-                return;
-            }
-            const int64_t dx = std::abs(n % width - point.first);
-            const int64_t dy = std::abs(n / width - point.second);
-            if (dx > bound || dy > bound) {
-                return;
-            }
-            const Rank rank{std::min(from, gradient[at]), static_cast<int32_t>(std::max(dx, dy)), dx * dx + dy * dy};
-            if (best[at] < rank) {
-                return;
-            }
-            best[at] = rank;
-            queue.push(Offer{gradient[at], static_cast<int32_t>(n), seed, rank});
-        };
-        const int64_t x = i % width;
-        const int64_t y = i / width;
-        if (y > 0) {
-            offer(i - width);
-        }
-        if (x > 0) {
-            offer(i - 1);
-        }
-        if (x + 1 < width) {
-            offer(i + 1);
-        }
-        if (y + 1 < height) {
-            offer(i + width);
-        }
-    };
-    for (size_t i = 0; i < seeds.size(); ++i) {
-        if (seeds[i] >= 0) {
-            offerNeighbours(static_cast<int64_t>(i));
-        }
+// One lattice seed of a context, in context coordinates: its marker and its
+// lattice point. Its index among the context's seeds orders it as its key does.
+struct LatticeSeed {
+    int64_t markerX;
+    int64_t markerY;
+    int64_t pointX;
+    int64_t pointY;
+};
+
+// The cost of a path from a seed's marker: the largest gradient entered after
+// the marker, then the sum of the gradients entered. Ordered by the largest,
+// then the sum.
+struct PathCost {
+    int32_t largest;
+    int64_t sum;
+    bool operator<(const PathCost& other) const {
+        return largest != other.largest ? largest < other.largest : sum < other.sum;
     }
-    while (!queue.empty()) {
-        const Offer top = queue.top();
-        queue.pop();
-        if (seeds[static_cast<size_t>(top.pixel)] != detail::kUnreached) {
+    bool operator==(const PathCost& other) const { return largest == other.largest && sum == other.sum; }
+};
+
+// Assigns each pixel of the context (width x height, index y * width + x) to
+// a seed of @p seeds, writing the seed's index into @p seedOfPixel (-1 for a
+// pixel no seed reaches). @p gradient is -1 for background (the context's
+// outer ring and beyond the level), which no seed enters.
+//
+// Each seed computes, on its own, a field over its ball: the pixels within
+// @p radius (Chebyshev) of its lattice point. A pixel's cost is the least
+// PathCost of the 4-connected paths from the marker inside the ball, found by
+// Dijkstra's search from the marker (cost {0, 0}). Each pixel takes the seed
+// of least (cost, Chebyshev distance to the lattice point, squared Euclidean
+// distance, key).
+// - No seed's field depends on another's: there is no blocking, so a pixel's
+//   seed depends only on the seeds whose ball holds it and on the gradient in
+//   those balls. A seed's field is computed the same way from the same ball
+//   in every context, so it does not depend on the context either.
+// - The largest gradient is the watershed's minimax: a seed reaches a pixel
+//   cheaply only if no edge lies between. The sum breaks its ties: a pixel on
+//   an edge, or where four blocks meet, that both sides reach over the same
+//   largest gradient joins the side that reaches it through flat pixels, not
+//   along the edge; without it the nearer seed across the edge would take it.
+//   Extending a path does not preserve this order in every case, so the search
+//   re-expands a pixel whose cost falls after it was expanded: it settles
+//   where no cost falls further, the same from the same ball every time.
+// - Distances are to the lattice point, not the marker, so the cells of a
+//   flat area are the lattice's own squares, Chebyshev ties (where one axis
+//   dominates for both seeds) broken by the Euclidean distance.
+// The scratch block of the ball and the heap are allocated once and reused.
+void assignFromSeeds(const std::vector<int32_t>& gradient, int64_t width, int64_t height,
+                     const std::vector<LatticeSeed>& seeds, int64_t radius, std::vector<int32_t>& seedOfPixel) {
+    const PathCost unreached{std::numeric_limits<int32_t>::max(), std::numeric_limits<int64_t>::max()};
+    const size_t pixels = static_cast<size_t>(width * height);
+    seedOfPixel.assign(pixels, -1);
+    // The cost of each pixel's best candidate so far.
+    std::vector<PathCost> best(pixels, unreached);
+    const size_t side = static_cast<size_t>(2 * radius + 1);
+    std::vector<PathCost> cost(side * side);
+    // (cost, ball index), a min-heap.
+    std::vector<std::pair<PathCost, int32_t>> heap;
+    const auto later = [](const std::pair<PathCost, int32_t>& a, const std::pair<PathCost, int32_t>& b) {
+        if (a.first < b.first || b.first < a.first) {
+            return b.first < a.first;
+        }
+        return a.second > b.second;
+    };
+    const auto distances = [width](size_t pixel, const LatticeSeed& candidate) {
+        const int64_t dx = std::abs(static_cast<int64_t>(pixel) % width - candidate.pointX);
+        const int64_t dy = std::abs(static_cast<int64_t>(pixel) / width - candidate.pointY);
+        return std::pair<int64_t, int64_t>(std::max(dx, dy), dx * dx + dy * dy);
+    };
+    for (size_t k = 0; k < seeds.size(); ++k) {
+        const LatticeSeed& seed = seeds[k];
+        // The ball, clipped to the context.
+        const int64_t x0 = std::max<int64_t>(seed.pointX - radius, 0);
+        const int64_t y0 = std::max<int64_t>(seed.pointY - radius, 0);
+        const int64_t x1 = std::min(seed.pointX + radius, width - 1);
+        const int64_t y1 = std::min(seed.pointY + radius, height - 1);
+        if (seed.markerX < x0 || seed.markerX > x1 || seed.markerY < y0 || seed.markerY > y1) {
             continue;
         }
-        seeds[static_cast<size_t>(top.pixel)] = top.seed;
-        offerNeighbours(top.pixel);
+        const int64_t ballWidth = x1 - x0 + 1;
+        const int64_t ballHeight = y1 - y0 + 1;
+        std::fill(cost.begin(), cost.begin() + ballWidth * ballHeight, unreached);
+        const auto at = [&](int64_t local) {
+            return static_cast<size_t>((y0 + local / ballWidth) * width + x0 + local % ballWidth);
+        };
+        const int64_t start = (seed.markerY - y0) * ballWidth + seed.markerX - x0;
+        cost[static_cast<size_t>(start)] = PathCost{0, 0};
+        heap.clear();
+        heap.emplace_back(PathCost{0, 0}, static_cast<int32_t>(start));
+        while (!heap.empty()) {
+            std::pop_heap(heap.begin(), heap.end(), later);
+            const std::pair<PathCost, int32_t> top = heap.back();
+            heap.pop_back();
+            if (!(top.first == cost[static_cast<size_t>(top.second)])) {
+                continue;
+            }
+            const int64_t x = top.second % ballWidth;
+            const int64_t y = top.second / ballWidth;
+            const auto relax = [&](int64_t n) {
+                const int32_t g = gradient[at(n)];
+                if (g < 0) {
+                    return;
+                }
+                const PathCost reached{std::max(top.first.largest, g), top.first.sum + g};
+                if (reached < cost[static_cast<size_t>(n)]) {
+                    cost[static_cast<size_t>(n)] = reached;
+                    heap.emplace_back(reached, static_cast<int32_t>(n));
+                    std::push_heap(heap.begin(), heap.end(), later);
+                }
+            };
+            if (y > 0) {
+                relax(top.second - ballWidth);
+            }
+            if (x > 0) {
+                relax(top.second - 1);
+            }
+            if (x + 1 < ballWidth) {
+                relax(top.second + 1);
+            }
+            if (y + 1 < ballHeight) {
+                relax(top.second + ballWidth);
+            }
+        }
+        // Each reached pixel's candidacy.
+        for (int64_t local = 0; local < ballWidth * ballHeight; ++local) {
+            const PathCost c = cost[static_cast<size_t>(local)];
+            if (c == unreached) {
+                continue;
+            }
+            const size_t i = at(local);
+            const int32_t current = seedOfPixel[i];
+            bool better = current < 0 || c < best[i];
+            if (!better && c == best[i]) {
+                // Seeds come in key order: on equal distances the current, smaller key stands.
+                better = distances(i, seed) < distances(i, seeds[static_cast<size_t>(current)]);
+            }
+            if (better) {
+                seedOfPixel[i] = static_cast<int32_t>(k);
+                best[i] = c;
+            }
+        }
     }
 }
 
@@ -519,7 +544,7 @@ private:
 
     // The seeding both passes share, so they see the same partition: a
     // marker at every lattice point inside the level, flooded over the
-    // gradient by floodFromSeeds(), then the fallback for unclaimed pixels.
+    // gradient by assignFromSeeds().
     Seeding seedTile(const OperationContext& context) const {
         if (values_.partition != PartitionSource::InternalWatershed) {
             internal("only the InternalWatershed partition is implemented");
@@ -593,13 +618,13 @@ private:
         const int64_t rows = endY > firstY ? (endY - firstY + s - 1) / s : 0;
 
         Seeding seeding;
-        seeding.seedOfPixel.assign(static_cast<size_t>(width * height), detail::kUnreached);
         seeding.keyOfSeed.resize(static_cast<size_t>(columns * rows));
+        std::vector<LatticeSeed> seeds(static_cast<size_t>(columns * rows));
         // A lattice point's marker moves to the pixel of least gradient in its
         // 3 x 3 neighbourhood inside the level (the point itself on a tie, then
         // the first in row order), as SLIC moves its seeds: a marker left on an
-        // edge's corner would have edge pixels on every side and flood only
-        // itself. With a seed scale below 3 the neighbourhoods would overlap, so
+        // edge's corner would have edge pixels on every side and reach nothing
+        // cheaply. With a seed scale below 3 the neighbourhoods would overlap, so
         // the markers stay. The seed keeps its lattice point's key.
         const int64_t reach = s >= 3 ? 1 : 0;
         const auto gradientAt = [&](int64_t lx, int64_t ly) -> int32_t {
@@ -628,70 +653,15 @@ private:
                         }
                     }
                 }
-                const int64_t i = (my - halo.y) * width + mx - halo.x;
-                seeding.seedOfPixel[static_cast<size_t>(i)] = static_cast<int32_t>(i);
+                seeds[static_cast<size_t>(j * columns + k)] =
+                    LatticeSeed{mx - halo.x, my - halo.y, lx - halo.x, ly - halo.y};
             }
         }
-        // The lattice point of a marker, in context coordinates.
-        const auto latticePoint = [&](int64_t marker) {
-            const int64_t lx = halo.x + marker % width;
-            const int64_t ly = halo.y + marker / width;
-            return std::pair<int64_t, int64_t>((lx - firstX + reach) / s * s + firstX - halo.x,
-                                               (ly - firstY + reach) / s * s + firstY - halo.y);
-        };
-        const int64_t spacing = values_.maximumMarkerSpacingPx;
-        floodFromSeeds(gradient, seeding.seedOfPixel, width, height, latticePoint, spacing);
-
-        // Each pixel's seed pixel becomes that seed's index in keyOfSeed: a
-        // marker lies within `reach` of its lattice point, and the lattice
-        // points are at least 3 apart when it moved.
-        for (int32_t& seed : seeding.seedOfPixel) {
-            if (seed >= 0) {
-                const int64_t lx = halo.x + seed % width;
-                const int64_t ly = halo.y + seed / width;
-                seed = static_cast<int32_t>((ly - firstY + reach) / s * columns + (lx - firstX + reach) / s);
-            }
-        }
-
-        // The fallback: a pixel inside the level the bounded flood left
-        // unclaimed (its near seeds' fronts cut off by fronts that may not
-        // claim it) joins the lattice point nearest to it (Chebyshev; ties to
-        // the smaller key), a function of its level coordinates alone. Within
-        // the distance of the nearest lattice point lie at most two lattice
-        // columns, the one at or left of the pixel and the next, and likewise
-        // two rows, so the nearest is among those four. It lies within s / 2 of
-        // the pixel; only a pixel at the very edge of the context can find it
-        // beyond the context, and that pixel stays unclaimed, far from the tile.
-        for (int64_t y = 0; y < height; ++y) {
-            for (int64_t x = 0; x < width; ++x) {
-                int32_t& seed = seeding.seedOfPixel[static_cast<size_t>(y * width + x)];
-                const int64_t lx = halo.x + x;
-                const int64_t ly = halo.y + y;
-                if (seed >= 0 || !level.contains(Point64{lx, ly})) {
-                    continue;
-                }
-                int64_t bestDistance = std::numeric_limits<int64_t>::max();
-                int64_t bestX = 0;
-                int64_t bestY = 0;
-                // Rows, then columns, ascending: the first of equal distance has the smaller key.
-                for (const int64_t py : {ly / s * s, ly / s * s + s}) {
-                    for (const int64_t px : {lx / s * s, lx / s * s + s}) {
-                        if (!level.contains(Point64{px, py})) {
-                            continue;
-                        }
-                        const int64_t distance = std::max(std::abs(px - lx), std::abs(py - ly));
-                        if (distance < bestDistance) {
-                            bestDistance = distance;
-                            bestX = px;
-                            bestY = py;
-                        }
-                    }
-                }
-                if (bestX >= firstX && bestX < endX && bestY >= firstY && bestY < endY) {
-                    seed = static_cast<int32_t>((bestY - firstY) / s * columns + (bestX - firstX) / s);
-                }
-            }
-        }
+        // The balls' radius: at most the spacing, so the declared halo holds
+        // every ball that reaches a tile pixel, and at least the seed scale, so
+        // every pixel lies in the ball of its nearest lattice point.
+        const int64_t radius = std::min<int64_t>(values_.maximumMarkerSpacingPx, 2 * s);
+        assignFromSeeds(gradient, width, height, seeds, radius, seeding.seedOfPixel);
         return seeding;
     }
 

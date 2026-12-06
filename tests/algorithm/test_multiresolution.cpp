@@ -412,10 +412,11 @@ TEST(Multiresolution, TilingInvariantOnTexture) {
     constexpr int64_t kWidth = 237;
     constexpr int64_t kHeight = 203;
     auto noise = std::make_shared<std::vector<int>>(static_cast<size_t>(kWidth * kHeight));
+    // generator() % 40 rather than a distribution, whose output the standard
+    // leaves to the implementation: every compiler builds the same image.
     std::mt19937 generator(7);
-    std::uniform_int_distribution<int> draw(0, 39);
     for (int& value : *noise) {
-        value = draw(generator);
+        value = static_cast<int>(generator() % 40);
     }
     // Read only once filled, so the scene's concurrent reads are safe.
     const auto scene = ts::makeSyntheticScene(
@@ -480,8 +481,8 @@ TEST(Multiresolution, WalledSeedsStayBounded) {
     // Square rings at Chebyshev distance exactly 3 around four lattice points,
     // 0 at even x + y and 255 at odd, on a flat 128: each walls its seed in, so
     // an unbounded flood would claim the pixel between them, (48, 48), from an
-    // unwalled lattice point 48 away. Bounded at the spacing, the walled seeds
-    // claim it once their walls are crossed, and the run completes.
+    // unwalled lattice point 48 away. Bounded (balls of radius 32), only the
+    // walled seeds reach it, and the run completes.
     const auto scene =
         ts::makeSyntheticScene({{128, 128, 0, 0}}, {slideio::DataType::DT_Byte}, [](int, int64_t x, int64_t y) {
             const int64_t centres[4][2] = {{32, 32}, {64, 32}, {32, 64}, {64, 64}};
@@ -499,6 +500,15 @@ TEST(Multiresolution, WalledSeedsStayBounded) {
     ASSERT_NO_THROW(objects = ts::runEagerObjects(scene, spec, 64, 4));
     EXPECT_GE(objects.size(), 1u);
     ts::expectSameObjects(objects, ts::runEagerObjects(scene, spec, 257, 4), "257-pixel tiles");
+
+    // One tile holds the level, so the raster's labels name regions. (48, 48)
+    // lies in the region of the walled seed at (32, 32), the smallest key of
+    // the four walled seeds that reach it at equal cost and distance, and that
+    // region is not the flat corner's, which (0, 0) seeds.
+    const ts::EagerRun run = ts::runEagerAll(scene, spec, 257, 4);
+    EXPECT_NE(run.raster.at(0, 48, 48), 0.0);
+    EXPECT_EQ(run.raster.at(0, 48, 48), run.raster.at(0, 32, 32));
+    EXPECT_NE(run.raster.at(0, 32, 32), run.raster.at(0, 8, 8));
 }
 
 TEST(Multiresolution, RestrictedRunDropsSeedsOutsideTheRegion) {
