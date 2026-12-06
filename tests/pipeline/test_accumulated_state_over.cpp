@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -27,8 +28,8 @@ namespace {
 constexpr const char* kProbeName = "test.levelState";
 
 // "test.levelState": Joint, global context, halo 2, Byte. Its state is 1000 bytes
-// plus one byte per level pixel accumulated; accumulate, combine, finalise and apply
-// do nothing.
+// plus one byte per level pixel accumulated, or int64's maximum beyond the 1000 with
+// "saturate" set; accumulate, combine, finalise and apply do nothing.
 class LevelStateOperation : public Operation {
 public:
     explicit LevelStateOperation(const OperationParameters& parameters) : parameters_(parameters) {}
@@ -45,7 +46,11 @@ public:
     void combine(const Operation&) override {}
     void finalizeAccumulation() override {}
     int64_t accumulatedStateBytes(int32_t) const override { return 1000; }
-    int64_t accumulatedStateBytesOver(int64_t levelPixels, int32_t) const override { return levelPixels; }
+    int64_t accumulatedStateBytesOver(int64_t levelPixels, int32_t) const override {
+        int64_t saturate = 0;
+        return parameters_.getInt("saturate", saturate) && saturate != 0 ? std::numeric_limits<int64_t>::max()
+                                                                         : levelPixels;
+    }
 
 private:
     OperationParameters parameters_;
@@ -79,12 +84,12 @@ void registerProbe() {
 double flat(int, int64_t, int64_t) { return 0.0; }
 
 // A one-level 100 x 60 Byte scene through the probe, tiled 32 x 32: a 4 x 2 grid.
-Pipeline probePipeline() {
+Pipeline probePipeline(const OperationParameters& parameters = OperationParameters()) {
     registerProbe();
     auto scene = ts::makeSyntheticScene(std::vector<ts::SyntheticLevel>{{100, 60, 0, 0}},
                                         std::vector<slideio::DataType>{slideio::DataType::DT_Byte}, flat);
     PipelineSpec spec;
-    spec.operation(kProbeName, OperationParameters());
+    spec.operation(kProbeName, parameters);
     const Configuration config = ConfigurationBuilder().tileSize(32, 32).tileSizeFromSlide(false).workerCount(2).build();
     return Pipeline(scene, config, spec);
 }
@@ -138,6 +143,19 @@ TEST(AccumulatedStateOver, ValidateRefusesAStateAboveTheCeiling) {
     Pipeline fits = probePipeline();
     fits.memoryBudget(makeMemoryBudget(need));
     EXPECT_NO_THROW(fits.validate());
+}
+
+TEST(AccumulatedStateOver, ValidateRefusesASaturatedStateUnderTheLargestCeiling) {
+    OperationParameters parameters;
+    parameters.setInt("saturate", 1);
+    Pipeline pipeline = probePipeline(parameters);
+    pipeline.memoryBudget(makeMemoryBudget(std::numeric_limits<int64_t>::max()));
+    try {
+        pipeline.validate();
+        FAIL() << "validate() accepted a state that saturates int64";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_TRUE(contains(e.what(), "accumulated state")) << e.what();
+    }
 }
 
 TEST(AccumulatedStateOver, DefaultIsZero) {

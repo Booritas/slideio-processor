@@ -562,8 +562,9 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
             }
         }
     }
+    // A saturated need is refused even under a ceiling of int64's maximum, as the executor refuses it.
     const int64_t stateNeed = addSat(tileBytes, addSat(stateSum, largestState));
-    if (stateNeed > inputs.ceilingBytes) {
+    if (stateNeed == kInt64Max || stateNeed > inputs.ceilingBytes) {
         invalid(largestStateName,
                 "the operation keeps accumulated state: a tile of " + bytesText(tileBytes) +
                 " bytes with the global-context operations' state and one more tile instance of the largest needs " +
