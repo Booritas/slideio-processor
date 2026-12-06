@@ -9,6 +9,8 @@
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
+#include <segment/detail/region_graph.hpp>
+
 #include <algorithm/support/harness.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
@@ -21,6 +23,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -615,5 +618,215 @@ TEST(Multiresolution, FloatInputIsRefusedByValidation) {
         ADD_FAILURE() << "validate() accepted a Float32 scene";
     } catch (const UnsupportedDataTypeError& e) {
         EXPECT_NE(std::string(e.what()).find(kName), std::string::npos) << e.what();
+    }
+}
+
+namespace {
+
+// The reference image: the mosaic over 120 x 80 (blocks split at x = 60 and
+// y = 40) with a 20 x 20 patch of (120, 120, 120) inside block 0, placed off
+// the 10-pixel lattice so the cells it crosses are mixed.
+constexpr int64_t kRefWidth = 120;
+constexpr int64_t kRefHeight = 80;
+
+double referenceSample(int channel, int64_t x, int64_t y) {
+    if (x >= 15 && x < 35 && y >= 15 && y < 35) {
+        return 120.0;
+    }
+    return kBlockColours[blockOf(kRefWidth, kRefHeight, x, y)][channel];
+}
+
+std::shared_ptr<slideio::Scene> referenceScene() {
+    return ts::makeSyntheticScene({{kRefWidth, kRefHeight, 0, 0}}, kRgb, [](int channel, int64_t x, int64_t y) {
+        return x < 0 || y < 0 || x >= kRefWidth || y >= kRefHeight ? 0.0 : referenceSample(channel, x, y);
+    });
+}
+
+// The supplied partition: the 10-pixel lattice cells, keyed (y / 10) * 1000 + x / 10.
+int64_t cellKey(int64_t x, int64_t y) { return (y / 10) * 1000 + x / 10; }
+
+// The test's own region growing over the cells of the reference image, after
+// RegionGraph.BruteForceReference: every iteration rebuilds every region's
+// exact aggregates, perimeter (sides facing another region or the level's
+// edge), bounding box and shared lengths from the image's pixels, then merges
+// the mutual best pairs whose fusion factor is below scale^2 (best partner:
+// least factor, ties to the smaller key), until nothing merges. A region is
+// named by its smallest cell key. Only fusionFactor, which
+// RegionGraph.FusionFactorByHand pins, comes from the module. Returns the
+// regions' pixel counts, sorted.
+std::vector<int64_t> referenceRegionSizes(double scale) {
+    namespace sd = slideio::processor::detail;
+    sd::GrowthWeights w{};
+    w.scale = scale;
+    w.colourWeight = 0.9;
+    w.compactnessWeight = 0.5;
+    w.bands = 3;
+    for (double& weight : w.bandWeights) {
+        weight = 1.0;
+    }
+    std::map<int64_t, int64_t> label; // cell key -> region key
+    for (int64_t y = 0; y < kRefHeight; y += 10) {
+        for (int64_t x = 0; x < kRefWidth; x += 10) {
+            label[cellKey(x, y)] = cellKey(x, y);
+        }
+    }
+    const auto regionAt = [&](int64_t x, int64_t y) -> int64_t {
+        if (x < 0 || y < 0 || x >= kRefWidth || y >= kRefHeight) {
+            return -1;
+        }
+        return label.at(cellKey(x, y));
+    };
+    for (;;) {
+        std::map<int64_t, sd::RegionNode> regions;
+        std::map<std::pair<int64_t, int64_t>, int64_t> shared; // a's pixel edges facing b
+        for (int64_t y = 0; y < kRefHeight; ++y) {
+            for (int64_t x = 0; x < kRefWidth; ++x) {
+                const int64_t own = regionAt(x, y);
+                sd::RegionNode& r = regions[own];
+                r.key = own;
+                ++r.pixels;
+                for (int c = 0; c < 3; ++c) {
+                    const auto v = static_cast<int64_t>(referenceSample(c, x, y));
+                    r.sum[c] += v;
+                    r.sumOfSquares[c] += v * v;
+                }
+                r.minX = std::min(r.minX, x);
+                r.minY = std::min(r.minY, y);
+                r.maxX = std::max(r.maxX, x);
+                r.maxY = std::max(r.maxY, y);
+                const int64_t nx[4] = {x - 1, x + 1, x, x};
+                const int64_t ny[4] = {y, y, y - 1, y + 1};
+                for (int k = 0; k < 4; ++k) {
+                    const int64_t other = regionAt(nx[k], ny[k]);
+                    if (other != own) {
+                        ++r.perimeter;
+                        if (other >= 0) {
+                            ++shared[{own, other}];
+                        }
+                    }
+                }
+            }
+        }
+        std::map<int64_t, std::pair<double, int64_t>> best;
+        for (const auto& entry : shared) {
+            const int64_t a = entry.first.first;
+            const int64_t b = entry.first.second;
+            const double f = sd::fusionFactor(regions[a], regions[b], entry.second, w);
+            const auto it = best.find(a);
+            if (it == best.end() || f < it->second.first || (f == it->second.first && b < it->second.second)) {
+                best[a] = {f, b};
+            }
+        }
+        std::map<int64_t, int64_t> rename;
+        for (const auto& entry : best) {
+            const int64_t a = entry.first;
+            const int64_t b = entry.second.second;
+            if (a < b && best[b].second == a && entry.second.first < w.scale * w.scale) {
+                rename[b] = a;
+            }
+        }
+        if (rename.empty()) {
+            std::vector<int64_t> sizes;
+            for (const auto& entry : regions) {
+                sizes.push_back(entry.second.pixels);
+            }
+            std::sort(sizes.begin(), sizes.end());
+            return sizes;
+        }
+        for (auto& entry : label) {
+            const auto it = rename.find(entry.second);
+            if (it != rename.end()) {
+                entry.second = it->second;
+            }
+        }
+    }
+}
+
+// The objects' areas, sorted; each must be a whole pixel count.
+std::vector<int64_t> sortedAreas(const std::vector<ObjectRecord>& objects) {
+    std::vector<int64_t> areas;
+    for (const ObjectRecord& object : objects) {
+        areas.push_back(static_cast<int64_t>(area(object)));
+        EXPECT_EQ(static_cast<double>(areas.back()), area(object));
+    }
+    std::sort(areas.begin(), areas.end());
+    return areas;
+}
+
+// The operation's own message when a run at tile 64 with @p anchors bound
+// fails: the run reports the error the operation throws (an
+// InvalidArgumentError) as its TileError's cause. Empty if the run succeeds.
+std::string anchoredRunMessage(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
+                               TileRasterSource& anchors) {
+    try {
+        ts::runWithAnchors(scene, spec, 64, anchors);
+    } catch (const ProcessorError& e) {
+        return e.cause()[0] != '\0' ? e.cause() : e.what();
+    }
+    return {};
+}
+
+} // namespace
+
+TEST(Multiresolution, SuppliedPartitionMatchesThePublishedDefinition) {
+    const auto scene = referenceScene();
+    ts::AnchorSource cells([](int64_t x, int64_t y) { return cellKey(x, y); });
+    std::vector<size_t> counts;
+    for (const double scale : {30.0, 300.0}) {
+        SCOPED_TRACE(scale);
+        const std::vector<int64_t> reference = referenceRegionSizes(scale);
+        const std::vector<ObjectRecord> objects =
+            ts::runWithAnchors(scene, specOf(auxiliary().scale(scale)), 64, cells);
+        EXPECT_EQ(objects.size(), reference.size());
+        EXPECT_EQ(sortedAreas(objects), reference);
+        counts.push_back(reference.size());
+    }
+    // Both scales merge, the larger more.
+    EXPECT_LT(counts[0], 96u);
+    EXPECT_LT(counts[1], counts[0]);
+}
+
+TEST(Multiresolution, SuppliedPartitionWithNoMergeIsLegal) {
+    const auto scene = mosaicScene(40, 40, kRgb);
+    ts::AnchorSource quadrants([](int64_t x, int64_t y) { return (y / 20) * 2 + x / 20; });
+    std::vector<ObjectRecord> objects;
+    ASSERT_NO_THROW(objects = ts::runWithAnchors(scene, specOf(auxiliary().scale(1.0)), 64, quadrants));
+    ASSERT_EQ(objects.size(), 4u);
+    for (const ObjectRecord& object : objects) {
+        EXPECT_EQ(area(object), 400.0);
+    }
+}
+
+TEST(Multiresolution, FinerPartitionThanDeclaredIsRejected) {
+    ts::AnchorSource pixels([](int64_t x, int64_t y) { return y * 4096 + x; });
+    const std::string message = anchoredRunMessage(referenceScene(), specOf(auxiliary().seedScalePx(10)), pixels);
+    const size_t at = message.find("finer than seedScalePx");
+    ASSERT_NE(at, std::string::npos) << message;
+    // The realised and the declared seed counts.
+    const size_t first = message.find_first_of("0123456789", at);
+    ASSERT_NE(first, std::string::npos) << message;
+    const size_t gap = message.find_first_not_of("0123456789", first);
+    ASSERT_NE(gap, std::string::npos) << message;
+    EXPECT_NE(message.find_first_of("0123456789", gap), std::string::npos) << message;
+}
+
+TEST(Multiresolution, MissingAuxiliaryThrows) {
+    // No raster bound: the run reports the operation's InvalidArgumentError as its cause.
+    const std::string message = runMessage(referenceScene(), specOf(auxiliary()), 64);
+    EXPECT_NE(message.find(kName), std::string::npos) << message;
+    EXPECT_NE(message.find("auxiliaryName"), std::string::npos) << message;
+    EXPECT_NE(message.find("names no bound raster"), std::string::npos) << message;
+    EXPECT_EQ(message.find("anchors"), std::string::npos) << message; // the name, a value, is not named
+}
+
+TEST(Multiresolution, SuppliedPartitionTilingInvariant) {
+    const auto scene = referenceScene();
+    ts::AnchorSource cells([](int64_t x, int64_t y) { return cellKey(x, y); });
+    const PipelineSpec spec = specOf(auxiliary().scale(30.0));
+    const std::vector<ObjectRecord> reference = ts::runWithAnchors(scene, spec, 64, cells);
+    EXPECT_GT(reference.size(), 1u);
+    for (const int32_t tile : {100, 257}) {
+        ts::expectSameObjects(reference, ts::runWithAnchors(scene, spec, tile, cells),
+                              std::to_string(tile) + "-pixel tiles");
     }
 }

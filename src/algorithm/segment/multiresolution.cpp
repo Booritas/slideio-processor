@@ -36,9 +36,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -373,6 +375,18 @@ public:
     // segments the restriction alone.
     void accumulate(const OperationContext& context) override {
         const Seeding seeding = seedTile(context);
+        // A supplied partition may not be denser than the seed scale lets the
+        // budget hold: twice the lattice's seeds over the halo'd rect, as
+        // accumulatedStateBytesOver() declared.
+        if (values_.partition == PartitionSource::AuxiliaryRaster) {
+            const Rect64 rect = context.haloRectAtLevel();
+            const auto realised = static_cast<int64_t>(seeding.keyOfSeed.size());
+            const int64_t declared = multiplySaturating(2, seedsIn(rect.width * rect.height, values_.seedScalePx));
+            if (realised > declared) {
+                fail("the partition is finer than seedScalePx declares: " + std::to_string(realised) +
+                     " seeds where at most " + std::to_string(declared) + " were declared in one tile");
+            }
+        }
         const BlockView& in = context.input();
         const int32_t planes = in.planeCount();
         if (bands_ != 0 && bands_ != planes) {
@@ -529,8 +543,8 @@ public:
     }
 
 private:
-    // The lattice seeds' partition of one halo'd context: each pixel's seed,
-    // an index into keyOfSeed, or -1 for none.
+    // The seeds' partition of one halo'd context: each pixel's seed, an index
+    // into keyOfSeed, or -1 for none.
     struct Seeding {
         std::vector<int32_t> seedOfPixel;
         std::vector<int64_t> keyOfSeed;
@@ -542,12 +556,14 @@ private:
         return detail::readSample(row, x, in.planeType(plane)).s;
     }
 
-    // The seeding both passes share, so they see the same partition: a
-    // marker at every lattice point inside the level, flooded over the
-    // gradient by assignFromSeeds().
+    // The seeding both passes share, so they see the same partition.
+    // InternalWatershed: a marker at every lattice point inside the level,
+    // flooded over the gradient by assignFromSeeds(). AuxiliaryRaster: the
+    // bound raster's values, by seedsFromRaster().
     Seeding seedTile(const OperationContext& context) const {
-        if (values_.partition != PartitionSource::InternalWatershed) {
-            internal("only the InternalWatershed partition is implemented");
+        if (values_.partition != PartitionSource::InternalWatershed &&
+            values_.partition != PartitionSource::AuxiliaryRaster) {
+            internal("the partition source is unknown");
         }
         if (values_.seedScalePx < 1) {
             internal("the seed scale was not resolved before the run");
@@ -570,6 +586,9 @@ private:
         // Seeds are pixel indices within the context, held as int32.
         if (width * height >= std::numeric_limits<int32_t>::max()) {
             fail("the tile has too many pixels to label");
+        }
+        if (values_.partition == PartitionSource::AuxiliaryRaster) {
+            return seedsFromRaster(context);
         }
         const int64_t s = values_.seedScalePx;
         const auto inLevel = [&](int64_t x, int64_t y) { return level.contains(Point64{halo.x + x, halo.y + y}); };
@@ -662,6 +681,51 @@ private:
         // every pixel lies in the ball of its nearest lattice point.
         const int64_t radius = std::min<int64_t>(values_.maximumMarkerSpacingPx, 2 * s);
         assignFromSeeds(gradient, width, height, seeds, radius, seeding.seedOfPixel);
+        return seeding;
+    }
+
+    // The supplied partition of one halo'd context: a pixel's seed key is its
+    // value in the bound Int64 raster; -1, and every pixel outside the level,
+    // is no seed. The seeds are indexed in the order their keys are first met
+    // in row order. No flood: the partition is taken as it is.
+    Seeding seedsFromRaster(const OperationContext& context) const {
+        const Rect64 halo = context.haloRectAtLevel();
+        const Rect64 level = context.levelRectAtLevel();
+        const BlockView* anchors = context.auxiliary(values_.auxiliaryName.c_str());
+        if (anchors == nullptr) {
+            fail("parameter 'auxiliaryName' names no bound raster");
+        }
+        if (anchors->planeCount() != 1 || anchors->planeType(0) != DataType::Int64) {
+            fail("parameter 'auxiliaryName' names a raster that is not one Int64 plane");
+        }
+        if (anchors->width() != halo.width || anchors->height() != halo.height) {
+            internal("the auxiliary raster does not cover the halo rect");
+        }
+        const int64_t width = halo.width;
+        Seeding seeding;
+        seeding.seedOfPixel.assign(static_cast<size_t>(width * halo.height), -1);
+        std::unordered_map<int64_t, int32_t> indexOfKey;
+        const auto* data = static_cast<const uint8_t*>(anchors->planeData(0));
+        const int64_t stride = anchors->planeRowStrideBytes(0);
+        for (int64_t y = 0; y < halo.height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                if (!level.contains(Point64{halo.x + x, halo.y + y})) {
+                    continue;
+                }
+                int64_t key = 0;
+                std::memcpy(&key, data + y * stride + x * static_cast<int64_t>(sizeof(int64_t)), sizeof(key));
+                if (key == -1) {
+                    continue;
+                }
+                // At most one seed per pixel, and the pixels fit an int32.
+                const auto inserted =
+                    indexOfKey.emplace(key, static_cast<int32_t>(seeding.keyOfSeed.size()));
+                if (inserted.second) {
+                    seeding.keyOfSeed.push_back(key);
+                }
+                seeding.seedOfPixel[static_cast<size_t>(y * width + x)] = inserted.first->second;
+            }
+        }
         return seeding;
     }
 
