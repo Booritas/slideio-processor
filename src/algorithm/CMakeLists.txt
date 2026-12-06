@@ -35,6 +35,7 @@ add_library(slideio-processor-algorithm OBJECT
     segment/connected_components.cpp
     segment/contours.cpp
     segment/label_image.cpp
+    segment/multiresolution.cpp
     segment/watershed.cpp
     segment/tissue_detect.cpp
 )

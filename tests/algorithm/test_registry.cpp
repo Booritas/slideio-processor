@@ -91,7 +91,8 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.sobel", "pixel.scharr", "pixel.laplacian", "pixel.canny", "pixel.bilateral_filter",
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.fill_holes", "pixel.remove_large_objects",
-          "segment.connected_components", "segment.contours", "segment.watershed", "segment.tissue_detect"}) {
+          "segment.connected_components", "segment.contours", "segment.watershed", "segment.multiresolution",
+          "segment.tissue_detect"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;
     }
 }

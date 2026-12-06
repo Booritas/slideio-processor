@@ -87,6 +87,7 @@ void registerSegmentationOperations() {
     registerOne("segment.connected_components", &detail::makeConnectedComponentsFactory);
     registerOne("segment.contours", &detail::makeContoursFactory);
     registerOne("segment.watershed", &detail::makeWatershedFactory);
+    registerOne("segment.multiresolution", &detail::makeMultiresolutionFactory);
     registerOne("segment.tissue_detect", &detail::makeTissueDetectFactory);
 }
 

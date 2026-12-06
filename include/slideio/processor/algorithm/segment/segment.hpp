@@ -1,12 +1,13 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-10
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10
 #pragma once
 
 /**
  * @file segment.hpp
  * @brief Segmentation operations: Connectivity, the connected-components
  * labelling with its per-object measurements, the contours of a label raster,
- * the marker-controlled watershed that separates touching objects, and tissue
- * detection on brightfield RGB and on fluorescence.
+ * the marker-controlled watershed that separates touching objects, tissue
+ * detection on brightfield RGB and on fluorescence, and the multiresolution
+ * segmentation that grows regions to a scale.
  *
  * A segmentation operation writes objects to a layer of the run. Each object is
  * found on the tile it lies in; one cut by tile seams is emitted in fragments
@@ -32,6 +33,7 @@ struct ConnectedComponentsParametersAccess;
 struct ContourParametersAccess;
 struct WatershedParametersAccess;
 struct TissueDetectParametersAccess;
+struct MultiresolutionParametersAccess;
 } // namespace detail
 
 /**
@@ -1303,5 +1305,366 @@ private:
  * UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7, UR-SEG-10
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeTissueDetect(const TissueDetectParameters& parameters);
+
+/**
+ * @brief Where `segment.multiresolution` takes its initial partition, the
+ * seeds its regions grow from.
+ *
+ * Stored in the operation's parameters as its enumerator spelling,
+ * `"InternalWatershed"` or `"AuxiliaryRaster"`.
+ * @par Requirements
+ * UR-SEG-9
+ */
+enum class PartitionSource : int32_t {
+    /// Computed by the operation: a watershed of the bands' gradient flooded
+    /// from a lattice of markers `seedScalePx` apart, one seed per marker.
+    InternalWatershed,
+    /// One seed per distinct value other than -1 of an `Int64` raster bound to
+    /// the run under `auxiliaryName`, normally LayerRasterContent::ObjectAnchor
+    /// of an earlier stage's objects.
+    AuxiliaryRaster
+};
+
+/**
+ * @brief The parameters of `segment.multiresolution`, set one by one and
+ * passed to makeMultiresolutionSegmentation().
+ *
+ * Each setter stores what the operation's parameter bag records under the key
+ * of the same name, so the typed factory and the catalog build the same
+ * operation from the same bag:
+ * | Key | Type | Default | Range |
+ * |---|---|---|---|
+ * | `scale` | double | 50 | finite, above 0 |
+ * | `colourWeight` | double | 0.9 | 0 to 1 |
+ * | `compactnessWeight` | double | 0.5 | 0 to 1 |
+ * | `bandWeights` | double array | absent: equal weights | each finite and at least 0, the sum above 0; one per input plane |
+ * | `partitionSource` | string | `"InternalWatershed"` | a PartitionSource spelling |
+ * | `auxiliaryName` | string | `""` | with `AuxiliaryRaster`, the name of a bound raster, not empty |
+ * | `seedScalePx` | int | 0: derived from the memory ceiling | 0 (`InternalWatershed` only) or 1 to `maximumMarkerSpacingPx` |
+ * | `maximumMarkerSpacingPx` | int | 64 | 1 to 536870911 |
+ * | `minimumRegionSizePx` | int | 0: no check | at least 0; when above 0, at least the resolved `seedScalePx` |
+ * | `measurements` | string | every MeasurementKind | MeasurementKind spellings separated by commas, without spaces |
+ * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
+ *
+ * Every key but `targetLayer` (absent when empty) and `bandWeights` (absent
+ * when not given) is always recorded.
+ *
+ * A moved-from object may only be assigned to or destroyed.
+ * @par Thread-safety
+ * ThreadCompatible.
+ * @par Requirements
+ * UR-SEG-9, UR-SEG-5, UR-EXE-2
+ */
+class SLIDEIO_PROCESSOR_ENGINE_EXPORTS MultiresolutionParameters {
+public:
+    /**
+     * @brief Creates the default parameters: scale 50, colour weight 0.9,
+     * compactness weight 0.5, equal band weights, the internal watershed
+     * partition with its seed scale derived from the memory ceiling, a marker
+     * spacing of 64 pixels, no minimum region size, every measurement, the
+     * run's only bound layer.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters();
+    /**
+     * @brief Copies parameters; the copy shares nothing with the original.
+     * @param other The parameters to copy; not moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Reads @p other; ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters(const MultiresolutionParameters& other);
+    /**
+     * @brief Moves parameters. The moved-from object may only be assigned to
+     * or destroyed.
+     * @param other The parameters to move from.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters(MultiresolutionParameters&& other) noexcept;
+    /**
+     * @brief Replaces these parameters with a copy of others.
+     * @param other The parameters to copy; not moved-from.
+     * @return These parameters.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& operator=(const MultiresolutionParameters& other);
+    /**
+     * @brief Replaces these parameters by moving others. The moved-from object
+     * may only be assigned to or destroyed.
+     * @param other The parameters to move from.
+     * @return These parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& operator=(MultiresolutionParameters&& other) noexcept;
+    /**
+     * @brief Destroys the parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    ~MultiresolutionParameters();
+
+    /**
+     * @brief Sets the scale, the bound on the fusion factor: two regions merge
+     * only while their fusion factor is below the square of the scale, so
+     * larger scales give larger regions; 50 by default.
+     * @param scale The scale; checked by makeMultiresolutionSegmentation():
+     * finite and above 0.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& scale(double scale);
+    /**
+     * @brief Sets the weight of colour against shape in the fusion factor,
+     * w_colour of Baatz and Schäpe; shape takes 1 - w_colour. 0.9 by default.
+     * @param weight The weight; checked by makeMultiresolutionSegmentation():
+     * 0 to 1.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& colourWeight(double weight);
+    /**
+     * @brief Sets the weight of compactness against smoothness within the
+     * shape term, w_compactness of Baatz and Schäpe; smoothness takes
+     * 1 - w_compactness. 0.5 by default.
+     * @param weight The weight; checked by makeMultiresolutionSegmentation():
+     * 0 to 1.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& compactnessWeight(double weight);
+    /**
+     * @brief Sets the weight of each band, the input planes in order, in the
+     * colour term; absent by default, which weights every band equally.
+     *
+     * A band of weight 0 is ignored. The weights must number one per input
+     * plane, which validating a run checks through outputPlaneCount().
+     * @param weights The weights; may be null only when @p count is 0; copied.
+     * Each is checked by makeMultiresolutionSegmentation(): finite and at least
+     * 0, with a sum above 0.
+     * @param count The number of weights; 0 clears them, leaving the key out of
+     * the parameter bag.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p count is negative, @p weights is
+     * null with a positive @p count, or these parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& bandWeights(const double* weights, int32_t count);
+    /**
+     * @brief Sets where the initial partition comes from; `InternalWatershed`
+     * by default.
+     * @param source The source; checked by makeMultiresolutionSegmentation().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& partitionSource(PartitionSource source);
+    /**
+     * @brief Names the bound raster the partition is read from with
+     * `AuxiliaryRaster`; empty by default, and ignored with
+     * `InternalWatershed`.
+     * @param bindingName The binding's name, UTF-8; not null; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p bindingName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9
+     */
+    MultiresolutionParameters& auxiliaryName(const char* bindingName);
+    /**
+     * @brief Sets the seed scale: the characteristic size, in level pixels, of
+     * one region of the initial partition, and the figure the operation's
+     * memory grows with; 0 by default.
+     *
+     * With `InternalWatershed` it is the lattice spacing of the markers, and so
+     * sets the seeds' size; 0 lets validating the run derive the finest scale
+     * whose state fits the memory ceiling. With `AuxiliaryRaster` it declares
+     * the supplied partition's scale, which budgets the memory before a pixel
+     * is read, and must be given.
+     * @param scalePx The scale; checked by makeMultiresolutionSegmentation():
+     * 0 (`InternalWatershed` only) or 1 to `maximumMarkerSpacingPx`.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9, UR-EXE-2
+     */
+    MultiresolutionParameters& seedScalePx(int32_t scalePx);
+    /**
+     * @brief Sets the reach of a seed, in level pixels and Chebyshev distance,
+     * as for `segment.watershed`; 64 by default.
+     *
+     * The bound that makes the internal partition tileable: every pixel must
+     * lie within this distance of the marker its seed grew from. It derives
+     * the halo, 2 * spacing + 2, with `InternalWatershed`; with
+     * `AuxiliaryRaster` the halo is 1.
+     * @param spacingPx The distance; checked by
+     * makeMultiresolutionSegmentation(): 1 to 536870911, so the halo fits an
+     * `int32_t`.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9, UR-SEG-3
+     */
+    MultiresolutionParameters& maximumMarkerSpacingPx(int32_t spacingPx);
+    /**
+     * @brief Sets the finest region size, in level pixels, the caller intends
+     * to resolve; 0 by default (no check).
+     *
+     * Not an area filter: the run is refused when it is above 0 and below the
+     * seed scale, since no region can be finer than a seed. An explicit seed
+     * scale is checked by makeMultiresolutionSegmentation(), a derived one by
+     * validating the run.
+     * @param sizePx The size; checked by makeMultiresolutionSegmentation():
+     * at least 0.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-9, UR-SEG-7
+     */
+    MultiresolutionParameters& minimumRegionSizePx(int64_t sizePx);
+    /**
+     * @brief Sets which measurements each region keeps; every kind by default.
+     * @param selection The kinds; may be empty, which keeps none.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-5
+     */
+    MultiresolutionParameters& measurements(const MeasurementSelection& selection);
+    /**
+     * @brief Names the bound layer the regions go to.
+     *
+     * An empty name, the default, leaves the key out of the parameter bag, and
+     * the run then uses its only bound layer; a run binding several layers
+     * needs a name.
+     * @param layerName The layer's name, UTF-8; not null; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p layerName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-2
+     */
+    MultiresolutionParameters& targetLayer(const char* layerName);
+
+private:
+    friend struct detail::MultiresolutionParametersAccess;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief Creates `segment.multiresolution`, the multiresolution segmentation
+ * of Baatz and Schäpe: Joint over one to four bands of a uniform type (`Byte`,
+ * `Int8`, `UInt16` or `Int16`), a global-context operation, one `Int32` output
+ * plane, producing objects.
+ *
+ * The operation partitions the analysis level into seeds: a watershed of the
+ * bands' gradient flooded from a lattice of markers `seedScalePx` apart
+ * (`InternalWatershed`), or the regions of a bound `Int64` raster
+ * (`AuxiliaryRaster`). A whole-slide pass accumulates each seed's exact
+ * integer aggregates (pixel count, per-band sums and sums of squares,
+ * perimeter, bounding box) and the length of every boundary two seeds share.
+ * Regions then grow by local mutual best fitting: two neighbours merge while
+ * the increase in heterogeneity, the fusion factor weighted by `colourWeight`,
+ * `compactnessWeight` and `bandWeights`, stays below the square of `scale`.
+ * The merged regions are emitted as objects traced along pixel edges in
+ * level-0 coordinates, identical at every tile size.
+ *
+ * The halo is 2 * `maximumMarkerSpacingPx` + 2 with `InternalWatershed`,
+ * which keeps every marker a seed's pixels may depend on in view, and 1 with
+ * `AuxiliaryRaster`. The state the whole-slide pass keeps grows with the seeds
+ * the level holds and is declared through accumulatedStateBytesOver(), so a
+ * run whose seeds would not fit the memory ceiling is refused before it
+ * starts.
+ *
+ * The measurements are those of makeConnectedComponents(), over the regions'
+ * own pixels; only the kinds selected are kept. Holes are kept and no area
+ * filter applies. The output plane holds, for each pixel of a region, the
+ * region's 1-based index among the regions of its tile, and 0 elsewhere; the
+ * index is local to the tile.
+ *
+ * By name, an unknown key, a value of the wrong type or a value out of range,
+ * an unknown measurement kind among them, throws InvalidArgumentError naming
+ * the key, never the value.
+ * @param parameters The parameters; not moved-from.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When @p parameters is moved-from, `scale` is not
+ * finite or not above 0, a weight is out of its range, the band weights sum to
+ * 0, `partitionSource` is not an enumerator, `auxiliaryName` is empty with
+ * `AuxiliaryRaster`, `seedScalePx` is negative, 0 with `AuxiliaryRaster` or
+ * above `maximumMarkerSpacingPx`, `maximumMarkerSpacingPx` is outside 1 to
+ * 536870911, `minimumRegionSizePx` is negative, or it is above 0 and below a
+ * seed scale given explicitly. The message names the operation and the
+ * parameter, never the value, except the last, which names both values.
+ * outputPlaneCount() throws it for fewer than one or more than four planes,
+ * and for a plane count other than the number of band weights given.
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. The operation's apply() and finishObject() may
+ * run concurrently on different contexts and objects.
+ * @par Requirements
+ * UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-ALG-6, UR-ALG-8
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr
+makeMultiresolutionSegmentation(const MultiresolutionParameters& parameters);
 
 } // namespace slideio::processor
