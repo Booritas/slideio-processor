@@ -107,22 +107,22 @@ TEST(Multiresolution, DefaultsAndDeclarations) {
 }
 
 TEST(Multiresolution, AccumulatedStateGrowsWithTheSeeds) {
-    // seedsIn(A) = (ceil(sqrt(A)) / s + 2)^2 seeds of 448 bytes each.
+    // seedsIn(A) = (ceil(sqrt(A)) / s + 2)^2 seeds of 512 bytes each.
     const OperationPtr op = makeMultiresolutionSegmentation(MultiresolutionParameters().seedScalePx(8));
     EXPECT_EQ(op->accumulatedStateBytesOver(0, 3), 0);
     EXPECT_EQ(op->accumulatedStateBytesOver(-5, 3), 0);
-    EXPECT_EQ(op->accumulatedStateBytesOver(1, 3), 4 * 448);
-    EXPECT_EQ(op->accumulatedStateBytesOver(10000, 3), 14 * 14 * 448);
-    EXPECT_EQ(op->accumulatedStateBytesOver(10001, 3), 14 * 14 * 448); // ceil(sqrt) is 101
-    EXPECT_EQ(op->accumulatedStateBytesOver(104 * 104 + 1, 3), 15 * 15 * 448);
+    EXPECT_EQ(op->accumulatedStateBytesOver(1, 3), 4 * 512);
+    EXPECT_EQ(op->accumulatedStateBytesOver(10000, 3), 14 * 14 * 512);
+    EXPECT_EQ(op->accumulatedStateBytesOver(10001, 3), 14 * 14 * 512); // ceil(sqrt) is 101
+    EXPECT_EQ(op->accumulatedStateBytesOver(104 * 104 + 1, 3), 15 * 15 * 512);
 
     // Seed scale 0 (derived later) counts as 1.
     const OperationPtr derived = makeMultiresolutionSegmentation(MultiresolutionParameters());
-    EXPECT_EQ(derived->accumulatedStateBytesOver(100, 1), 12 * 12 * 448);
+    EXPECT_EQ(derived->accumulatedStateBytesOver(100, 1), 12 * 12 * 512);
 
     // AuxiliaryRaster declares twice the lattice's figure.
     const OperationPtr aux = makeMultiresolutionSegmentation(auxiliary());
-    EXPECT_EQ(aux->accumulatedStateBytesOver(10000, 1), 2 * 12 * 12 * 448);
+    EXPECT_EQ(aux->accumulatedStateBytesOver(10000, 1), 2 * 12 * 12 * 512);
 
     // Saturates rather than overflows, and never decreases.
     const int64_t big = std::numeric_limits<int64_t>::max();

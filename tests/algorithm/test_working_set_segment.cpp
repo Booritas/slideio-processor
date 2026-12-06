@@ -599,10 +599,11 @@ constexpr const char* kMultiresolution = "segment.multiresolution";
 // at seed scale @p cell (1 or 2): the gradient is the same everywhere, so each
 // pixel joins the lattice point nearest along a path, the smaller key on a
 // tie. Adjacent cells differ in every plane, so no pair fits; but the cell
-// holding the centre takes its neighbours' colours, so that it and one of them
-// merge at a fusion factor of 0 and the finalisation, which refuses a lattice
-// that merges nothing, goes ahead.
-std::vector<std::vector<uint8_t>> cellPlanesOf(int64_t side, int64_t cell, int32_t planes) {
+// holding the centre takes its neighbours' colours, so there is at least one
+// merge (the flipped cell and up to four neighbours may join) and the
+// zero-merge rejection cannot fire. With @p uniform, every pixel is the dark
+// colour instead.
+std::vector<std::vector<uint8_t>> cellPlanesOf(int64_t side, int64_t cell, int32_t planes, bool uniform = false) {
     static const uint8_t dark[4] = {40, 90, 140, 190};
     static const uint8_t light[4] = {200, 30, 220, 60};
     const int64_t centre = side / 2 / cell;
@@ -612,7 +613,7 @@ std::vector<std::vector<uint8_t>> cellPlanesOf(int64_t side, int64_t cell, int32
             const int64_t cx = x / cell;
             const int64_t cy = y / cell;
             const bool flipped = cx == centre && cy == centre;
-            const bool isDark = ((cx + cy) % 2 == 0) != flipped;
+            const bool isDark = uniform || (((cx + cy) % 2 == 0) != flipped);
             for (int32_t p = 0; p < planes; ++p) {
                 out[static_cast<size_t>(p)][static_cast<size_t>(y * side + x)] = isDark ? dark[p] : light[p];
             }
@@ -761,9 +762,10 @@ TEST(WorkingSetSegment, MultiresolutionBoundedOnAdversarialInputs) {
 }
 
 // What an instance holds between calls, measured by the meter: a tile
-// instance after accumulate(), and a run instance after combine() with two
-// such instances, within the per-instance figure plus the figure over the
-// tile's halo'd area; and the region graph a run instance holds after
+// instance after accumulate(), within the per-instance figure plus the figure
+// over the tile's halo'd area; a run instance after combine() with the
+// instances of two horizontally adjacent tiles, within the per-instance figure
+// plus the figure over both halo'd areas; and the region graph a run instance holds after
 // combining the 16 tile instances of a 4 x 4 grid, within the figure over the
 // 16 halo'd areas, which the pipeline declares for the run instance.
 TEST(WorkingSetSegment, MultiresolutionStateBoundsTheGraph) {
@@ -788,17 +790,21 @@ TEST(WorkingSetSegment, MultiresolutionStateBoundsTheGraph) {
                                           << retained << ", declared " << declared;
         }
         {
+            // The tile to the right: two distinct tiles sharing halo columns.
+            const GridTile right(tile, halo, 2, 1, levelSide);
+            const int64_t pairDeclared = fixed + probe->accumulatedStateBytesOver(2 * area, 3);
             const OperationPtr a = make();
             const OperationPtr b = make();
             a->accumulate(inner.context());
-            b->accumulate(inner.context());
+            b->accumulate(right.context());
             ts::AllocationMeter meter;
             const OperationPtr run = make();
             run->combine(*a);
             run->combine(*b);
             const int64_t retained = meter.liveBytes();
-            EXPECT_LE(retained, declared) << "seed scale " << s << ", a run instance after combine(): retained "
-                                          << retained << ", declared " << declared;
+            EXPECT_LE(retained, pairDeclared) << "seed scale " << s
+                                              << ", a run instance after combine() of two adjacent tiles: retained "
+                                              << retained << ", declared " << pairDeclared;
         }
         {
             ts::AllocationMeter meter;
@@ -830,4 +836,41 @@ TEST(WorkingSetSegment, CatalogMirrorsMultiresolution) {
     EXPECT_EQ(catalog.accumulatedStateBytes(kMultiresolution, 3), op->accumulatedStateBytes(3));
     EXPECT_EQ(catalog.accumulatedStateBytesOver(kMultiresolution, int64_t{1} << 20, 3),
               op->accumulatedStateBytesOver(int64_t{1} << 20, 3));
+}
+
+// What does not scale with the tile: on a 6 x 6 tile (18 x 18 halo'd at a
+// spacing of 2, 8 x 8 supplied), four planes, one object of uniform colour or
+// many small cells, the lattice or the same cells supplied, each call's whole
+// peak, the graph accumulate() builds included, is within the per-call figure
+// alone, so its residual over the per-pixel figure is too.
+TEST(WorkingSetSegment, MultiresolutionPerCallCoversASmallTile) {
+    constexpr int64_t kTile = 6;
+    for (const bool supplied : {false, true}) {
+        for (const bool uniform : {true, false}) {
+            MultiresolutionParameters parameters;
+            parameters.seedScalePx(2).maximumMarkerSpacingPx(2).scale(1e-3).compactnessWeight(0.0);
+            if (supplied) {
+                parameters.partitionSource(PartitionSource::AuxiliaryRaster).auxiliaryName("anchors");
+            }
+            const OperationPtr op = makeMultiresolutionSegmentation(parameters);
+            const int64_t side = kTile + op->halo().left + op->halo().right;
+            const int64_t area = side * side;
+            const ts::WorkingSetAuxiliary anchors = cellAnchorsOf(side, 2);
+            const std::vector<DataType> types(4, DataType::Byte);
+            const std::vector<std::vector<uint8_t>> planes = cellPlanesOf(side, 2, 4, uniform);
+            const std::string label =
+                std::string(supplied ? "supplied" : "lattice") + (uniform ? ", one colour" : ", cells");
+            const int64_t accumulatePeak =
+                ts::measureWorkingSetPeakOn(*op, types, planes, kTile, kTile, ts::WorkingSetCall::Accumulate,
+                                            &anchors, ts::WorkingSetPlacement::Interior);
+            op->finalizeAccumulation();
+            const int64_t applyPeak =
+                ts::measureWorkingSetPeakOn(*op, types, planes, kTile, kTile, ts::WorkingSetCall::Apply, &anchors,
+                                            ts::WorkingSetPlacement::Interior);
+            EXPECT_LE(accumulatePeak, op->workingSetBytesPerTile())
+                << label << ", accumulate: measured " << accumulatePeak << " on " << area << " halo'd pixels";
+            EXPECT_LE(applyPeak, op->workingSetBytesPerTile())
+                << label << ", apply: measured " << applyPeak << " on " << area << " halo'd pixels";
+        }
+    }
 }

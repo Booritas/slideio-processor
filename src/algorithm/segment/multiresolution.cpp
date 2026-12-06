@@ -121,7 +121,11 @@ static_assert(2 * kMaximumSpacingPx + 2 <= std::numeric_limits<int32_t>::max(), 
 constexpr int64_t kBytesPerPixel = 352;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy, as for segment.watershed, plus the small arrays
-// of a tile with few seeds.
+// of a tile with few seeds. The meter measures a whole call on a 6 x 6 tile
+// with four planes (324 halo'd pixels for the lattice, 64 supplied) at most
+// 11983 bytes, the graph accumulate() builds included: that bounds the part
+// that does not scale, and its residual over the per-pixel figure is negative.
+// 16384, the shared segmenters' figure, is that rounded up (37% margin).
 constexpr int64_t kBytesPerTile = 16384;
 // The state an instance holds beyond its seeds: the operation itself, its
 // parameter bag and measurement plan, the graph's empty containers and the
@@ -134,14 +138,19 @@ constexpr int64_t kStateBytes = 4096;
 // to 64), and its share of the edges. The seeds' adjacency through shared
 // pixel sides is planar, so a graph holds at most 3 edges per node, each an
 // unordered_map node of 32 with its buckets, up to 64: 192. In all at most
-// 180 + 64 + 192 = 436 (MSVC). The meter measures, over the exact lattice of
-// a 1028 x 1028 level combined from 16 tiles of 257 pixels on texture, 347
+// 180 + 64 + 192 = 436 under MSVC, and 240 + 64 + 192 = 496 under libstdc++'s
+// and libc++'s doubling. The meter measures, over the exact lattice of a
+// 1028 x 1028 level combined from 16 tiles of 257 pixels on texture, 347
 // bytes per seed at seed scale 2, 362 at 8 and 392 at 32 (the coarser cells
-// have more neighbours each, and the containers' fixed bytes weigh more);
-// 448 covers both. AuxiliaryRaster declares twice per lattice seed. A supplied
+// have more neighbours each, and the containers' fixed bytes weigh more).
+// 512 covers the doubling bound with a 3% margin, the MSVC bound with 17% and
+// the measured 392 with 30%; the margin also absorbs seedsIn()'s shape
+// blindness, which counts fewer seeds over the sum of many tiles' halo'd
+// areas than their lattices hold. AuxiliaryRaster declares twice per lattice
+// seed. A supplied
 // partition whose keys appear in disconnected places need not be planar, so
 // its edges per node are covered only by that doubling and the density check.
-constexpr int64_t kBytesPerSeed = 448;
+constexpr int64_t kBytesPerSeed = 512;
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
