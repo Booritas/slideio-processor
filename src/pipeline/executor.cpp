@@ -655,15 +655,18 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
 
     // The run's instances keep their accumulated state until run() returns, the final
     // pass applying them, and each accumulation pass holds at most `cap` tile
-    // instances more. One reservation covers the run's instances and the pass that
-    // may hold the most, taken in one wait while the run holds nothing else from
-    // the budget, so two runs never each hold part of what the other waits for.
-    // The plan bounds the sum, so it cannot overflow.
+    // instances more. A run instance covers the whole grid, a tile instance at most
+    // the largest tile, so each has its own figure. One reservation covers the run's
+    // instances and the pass that may hold the most, taken in one wait while the run
+    // holds nothing else from the budget, so two runs never each hold part of what
+    // the other waits for. The plan bounds the sum, so it cannot overflow.
     const std::vector<int64_t>& stateBytes = plan.accumulatedStateBytes;
     int64_t stateSum = 0;
+    for (int64_t bytes : plan.runInstanceStateBytes) {
+        stateSum += bytes;
+    }
     int64_t largestState = 0;
     for (int64_t bytes : stateBytes) {
-        stateSum += bytes;
         largestState = std::max(largestState, bytes);
     }
     if (tileBytes + stateSum + largestState > budget.ceilingBytes()) {

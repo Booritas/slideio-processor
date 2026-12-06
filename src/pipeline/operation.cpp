@@ -59,6 +59,10 @@ int64_t Operation::accumulatedStateBytes(int32_t) const {
     return 0;
 }
 
+int64_t Operation::accumulatedStateBytesOver(int64_t, int32_t) const {
+    return 0;
+}
+
 bool Operation::finishObject(ObjectRecord&, const ObjectFinishContext&) const {
     return true;
 }

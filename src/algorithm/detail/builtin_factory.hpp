@@ -33,6 +33,7 @@ public:
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override;
     int64_t workingSetBytesPerTile() const override;
     int64_t accumulatedStateBytes(int32_t planeCount) const override;
+    int64_t accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) const override;
 
 private:
     Maker maker_;

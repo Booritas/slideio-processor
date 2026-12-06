@@ -838,9 +838,9 @@ public:
      * it for the instances it keeps, and is refused before it starts when it
      * does not fit the memory ceiling. A negative figure counts as 0. The
      * figure is an upper bound the reservation trusts: an instance's state
-     * beyond its declaration is not covered by the memory ceiling, so a
-     * global-context operation whose state grows with the tiles it has seen
-     * cannot declare an honest bound and must keep its state bounded.
+     * beyond its declaration is not covered by the memory ceiling; a
+     * global-context operation whose state grows with the level pixels it has
+     * seen declares that growth through accumulatedStateBytesOver().
      * @param planeCount Number of planes the operation's input step has;
      * at least 1.
      * @return Bytes per instance; 0 by default.
@@ -851,6 +851,32 @@ public:
      * UR-EXE-2, UR-EXT-4
      */
     virtual int64_t accumulatedStateBytes(int32_t planeCount) const;
+    /**
+     * @brief Returns, for a global-context operation, the bytes one instance's
+     * state grows by beyond accumulatedStateBytes(): after accumulate() on
+     * tiles covering @p levelPixels level pixels in all (in any number of
+     * tiles, halos included), and after combine() with any instances that
+     * together cover that many, of @p planeCount planes.
+     *
+     * The run charges one tile instance for the grid's largest tile grown by
+     * the chain's halo, and the run's instance for the sum of every tile of
+     * the grid grown by that halo; validation refuses the run before it
+     * starts when the figures do not fit the memory ceiling. A negative
+     * figure counts as 0. It must not decrease as @p levelPixels grows. The
+     * figure is an upper bound the reservation trusts: state beyond it is not
+     * covered by the memory ceiling.
+     * @param levelPixels Level pixels the instance's state covers; a negative
+     * count counts as 0.
+     * @param planeCount Number of planes the operation's input step has;
+     * at least 1.
+     * @return Bytes per instance beyond accumulatedStateBytes(); 0 by default.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-EXE-2, UR-EXT-4
+     */
+    virtual int64_t accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) const;
     /**
      * @brief Finishes one of the operation's objects before it reaches the
      * run's object sink.

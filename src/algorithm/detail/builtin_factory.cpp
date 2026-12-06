@@ -34,5 +34,8 @@ int64_t BuiltinFactory::workingSetBytesPerTile() const { return prototype_->work
 int64_t BuiltinFactory::accumulatedStateBytes(int32_t planeCount) const {
     return prototype_->accumulatedStateBytes(planeCount);
 }
+int64_t BuiltinFactory::accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) const {
+    return prototype_->accumulatedStateBytesOver(levelPixels, planeCount);
+}
 
 } // namespace slideio::processor::detail

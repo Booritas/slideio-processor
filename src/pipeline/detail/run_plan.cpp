@@ -508,23 +508,41 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                 " bytes" + decidedBy(mulSat(area, tilePixelBytes), area, nullptr));
     }
 
-    // The state a global-context operation's instances keep between calls. A run holds
-    // every operation's instance, and a pass holds one more of the operation it runs: the
-    // sum and the largest must fit beside one tile.
+    // The state a global-context operation's instances keep between calls. A tile instance
+    // covers at most the largest tile grown by the chain's halo; the run's instance covers
+    // every tile so grown. A run holds every operation's run instance, and a pass holds one
+    // more tile instance of the operation it runs: the sum of the run instances and the
+    // largest tile instance must fit beside one tile.
     std::vector<size_t> globalContextPositions;
     std::vector<int64_t> accumulatedStateBytes;
+    std::vector<int64_t> runInstanceStateBytes;
     int64_t stateSum = 0;
     int64_t largestState = 0;
+    int64_t largestRunState = 0;
     const char* largestStateName = nullptr;
+    int64_t largestTileArea = 0;
+    int64_t gridArea = 0;
+    for (int64_t i = 0; i < grid.tileCount(); ++i) {
+        const Rect64 tile = grid.tileRectAtLevel(i);
+        const int64_t area = haloArea(tile.width, tile.height);
+        largestTileArea = std::max(largestTileArea, area);
+        gridArea = addSat(gridArea, area);
+    }
     for (size_t k = 0; k < operations.size(); ++k) {
         if (operations[k]->needsGlobalContext()) {
             globalContextPositions.push_back(k);
-            const int64_t state = std::max<int64_t>(
-                0, operations[k]->accumulatedStateBytes(static_cast<int32_t>(planeTypes[k].size())));
-            accumulatedStateBytes.push_back(state);
-            stateSum = addSat(stateSum, state);
-            if (state > largestState) {
-                largestState = state;
+            const auto planes = static_cast<int32_t>(planeTypes[k].size());
+            const int64_t fixed = std::max<int64_t>(0, operations[k]->accumulatedStateBytes(planes));
+            const int64_t tileState =
+                addSat(fixed, std::max<int64_t>(0, operations[k]->accumulatedStateBytesOver(largestTileArea, planes)));
+            const int64_t runState =
+                addSat(fixed, std::max<int64_t>(0, operations[k]->accumulatedStateBytesOver(gridArea, planes)));
+            accumulatedStateBytes.push_back(tileState);
+            runInstanceStateBytes.push_back(runState);
+            stateSum = addSat(stateSum, runState);
+            largestState = std::max(largestState, tileState);
+            if (runState > largestRunState) {
+                largestRunState = runState;
                 largestStateName = operations[k]->name();
             }
         }
@@ -533,7 +551,7 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     if (stateNeed > inputs.ceilingBytes) {
         invalid(largestStateName,
                 "the operation keeps accumulated state: a tile of " + bytesText(tileBytes) +
-                " bytes with the global-context operations' state and one more instance of the largest needs " +
+                " bytes with the global-context operations' state and one more tile instance of the largest needs " +
                 bytesText(stateNeed) + " bytes, above the memory ceiling of " + std::to_string(inputs.ceilingBytes) +
                 " bytes");
     }
@@ -548,6 +566,7 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                    chainHalo,
                    std::move(globalContextPositions),
                    std::move(accumulatedStateBytes),
+                   std::move(runInstanceStateBytes),
                    restricted,
                    tileBytes,
                    levelRect,

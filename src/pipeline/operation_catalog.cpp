@@ -71,6 +71,10 @@ int64_t OperationFactory::accumulatedStateBytes(int32_t) const {
     return 0;
 }
 
+int64_t OperationFactory::accumulatedStateBytesOver(int64_t, int32_t) const {
+    return 0;
+}
+
 // std::map keeps the names in ascending bytewise order (char compares as
 // unsigned char) and never moves a node, so a name or a factory pointer handed
 // out stays valid: nothing is ever removed. The transparent comparator finds a
@@ -253,6 +257,11 @@ int64_t OperationCatalog::workingSetBytesPerTile(const char* name) const {
 
 int64_t OperationCatalog::accumulatedStateBytes(const char* name, int32_t planeCount) const {
     return impl_->find(name, "OperationCatalog::accumulatedStateBytes")->accumulatedStateBytes(planeCount);
+}
+
+int64_t OperationCatalog::accumulatedStateBytesOver(const char* name, int64_t levelPixels, int32_t planeCount) const {
+    return impl_->find(name, "OperationCatalog::accumulatedStateBytesOver")
+        ->accumulatedStateBytesOver(levelPixels, planeCount);
 }
 
 int64_t OperationCatalog::writeSupportMatrix(const char* path) const {

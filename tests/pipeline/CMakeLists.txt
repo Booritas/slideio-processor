@@ -34,6 +34,7 @@ target_include_directories(pipeline_public_only PRIVATE
     $<TARGET_PROPERTY:slideio::slideio,INTERFACE_INCLUDE_DIRECTORIES>)
 
 add_executable(slideio_processor_pipeline_tests
+    test_accumulated_state_over.cpp
     test_backend.cpp
     test_bindings.cpp
     test_executor.cpp

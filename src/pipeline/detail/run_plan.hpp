@@ -39,9 +39,14 @@ struct RunPlan {
     std::vector<LayerId> targetLayers;             ///< Per operation; invalid when it produces no objects.
     Halo chainHalo;                                ///< The operations' halos summed edge by edge.
     std::vector<size_t> globalContextPositions;    ///< Chain positions of needsGlobalContext() operations.
-    /// Parallel to globalContextPositions: each operation's accumulatedStateBytes() for
-    /// its input step's plane count, a negative figure as 0.
+    /// Parallel to globalContextPositions: what one tile instance of each operation holds,
+    /// accumulatedStateBytes() plus accumulatedStateBytesOver() for the grid's largest tile
+    /// grown by chainHalo, for its input step's plane count, each negative figure as 0.
     std::vector<int64_t> accumulatedStateBytes;
+    /// Parallel to globalContextPositions: what the run's instance of each operation holds,
+    /// accumulatedStateBytes() plus accumulatedStateBytesOver() for the sum over the grid's
+    /// tiles of each tile grown by chainHalo, each negative figure as 0.
+    std::vector<int64_t> runInstanceStateBytes;
     bool restricted;                               ///< A ROI, a polygon or a mask source is bound.
     /// Upper bound on one tile's buffers: the largest tile of the grid grown by chainHalo,
     /// times the bytes per pixel of every step's planes, the reader's interleave
