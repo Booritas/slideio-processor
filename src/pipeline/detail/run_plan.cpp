@@ -523,12 +523,44 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
         gridArea = addSat(gridArea, area);
     }
 
+    // A global-context operation's state figures as its declarations stand: one more
+    // tile instance over the largest halo'd tile, and the run's instance over every
+    // halo'd tile.
+    struct StateFigures {
+        int64_t tile;
+        int64_t run;
+    };
+    auto stateFigures = [&](size_t k) {
+        const auto planes = static_cast<int32_t>(planeTypes[k].size());
+        const int64_t fixed = std::max<int64_t>(0, operations[k]->accumulatedStateBytes(planes));
+        return StateFigures{
+            addSat(fixed, std::max<int64_t>(0, operations[k]->accumulatedStateBytesOver(largestTileArea, planes))),
+            addSat(fixed, std::max<int64_t>(0, operations[k]->accumulatedStateBytesOver(gridArea, planes)))};
+    };
+
     // Each operation's one chance to resolve a parameter of its own, before its state
-    // declarations are read. The tile check above leaves the state budget non-negative.
-    const RunResolution resolution{level, mulSat(gridRect.width, gridRect.height), largestTileWidth,
-                                   largestTileHeight, std::max<int64_t>(0, inputs.ceilingBytes - tileBytes)};
-    for (const OperationPtr& op : operations) {
-        op->resolveForRun(resolution);
+    // declarations are read for the budget check. Its budget is the ceiling less one
+    // tile and every other global-context operation's figures as they stand now: those
+    // earlier in the chain resolved, those later not yet. The tile check above leaves
+    // the budget non-negative before the others are taken off.
+    for (size_t k = 0; k < operations.size(); ++k) {
+        int64_t others = 0;
+        for (size_t j = 0; j < operations.size(); ++j) {
+            if (j != k && operations[j]->needsGlobalContext()) {
+                const StateFigures figures = stateFigures(j);
+                others = addSat(others, addSat(figures.run, figures.tile));
+            }
+        }
+        const int64_t budget = std::max<int64_t>(0, inputs.ceilingBytes - tileBytes);
+        const RunResolution resolution{level,
+                                       mulSat(gridRect.width, gridRect.height),
+                                       largestTileWidth,
+                                       largestTileHeight,
+                                       gridArea,
+                                       largestTileArea,
+                                       static_cast<int32_t>(planeTypes[k].size()),
+                                       std::max<int64_t>(0, budget - others)};
+        operations[k]->resolveForRun(resolution);
     }
 
     // The state a global-context operation's instances keep between calls. A tile instance
@@ -546,12 +578,9 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     for (size_t k = 0; k < operations.size(); ++k) {
         if (operations[k]->needsGlobalContext()) {
             globalContextPositions.push_back(k);
-            const auto planes = static_cast<int32_t>(planeTypes[k].size());
-            const int64_t fixed = std::max<int64_t>(0, operations[k]->accumulatedStateBytes(planes));
-            const int64_t tileState =
-                addSat(fixed, std::max<int64_t>(0, operations[k]->accumulatedStateBytesOver(largestTileArea, planes)));
-            const int64_t runState =
-                addSat(fixed, std::max<int64_t>(0, operations[k]->accumulatedStateBytesOver(gridArea, planes)));
+            const StateFigures figures = stateFigures(k);
+            const int64_t tileState = figures.tile;
+            const int64_t runState = figures.run;
             accumulatedStateBytes.push_back(tileState);
             runInstanceStateBytes.push_back(runState);
             stateSum = addSat(stateSum, runState);

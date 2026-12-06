@@ -599,7 +599,23 @@ struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS RunResolution {
     int64_t levelPixels;       ///< The run's region at that level, in pixels: the rect the grid tiles.
     int64_t tileWidth;         ///< The grid's largest tile, in level pixels.
     int64_t tileHeight;        ///< The grid's largest tile, in level pixels.
-    int64_t stateBudgetBytes;  ///< ceilingBytes() less one tile's bytes: what accumulated state may take.
+    /// The sum over the grid's tiles of each tile's area grown by the chain's halo:
+    /// validate() charges the run instance accumulatedStateBytesOver() at this figure.
+    int64_t haloedPixels;
+    /// The largest tile's area grown by the chain's halo: validate() charges the one
+    /// more tile instance accumulatedStateBytesOver() at this figure.
+    int64_t largestHaloedTileArea;
+    /// The operation's input plane count at its chain position: the planeCount
+    /// validate() passes to accumulatedStateBytes() and accumulatedStateBytesOver().
+    int32_t planeCount;
+    /// What this operation's state may take: ceilingBytes() less one tile's bytes and
+    /// less every other global-context operation's run-instance and tile-instance
+    /// figures, as their declarations stand when this hook is called; never negative.
+    /// validate() accepts the run when this operation's
+    /// accumulatedStateBytes(planeCount) + accumulatedStateBytesOver(haloedPixels, planeCount)
+    /// + accumulatedStateBytes(planeCount) + accumulatedStateBytesOver(largestHaloedTileArea, planeCount)
+    /// fits in it.
+    int64_t stateBudgetBytes;
 };
 
 /**
@@ -780,8 +796,12 @@ public:
      * value it resolves must be written into the bag, so that
      * `OperationCatalog::create(name(), parameters())` yields an operation that
      * resolves nothing further; the run creates its instances that way.
-     * @param resolution The level, the run's region, the grid's largest tile and the
-     * bytes left for accumulated state beside one tile.
+     * Two operations that both resolve in one chain each see the other's figures as
+     * they stand at the call: an operation later in the chain is still unresolved when
+     * an earlier one is called. Give all but one of them an explicit value.
+     * @param resolution The level, the run's region, the grid's largest tile, the
+     * pixels validate() evaluates the state declarations at, and the bytes left for
+     * this operation's accumulated state.
      * @throws InvalidArgumentError To refuse the run; validate() then fails with it.
      * @par Thread-safety
      * Called once, from one thread, before any other instance of the run exists.

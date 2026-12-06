@@ -125,6 +125,10 @@ int64_t multiplySaturating(int64_t a, int64_t b) {
     return a * b;
 }
 
+int64_t addSaturating(int64_t a, int64_t b) {
+    return a > std::numeric_limits<int64_t>::max() - b ? std::numeric_limits<int64_t>::max() : a + b;
+}
+
 // ceil(sqrt(a)) for a > 0, exactly: q * q >= a > (q - 1) * (q - 1). The
 // squares stay within uint64_t, since q is at most 3037000500.
 int64_t ceilSqrt(int64_t a) {
@@ -158,26 +162,6 @@ void checkMinimumRegion(int64_t minimumRegionSizePx, int64_t seedScalePx) {
         fail("minimumRegionSizePx " + std::to_string(minimumRegionSizePx) + " is below seedScalePx " +
              std::to_string(seedScalePx) + ": the seed scale bounds the finest region");
     }
-}
-
-// The level pixels counted once per halo'd tile that sees them, rounded up:
-// levelPixels * (tileWidth + 2 halo) * (tileHeight + 2 halo) / (tileWidth *
-// tileHeight). Saturates.
-int64_t duplicatedPixels(int64_t levelPixels, int64_t tileWidth, int64_t tileHeight, int64_t halo) {
-    if (levelPixels <= 0) {
-        return 0;
-    }
-    if (tileWidth <= 0 || tileHeight <= 0) {
-        return levelPixels;
-    }
-    constexpr int64_t kMax = std::numeric_limits<int64_t>::max();
-    const int64_t haloed = multiplySaturating(tileWidth + 2 * halo, tileHeight + 2 * halo);
-    const int64_t counted = multiplySaturating(levelPixels, haloed);
-    if (haloed == kMax || counted == kMax) {
-        return kMax;
-    }
-    const int64_t tileArea = tileWidth * tileHeight;
-    return counted / tileArea + (counted % tileArea != 0 ? 1 : 0);
 }
 
 // One lattice seed of a context, in context coordinates: its marker and its
@@ -392,16 +376,18 @@ public:
         return stateBytesOver(levelPixels, values_.seedScalePx);
     }
 
-    // The seed scale against the state budget the ceiling leaves: the region
-    // graph's figure over the level pixels each halo'd tile counts. A derived
-    // scale (0) becomes the finest that fits, found by bisection since the
-    // figure does not grow with the scale, and is written to the bag, so an
-    // operation created from parameters() resolves nothing further. A given
-    // scale is checked, never changed. The halo does not depend on the scale.
+    // The seed scale against the state budget the ceiling leaves, by validate()'s
+    // own check: the run instance over every halo'd tile and one more tile instance
+    // over the largest. A derived scale (0) becomes the finest that fits, found by
+    // bisection since the figure does not grow with the scale, and is written to the
+    // bag, so an operation created from parameters() resolves nothing further. A
+    // given scale is checked, never changed. The halo does not depend on the scale.
     void resolveForRun(const RunResolution& r) override {
-        const int64_t width = halo().left;
-        const int64_t duplicated = duplicatedPixels(r.levelPixels, r.tileWidth, r.tileHeight, width);
-        const auto bytesAt = [&](int32_t scale) { return stateBytesOver(duplicated, scale); };
+        const int64_t fixed = 2 * accumulatedStateBytes(r.planeCount);
+        const auto bytesAt = [&](int32_t scale) {
+            return addSaturating(fixed, addSaturating(stateBytesOver(r.haloedPixels, scale),
+                                                      stateBytesOver(r.largestHaloedTileArea, scale)));
+        };
         if (values_.seedScalePx == 0) {
             int32_t high = values_.maximumMarkerSpacingPx;
             if (bytesAt(high) > r.stateBudgetBytes) {

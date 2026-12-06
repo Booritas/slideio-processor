@@ -1034,3 +1034,23 @@ TEST(Multiresolution, MinimumRegionBelowResolvedSeedScaleIsRefused) {
     EXPECT_NE(message.find("minimumRegionSizePx 1 is below seedScalePx "), std::string::npos) << message;
     EXPECT_NE(message.find("the seed scale bounds the finest region"), std::string::npos) << message;
 }
+
+TEST(Multiresolution, AutomaticSeedScaleMatchesValidate) {
+    // 64-pixel tiles do not divide 240 x 200: the edge tiles' halos count
+    // pixels a whole tile's would not, and the resolved scale must still pass
+    // validate()'s own check.
+    const auto scene = mosaicScene(240, 200, kRgb);
+    const auto automatic = budgeted(scene, specOf(parametersFor(0, 100.0)), 64 * kMiB, 64);
+    ASSERT_NO_THROW(automatic->validate());
+    const int64_t s = resolvedSeedScale(*automatic);
+    ASSERT_GE(s, 1);
+
+    const auto given = budgeted(scene, specOf(parametersFor(static_cast<int32_t>(s), 100.0)), 64 * kMiB, 64);
+    EXPECT_NO_THROW(given->validate());
+    if (s > 1) {
+        const auto finer =
+            budgeted(scene, specOf(parametersFor(static_cast<int32_t>(s - 1), 100.0)), 64 * kMiB, 64);
+        const std::string message = validateMessage(*finer);
+        EXPECT_NE(message.find("accumulated state"), std::string::npos) << message;
+    }
+}

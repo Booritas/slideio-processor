@@ -153,6 +153,10 @@ TEST(ResolveForRun, ResolutionSeesTheGridAndTheBudget) {
     EXPECT_EQ(resolution.levelPixels, 6000);
     EXPECT_EQ(resolution.tileWidth, 32);
     EXPECT_EQ(resolution.tileHeight, 32);
+    // No halo: the 4 x 2 grid's tiles cover the level once; the largest is 32 x 32.
+    EXPECT_EQ(resolution.haloedPixels, 6000);
+    EXPECT_EQ(resolution.largestHaloedTileArea, 32 * 32);
+    EXPECT_EQ(resolution.planeCount, 1);
     EXPECT_EQ(resolution.stateBudgetBytes, ceiling - plan.tileBytes);
 }
 
