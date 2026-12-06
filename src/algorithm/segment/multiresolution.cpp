@@ -375,13 +375,19 @@ public:
     // segments the restriction alone.
     void accumulate(const OperationContext& context) override {
         const Seeding seeding = seedTile(context);
-        // A supplied partition may not be denser than the seed scale lets the
-        // budget hold: twice the lattice's seeds over the halo'd rect, as
-        // accumulatedStateBytesOver() declared.
+        // A supplied partition may hold at most twice the seeds a lattice of
+        // spacing seedScalePx can place in the halo'd rect, whatever its shape:
+        // (ceil(w / s) + 1) * (ceil(h / s) + 1), so a thin edge tile is judged
+        // by the cells it crosses, not by its area. That never exceeds the
+        // seeds the largest tile's square rect holds, which the twice-the-lattice
+        // figure of accumulatedStateBytesOver() covers; seedsIn() stays the
+        // memory declaration.
         if (values_.partition == PartitionSource::AuxiliaryRaster) {
             const Rect64 rect = context.haloRectAtLevel();
+            const int64_t s = values_.seedScalePx;
             const auto realised = static_cast<int64_t>(seeding.keyOfSeed.size());
-            const int64_t declared = multiplySaturating(2, seedsIn(rect.width * rect.height, values_.seedScalePx));
+            const int64_t declared =
+                multiplySaturating(2, multiplySaturating((rect.width + s - 1) / s + 1, (rect.height + s - 1) / s + 1));
             if (realised > declared) {
                 fail("the partition is finer than seedScalePx declares: " + std::to_string(realised) +
                      " seeds where at most " + std::to_string(declared) + " were declared in one tile");
