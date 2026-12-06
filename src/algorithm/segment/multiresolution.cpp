@@ -7,7 +7,9 @@
 // rejected because on texture a front runs along connected low-gradient channels far from its seed. Bounded,
 // fronts stay in balls of radius spacing, so a tile pixel's claim depends only on seeds within spacing of it and
 // on their balls, all inside the halo of 2 * spacing + 2; and as seedScalePx <= spacing, every level pixel lies
-// within spacing of a lattice point and is claimed, so the reach check after the flood is defensive.
+// within spacing of a lattice point. A pixel the bounded flood still leaves unclaimed (its near seeds cut off by
+// fronts that may not claim it) joins its nearest lattice point (Chebyshev, ties to the smaller key); the fallback
+// keeps the assignment total and local, a pure function of the pixel's level coordinates, so no reach error exists.
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -517,7 +519,7 @@ private:
 
     // The seeding both passes share, so they see the same partition: a
     // marker at every lattice point inside the level, flooded over the
-    // gradient by floodFromSeeds(), then the reach check over the tile.
+    // gradient by floodFromSeeds(), then the fallback for unclaimed pixels.
     Seeding seedTile(const OperationContext& context) const {
         if (values_.partition != PartitionSource::InternalWatershed) {
             internal("only the InternalWatershed partition is implemented");
@@ -526,7 +528,6 @@ private:
             internal("the seed scale was not resolved before the run");
         }
         const BlockView& in = context.input();
-        const Rect64 tile = context.tileRectAtLevel();
         const Rect64 halo = context.haloRectAtLevel();
         const Rect64 level = context.levelRectAtLevel();
         const int32_t planes = in.planeCount();
@@ -641,31 +642,6 @@ private:
         const int64_t spacing = values_.maximumMarkerSpacingPx;
         floodFromSeeds(gradient, seeding.seedOfPixel, width, height, latticePoint, spacing);
 
-        // The reach, defensive: the bounded flood claims every tile pixel inside
-        // the level from a seed whose lattice point lies within the spacing, so
-        // a pixel failing it is a fault in the flood. Checked in row order.
-        for (int64_t ly = tile.y; ly < tile.y + tile.height; ++ly) {
-            for (int64_t lx = tile.x; lx < tile.x + tile.width; ++lx) {
-                if (!level.contains(Point64{lx, ly})) {
-                    continue;
-                }
-                const int64_t x = lx - halo.x;
-                const int64_t y = ly - halo.y;
-                const int32_t seed = seeding.seedOfPixel[static_cast<size_t>(y * width + x)];
-                if (seed < 0) {
-                    internal("the pixel at level pixel (" + std::to_string(lx) + ", " + std::to_string(ly) +
-                             ") is flooded from a seed further than maximumMarkerSpacingPx away; set "
-                             "maximumMarkerSpacingPx to at least twice seedScalePx, or seedScalePx lower");
-                }
-                const std::pair<int64_t, int64_t> point = latticePoint(seed);
-                if (std::max(std::abs(point.first - x), std::abs(point.second - y)) > spacing) {
-                    internal("the pixel at level pixel (" + std::to_string(lx) + ", " + std::to_string(ly) +
-                         ") is flooded from a seed further than maximumMarkerSpacingPx away; set "
-                         "maximumMarkerSpacingPx to at least twice seedScalePx, or seedScalePx lower");
-                }
-            }
-        }
-
         // Each pixel's seed pixel becomes that seed's index in keyOfSeed: a
         // marker lies within `reach` of its lattice point, and the lattice
         // points are at least 3 apart when it moved.
@@ -674,6 +650,46 @@ private:
                 const int64_t lx = halo.x + seed % width;
                 const int64_t ly = halo.y + seed / width;
                 seed = static_cast<int32_t>((ly - firstY + reach) / s * columns + (lx - firstX + reach) / s);
+            }
+        }
+
+        // The fallback: a pixel inside the level the bounded flood left
+        // unclaimed (its near seeds' fronts cut off by fronts that may not
+        // claim it) joins the lattice point nearest to it (Chebyshev; ties to
+        // the smaller key), a function of its level coordinates alone. Within
+        // the distance of the nearest lattice point lie at most two lattice
+        // columns, the one at or left of the pixel and the next, and likewise
+        // two rows, so the nearest is among those four. It lies within s / 2 of
+        // the pixel; only a pixel at the very edge of the context can find it
+        // beyond the context, and that pixel stays unclaimed, far from the tile.
+        for (int64_t y = 0; y < height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                int32_t& seed = seeding.seedOfPixel[static_cast<size_t>(y * width + x)];
+                const int64_t lx = halo.x + x;
+                const int64_t ly = halo.y + y;
+                if (seed >= 0 || !level.contains(Point64{lx, ly})) {
+                    continue;
+                }
+                int64_t bestDistance = std::numeric_limits<int64_t>::max();
+                int64_t bestX = 0;
+                int64_t bestY = 0;
+                // Rows, then columns, ascending: the first of equal distance has the smaller key.
+                for (const int64_t py : {ly / s * s, ly / s * s + s}) {
+                    for (const int64_t px : {lx / s * s, lx / s * s + s}) {
+                        if (!level.contains(Point64{px, py})) {
+                            continue;
+                        }
+                        const int64_t distance = std::max(std::abs(px - lx), std::abs(py - ly));
+                        if (distance < bestDistance) {
+                            bestDistance = distance;
+                            bestX = px;
+                            bestY = py;
+                        }
+                    }
+                }
+                if (bestX >= firstX && bestX < endX && bestY >= firstY && bestY < endY) {
+                    seed = static_cast<int32_t>((bestY - firstY) / s * columns + (bestX - firstX) / s);
+                }
             }
         }
         return seeding;
