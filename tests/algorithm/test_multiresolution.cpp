@@ -836,7 +836,7 @@ TEST(Multiresolution, ThinEdgeTileAcceptsADeclaredDensityPartition) {
     // halo'd rect 3 x 202, crossing two cell columns of twenty cells each, 40
     // seeds at exactly the declared density. An area bound,
     // 2 * (ceil(sqrt(606)) / 10 + 2)^2 = 32, would refuse it; the rect's
-    // lattice count, 2 * (ceil(3 / 10) + 1) * (ceil(202 / 10) + 1) = 84, holds it.
+    // lattice count, 2 * (ceil(3 / 10) + 1) * (ceil(202 / 10) + 1) = 88, holds it.
     const auto scene = mosaicScene(201, 200, kRgb);
     ts::AnchorSource cells([](int64_t x, int64_t y) { return cellKey(x, y); });
     const PipelineSpec spec = specOf(auxiliary().seedScalePx(10).scale(30.0));
