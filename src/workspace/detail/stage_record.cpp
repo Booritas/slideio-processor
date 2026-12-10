@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-RES-11
+// Requirements: UR-STG-4, UR-RES-11, UR-SEG-11
 #include <workspace/detail/stage_record.hpp>
 
 #include "core/detail/diagnostics.hpp"
@@ -11,6 +11,7 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 #include <new>
@@ -127,7 +128,7 @@ const rapidjson::Value& arrayMember(const rapidjson::Value& object, const char* 
 // A sorted copy of a definition's declarations, for order-insensitive comparison.
 struct Declaration {
     std::vector<int32_t> explicitReads, writes, annotates;
-    std::vector<std::tuple<std::string, int32_t, int32_t>> layerRasters;
+    std::vector<std::tuple<std::string, int32_t, int32_t, std::string>> layerRasters;
     std::vector<std::pair<std::string, int32_t>> rasterReads;
     std::vector<std::string> dependencies;
 };
@@ -141,7 +142,8 @@ Declaration declarationOf(const StageDefinition& d) {
     for (int32_t i = 0; i < d.annotatedLayerCount(); ++i) out.annotates.push_back(d.annotatedLayerAt(i).value());
     for (int32_t i = 0; i < d.rasterLayerCount(); ++i) {
         out.layerRasters.emplace_back(d.rasterBindingAt(i), d.rasterLayerAt(i).value(),
-                                      static_cast<int32_t>(d.rasterContentAt(i)));
+                                      static_cast<int32_t>(d.rasterContentAt(i)),
+                                      canonicalQueryText(d.rasterQueryAt(i)));
     }
     for (int32_t i = 0; i < d.readRasterCount(); ++i) {
         out.rasterReads.emplace_back(d.readRasterBindingAt(i), d.readRasterAt(i).value());
@@ -157,6 +159,65 @@ Declaration declarationOf(const StageDefinition& d) {
 }
 
 } // namespace
+
+std::string canonicalQueryText(const ObjectQuery& query) {
+    std::string text;
+    const auto add = [&text](const char* key, const std::string& value) {
+        text += key;
+        text += '=';
+        text += value;
+        text += ';';
+    };
+    if (query.hasStage()) add("stage", std::to_string(query.stageValue().value()));
+    if (query.hasLabel()) add("label", std::to_string(query.labelValue().value()));
+    if (query.labelFilterValue() != LabelFilter::Any) {
+        add("labelFilter", std::to_string(static_cast<int32_t>(query.labelFilterValue())));
+    }
+    if (query.attachmentValue() != AttachmentFilter::Any) {
+        add("attachment", std::to_string(static_cast<int32_t>(query.attachmentValue())));
+    }
+    if (query.hasIntersecting()) {
+        const Rect64 r = query.intersectingValue();
+        add("rect", std::to_string(r.x) + "," + std::to_string(r.y) + "," + std::to_string(r.width) + "," +
+                        std::to_string(r.height));
+    }
+    if (query.hasWithinPolygon()) {
+        const Polygon& polygon = query.withinPolygonValue();
+        std::string rings = std::to_string(static_cast<int32_t>(query.withinPolygonPredicate()));
+        std::vector<Point64> points;
+        for (int32_t ring = 0; ring < polygon.ringCount(); ++ring) {
+            points.resize(static_cast<size_t>(polygon.ringPointCount(ring)));
+            polygon.ringPoints(ring, points.data(), static_cast<int64_t>(points.size()));
+            rings += polygon.ringIsHole(ring) ? "|h" : "|o";
+            for (const Point64& p : points) {
+                rings += ":" + std::to_string(p.x) + "," + std::to_string(p.y);
+            }
+        }
+        add("polygon", rings);
+    }
+    // Sorted by (name, isLowerBound, value); a name's bytes are compared, never its pointer.
+    struct Bound {
+        std::string name;
+        bool lower;
+        double value;
+    };
+    std::vector<Bound> bounds;
+    for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
+        const MeasurementBound b = query.measurementBoundAt(i);
+        bounds.push_back(Bound{b.name, b.isLowerBound, b.value});
+    }
+    std::sort(bounds.begin(), bounds.end(), [](const Bound& a, const Bound& b) {
+        return std::tie(a.name, a.lower, a.value) < std::tie(b.name, b.lower, b.value);
+    });
+    for (const Bound& b : bounds) {
+        // Length-prefixed, so a name holding the separators cannot mimic another bound; the
+        // value is printed with every digit a double has.
+        char value[40];
+        std::snprintf(value, sizeof value, "%.17g", b.value);
+        text += "bound=" + std::to_string(b.name.size()) + ":" + b.name + (b.lower ? ",>=," : ",<=,") + value + ";";
+    }
+    return text;
+}
 
 std::string stageRecordJson(const StageDefinition& definition, const LayerRegistry& layers,
                             const RasterRegistry& rasters) {

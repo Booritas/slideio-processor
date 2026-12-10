@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-SEG-11
 #pragma once
 
 /**
@@ -191,6 +191,30 @@ public:
     StageDefinition& readsLayerAsRaster(const char* bindingName, LayerId layer, LayerRasterContent content);
 
     /**
+     * @brief Binds the objects an ObjectQuery selects from a layer as an auxiliary raster
+     * input under a name. Implies readsLayer() of the query's layer. The binding rules of
+     * the three-argument overload apply, and two bindings are the same only when their
+     * queries select by the same filters (bound order is irrelevant).
+     * readsLayerAsRaster(name, layer, content) is readsLayerAsRaster(name,
+     * ObjectQuery().layer(layer), content).
+     * @param bindingName UTF-8 binding name; copied.
+     * @param query The selection. It must name a layer, set no limit and not ask for
+     * StageVisibility::IncludeInFlight. Copied.
+     * @param content What the raster holds.
+     * @return This definition.
+     * @throws InvalidArgumentError When the binding name is null or empty, when the query
+     * has no layer, a limit or IncludeInFlight visibility (the message names the binding),
+     * or when the binding already binds another input of this stage.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-11
+     */
+    StageDefinition& readsLayerAsRaster(const char* bindingName, const ObjectQuery& query,
+                                        LayerRasterContent content);
+
+    /**
      * @brief Restricts processing to the objects of an earlier stage's layer. Implies
      * readsLayer(). A later call replaces an earlier one.
      * @param layer The layer.
@@ -378,6 +402,19 @@ public:
      * UR-STG-3
      */
     LayerId rasterLayerAt(int32_t index) const;
+    /**
+     * @brief Returns the query selecting the objects of a layer read as a raster.
+     * @param index Position, 0 to rasterLayerCount() - 1.
+     * @return The query, which names the layer. A binding declared with a layer only
+     * holds the query selecting that layer's objects unfiltered. The reference is valid
+     * for the life of the definition.
+     * @throws InvalidArgumentError When the index is out of range.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-11
+     */
+    const ObjectQuery& rasterQueryAt(int32_t index) const;
     /**
      * @brief Returns what a layer read as a raster holds.
      * @param index Position, 0 to rasterLayerCount() - 1.

@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-RES-11
+// Requirements: UR-STG-4, UR-RES-11, UR-SEG-11
 #pragma once
 
 // The durable record of a stage definition (SDS 04 4.2), shared by the stage registry
@@ -35,6 +35,12 @@ SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS std::string stageRecordJson(const StageDef
 SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS StageDefinition stageFromRecord(const char* json,
                                                                        const LayerRegistry& layers,
                                                                        const RasterRegistry& rasters);
+
+// A deterministic text of every filter of a query except its layer: stage, label, label
+// filter, attachment, rectangle, polygon (rings, hole flags, vertices) and predicate, and the
+// measurement bounds sorted by (name, lower or upper, value). Equal texts mean the same
+// selection within a layer; an unfiltered query gives the empty string.
+SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS std::string canonicalQueryText(const ObjectQuery& query);
 
 // True when the two declare the same stage: name, pipeline (PipelineSpec::equals) and
 // every declaration list and optional, each list compared without regard to order.

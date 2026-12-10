@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-RES-11
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-RES-11, UR-SEG-11
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/stage_record.hpp>
@@ -392,4 +392,78 @@ TEST(StageRecord, MalformedPipelineIsInvalidArgument) {
                  InvalidArgumentError);
     EXPECT_THROW(detail::stageFromRecord(head.substr(0, head.size() - 1).append("}").c_str(), l, r),
                  InvalidArgumentError);
+}
+
+TEST(StageDefinition, LayerRasterQueryIsKeptAndReadBack) {
+    Fixture f;
+    StageDefinition def("s");
+    ObjectQuery q;
+    q.layer(f.nuclei).measurementAtMost("compactness", 0.7).measurementAtLeast("area", 40.0);
+    def.readsLayerAsRaster("clumps", q, LayerRasterContent::ObjectAnchor);
+    ASSERT_EQ(def.rasterLayerCount(), 1);
+    EXPECT_EQ(def.rasterLayerAt(0), f.nuclei);
+    EXPECT_EQ(def.rasterQueryAt(0).measurementBoundCount(), 2);
+    EXPECT_EQ(def.readLayerCount(), 1); // the implied read, as today
+}
+
+TEST(StageDefinition, LayerRasterQueryRefusesLimitInFlightAndNoLayer) {
+    Fixture f;
+    StageDefinition def("s");
+    const auto message = [&](const ObjectQuery& q) {
+        return messageOf([&] { def.readsLayerAsRaster("clumps", q, LayerRasterContent::Label); });
+    };
+    ObjectQuery noLayer;
+    noLayer.measurementAtLeast("area", 1.0);
+    ObjectQuery limited;
+    limited.layer(f.nuclei).limit(5);
+    ObjectQuery inFlight;
+    inFlight.layer(f.nuclei).visibility(StageVisibility::IncludeInFlight);
+    EXPECT_NE(message(noLayer).find("clumps"), std::string::npos);
+    EXPECT_NE(message(noLayer).find("no layer"), std::string::npos);
+    EXPECT_NE(message(limited).find("clumps"), std::string::npos);
+    EXPECT_NE(message(limited).find("limit"), std::string::npos);
+    EXPECT_NE(message(inFlight).find("clumps"), std::string::npos);
+    EXPECT_NE(message(inFlight).find("IncludeInFlight"), std::string::npos);
+    EXPECT_THROW(def.readsLayerAsRaster("clumps", noLayer, LayerRasterContent::Label), InvalidArgumentError);
+    EXPECT_THROW(def.readsLayerAsRaster("clumps", limited, LayerRasterContent::Label), InvalidArgumentError);
+    EXPECT_THROW(def.readsLayerAsRaster("clumps", inFlight, LayerRasterContent::Label), InvalidArgumentError);
+    EXPECT_EQ(def.rasterLayerCount(), 0);
+}
+
+TEST(StageDefinition, PlainLayerRasterIsTheUnfilteredQuery) {
+    Fixture f;
+    StageDefinition def("s");
+    def.readsLayerAsRaster("coarse", f.nests, LayerRasterContent::Label);
+    ASSERT_EQ(def.rasterLayerCount(), 1);
+    EXPECT_TRUE(def.rasterQueryAt(0).hasLayer());
+    EXPECT_EQ(def.rasterQueryAt(0).layerValue(), f.nests);
+    EXPECT_EQ(def.rasterQueryAt(0).measurementBoundCount(), 0);
+    EXPECT_THROW(def.rasterQueryAt(1), InvalidArgumentError);
+}
+
+TEST(StageRecord, SameDeclarationSeesTheQuery) {
+    Fixture f;
+    const auto define = [&](const ObjectQuery& q) {
+        StageDefinition def("s");
+        def.readsLayerAsRaster("clumps", q, LayerRasterContent::Label);
+        return def;
+    };
+    ObjectQuery base;
+    base.layer(f.nuclei).measurementAtMost("compactness", 0.7).measurementAtLeast("area", 40.0);
+    ObjectQuery reordered;
+    reordered.layer(f.nuclei).measurementAtLeast("area", 40.0).measurementAtMost("compactness", 0.7);
+    ObjectQuery otherValue;
+    otherValue.layer(f.nuclei).measurementAtMost("compactness", 0.8).measurementAtLeast("area", 40.0);
+    ObjectQuery attached;
+    attached.layer(f.nuclei).attachment(AttachmentFilter::AttachedOnly);
+
+    EXPECT_TRUE(detail::sameDeclaration(define(base), define(reordered)));
+    EXPECT_FALSE(detail::sameDeclaration(define(base), define(otherValue)));
+    EXPECT_FALSE(detail::sameDeclaration(define(base), define(ObjectQuery().layer(f.nuclei))));
+    EXPECT_FALSE(detail::sameDeclaration(define(attached), define(ObjectQuery().layer(f.nuclei))));
+    EXPECT_TRUE(detail::canonicalQueryText(ObjectQuery().layer(f.nuclei)).empty());
+    // A different layer with the same filters is a different declaration.
+    ObjectQuery otherLayer;
+    otherLayer.layer(f.cells).measurementAtMost("compactness", 0.7).measurementAtLeast("area", 40.0);
+    EXPECT_FALSE(detail::sameDeclaration(define(base), define(otherLayer)));
 }

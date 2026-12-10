@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-SEG-11
 #include <slideio/processor/workspace/stage_definition.hpp>
 
 #include <workspace/detail/stage_record.hpp>
@@ -43,10 +43,12 @@ class StageDefinition::Impl {
 public:
     struct LayerRaster {
         std::string binding;
-        LayerId layer;
+        ObjectQuery query; // names the layer; the other filters select among its objects
         LayerRasterContent content = LayerRasterContent::Label;
+        LayerId layer() const { return query.layerValue(); }
         bool operator==(const LayerRaster& o) const {
-            return binding == o.binding && layer == o.layer && content == o.content;
+            return binding == o.binding && content == o.content && layer() == o.layer() &&
+                   detail::canonicalQueryText(query) == detail::canonicalQueryText(o.query);
         }
     };
     struct RasterRead {
@@ -150,9 +152,26 @@ StageDefinition& StageDefinition::readsRaster(const char* bindingName, RasterId 
 
 StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, LayerId layer,
                                                      LayerRasterContent content) {
+    return readsLayerAsRaster(bindingName, ObjectQuery().layer(layer), content);
+}
+
+StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, const ObjectQuery& query,
+                                                     LayerRasterContent content) {
     requireText(bindingName, "a layer-raster binding name");
-    impl_->addBinding(impl_->layerRasters, Impl::LayerRaster{bindingName, layer, content});
-    impl_->noteRead(layer);
+    const auto refuse = [&](const char* why) {
+        fail(std::string("readsLayerAsRaster: binding '") + bindingName + "': " + why);
+    };
+    if (!query.hasLayer()) {
+        refuse("the query has no layer");
+    }
+    if (query.hasLimit()) {
+        refuse("a limit is not allowed");
+    }
+    if (query.visibilityValue() == StageVisibility::IncludeInFlight) {
+        refuse("IncludeInFlight is not allowed");
+    }
+    impl_->addBinding(impl_->layerRasters, Impl::LayerRaster{bindingName, query, content});
+    impl_->noteRead(query.layerValue());
     return *this;
 }
 
@@ -165,7 +184,7 @@ StageDefinition& StageDefinition::restrictToLayer(LayerId layer) {
             std::find(i.explicitReads.begin(), i.explicitReads.end(), old) != i.explicitReads.end() ||
             std::find(i.annotates.begin(), i.annotates.end(), old) != i.annotates.end() ||
             std::any_of(i.layerRasters.begin(), i.layerRasters.end(),
-                        [old](const Impl::LayerRaster& r) { return r.layer == old; });
+                        [old](const Impl::LayerRaster& r) { return r.layer() == old; });
         if (!stillRead) {
             i.allReads.erase(std::remove(i.allReads.begin(), i.allReads.end(), old), i.allReads.end());
         }
@@ -228,7 +247,12 @@ const char* StageDefinition::rasterBindingAt(int32_t index) const {
 
 LayerId StageDefinition::rasterLayerAt(int32_t index) const {
     requireIndex(index, impl_->layerRasters.size(), "rasterLayerAt");
-    return impl_->layerRasters[static_cast<size_t>(index)].layer;
+    return impl_->layerRasters[static_cast<size_t>(index)].layer();
+}
+
+const ObjectQuery& StageDefinition::rasterQueryAt(int32_t index) const {
+    requireIndex(index, impl_->layerRasters.size(), "rasterQueryAt");
+    return impl_->layerRasters[static_cast<size_t>(index)].query;
 }
 
 LayerRasterContent StageDefinition::rasterContentAt(int32_t index) const {
