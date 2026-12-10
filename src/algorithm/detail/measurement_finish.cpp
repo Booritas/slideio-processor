@@ -176,6 +176,7 @@ MeasurementPlan::MeasurementPlan(const MeasurementSelection& selection, double m
       perimeter_(selection.contains(MeasurementKind::Perimeter)),
       centroid_(selection.contains(MeasurementKind::Centroid)),
       boundingBox_(selection.contains(MeasurementKind::BoundingBox)),
+      shape_(selection.contains(MeasurementKind::Shape)),
       mean_(selection.contains(MeasurementKind::IntensityMean)),
       stddev_(selection.contains(MeasurementKind::IntensityStdDev)),
       minimum_(selection.contains(MeasurementKind::IntensityMin)),
@@ -291,6 +292,18 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
                  MeasurementUnit::Pixels, ".um", MeasurementUnit::Micrometres);
     setGeometric(set, boundingBox_, "boundingBox.height", static_cast<double>(box.height), s,
                  MeasurementUnit::Pixels, ".um", MeasurementUnit::Micrometres);
+
+    // Shape figures are ratios of the uncalibrated values above, so they carry no micrometre variant.
+    if (shape_) {
+        const double boxPerimeter = 2.0 * (static_cast<double>(box.width) + static_cast<double>(box.height));
+        const double compactness = area > 0.0 ? perimeter / std::sqrt(area) : 0.0;
+        const double smoothness = boxPerimeter > 0.0 ? perimeter / boxPerimeter : 0.0;
+        set.set("compactness", compactness, MeasurementUnit::Dimensionless);
+        set.set("smoothness", smoothness, MeasurementUnit::Dimensionless);
+    } else {
+        set.remove("compactness");
+        set.remove("smoothness");
+    }
 
     // Intensity names are per channel, so the unselected ones are found by name.
     std::vector<std::string> unselected;

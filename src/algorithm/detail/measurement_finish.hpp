@@ -71,6 +71,10 @@ public:
     /// - sets `centroid.x`, `centroid.y` (area-weighted, unrounded, by the
     ///   shoelace formula in double) and `boundingBox.x`, `.y`, `.width`,
     ///   `.height` when selected, in level-0 pixels;
+    /// - sets `compactness` (perimeter / sqrt(area)) and `smoothness` (perimeter /
+    ///   the bounding box's perimeter) when `Shape` is selected, dimensionless, from
+    ///   the uncalibrated figures after the hole and outline rules; 0 for an area or
+    ///   box of 0;
     /// - when context.pixelSizeMicrons is positive, adds each selected
     ///   geometric measurement in micrometres as `<name>.um`, and `area.um2`;
     /// - removes every measurement of a kind not selected.
@@ -81,6 +85,7 @@ private:
     bool perimeter_;
     bool centroid_;
     bool boundingBox_;
+    bool shape_;
     bool mean_;
     bool stddev_;
     bool minimum_;

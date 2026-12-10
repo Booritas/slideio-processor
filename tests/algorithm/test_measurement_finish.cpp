@@ -611,3 +611,92 @@ TEST(MeasurementFinish, BadLevelScaleThrows) {
     ObjectRecord record = rectangleRecord();
     EXPECT_NO_THROW(plain.finish(record, ObjectFinishContext{0.0, 0, 0.0}));
 }
+
+TEST(MeasurementFinish, ShapeOfARectangle) {
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true);
+    ObjectRecord record = rectangleRecord(); // area 8, perimeter 12, box 2 x 4
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    EXPECT_DOUBLE_EQ(value(record, "compactness"), 12.0 / std::sqrt(8.0));
+    EXPECT_DOUBLE_EQ(value(record, "smoothness"), 1.0);
+    EXPECT_EQ(unit(record, "compactness"), MeasurementUnit::Dimensionless);
+    EXPECT_EQ(unit(record, "smoothness"), MeasurementUnit::Dimensionless);
+}
+
+TEST(MeasurementFinish, ShapeOfASquareAndABar) {
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true);
+    Polygon square; addBox(square, 0, 0, 10, 10, false);
+    ObjectRecord s = recordOf(square);
+    ASSERT_TRUE(plan.finish(s, kHalfMicron));
+    EXPECT_DOUBLE_EQ(value(s, "compactness"), 4.0);
+    EXPECT_DOUBLE_EQ(value(s, "smoothness"), 1.0);
+    Polygon bar; addBox(bar, 0, 0, 1, 10, false);
+    ObjectRecord b = recordOf(bar);
+    ASSERT_TRUE(plan.finish(b, kHalfMicron));
+    EXPECT_DOUBLE_EQ(value(b, "compactness"), 22.0 / std::sqrt(10.0));
+    EXPECT_DOUBLE_EQ(value(b, "smoothness"), 1.0);
+}
+
+TEST(MeasurementFinish, ShapeCountsHoleRingsAndSubtractsHoleArea) {
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true);
+    ObjectRecord record = squareWithHoleRecord(); // perimeter 24 + 8, area 36 - 4
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    EXPECT_DOUBLE_EQ(value(record, "compactness"), 32.0 / std::sqrt(32.0));
+    EXPECT_DOUBLE_EQ(value(record, "smoothness"), 32.0 / 24.0);
+}
+
+TEST(MeasurementFinish, ShapeFollowsHoleRemoval) {
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, false);
+    ObjectRecord record = squareWithHoleRecord();
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    EXPECT_DOUBLE_EQ(value(record, "compactness"), 4.0);
+    EXPECT_DOUBLE_EQ(value(record, "smoothness"), 1.0);
+}
+
+TEST(MeasurementFinish, ShapeIsUncalibrated) {
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true);
+    ObjectRecord calibrated = rectangleRecord();
+    ObjectRecord plain = rectangleRecord();
+    ASSERT_TRUE(plan.finish(calibrated, kHalfMicron));
+    ASSERT_TRUE(plan.finish(plain, kUncalibrated));
+    EXPECT_EQ(value(calibrated, "compactness"), value(plain, "compactness"));
+    EXPECT_EQ(value(calibrated, "smoothness"), value(plain, "smoothness"));
+    EXPECT_FALSE(has(calibrated, "compactness.um"));
+    EXPECT_FALSE(has(calibrated, "smoothness.um"));
+}
+
+TEST(MeasurementFinish, ShapeIsComputedWithoutItsInputsSelected) {
+    MeasurementSelection selection;
+    selection.add(MeasurementKind::Shape);
+    const detail::MeasurementPlan plan(selection, 0.0, 0.0, true);
+    ObjectRecord record = rectangleRecord();
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    EXPECT_EQ(record.measurements().count(), 2);
+    EXPECT_DOUBLE_EQ(value(record, "compactness"), 12.0 / std::sqrt(8.0));
+    EXPECT_DOUBLE_EQ(value(record, "smoothness"), 1.0);
+    EXPECT_FALSE(has(record, "area"));
+    EXPECT_FALSE(has(record, "boundingBox.width"));
+}
+
+TEST(MeasurementFinish, ShapeUnselectedRecordsNeither) {
+    MeasurementSelection selection;
+    selection.add(MeasurementKind::Area);
+    const detail::MeasurementPlan plan(selection, 0.0, 0.0, true);
+    ObjectRecord record = rectangleRecord();
+    record.measurements().set("compactness", 9.0, MeasurementUnit::Dimensionless); // a stale value is removed
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    EXPECT_FALSE(has(record, "compactness"));
+    EXPECT_FALSE(has(record, "smoothness"));
+}
+
+TEST(MeasurementFinish, ShapeOfADegenerateObjectIsZero) {
+    // A polygon whose rings enclose no area under the even-odd rule: an outer ring and
+    // a hole on the same box (addRing accepts both; area 16 - 16 = 0, perimeter 32).
+    Polygon polygon;
+    addBox(polygon, 0, 0, 4, 4, false);
+    addBox(polygon, 0, 0, 4, 4, true);
+    ObjectRecord record = recordOf(polygon);
+    const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true);
+    ASSERT_TRUE(plan.finish(record, kHalfMicron));
+    EXPECT_EQ(value(record, "compactness"), 0.0);
+    EXPECT_DOUBLE_EQ(value(record, "smoothness"), 32.0 / 16.0);
+}
