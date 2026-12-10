@@ -11,10 +11,11 @@
 **Changes in 0.22** — **UR-SEG-5 amended**: it gains two dimensionless shape
 figures, `compactness` (perimeter / √area) and `smoothness` (perimeter /
 bounding-box perimeter), the Baatz & Schäpe terms `segment.multiresolution`
-merges by, recorded by every segmenter under the `Shape` measurement kind (SDS
-`06-algorithm.md` §6.8; design
-`superpowers/specs/2026-12-10-shape-measurements-design.md`). An amendment, not
-a new requirement.
+merges by, recorded under the `Shape` measurement kind by the segmenters that
+take a `measurements` selection (`segment.connected_components`,
+`segment.watershed`, `segment.multiresolution`; SDS `06-algorithm.md` §6.8;
+design `superpowers/specs/2026-12-10-shape-measurements-design.md`). An
+amendment, not a new requirement.
 
 **Changes in 0.21** — **UR-SEG-9 amended and answered**: the seed scale is
 "declared by the caller, *or derived from the memory ceiling and reported with

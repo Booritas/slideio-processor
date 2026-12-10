@@ -42,7 +42,9 @@ enum class MeasurementKind : int32_t {
     IntensityStdDev, ///< `intensity.<c>.stddev`, the population deviation.
     IntensityMin,    ///< `intensity.<c>.min`.
     IntensityMax,    ///< `intensity.<c>.max`.
-    Shape            ///< `compactness` and `smoothness`, Baatz & Schäpe's l/√n and l/b over the finished outline, dimensionless.
+    /// `compactness` and `smoothness`, Baatz & Schäpe's l/√n and l/b over the
+    /// finished outline, dimensionless.
+    Shape
 };
 
 /**

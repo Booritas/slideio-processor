@@ -2004,7 +2004,7 @@ perimeter 2(w + h); and f = w_colour h_colour + (1 − w_colour)(w_cmpct h_cmpct
 (1 − w_cmpct) h_smooth), with w_colour = `colourWeight` and w_cmpct =
 `compactnessWeight`. The two shape terms are what the `Shape` kind records on the
 finished objects, and for this operation, which keeps holes and does not
-simplify, the recorded values equal the merge's own, the level scale cancelling. The band weights `bandWeights` are normalised to sum 1 over
+simplify, the recorded values equal the merge's own at an integral level scale, and match it to the rounding of `OperationContext::toLevel0()` otherwise. The band weights `bandWeights` are normalised to sum 1 over
 the bands present, and default to equal; a zero weight ignores its band in the
 colour term. The factor is symmetric bit for bit. Each iteration computes every
 region's best partner, its neighbour of least factor, ties to the smaller key;

@@ -1638,7 +1638,9 @@ private:
  * level-0 coordinates, identical at every tile size. The `Shape` measurement
  * kind records the merge's own two shape terms on them, perimeter over the
  * square root of the area and perimeter over the box's perimeter, which for
- * this operation, keeping holes and not simplifying, equal the merge's values.
+ * this operation, keeping holes and not simplifying, equal the merge's values
+ * at an integral level scale, and match them to the rounding of
+ * `OperationContext::toLevel0()` otherwise.
  *
  * The halo is 2 * `maximumMarkerSpacingPx` + 2 with `InternalWatershed`,
  * which keeps every marker a seed's pixels may depend on in view, and 1 with

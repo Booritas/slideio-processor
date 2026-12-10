@@ -98,5 +98,8 @@ no spellings, so nothing changes there. The measurement table is in SDS
 SDS section gained a sentence on `segment.multiresolution`'s weights (§6.7).
 Both figures are `Dimensionless` and have no `.um` variant. The finish step
 computes them whether or not `Area`, `Perimeter` or `BoundingBox` are selected,
-and records 0 for a zero area or an empty box. Nothing else deviated.
+and records 0 for a zero area or an empty box. `segment.tissue_detect`,
+`segment.contours` and `segment.label_image` build a fixed Area and Perimeter
+plan and take no `measurements` parameter, so `Shape` is not reachable there;
+giving them one is a follow-up for the owner to decide. Nothing else deviated.
 
