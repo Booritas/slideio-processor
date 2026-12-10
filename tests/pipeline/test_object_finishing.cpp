@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-EXT-4
+// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-EXT-4, UR-SEG-11
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -406,4 +406,87 @@ TEST(ObjectFinishing, ObjectProducerFollowedByPointOpAccepted) {
     Pipeline p(scene, config(100), spec);
     p.bindLayer("objects", kLayer);
     EXPECT_NO_THROW(p.validate());
+}
+
+namespace {
+
+// An object producer noting the provenance and join key each finishObject() call
+// sees, discarding records whose area is below 50.
+class ProvenanceRecorder : public Operation {
+public:
+    const char* name() const override { return "test.provenanceRecorder"; }
+    ChannelArity arity() const override { return ChannelArity::Joint; }
+    bool requiresUniformTypes() const override { return false; }
+    DataTypeSet supportedTypes() const override { return DataTypeSet().add(DataType::Byte); }
+    Halo halo() const override { return Halo::none(); }
+    DataType outputType(DataType) const override { return DataType::Byte; }
+    const OperationParameters& parameters() const override { return parameters_; }
+    void apply(OperationContext&) override {}
+    bool producesObjects() const override { return true; }
+    bool finishesObjects() const override { return true; }
+    bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const override {
+        seen.emplace_back(context.provenance, context.joinKey);
+        Measurement area;
+        return record.measurements().find("area", area) && area.value() >= 50.0;
+    }
+
+    mutable std::vector<std::pair<int64_t, int64_t>> seen;
+
+private:
+    OperationParameters parameters_;
+};
+
+// A sink keeping the provenance and join key of each record it receives; an
+// untagged record is kept as (-1, 0).
+class TagSink : public ObjectSink {
+public:
+    void emit(const ObjectRecord&) override { tags.emplace_back(-1, 0); }
+    bool emitTagged(const ObjectRecord&, int64_t provenance, int64_t joinKey) override {
+        tags.emplace_back(provenance, joinKey);
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return static_cast<int64_t>(tags.size()); }
+
+    std::vector<std::pair<int64_t, int64_t>> tags;
+};
+
+} // namespace
+
+TEST(ObjectFinishing, FinishContextSeesProvenanceAndJoinKey) {
+    using Tag = std::pair<int64_t, int64_t>;
+    ProvenanceRecorder producer;
+    TagSink target;
+    detail::FinishingSink finishing(target, {{kLayer, &producer}}, 0.0, 0, 1.0);
+    detail::RunCounters counters;
+    detail::TileObjectFilter filter(&finishing, Rect64{0, 0, 100, 100}, nullptr, nullptr, counters);
+
+    // Straight into the finishing sink, as the seam merger emits, and through the
+    // tile filter, as an operation emits.
+    EXPECT_TRUE(finishing.emitTagged(squareRecord(true), 77, 5));
+    EXPECT_TRUE(filter.emitTagged(squareRecord(false), 78, 0));
+    filter.emit(squareRecord(true));
+    EXPECT_EQ(producer.seen, (std::vector<Tag>{{77, 5}, {78, 0}, {-1, 0}}));
+    EXPECT_EQ(target.tags, (std::vector<Tag>{{77, 5}, {78, 0}, {-1, 0}}));
+    EXPECT_EQ(filter.emittedCount(), 2);
+    EXPECT_EQ(finishing.emittedCount(), 3);
+
+    // A tagged record the finisher discards reaches no target and is not counted.
+    ObjectRecord small = squareRecord(true);
+    small.measurements().set("area", 10.0, MeasurementUnit::Dimensionless);
+    EXPECT_FALSE(filter.emitTagged(small, 79, 0));
+    EXPECT_EQ(producer.seen.back(), (Tag{79, 0}));
+    EXPECT_EQ(target.tags.size(), 3u);
+    EXPECT_EQ(filter.emittedCount(), 2);
+    EXPECT_EQ(finishing.emittedCount(), 3);
+
+    // A tagged record outside the tile is dropped before finishing.
+    ObjectRecord outside;
+    const Point64 far[] = {{200, 200}, {210, 200}, {210, 210}, {200, 210}};
+    Polygon polygon;
+    polygon.addRing(far, 4, false);
+    outside.setGeometry(polygon);
+    outside.setLayer(kLayer);
+    EXPECT_FALSE(filter.emitTagged(outside, 80, 0));
+    EXPECT_EQ(producer.seen.size(), 4u);
 }

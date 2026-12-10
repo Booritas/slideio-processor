@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4
+// Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4, UR-SEG-11
 #pragma once
 
 #include <slideio/processor/pipeline/operation.hpp>
@@ -15,10 +15,11 @@ namespace slideio::processor::detail {
 
 /// The seam merger's entry point: a fragment, its layer, its intensity partials
 /// (`count` of them, null when none), its join key (fragments join only with
-/// fragments of an equal key) and the index of the tile that emitted it.
+/// fragments of an equal key), the index of the tile that emitted it and its
+/// provenance (the packed anchor of the object it derives from, -1 for none).
 using SeamFragmentCallback =
     std::function<void(const Polygon&, LayerId, const IntensityPartial*, int32_t count, int64_t joinKey,
-                       int64_t tileIndex)>;
+                       int64_t tileIndex, int64_t provenance)>;
 
 /// Everything an OperationContext reports, as plain members. Every
 /// pointer is borrowed from the run and must outlive the context built from it.

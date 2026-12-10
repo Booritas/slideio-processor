@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-3
+// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-3, UR-SEG-11
 #include <pipeline/detail/tile_evaluator.hpp>
 
 #include <pipeline/detail/fragment_merge.hpp>
@@ -57,6 +57,18 @@ bool TileObjectFilter::emitOwned(ObjectRecord&& record) {
         normalise(record);
     }
     return passed(target_->emitOwned(std::move(record)));
+}
+
+bool TileObjectFilter::emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) {
+    if (!admits(record)) {
+        return false;
+    }
+    if (ringsAreNormalised(record.geometry())) {
+        return passed(target_->emitTagged(record, provenance, joinKey));
+    }
+    ObjectRecord normalised(record);
+    normalise(normalised);
+    return passed(target_->emitTagged(normalised, provenance, joinKey));
 }
 
 bool TileObjectFilter::admits(const ObjectRecord& record) {
@@ -272,7 +284,7 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
     // An accumulation pass writes no sink: what the operations before the
     // accumulating one emit is dropped, seam fragments included.
     const SeamFragmentCallback dropFragment = [](const Polygon&, LayerId, const IntensityPartial*, int32_t,
-                                                 int64_t, int64_t) {};
+                                                 int64_t, int64_t, int64_t) {};
 
     for (size_t k = 0; k < end; ++k) {
         token.throwIfCancelled();

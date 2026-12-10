@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7
+// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11
 #include <pipeline/detail/finishing_sink.hpp>
 
 #include <slideio/processor/core/object_record.hpp>
@@ -51,6 +51,19 @@ bool FinishingSink::emitOwned(ObjectRecord&& record) {
     return finishAndPass(*producer, record);
 }
 
+bool FinishingSink::emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) {
+    const Operation* producer = producerOf(record.layer());
+    if (producer == nullptr) {
+        const bool kept = provenance == -1 ? target_.emitKept(record) : target_.emitTagged(record, provenance, joinKey);
+        if (kept) {
+            ++emitted_;
+        }
+        return kept;
+    }
+    ObjectRecord finished(record);
+    return finishAndPass(*producer, finished, provenance, joinKey);
+}
+
 const Operation* FinishingSink::producerOf(LayerId layer) const {
     const auto producer = std::find_if(producers_.begin(), producers_.end(),
                                        [layer](const std::pair<LayerId, const Operation*>& p) {
@@ -59,12 +72,16 @@ const Operation* FinishingSink::producerOf(LayerId layer) const {
     return producer == producers_.end() ? nullptr : producer->second;
 }
 
-bool FinishingSink::finishAndPass(const Operation& producer, ObjectRecord& record) {
+bool FinishingSink::finishAndPass(const Operation& producer, ObjectRecord& record, int64_t provenance,
+                                  int64_t joinKey) {
 #ifndef NDEBUG
     const LayerId layer = record.layer();
     const Point64 anchor = record.geometry().anchor();
 #endif
-    const bool kept = producer.finishObject(record, context_);
+    ObjectFinishContext context = context_;
+    context.provenance = provenance;
+    context.joinKey = joinKey;
+    const bool kept = producer.finishObject(record, context);
     // Finishing must not move an object: its layer and anchor make its id.
     assert(record.layer() == layer);
     assert(record.geometry().anchor() == anchor);
@@ -74,11 +91,16 @@ bool FinishingSink::finishAndPass(const Operation& producer, ObjectRecord& recor
         }
         return false;
     }
-    const bool passed = target_.emitOwned(std::move(record));
-    if (passed) {
+    return pass(record, provenance, joinKey);
+}
+
+bool FinishingSink::pass(ObjectRecord& record, int64_t provenance, int64_t joinKey) {
+    const bool kept =
+        provenance == -1 ? target_.emitOwned(std::move(record)) : target_.emitTagged(record, provenance, joinKey);
+    if (kept) {
         ++emitted_;
     }
-    return passed;
+    return kept;
 }
 
 void FinishingSink::flush() { target_.flush(); }

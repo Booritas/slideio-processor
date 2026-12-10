@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3
+// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-11
 #pragma once
 
 #include <pipeline/detail/operation_context_state.hpp>
@@ -68,6 +68,9 @@ public:
     bool emitKept(const ObjectRecord& record) override;
     /// As emitKept(), normalising @p record itself rather than a copy of it.
     bool emitOwned(ObjectRecord&& record) override;
+    /// As emitKept(), passing @p provenance and @p joinKey on with the target's
+    /// emitTagged().
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override;
     void flush() override {}
     /// The objects the target kept, not those its finishing step discarded.
     int64_t emittedCount() const override { return emitted_.load(); }

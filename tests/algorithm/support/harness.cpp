@@ -1,4 +1,4 @@
-// Requirements: UR-ALG-6, UR-IMG-10, UR-IMG-11, UR-QA-2
+// Requirements: UR-ALG-6, UR-IMG-10, UR-IMG-11, UR-QA-2, UR-SEG-11
 #include <algorithm/support/harness.hpp>
 
 #include <slideio/processor/config/configuration.hpp>
@@ -388,7 +388,7 @@ DirectObjects applyDirectObjects(Operation& op, const std::vector<DataType>& inp
     ObjectPlumbing plumbing;
     plumbing.sink = &sink;
     plumbing.fragments = [&result](const Polygon& fragment, LayerId, const IntensityPartial*, int32_t,
-                                   int64_t joinKey, int64_t) {
+                                   int64_t joinKey, int64_t, int64_t) {
         result.fragments.push_back(fragment);
         result.fragmentKeys.push_back(joinKey);
     };

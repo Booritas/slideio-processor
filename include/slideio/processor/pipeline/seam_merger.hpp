@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3
+// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3, UR-SEG-11
 #pragma once
 
 /**
@@ -135,12 +135,17 @@ public:
     /// resolve(). The polygon, in level-0 coordinates, is copied; the layer is
     /// the merged object's and must be valid. A fragment written to the
     /// scratch file keeps its key: it still joins only fragments of that key.
+    /// The fragments of one object must carry one provenance, which the merged
+    /// object is emitted with (ObjectSink::emitTagged()); an object whose
+    /// provenance is -1 and whose key is 0 is emitted untagged, as before.
     /// @param tileIndex The index in the grid of the tile that emitted it.
     /// @param partials One partial per channel, read during this call only;
     /// may be null when @p partialCount is 0.
     /// @param partialCount Number of partials; not negative.
     /// @param joinKey The identity of the region the fragment belongs to, the
     /// same in every tile; any value, 0 by default.
+    /// @param provenance The packed anchor of the object the fragment derives
+    /// from, or -1 (the default) for none.
     /// @throws InvalidArgumentError When @p tileIndex is outside the grid,
     /// the fragment is empty, the layer is invalid, @p partialCount is
     /// negative, or @p partials is null while @p partialCount is positive;
@@ -148,15 +153,17 @@ public:
     /// @throws IoError When the scratch file cannot be created or written,
     /// naming the scratch file; the fragment is recorded but its memory is not
     /// reserved, and the run cannot continue.
-    /// @throws InternalError When the memory budget's lock fails.
+    /// @throws InternalError When the memory budget's lock fails, or when the
+    /// fragment joins one whose provenance differs, naming the join key; the
+    /// fragment is recorded but the run cannot continue.
     /// @throws std::bad_alloc When memory is exhausted.
     /// @par Thread-safety
     /// Safe to call concurrently. Never waits for memory: when the budget is
     /// short, fragments are written to the scratch file instead.
     /// @par Requirements
-    /// UR-SEG-3, UR-EXE-2
-    void addFragment(int64_t tileIndex, const Polygon&, LayerId,
-                     const IntensityPartial* partials, int32_t partialCount, int64_t joinKey = 0);
+    /// UR-SEG-3, UR-EXE-2, UR-SEG-11
+    void addFragment(int64_t tileIndex, const Polygon&, LayerId, const IntensityPartial* partials,
+                     int32_t partialCount, int64_t joinKey = 0, int64_t provenance = -1);
 
     /// Reports that a tile is finished. Components all of whose bordering
     /// tiles have completed are merged and emitted to `sink` immediately,

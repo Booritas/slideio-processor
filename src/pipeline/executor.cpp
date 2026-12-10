@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-1, UR-EXE-2, UR-EXE-3, UR-EXE-4, UR-EXE-5, UR-QA-3, UR-SEG-3
+// Requirements: UR-EXE-1, UR-EXE-2, UR-EXE-3, UR-EXE-4, UR-EXE-5, UR-QA-3, UR-SEG-3, UR-SEG-11
 #include <slideio/processor/pipeline/executor.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -529,8 +529,8 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
         // and restriction filters; the merged object's anchor is tested instead.
         bindings.seamFragment = [target = merger.get()](const Polygon& fragment, LayerId layer,
                                                         const IntensityPartial* partials, int32_t count,
-                                                        int64_t joinKey, int64_t tileIndex) {
-            target->addFragment(tileIndex, fragment, layer, partials, count, joinKey);
+                                                        int64_t joinKey, int64_t tileIndex, int64_t provenance) {
+            target->addFragment(tileIndex, fragment, layer, partials, count, joinKey, provenance);
         };
     }
     const detail::TileEvaluator evaluator(plan, operations, *state.reader, std::move(bindings));

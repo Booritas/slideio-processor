@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-1, UR-STG-3
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-1, UR-STG-3, UR-SEG-11
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/channel_selection.hpp>
@@ -53,6 +53,7 @@ using slideio::processor::Measurement;
 using slideio::processor::MeasurementSet;
 using slideio::processor::MeasurementUnit;
 using slideio::processor::ObjectRecord;
+using slideio::processor::ObjectSink;
 using slideio::processor::OperationContext;
 using slideio::processor::OperationParameters;
 using slideio::processor::Point64;
@@ -327,7 +328,7 @@ TEST(OperationContext, SeamFragmentReachesCallback) {
     detail::OperationContextState state;
     state.tileIndex = 17;
     state.seamFragment = [&calls](const Polygon& p, LayerId layer, const IntensityPartial* partials,
-                                  int32_t count, int64_t joinKey, int64_t tileIndex) {
+                                  int32_t count, int64_t joinKey, int64_t tileIndex, int64_t) {
         calls.push_back(
             {p.boundingBox(), layer, std::vector<IntensityPartial>(partials, partials + count), joinKey, tileIndex});
     };
@@ -360,6 +361,64 @@ TEST(OperationContext, SeamFragmentReachesCallback) {
     EXPECT_THROW(ctx->emitSeamFragment(square(0, 0, 1), LayerId(1), nullptr, 1), InvalidArgumentError);
     ctx->emitSeamFragment(square(0, 0, 1), LayerId(1), nullptr, 0);
     EXPECT_EQ(calls.size(), 4u);
+}
+
+namespace {
+
+// A sink noting each tagged emission it receives, and counting untagged ones.
+class TagRecordingSink : public ObjectSink {
+public:
+    struct Tagged {
+        LayerId layer;
+        int64_t provenance;
+        int64_t joinKey;
+    };
+    void emit(const ObjectRecord&) override { ++untagged; }
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override {
+        tagged.push_back({record.layer(), provenance, joinKey});
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return untagged + static_cast<int64_t>(tagged.size()); }
+
+    int64_t untagged = 0;
+    std::vector<Tagged> tagged;
+};
+
+} // namespace
+
+TEST(OperationContextTest, EmitObjectPassesProvenanceToTheSink) {
+    TagRecordingSink sink;
+    detail::OperationContextState state;
+    state.objectSink = &sink;
+    const auto ctx = detail::makeOperationContext(std::move(state));
+    ObjectRecord record;
+    record.setGeometry(square(1, 2, 3));
+    record.setLayer(LayerId(4));
+
+    ctx->emitObject(record, 77);
+    ASSERT_EQ(sink.tagged.size(), 1u);
+    EXPECT_EQ(sink.tagged[0].layer, LayerId(4));
+    EXPECT_EQ(sink.tagged[0].provenance, 77);
+    EXPECT_EQ(sink.tagged[0].joinKey, 0) << "a whole object has no join key";
+    EXPECT_EQ(sink.untagged, 0);
+
+    const auto unbound = detail::makeOperationContext(detail::OperationContextState());
+    EXPECT_THROW(unbound->emitObject(record, 77), InternalError);
+}
+
+TEST(OperationContextTest, SeamFragmentOverloadsPassProvenanceMinusOne) {
+    std::vector<int64_t> provenances;
+    detail::OperationContextState state;
+    state.seamFragment = [&provenances](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t,
+                                        int64_t, int64_t provenance) { provenances.push_back(provenance); };
+    const auto ctx = detail::makeOperationContext(std::move(state));
+
+    ctx->emitSeamFragment(square(1, 2, 3), LayerId(4));
+    ctx->emitSeamFragment(square(1, 2, 3), LayerId(4), nullptr, 0);
+    ctx->emitSeamFragment(square(1, 2, 3), LayerId(4), nullptr, 0, 5);
+    ctx->emitSeamFragment(square(1, 2, 3), LayerId(4), nullptr, 0, 5, 77);
+    EXPECT_EQ(provenances, (std::vector<int64_t>{-1, -1, -1, 77}));
 }
 
 // --- Standard measurements ----------------------------------------------------------
@@ -520,7 +579,7 @@ TEST(TestSupport, ComponentsTwoPlaneFormMeasuresAFloatIntensityPlane) {
     state.objectSink = &sink;
     state.tileRectAtLevel = state.haloRectAtLevel = Rect64{0, 0, 4, 3};
     state.seamFragment = [&fragments](const Polygon&, LayerId, const IntensityPartial* partials, int32_t count,
-                                      int64_t, int64_t) {
+                                      int64_t, int64_t, int64_t) {
         ASSERT_EQ(count, 1);
         fragments.push_back(partials[0]);
     };
@@ -658,7 +717,7 @@ TEST(TestSupport, ComponentsSendsEdgeTouchingComponentsToSeamsWhenAsked) {
     state.objectSink = &sink;
     state.tileRectAtLevel = state.haloRectAtLevel = Rect64{0, 0, 5, 4};
     state.seamFragment = [&fragments](const Polygon& p, LayerId, const IntensityPartial* partials,
-                                      int32_t count, int64_t, int64_t) {
+                                      int32_t count, int64_t, int64_t, int64_t) {
         EXPECT_EQ(p.boundingBox(), (Rect64{0, 0, 1, 1}));
         ASSERT_EQ(count, 1);
         fragments.push_back(partials[0]);
@@ -704,7 +763,7 @@ TEST(TestSupport, ComponentsIgnoreTheHaloAndClipToTheTile) {
     state.haloRectAtLevel = Rect64{8, 19, 8, 5};
     state.tileRectAtLevel = Rect64{10, 20, 4, 3};
     state.seamFragment = [&fragments](const Polygon& p, LayerId, const IntensityPartial* partials, int32_t,
-                                      int64_t, int64_t) {
+                                      int64_t, int64_t, int64_t) {
         fragments.emplace_back(p.boundingBox(), partials[0].count);
     };
     ts::ComponentsOperation seams{OperationParameters().setBool("seams", true)};
@@ -842,7 +901,7 @@ TEST(OperationContext, EvaluatorPassesTheEmittingTileIndex) {
     detail::Bindings bindings;
     bindings.objectSink = &sink;
     bindings.seamFragment = [&fragments](const Polygon& polygon, LayerId, const IntensityPartial*, int32_t,
-                                         int64_t, int64_t tileIndex) {
+                                         int64_t, int64_t tileIndex, int64_t) {
         fragments.emplace_back(tileIndex, polygon.boundingBox());
     };
     bindings.spec = &impl.spec;

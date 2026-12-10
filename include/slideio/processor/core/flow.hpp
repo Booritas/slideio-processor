@@ -1,4 +1,4 @@
-// Requirements: UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4
+// Requirements: UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4, UR-SEG-11
 #pragma once
 
 /**
@@ -72,6 +72,22 @@ public:
      * @throws ProcessorError Implementation-defined.
      */
     virtual bool emitOwned(ObjectRecord&& record);
+    /**
+     * @brief As emitKept(), with the object's provenance and join key beside it.
+     *
+     * The tag is not part of the record, which is stored as it is: it travels
+     * beside it through the run's filters and finishing step, so that a sink
+     * that records derivation can see it. A sink with no use for the tag need
+     * not override this; the default returns emitKept(record).
+     * @param record The object; copied if retained.
+     * @param provenance The packed anchor of the object it derives from, or -1
+     * for none.
+     * @param joinKey The join key its seam fragments were merged under; 0 for
+     * an object emitted whole.
+     * @return True when the sink kept the object, false when it discarded it.
+     * @throws ProcessorError Implementation-defined.
+     */
+    virtual bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey);
 };
 
 /**

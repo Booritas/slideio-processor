@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3
+// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3, UR-SEG-11
 #include <slideio/processor/pipeline/seam_merger.hpp>
 
 #include <pipeline/detail/combine_partials.hpp>
@@ -139,6 +139,19 @@ void SeamMerger::Impl::unite(int64_t a, int64_t b) {
     }
 }
 
+void SeamMerger::Impl::join(int64_t id, int64_t other, int64_t joinKey) {
+    const int64_t ours = components_.at(find(id)).provenance;
+    const int64_t theirs = components_.at(find(other)).provenance;
+    if (ours != theirs) {
+        // The operation tagged fragments of one object with different objects.
+        throw InternalError(("SeamMerger::addFragment: fragments joining under join key " + std::to_string(joinKey) +
+                             " carry different provenance (" + std::to_string(theirs) + " and " +
+                             std::to_string(ours) + ")")
+                                .c_str());
+    }
+    unite(id, other);
+}
+
 void SeamMerger::Impl::add(std::unique_ptr<detail::SeamFragment> fragment, LayerId layer, int64_t joinKey,
                            const std::vector<detail::SeamContact>& contacts,
                            const std::vector<detail::SeamPointNeighbour>& points,
@@ -152,6 +165,8 @@ void SeamMerger::Impl::add(std::unique_ptr<detail::SeamFragment> fragment, Layer
     // them: it may yet be evaluated for the fragment.
     detail::SeamComponent component;
     component.layer = layer;
+    component.joinKey = joinKey;
+    component.provenance = fragment->provenance;
     component.members.push_back(id);
     component.first = id;
     component.residentCount = 1;
@@ -193,7 +208,7 @@ void SeamMerger::Impl::add(std::unique_ptr<detail::SeamFragment> fragment, Layer
             const detail::SeamEdgeContact& other = it->second;
             if (other.joinKey == joinKey && !fragments_[static_cast<size_t>(other.fragment)].taken &&
                 components_.at(find(other.fragment)).layer == layer && detail::contactsJoin(other.contact, contact)) {
-                unite(id, other.fragment);
+                join(id, other.fragment, joinKey);
             }
         }
         waiting.bySide[side].emplace(contact.begin, detail::SeamEdgeContact{id, tile, joinKey, contact});
@@ -210,7 +225,7 @@ void SeamMerger::Impl::add(std::unique_ptr<detail::SeamFragment> fragment, Layer
             if (other.tile != tile && other.joinKey == joinKey &&
                 !fragments_[static_cast<size_t>(other.fragment)].taken &&
                 components_.at(find(other.fragment)).layer == layer) {
-                unite(id, other.fragment);
+                join(id, other.fragment, joinKey);
             }
         }
         waiting.push_back(detail::SeamPointContact{id, tile, joinKey, point.at});
@@ -325,6 +340,8 @@ detail::ClosedComponent SeamMerger::Impl::takeComponent(int64_t root) {
     auto it = components_.find(root);
     detail::ClosedComponent closed;
     closed.layer = it->second.layer;
+    closed.joinKey = it->second.joinKey;
+    closed.provenance = it->second.provenance;
     int64_t resident = 0;
     for (int64_t member : it->second.members) {
         detail::FragmentSlot& slot = fragments_[static_cast<size_t>(member)];
@@ -483,6 +500,7 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
     for (const detail::SpilledFragment& spilled : component.spilled) {
         auto fragment = std::make_unique<detail::SeamFragment>();
         fragment->tile = spilled.tile;
+        fragment->provenance = component.provenance;
         spill_->read(spilled.offset, fragment->polygon, fragment->partials);
         fragment->anchor = fragment->polygon.anchor();
         component.fragments.push_back(std::move(fragment));
@@ -539,7 +557,12 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
     if (admits && !admits(merged.anchor())) {
         return;
     }
-    sink.emitOwned(std::move(record));
+    if (component.provenance == -1 && component.joinKey == 0) {
+        // Nothing to tell the finishing step: handed over uncopied, as always.
+        sink.emitOwned(std::move(record));
+        return;
+    }
+    sink.emitTagged(record, component.provenance, component.joinKey);
 }
 
 SeamMerger::SeamMerger(const TileGrid& grid, MemoryBudgetPtr budget, const char* scratchDirectory) {
@@ -573,7 +596,8 @@ SeamMerger::SeamMerger(const TileGrid& grid, MemoryBudgetPtr budget, const char*
 SeamMerger::~SeamMerger() = default;
 
 void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId layer,
-                             const IntensityPartial* partials, int32_t partialCount, int64_t joinKey) {
+                             const IntensityPartial* partials, int32_t partialCount, int64_t joinKey,
+                             int64_t provenance) {
     checkTile(impl_->grid, tileIndex, "addFragment");
     if (fragment.isEmpty()) {
         throw InvalidArgumentError("SeamMerger::addFragment: the fragment is empty");
@@ -591,6 +615,7 @@ void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId
     held->tile = tileIndex;
     held->polygon = fragment;
     held->anchor = fragment.anchor();
+    held->provenance = provenance;
     held->partials.assign(partials, partials + partialCount);
     for (size_t i = 0; i < held->partials.size(); ++i) {
         for (size_t j = 0; j < i; ++j) {

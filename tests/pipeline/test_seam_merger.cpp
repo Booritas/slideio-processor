@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3
+// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3, UR-SEG-11
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/geometry.hpp>
@@ -827,6 +827,79 @@ TEST(SeamMerger, IndexedContactsJoinAcrossLayersAndKeys) {
     const std::vector<std::tuple<int64_t, int64_t, double>> expected = {
         {kLayer.value(), 2, 36.0}, {kLayer.value(), 7, 38.0}, {other.value(), 4, 36.0}};
     EXPECT_EQ(objects, expected);
+}
+
+namespace {
+
+// A sink keeping each record with the provenance and join key it arrived with;
+// a record arriving untagged is kept with provenance -1 and join key 0.
+class TaggedSink : public ObjectSink {
+public:
+    struct Tagged {
+        ObjectRecord record;
+        int64_t provenance;
+        int64_t joinKey;
+    };
+    void emit(const ObjectRecord& record) override { tagged.push_back({record, -1, 0}); }
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override {
+        tagged.push_back({record, provenance, joinKey});
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return static_cast<int64_t>(tagged.size()); }
+
+    std::vector<Tagged> tagged;
+};
+
+} // namespace
+
+// Two fragments tagged 77 merge into one object carrying 77 and their join key,
+// whether they stay in memory or are written to the scratch file first.
+TEST(SeamMerger, MergedObjectCarriesItsFragmentsProvenance) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    for (const int64_t budgetBytes : {int64_t{1} << 30, int64_t{1}}) {
+        SCOPED_TRACE("budget " + std::to_string(budgetBytes));
+        SeamMerger merger(grid, makeMemoryBudget(budgetBytes), scratch().c_str());
+        TaggedSink sink;
+        merger.addFragment(0, rectangle(5, 2, 5, 4), kLayer, nullptr, 0, 3, 77);
+        merger.addFragment(1, rectangle(10, 2, 5, 4), kLayer, nullptr, 0, 3, 77);
+        // An untagged object beside it keeps no tag.
+        merger.addFragment(0, rectangle(5, 7, 5, 2), kLayer, nullptr, 0);
+        merger.addFragment(1, rectangle(10, 7, 5, 2), kLayer, nullptr, 0);
+        merger.notifyTileComplete(0, sink);
+        merger.notifyTileComplete(1, sink);
+        merger.resolve(sink, nullptr, CancellationToken());
+
+        ASSERT_EQ(sink.tagged.size(), 2u);
+        std::sort(sink.tagged.begin(), sink.tagged.end(), [](const TaggedSink::Tagged& a, const TaggedSink::Tagged& b) {
+            return a.record.id() < b.record.id();
+        });
+        EXPECT_EQ(sink.tagged[0].record.id(), ObjectId::fromAnchor(kLayer, Point64{5, 2}));
+        EXPECT_EQ(measurement(sink.tagged[0].record, "area"), 40.0);
+        EXPECT_EQ(sink.tagged[0].provenance, 77);
+        EXPECT_EQ(sink.tagged[0].joinKey, 3);
+        EXPECT_EQ(sink.tagged[1].record.id(), ObjectId::fromAnchor(kLayer, Point64{5, 7}));
+        EXPECT_EQ(sink.tagged[1].provenance, -1);
+        EXPECT_EQ(sink.tagged[1].joinKey, 0);
+        if (budgetBytes == 1) {
+            EXPECT_GT(merger.spilledFragmentCount(), 0);
+        }
+    }
+}
+
+// Fragments of one object tagged differently mean the operation is wrong: the
+// join is refused, naming the key. Fragments that do not join may differ.
+TEST(SeamMerger, DisagreeingProvenanceIsInternalError) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    auto merger = mergerFor(grid);
+    merger->addFragment(0, rectangle(5, 2, 5, 4), kLayer, nullptr, 0, 4242, 77);
+    merger->addFragment(0, rectangle(5, 7, 5, 2), kLayer, nullptr, 0, 4242, 78);
+    try {
+        merger->addFragment(1, rectangle(10, 2, 5, 4), kLayer, nullptr, 0, 4242, 78);
+        FAIL() << "no InternalError";
+    } catch (const InternalError& e) {
+        EXPECT_NE(std::string(e.what()).find("4242"), std::string::npos) << e.what();
+    }
 }
 
 TEST(SeamMerger, ConstructionValidatesItsArguments) {

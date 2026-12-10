@@ -1,4 +1,4 @@
-// Requirements: UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4
+// Requirements: UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4, UR-SEG-11
 #include <slideio/processor/core/flow.hpp>
 
 namespace slideio::processor {
@@ -11,6 +11,8 @@ bool ObjectSink::emitKept(const ObjectRecord& record) {
 }
 
 bool ObjectSink::emitOwned(ObjectRecord&& record) { return emitKept(record); }
+
+bool ObjectSink::emitTagged(const ObjectRecord& record, int64_t, int64_t) { return emitKept(record); }
 
 EdgeSink::~EdgeSink() = default;
 RasterSink::~RasterSink() = default;

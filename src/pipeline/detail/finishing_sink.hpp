@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7
+// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11
 #pragma once
 
 #include <slideio/processor/core/flow.hpp>
@@ -21,8 +21,12 @@ namespace slideio::processor::detail {
 /// is false (read once, when the sink is built), and flush() is passed on to
 /// the target.
 /// A record is passed on with the target's emitOwned(), so it is copied at most
-/// once here. emit() may be called concurrently, as far as the target and the
-/// producers allow.
+/// once here. A record arriving through emitTagged() hands its provenance and
+/// join key to finishObject() in the ObjectFinishContext, and when its
+/// provenance is not -1 it is passed on with the target's emitTagged() instead;
+/// every other record reaches finishObject() with provenance -1 and join key 0.
+/// emit() may be called concurrently, as far as the target and the producers
+/// allow.
 class FinishingSink : public ObjectSink {
 public:
     /// `producers` pairs each layer with the one operation producing it; both the
@@ -41,6 +45,10 @@ public:
     bool emitKept(const ObjectRecord& record) override;
     /// As emitKept(), finishing @p record itself rather than a copy of it.
     bool emitOwned(ObjectRecord&& record) override;
+    /// As emitKept(), with @p provenance and @p joinKey in the finishing
+    /// context; a record whose provenance is not -1 is passed on with the
+    /// target's emitTagged().
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override;
     void flush() override;
     /// The records the target kept.
     int64_t emittedCount() const override;
@@ -48,9 +56,13 @@ public:
 private:
     // The operation producing @p layer, or null when none is listed.
     const Operation* producerOf(LayerId layer) const;
-    // Finishes @p record with @p producer and hands it to the target unless
-    // discarded; true when the target kept it.
-    bool finishAndPass(const Operation& producer, ObjectRecord& record);
+    // Finishes @p record with @p producer, given @p provenance and @p joinKey,
+    // and hands it to the target unless discarded; true when the target kept it.
+    bool finishAndPass(const Operation& producer, ObjectRecord& record, int64_t provenance = -1,
+                       int64_t joinKey = 0);
+    // Hands the finished @p record to the target, tagged when
+    // @p provenance is not -1, and counts it when kept.
+    bool pass(ObjectRecord& record, int64_t provenance, int64_t joinKey);
 
     ObjectSink& target_;
     std::vector<std::pair<LayerId, const Operation*>> producers_;

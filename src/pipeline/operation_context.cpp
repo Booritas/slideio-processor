@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4, UR-SEG-4
+// Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4, UR-SEG-4, UR-SEG-11
 #include <slideio/processor/pipeline/operation.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -170,6 +170,11 @@ void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer,
 
 void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer,
                                         const IntensityPartial* partials, int32_t partialCount, int64_t joinKey) {
+    emitSeamFragment(fragment, layer, partials, partialCount, joinKey, -1);
+}
+
+void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer, const IntensityPartial* partials,
+                                        int32_t partialCount, int64_t joinKey, int64_t provenance) {
     if (partialCount < 0) {
         throw InvalidArgumentError("emitSeamFragment: partialCount must not be negative");
     }
@@ -179,7 +184,14 @@ void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer,
     if (!impl_->state.seamFragment) {
         throw InternalError("emitSeamFragment: this run has no seam merger");
     }
-    impl_->state.seamFragment(fragment, layer, partials, partialCount, joinKey, impl_->state.tileIndex);
+    impl_->state.seamFragment(fragment, layer, partials, partialCount, joinKey, impl_->state.tileIndex, provenance);
+}
+
+void OperationContext::emitObject(const ObjectRecord& record, int64_t provenance) {
+    if (impl_->state.objectSink == nullptr) {
+        throw InternalError("emitObject: this run has no object sink");
+    }
+    impl_->state.objectSink->emitTagged(record, provenance, 0);
 }
 
 } // namespace slideio::processor

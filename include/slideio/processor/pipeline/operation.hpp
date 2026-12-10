@@ -147,6 +147,13 @@ struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS ObjectFinishContext {
     double  pixelSizeMicrons; ///< The level-0 pixel size in micrometres; 0 when unknown.
     int32_t level;            ///< The run's analysis level.
     double  levelScale = 1.0; ///< The analysis level's scale, level-0 pixels per level pixel; 1.0 by default.
+    /// The packed anchor of the object the record derives from, as the
+    /// operation tagged it (OperationContext::emitObject(), the six-argument
+    /// emitSeamFragment()); -1 when untagged.
+    int64_t provenance = -1;
+    /// The join key the record's seam fragments were merged under; 0 for an
+    /// object emitted whole.
+    int64_t joinKey = 0;
 };
 
 /**
@@ -222,6 +229,24 @@ public:
     /// @par Requirements
     /// UR-EXT-4
     ObjectSink* objectSink() const noexcept;
+    /**
+     * @brief Emits a whole object tagged with the object it derives from.
+     *
+     * As objectSink()->emit(record), except that the tag travels with the
+     * record to the run's finishing step (ObjectFinishContext::provenance)
+     * and its object sink (ObjectSink::emitTagged(), join key 0). The record
+     * is filtered as any object emitted through objectSink() is.
+     * @param record The object, read during this call only.
+     * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
+     * object it derives from, or -1 for none.
+     * @throws InternalError When the run has no object sink.
+     * @throws ProcessorError What the sink throws.
+     * @par Thread-safety
+     * ThreadConfined; the sink behind it is ThreadSafe.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11
+     */
+    void emitObject(const ObjectRecord& record, int64_t provenance);
 
     /// Where asserted containment goes (UR-RES-5). Null when the run has no
     /// store behind it — a directly-constructed Pipeline — so an operation
@@ -547,7 +572,8 @@ public:
                           const IntensityPartial* partials, int32_t partialCount);
     /**
      * @brief Records a fragment touching a tile seam with its intensity
-     * partials and the identity of the region it belongs to.
+     * partials and the identity of the region it belongs to. Equivalent to
+     * the six-argument form with provenance -1.
      *
      * The merger joins two fragments touching across a seam only when their
      * layer and their join key are both equal, so distinct regions that touch
@@ -576,6 +602,34 @@ public:
      */
     void emitSeamFragment(const Polygon& fragment, LayerId layer,
                           const IntensityPartial* partials, int32_t partialCount, int64_t joinKey);
+    /**
+     * @brief Records a fragment touching a tile seam, as the five-argument
+     * form, tagged with the object it derives from.
+     *
+     * The merged object carries the tag to the run's finishing step
+     * (ObjectFinishContext::provenance) and its object sink
+     * (ObjectSink::emitTagged()). Every fragment of one object must carry the
+     * same tag: fragments that join with different tags are an InternalError
+     * of the run, naming the join key.
+     * @param fragment The fragment, in level-0 coordinates.
+     * @param layer The layer the merged object belongs to.
+     * @param partials One partial per channel, read during this call only;
+     * may be null when @p partialCount is 0.
+     * @param partialCount Number of partials; not negative.
+     * @param joinKey The region's identity; any value.
+     * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
+     * object it derives from, or -1 for none.
+     * @throws InvalidArgumentError When @p partialCount is negative, or
+     * @p partials is null while @p partialCount is positive.
+     * @throws InternalError When the run has no seam merger, as for the
+     * four-argument form, or when the fragment joins one tagged differently.
+     * @par Thread-safety
+     * ThreadConfined; the merger behind it is ThreadSafe.
+     * @par Requirements
+     * UR-SEG-3, UR-SEG-4, UR-SEG-8, UR-SEG-11
+     */
+    void emitSeamFragment(const Polygon& fragment, LayerId layer, const IntensityPartial* partials,
+                          int32_t partialCount, int64_t joinKey, int64_t provenance);
 
 private:
     friend struct detail::OperationContextAccess;

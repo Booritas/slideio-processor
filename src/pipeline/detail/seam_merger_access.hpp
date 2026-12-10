@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3
+// Requirements: UR-SEG-3, UR-QA-2, UR-QA-3, UR-SEG-11
 #pragma once
 
 #include <pipeline/detail/engine_test_export.hpp>
@@ -35,6 +35,10 @@ struct SeamFragment {
     Polygon polygon;                        ///< Level-0 geometry.
     std::vector<IntensityPartial> partials; ///< One per channel, distinct channels.
     Point64 anchor{0, 0};                   ///< polygon.anchor(), the canonical-order key.
+    /// The packed anchor of the object it derives from, -1 for none. Not written
+    /// to the scratch file: its component keeps it in memory, as it keeps the
+    /// layer, and a fragment read back takes it from there.
+    int64_t provenance = -1;
 };
 
 /// Where one fragment is while its object is open. Its id is its index.
@@ -50,6 +54,8 @@ struct FragmentSlot {
 /// its union-find tree only.
 struct SeamComponent {
     LayerId layer;                         ///< The layer every member belongs to.
+    int64_t joinKey = 0;                   ///< The join key every member carries.
+    int64_t provenance = -1;               ///< The provenance every member carries.
     std::vector<int64_t> members;          ///< Fragment ids.
     std::unordered_set<int64_t> openTiles; ///< Tiles held or expected that have not completed.
     int64_t first = 0;                     ///< The smallest member id: when it opened.
@@ -176,6 +182,8 @@ struct SpilledFragment {
 /// bytes of its resident fragments are released when it is destroyed.
 struct ClosedComponent {
     LayerId layer;
+    int64_t joinKey = 0;     ///< The join key every member carries.
+    int64_t provenance = -1; ///< The provenance every member carries.
     std::vector<std::unique_ptr<SeamFragment>> fragments;
     std::vector<SpilledFragment> spilled;
     BudgetHold reserved;
@@ -299,6 +307,9 @@ public:
 private:
     int64_t find(int64_t fragment);
     void unite(int64_t a, int64_t b);
+    // Unites the new fragment `id` with `other` under `joinKey`; InternalError,
+    // naming the key, when their components' provenance differs.
+    void join(int64_t id, int64_t other, int64_t joinKey);
     detail::ClosedComponent takeComponent(int64_t root);
     int64_t edgeKey(int64_t a, int64_t b) const;
     // Writes one resident fragment to the scratch file and releases its bytes.
