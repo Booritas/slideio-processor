@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/declare_fault.hpp>
@@ -98,7 +98,7 @@ TEST(StageRegistry, DeclarePersistsRecordAndWrittenLayers) {
     EXPECT_FALSE(f.stages().isStale(id));
     EXPECT_EQ(f.stages().completedAtUnixMs(id), 0);
     EXPECT_EQ(std::string(f.stages().configuration(id)),
-              detail::stageRecordJson(def, f.workspace->layers(), f.workspace->store()->rasters()));
+              detail::stageRecordJson(def, *f.workspace->store()));
     EXPECT_STREQ(f.workspace->store()->stageStates().configuration(id), f.stages().configuration(id));
     LayerRegistry& layers = f.workspace->layers();
     ASSERT_EQ(layers.writerStageCount(f.background), 1);
@@ -579,7 +579,7 @@ TEST(StageRegistry, ReconfiguredStageAndDependentsGoStale) {
     EXPECT_TRUE(f.stages().isStale(cells));
     EXPECT_NE(std::string(f.stages().configuration(nuclei)), before);
     EXPECT_EQ(std::string(f.stages().configuration(nuclei)),
-              detail::stageRecordJson(changed, f.workspace->layers(), f.workspace->store()->rasters()));
+              detail::stageRecordJson(changed, *f.workspace->store()));
     EXPECT_TRUE(detail::sameDeclaration(f.stages().definition(nuclei), changed));
     ASSERT_EQ(f.stages().dependencyCount(nuclei), 1);
     EXPECT_EQ(f.stages().dependencyAt(nuclei, 0), background);
@@ -802,7 +802,7 @@ TEST(StageRegistry, RestoreFallsBackToPersistedDependenciesWhenRederivationFails
     StageDefinition ghost("orphan");
     ghost.readsLayer(f.x).dependsOn("orphan");
     const std::string ghostRecord =
-        detail::stageRecordJson(ghost, f.workspace->layers(), f.workspace->store()->rasters());
+        detail::stageRecordJson(ghost, *f.workspace->store());
     StageStateWriter& raw = f.workspace->store()->stageStateWriter();
     const StageId orphan = raw.declare("orphan", ghostRecord.c_str());
     raw.addDependency(orphan, w);
@@ -841,7 +841,7 @@ TEST(StageRegistry, DanglingNameInRecordStaysUnresolvedNotUnreadable) {
     StageDefinition dangling("dangling");
     dangling.writesLayer(f.y).dependsOn("ghost");
     const std::string record =
-        detail::stageRecordJson(dangling, f.workspace->layers(), f.workspace->store()->rasters());
+        detail::stageRecordJson(dangling, *f.workspace->store());
     const StageId id = f.workspace->store()->stageStateWriter().declare("dangling", record.c_str());
     f.workspace->close();
 
@@ -899,7 +899,7 @@ TEST(StageRegistry, IdenticalRedeclarationRepairsRows) {
     // A stage whose declare stored the record and failed before its other rows.
     StageDefinition rd("r");
     rd.readsLayer(f.x).writesLayer(f.y);
-    const std::string record = detail::stageRecordJson(rd, f.workspace->layers(), f.workspace->store()->rasters());
+    const std::string record = detail::stageRecordJson(rd, *f.workspace->store());
     const StageId r = f.workspace->store()->stageStateWriter().declare("r", record.c_str());
     f.workspace->close();
 
@@ -965,7 +965,7 @@ TEST(StageRegistry, ReadOnlyRegistryFollowsLiveWriter) {
         EXPECT_EQ(r.isRunnable(id), f.stages().isRunnable(id));
         EXPECT_TRUE(detail::sameDeclaration(r.definition(id), f.stages().definition(id)));
         EXPECT_EQ(std::string(r.configuration(id)),
-                  detail::stageRecordJson(r.definition(id), ro->layers(), ro->store()->rasters()));
+                  detail::stageRecordJson(r.definition(id), *ro->store()));
     }
     ASSERT_EQ(r.dependencyCount(cells), 1);
     EXPECT_EQ(r.dependencyAt(cells, 0), nuclei);

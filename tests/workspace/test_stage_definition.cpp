@@ -6,6 +6,7 @@
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
@@ -211,7 +212,7 @@ TEST(StageDefinition, CopyIsIndependent) {
 TEST(StageRecord, RoundTripsEveryField) {
     Fixture f;
     const StageDefinition def = fullDefinition(f);
-    const std::string json = detail::stageRecordJson(def, f.store->layers(), f.store->rasters());
+    const std::string json = detail::stageRecordJson(def, *f.store);
 
     rapidjson::Document doc;
     doc.Parse(json.c_str());
@@ -231,28 +232,28 @@ TEST(StageRecord, RoundTripsEveryField) {
     doc["pipeline"].Accept(w);
     EXPECT_TRUE(PipelineSpec::fromJson(sb.GetString()).equals(sampleSpec()));
 
-    const StageDefinition back = detail::stageFromRecord(json.c_str(), f.store->layers(), f.store->rasters());
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
     EXPECT_TRUE(detail::sameDeclaration(def, back));
-    EXPECT_EQ(detail::stageRecordJson(back, f.store->layers(), f.store->rasters()), json);
+    EXPECT_EQ(detail::stageRecordJson(back, *f.store), json);
 }
 
 TEST(StageRecord, EmptyDefinitionRoundTrips) {
     Fixture f;
     const StageDefinition def("bare");
-    const std::string json = detail::stageRecordJson(def, f.store->layers(), f.store->rasters());
+    const std::string json = detail::stageRecordJson(def, *f.store);
     EXPECT_TRUE(contains(json, "\"writesRaster\":null"));
     EXPECT_TRUE(contains(json, "\"restrictToLayer\":null"));
     EXPECT_TRUE(detail::sameDeclaration(
-        def, detail::stageFromRecord(json.c_str(), f.store->layers(), f.store->rasters())));
+        def, detail::stageFromRecord(json.c_str(), *f.store)));
 }
 
 TEST(StageRecord, ImpliedReadsAreNotRecorded) {
     Fixture f;
     StageDefinition def("s");
     def.restrictToLayer(f.tissue);
-    const std::string json = detail::stageRecordJson(def, f.store->layers(), f.store->rasters());
+    const std::string json = detail::stageRecordJson(def, *f.store);
     EXPECT_TRUE(contains(json, "\"readsLayers\":[]")) << json;
-    const StageDefinition back = detail::stageFromRecord(json.c_str(), f.store->layers(), f.store->rasters());
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
     EXPECT_EQ(back.readLayerCount(), 1);
 }
 
@@ -261,51 +262,50 @@ TEST(StageRecord, UnknownIdOnWriteNamesTheStage) {
     StageDefinition def("mystage");
     def.writesLayer(LayerId(999));
     const std::string message =
-        messageOf([&] { detail::stageRecordJson(def, f.store->layers(), f.store->rasters()); });
+        messageOf([&] { detail::stageRecordJson(def, *f.store); });
     EXPECT_TRUE(contains(message, "mystage")) << message;
     StageDefinition rasterDef("rasterstage");
     rasterDef.writesRaster(RasterId(999));
-    EXPECT_THROW(detail::stageRecordJson(rasterDef, f.store->layers(), f.store->rasters()),
+    EXPECT_THROW(detail::stageRecordJson(rasterDef, *f.store),
                  InvalidArgumentError);
 }
 
 TEST(StageRecord, UnknownNameOnLoadIsInvalidArgument) {
     Fixture f;
     const std::string json =
-        detail::stageRecordJson(fullDefinition(f), f.store->layers(), f.store->rasters());
+        detail::stageRecordJson(fullDefinition(f), *f.store);
     const std::string badLayer =
         replaced(json, "\"writesLayers\":[\"nuclei\"]", "\"writesLayers\":[\"ghost_layer\"]");
     const std::string m1 = messageOf(
-        [&] { detail::stageFromRecord(badLayer.c_str(), f.store->layers(), f.store->rasters()); });
+        [&] { detail::stageFromRecord(badLayer.c_str(), *f.store); });
     EXPECT_TRUE(contains(m1, "ghost_layer")) << m1;
-    EXPECT_THROW(detail::stageFromRecord(badLayer.c_str(), f.store->layers(), f.store->rasters()),
+    EXPECT_THROW(detail::stageFromRecord(badLayer.c_str(), *f.store),
                  InvalidArgumentError);
     const std::string badRaster = replaced(json, "\"raster\":\"probability\"", "\"raster\":\"ghost_raster\"");
     const std::string m2 = messageOf(
-        [&] { detail::stageFromRecord(badRaster.c_str(), f.store->layers(), f.store->rasters()); });
+        [&] { detail::stageFromRecord(badRaster.c_str(), *f.store); });
     EXPECT_TRUE(contains(m2, "ghost_raster")) << m2;
 }
 
 TEST(StageRecord, WrongVersionIsInvalidArgument) {
     Fixture f;
     const std::string json =
-        detail::stageRecordJson(fullDefinition(f), f.store->layers(), f.store->rasters());
+        detail::stageRecordJson(fullDefinition(f), *f.store);
     const std::string v2 = replaced(json, "\"stageRecordVersion\":1", "\"stageRecordVersion\":2");
-    EXPECT_THROW(detail::stageFromRecord(v2.c_str(), f.store->layers(), f.store->rasters()),
+    EXPECT_THROW(detail::stageFromRecord(v2.c_str(), *f.store),
                  InvalidArgumentError);
 }
 
 TEST(StageRecord, MalformedTextIsInvalidArgument) {
     Fixture f;
-    LayerRegistry& l = f.store->layers();
-    RasterRegistry& r = f.store->rasters();
-    EXPECT_THROW(detail::stageFromRecord(nullptr, l, r), InvalidArgumentError);
-    EXPECT_THROW(detail::stageFromRecord("{not json", l, r), InvalidArgumentError);
-    EXPECT_THROW(detail::stageFromRecord("[]", l, r), InvalidArgumentError);
-    EXPECT_THROW(detail::stageFromRecord("{\"stageRecordVersion\":1}", l, r), InvalidArgumentError);
-    const std::string json = detail::stageRecordJson(fullDefinition(f), l, r);
+    const Store& s = *f.store;
+    EXPECT_THROW(detail::stageFromRecord(nullptr, s), InvalidArgumentError);
+    EXPECT_THROW(detail::stageFromRecord("{not json", s), InvalidArgumentError);
+    EXPECT_THROW(detail::stageFromRecord("[]", s), InvalidArgumentError);
+    EXPECT_THROW(detail::stageFromRecord("{\"stageRecordVersion\":1}", s), InvalidArgumentError);
+    const std::string json = detail::stageRecordJson(fullDefinition(f), s);
     const std::string badContent = replaced(json, "ObjectAnchor", "Bogus");
-    EXPECT_THROW(detail::stageFromRecord(badContent.c_str(), l, r), InvalidArgumentError);
+    EXPECT_THROW(detail::stageFromRecord(badContent.c_str(), s), InvalidArgumentError);
 }
 
 TEST(StageRecord, SameDeclarationIgnoresListOrderAndJsonFormatting) {
@@ -330,12 +330,12 @@ TEST(StageRecord, SameDeclarationIgnoresListOrderAndJsonFormatting) {
 
     // A record reformatted with whitespace loads to the same declaration.
     const StageDefinition def = fullDefinition(f);
-    const std::string json = detail::stageRecordJson(def, f.store->layers(), f.store->rasters());
+    const std::string json = detail::stageRecordJson(def, *f.store);
     const std::string spaced = replaced(replaced(json, ",\"stage\"", " ,\n \"stage\""),
                                         "{\"stageRecordVersion\"", "{ \"stageRecordVersion\"");
     EXPECT_NE(spaced, json);
     EXPECT_TRUE(detail::sameDeclaration(
-        def, detail::stageFromRecord(spaced.c_str(), f.store->layers(), f.store->rasters())));
+        def, detail::stageFromRecord(spaced.c_str(), *f.store)));
 }
 
 TEST(StageRecord, SameDeclarationComparesEveryField) {
@@ -373,24 +373,23 @@ TEST(StageDefinition, ReplacedRestrictionIsNoLongerRead) {
     EXPECT_EQ(kept.readLayerAt(1), f.cells);
 
     // Reads agree with those of the definition rebuilt from its record.
-    const std::string json = detail::stageRecordJson(def, f.store->layers(), f.store->rasters());
-    const StageDefinition back = detail::stageFromRecord(json.c_str(), f.store->layers(), f.store->rasters());
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
     ASSERT_EQ(back.readLayerCount(), 1);
     EXPECT_EQ(back.readLayerAt(0), f.cells);
 }
 
 TEST(StageRecord, MalformedPipelineIsInvalidArgument) {
     Fixture f;
-    LayerRegistry& l = f.store->layers();
-    RasterRegistry& r = f.store->rasters();
-    const std::string json = detail::stageRecordJson(StageDefinition("s"), l, r);
+    const Store& s = *f.store;
+    const std::string json = detail::stageRecordJson(StageDefinition("s"), s);
     const size_t at = json.find("\"pipeline\":");
     ASSERT_NE(at, std::string::npos);
     const std::string head = json.substr(0, at);
-    EXPECT_THROW(detail::stageFromRecord((head + "\"pipeline\":[]}").c_str(), l, r), InvalidArgumentError);
-    EXPECT_THROW(detail::stageFromRecord((head + "\"pipeline\":{\"specVersion\":7}}").c_str(), l, r),
+    EXPECT_THROW(detail::stageFromRecord((head + "\"pipeline\":[]}").c_str(), s), InvalidArgumentError);
+    EXPECT_THROW(detail::stageFromRecord((head + "\"pipeline\":{\"specVersion\":7}}").c_str(), s),
                  InvalidArgumentError);
-    EXPECT_THROW(detail::stageFromRecord(head.substr(0, head.size() - 1).append("}").c_str(), l, r),
+    EXPECT_THROW(detail::stageFromRecord(head.substr(0, head.size() - 1).append("}").c_str(), s),
                  InvalidArgumentError);
 }
 
@@ -466,4 +465,87 @@ TEST(StageRecord, SameDeclarationSeesTheQuery) {
     ObjectQuery otherLayer;
     otherLayer.layer(f.cells).measurementAtMost("compactness", 0.7).measurementAtLeast("area", 40.0);
     EXPECT_FALSE(detail::sameDeclaration(define(base), define(otherLayer)));
+}
+
+TEST(StageRecord, QueryRoundTripsEveryFilter) {
+    Fixture f;
+    const StageId stage = f.store->stageStateWriter().declare("nuclei_raw", "{}");
+    const LabelId label = f.store->vocabulary().addLocal("tumour");
+    Polygon polygon;
+    const Point64 outer[] = {{0, 0}, {100, 0}, {100, 100}, {0, 100}};
+    const Point64 hole[] = {{20, 20}, {40, 20}, {40, 40}};
+    polygon.addRing(outer, 4, false);
+    polygon.addRing(hole, 3, true);
+    ObjectQuery query;
+    query.layer(f.nests)
+        .stage(stage)
+        .label(label)
+        .labelFilter(LabelFilter::LabelledOnly)
+        .attachment(AttachmentFilter::UnattachedOnly)
+        .intersecting(Rect64{5, 6, 70, 80})
+        .withinPolygon(polygon, SpatialPredicate::ContainedBy)
+        .measurementAtLeast("area", 40.0)
+        .measurementAtLeast("area", 50.0)
+        .measurementAtMost("compactness", 0.7);
+    StageDefinition def("refine");
+    def.readsLayerAsRaster("filtered", query, LayerRasterContent::Membership);
+
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    EXPECT_TRUE(contains(json, "\"query\":{")) << json;
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
+    EXPECT_TRUE(detail::sameDeclaration(def, back));
+    EXPECT_EQ(detail::stageRecordJson(back, *f.store), json);
+
+    const ObjectQuery& q = back.rasterQueryAt(0);
+    EXPECT_EQ(q.layerValue(), f.nests);
+    EXPECT_EQ(q.stageValue(), stage);
+    EXPECT_EQ(q.labelValue(), label);
+    EXPECT_EQ(q.labelFilterValue(), LabelFilter::LabelledOnly);
+    EXPECT_EQ(q.attachmentValue(), AttachmentFilter::UnattachedOnly);
+    EXPECT_EQ(q.intersectingValue(), (Rect64{5, 6, 70, 80}));
+    ASSERT_TRUE(q.hasWithinPolygon());
+    EXPECT_EQ(q.withinPolygonPredicate(), SpatialPredicate::ContainedBy);
+    EXPECT_EQ(q.withinPolygonValue().ringCount(), 2);
+    EXPECT_TRUE(q.withinPolygonValue().ringIsHole(1));
+    ASSERT_EQ(q.measurementBoundCount(), 3);
+    EXPECT_EQ(q.measurementBoundAt(0).value, 40.0);
+    EXPECT_EQ(q.measurementBoundAt(1).value, 50.0);
+    EXPECT_FALSE(q.measurementBoundAt(2).isLowerBound);
+}
+
+TEST(StageRecord, RecordWithoutQueryIsByteIdenticalToBefore) {
+    Fixture f;
+    StageDefinition def = fullDefinition(f);
+    def.readsLayerAsRaster("plain", ObjectQuery().layer(f.cells), LayerRasterContent::Label);
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    EXPECT_FALSE(contains(json, "query")) << json;
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
+    EXPECT_TRUE(detail::sameDeclaration(def, back));
+    EXPECT_EQ(detail::stageRecordJson(back, *f.store), json);
+}
+
+TEST(StageRecord, UnknownNamesInQueryAreInvalidArgument) {
+    Fixture f;
+    const StageId stage = f.store->stageStateWriter().declare("nuclei_raw", "{}");
+    const LabelId label = f.store->vocabulary().addLocal("tumour");
+    StageDefinition def("refine");
+    def.readsLayerAsRaster("filtered", ObjectQuery().layer(f.nests).stage(stage).label(label),
+                           LayerRasterContent::Membership);
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    const std::string badStage = replaced(json, "nuclei_raw", "ghost_stage");
+    const std::string m1 = messageOf([&] { detail::stageFromRecord(badStage.c_str(), *f.store); });
+    EXPECT_TRUE(contains(m1, "ghost_stage")) << m1;
+    EXPECT_THROW(detail::stageFromRecord(badStage.c_str(), *f.store), InvalidArgumentError);
+    const std::string badLabel = replaced(json, "tumour", "ghost_label");
+    const std::string m2 = messageOf([&] { detail::stageFromRecord(badLabel.c_str(), *f.store); });
+    EXPECT_TRUE(contains(m2, "ghost_label")) << m2;
+}
+
+TEST(StageRecord, QueryWithEveryKeyAbsentEqualsThePlainBinding) {
+    Fixture f;
+    StageDefinition plain("s");
+    plain.readsLayerAsRaster("b", f.nests, LayerRasterContent::Label);
+    std::string json = detail::stageRecordJson(plain, *f.store);
+    json = replaced(json, "\"content\":\"Label\"", "\"content\":\"Label\",\"query\":{}");
+    EXPECT_TRUE(detail::sameDeclaration(plain, detail::stageFromRecord(json.c_str(), *f.store)));
 }

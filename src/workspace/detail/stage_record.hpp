@@ -9,6 +9,7 @@
 #include <pipeline/detail/engine_test_export.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
+#include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 
 #include <cstdint>
@@ -23,18 +24,22 @@ struct StageDefinitionAccess {
     static LayerId explicitReadAt(const StageDefinition& definition, int32_t index);
 };
 
-// The record, stageRecordVersion 1, naming every layer and raster through the registries.
-// Throws InvalidArgumentError naming the stage when an id is unknown to them.
+// The record, stageRecordVersion 1, naming every layer, raster, stage and label through the
+// store's registries. A layer raster whose query filters more than its layer carries a "query"
+// object right after its "content": "stage" and "label" by name, "labelFilter" and
+// "attachment" when not Any, "intersecting" as [x, y, w, h], "within" as {"predicate", "rings"}
+// with rings as {"hole", "points"}, and "atLeast" and "atMost" as arrays of {"name", "value"}
+// in the order the query holds them (an array, so a name repeated with one direction keeps
+// every bound). A plain binding has no "query", so such records are unchanged.
+// Throws InvalidArgumentError naming the stage when an id is unknown to the store.
 SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS std::string stageRecordJson(const StageDefinition& definition,
-                                                                   const LayerRegistry& layers,
-                                                                   const RasterRegistry& rasters);
+                                                                   const Store& store);
 
 // The inverse. Throws InvalidArgumentError on text that does not parse, a missing or
-// mistyped member, a stageRecordVersion other than 1, or a layer or raster the
-// registries do not hold (the message names it).
-SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS StageDefinition stageFromRecord(const char* json,
-                                                                       const LayerRegistry& layers,
-                                                                       const RasterRegistry& rasters);
+// mistyped member, a stageRecordVersion other than 1, or a layer, raster, stage or label the
+// store does not hold (the message names it). A "query" with every key absent is the plain
+// binding.
+SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS StageDefinition stageFromRecord(const char* json, const Store& store);
 
 // A deterministic text of every filter of a query except its layer: stage, label, label
 // filter, attachment, rectangle, polygon (rings, hole flags, vertices) and predicate, and the

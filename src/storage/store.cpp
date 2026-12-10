@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-6
+// Requirements: UR-SEG-6, UR-SEG-11
 #include <slideio/processor/storage/store.hpp>
 
 #include "core/detail/diagnostics.hpp"
@@ -134,6 +134,7 @@ EdgeStore& Store::edges() noexcept { return impl_->edgeStore; }
 AnnotationStore& Store::annotations() noexcept { return impl_->annotationStore; }
 
 StageStateReader& Store::stageStates() noexcept { return impl_->stageReader; }
+const StageStateReader& Store::stageStates() const noexcept { return impl_->stageReader; }
 
 StageStateWriter& Store::stageStateWriter() noexcept { return impl_->stageWriter; }
 

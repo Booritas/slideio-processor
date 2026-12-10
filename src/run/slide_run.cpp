@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-SEG-11
 #include <slideio/processor/run/slide_run.hpp>
 #include <slideio/processor/run/workspace_export.hpp>
 #include "core/detail/diagnostics.hpp"
@@ -207,7 +207,7 @@ void SlideRun::Impl::declare(Workspace& workspace, std::vector<StageId>& stages)
     }
     stages.clear();
     for (int32_t i = 0; i < file.stageCount(); ++i) {
-        const StageDefinition definition = detail::stageFromRecord(file.stageRecord(i), layers, rasters);
+        const StageDefinition definition = detail::stageFromRecord(file.stageRecord(i), *workspace.store());
         stages.push_back(workspace.stages().declare(definition));
     }
 }

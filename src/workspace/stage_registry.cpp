@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -417,7 +417,7 @@ public:
             nextSnapshot[id.value()] = record;
             try {
                 auto def = std::make_unique<StageDefinition>(
-                    detail::stageFromRecord(record.c_str(), store.layers(), store.rasters()));
+                    detail::stageFromRecord(record.c_str(), store));
                 if (std::string(def->name()) != name) {
                     throw InvalidArgumentError("the record names a different stage");
                 }
@@ -576,7 +576,7 @@ StageId StageRegistry::declare(const StageDefinition& definition) {
     StageId existing;
     const bool redeclared = reader.find(definition.name(), existing);
     impl_->validate(definition);
-    const std::string record = detail::stageRecordJson(definition, store.layers(), store.rasters());
+    const std::string record = detail::stageRecordJson(definition, store);
 
     // A declare computes everything aside, writes its rows in one batch, and adopts what it
     // computed once the batch commits: if anything throws before the commit returns, the

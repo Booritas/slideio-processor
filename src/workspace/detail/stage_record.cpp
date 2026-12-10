@@ -4,6 +4,8 @@
 #include "core/detail/diagnostics.hpp"
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
+#include <slideio/processor/storage/stage_state_reader.hpp>
+#include <slideio/processor/storage/vocabulary_registry.hpp>
 
 #include <rapidjson/document.h>
 #include <rapidjson/error/en.h>
@@ -117,6 +119,243 @@ RasterId rasterNamed(const RasterRegistry& rasters, const std::string& name) {
     return id;
 }
 
+// Writes the bounds of one direction as an array of {"name", "value"}, in the query's order.
+void writeBounds(Writer& w, const ObjectQuery& query, bool lower) {
+    w.StartArray();
+    for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
+        const MeasurementBound b = query.measurementBoundAt(i);
+        if (b.isLowerBound != lower) continue;
+        w.StartObject();
+        w.Key("name");
+        w.String(b.name);
+        w.Key("value");
+        w.Double(b.value);
+        w.EndObject();
+    }
+    w.EndArray();
+}
+
+// The query of a layer raster, written only when it filters more than its layer.
+void writeQuery(Writer& w, const StageDefinition& definition, const ObjectQuery& query, const Store& store) {
+    if (canonicalQueryText(query).empty()) return;
+    w.Key("query");
+    w.StartObject();
+    if (query.hasStage()) {
+        w.Key("stage");
+        try {
+            w.String(store.stageStates().name(query.stageValue()));
+        } catch (const InvalidArgumentError&) {
+            fail("stage '" + std::string(definition.name()) + "' filters on a stage the store does not hold");
+        }
+    }
+    if (query.hasLabel()) {
+        w.Key("label");
+        try {
+            w.String(store.vocabulary().name(query.labelValue()));
+        } catch (const InvalidArgumentError&) {
+            fail("stage '" + std::string(definition.name()) + "' filters on a label the store does not hold");
+        }
+    }
+    if (query.labelFilterValue() != LabelFilter::Any) {
+        w.Key("labelFilter");
+        w.String(query.labelFilterValue() == LabelFilter::LabelledOnly ? "LabelledOnly" : "UnlabelledOnly");
+    }
+    if (query.attachmentValue() != AttachmentFilter::Any) {
+        w.Key("attachment");
+        w.String(query.attachmentValue() == AttachmentFilter::AttachedOnly ? "AttachedOnly" : "UnattachedOnly");
+    }
+    if (query.hasIntersecting()) {
+        const Rect64 r = query.intersectingValue();
+        w.Key("intersecting");
+        w.StartArray();
+        w.Int64(r.x);
+        w.Int64(r.y);
+        w.Int64(r.width);
+        w.Int64(r.height);
+        w.EndArray();
+    }
+    if (query.hasWithinPolygon()) {
+        const Polygon& polygon = query.withinPolygonValue();
+        w.Key("within");
+        w.StartObject();
+        w.Key("predicate");
+        w.String(query.withinPolygonPredicate() == SpatialPredicate::ContainedBy ? "ContainedBy" : "Intersects");
+        w.Key("rings");
+        w.StartArray();
+        std::vector<Point64> points;
+        for (int32_t ring = 0; ring < polygon.ringCount(); ++ring) {
+            points.resize(static_cast<size_t>(polygon.ringPointCount(ring)));
+            polygon.ringPoints(ring, points.data(), static_cast<int64_t>(points.size()));
+            w.StartObject();
+            w.Key("hole");
+            w.Bool(polygon.ringIsHole(ring));
+            w.Key("points");
+            w.StartArray();
+            for (const Point64& p : points) {
+                w.StartArray();
+                w.Int64(p.x);
+                w.Int64(p.y);
+                w.EndArray();
+            }
+            w.EndArray();
+            w.EndObject();
+        }
+        w.EndArray();
+        w.EndObject();
+    }
+    bool anyLower = false, anyUpper = false;
+    for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
+        (query.measurementBoundAt(i).isLowerBound ? anyLower : anyUpper) = true;
+    }
+    if (anyLower) {
+        w.Key("atLeast");
+        writeBounds(w, query, true);
+    }
+    if (anyUpper) {
+        w.Key("atMost");
+        writeBounds(w, query, false);
+    }
+    w.EndObject();
+}
+
+int64_t integerOf(const rapidjson::Value& value, const char* what) {
+    if (!value.IsInt64()) {
+        fail(std::string(what) + " is not an integer");
+    }
+    return value.GetInt64();
+}
+
+void readBounds(const rapidjson::Value& list, bool lower, ObjectQuery& query) {
+    if (!list.IsArray()) {
+        fail("a query bound list is not an array");
+    }
+    for (const rapidjson::Value& b : list.GetArray()) {
+        if (!b.IsObject()) {
+            fail("a query bound is not an object");
+        }
+        const std::string name = stringOf(member(b, "name", "a query bound"), "a query bound 'name'");
+        const rapidjson::Value& value = member(b, "value", "a query bound");
+        if (!value.IsNumber()) {
+            fail("a query bound 'value' is not a number");
+        }
+        if (lower) {
+            query.measurementAtLeast(name.c_str(), value.GetDouble());
+        } else {
+            query.measurementAtMost(name.c_str(), value.GetDouble());
+        }
+    }
+}
+
+Polygon readRings(const rapidjson::Value& rings) {
+    if (!rings.IsArray()) {
+        fail("the query's 'rings' is not an array");
+    }
+    Polygon polygon;
+    for (const rapidjson::Value& ring : rings.GetArray()) {
+        if (!ring.IsObject()) {
+            fail("a query ring is not an object");
+        }
+        const rapidjson::Value& hole = member(ring, "hole", "a query ring");
+        if (!hole.IsBool()) {
+            fail("a query ring 'hole' is not a boolean");
+        }
+        const rapidjson::Value& points = member(ring, "points", "a query ring");
+        if (!points.IsArray()) {
+            fail("a query ring 'points' is not an array");
+        }
+        std::vector<Point64> pts;
+        pts.reserve(points.Size());
+        for (const rapidjson::Value& pt : points.GetArray()) {
+            if (!pt.IsArray() || pt.Size() != 2) {
+                fail("a query ring point is not [x, y]");
+            }
+            pts.push_back(Point64{integerOf(pt[0], "a query ring coordinate"),
+                                  integerOf(pt[1], "a query ring coordinate")});
+        }
+        try {
+            polygon.addRing(pts.data(), static_cast<int64_t>(pts.size()), hole.GetBool());
+        } catch (const InvalidArgumentError& e) {
+            fail(std::string("a query ring is invalid: ") + e.what());
+        }
+    }
+    return polygon;
+}
+
+// The query of one 'readsLayersAsRaster' entry: its layer, and the filters of its "query"
+// object when it has one.
+ObjectQuery readQuery(const rapidjson::Value& entry, LayerId layer, const Store& store) {
+    ObjectQuery query;
+    query.layer(layer);
+    const auto found = entry.FindMember("query");
+    if (found == entry.MemberEnd()) return query;
+    const rapidjson::Value& q = found->value;
+    if (!q.IsObject()) {
+        fail("a 'query' is not an object");
+    }
+    if (q.HasMember("stage")) {
+        const std::string name = stringOf(q["stage"], "the query's 'stage'");
+        StageId id;
+        if (!store.stageStates().find(name.c_str(), id)) {
+            fail("the store holds no stage '" + name + "'");
+        }
+        query.stage(id);
+    }
+    if (q.HasMember("label")) {
+        const std::string name = stringOf(q["label"], "the query's 'label'");
+        LabelId id;
+        if (!store.vocabulary().find(name.c_str(), id)) {
+            fail("the store holds no label '" + name + "'");
+        }
+        query.label(id);
+    }
+    if (q.HasMember("labelFilter")) {
+        const std::string name = stringOf(q["labelFilter"], "the query's 'labelFilter'");
+        if (name == "LabelledOnly") {
+            query.labelFilter(LabelFilter::LabelledOnly);
+        } else if (name == "UnlabelledOnly") {
+            query.labelFilter(LabelFilter::UnlabelledOnly);
+        } else if (name != "Any") {
+            fail("'" + name + "' is not a label filter");
+        }
+    }
+    if (q.HasMember("attachment")) {
+        const std::string name = stringOf(q["attachment"], "the query's 'attachment'");
+        if (name == "AttachedOnly") {
+            query.attachment(AttachmentFilter::AttachedOnly);
+        } else if (name == "UnattachedOnly") {
+            query.attachment(AttachmentFilter::UnattachedOnly);
+        } else if (name != "Any") {
+            fail("'" + name + "' is not an attachment filter");
+        }
+    }
+    if (q.HasMember("intersecting")) {
+        const rapidjson::Value& r = q["intersecting"];
+        if (!r.IsArray() || r.Size() != 4) {
+            fail("the query's 'intersecting' is not [x, y, w, h]");
+        }
+        const char* what = "the query's 'intersecting' element";
+        query.intersecting(
+            Rect64{integerOf(r[0], what), integerOf(r[1], what), integerOf(r[2], what), integerOf(r[3], what)});
+    }
+    if (q.HasMember("within")) {
+        const rapidjson::Value& within = q["within"];
+        if (!within.IsObject()) {
+            fail("the query's 'within' is not an object");
+        }
+        const std::string predicateText = stringOf(member(within, "predicate", "the query's 'within'"), "'predicate'");
+        SpatialPredicate predicate = SpatialPredicate::Intersects;
+        if (predicateText == "ContainedBy") {
+            predicate = SpatialPredicate::ContainedBy;
+        } else if (predicateText != "Intersects") {
+            fail("'" + predicateText + "' is not a spatial predicate");
+        }
+        query.withinPolygon(readRings(member(within, "rings", "the query's 'within'")), predicate);
+    }
+    if (q.HasMember("atLeast")) readBounds(q["atLeast"], true, query);
+    if (q.HasMember("atMost")) readBounds(q["atMost"], false, query);
+    return query;
+}
+
 const rapidjson::Value& arrayMember(const rapidjson::Value& object, const char* key) {
     const rapidjson::Value& v = member(object, key, "the record");
     if (!v.IsArray()) {
@@ -219,9 +458,8 @@ std::string canonicalQueryText(const ObjectQuery& query) {
     return text;
 }
 
-std::string stageRecordJson(const StageDefinition& definition, const LayerRegistry& layers,
-                            const RasterRegistry& rasters) {
-    const Namer namer(definition, layers, rasters);
+std::string stageRecordJson(const StageDefinition& definition, const Store& store) {
+    const Namer namer(definition, store.layers(), store.rasters());
     const StageDefinition& d = definition;
 
     std::vector<LayerId> explicitReads, writes, annotates;
@@ -265,6 +503,7 @@ std::string stageRecordJson(const StageDefinition& definition, const LayerRegist
         w.String(namer.layer(d.rasterLayerAt(i)));
         w.Key("content");
         w.String(contentName(d.rasterContentAt(i)));
+        writeQuery(w, d, d.rasterQueryAt(i), store);
         w.EndObject();
     }
     w.EndArray();
@@ -332,7 +571,9 @@ std::string stageRecordJson(const StageDefinition& definition, const LayerRegist
     return std::string(sb.GetString(), sb.GetSize());
 }
 
-StageDefinition stageFromRecord(const char* json, const LayerRegistry& layers, const RasterRegistry& rasters) {
+StageDefinition stageFromRecord(const char* json, const Store& store) {
+    const LayerRegistry& layers = store.layers();
+    const RasterRegistry& rasters = store.rasters();
     if (json == nullptr) {
         fail("the JSON text is null");
     }
@@ -376,7 +617,7 @@ StageDefinition stageFromRecord(const char* json, const LayerRegistry& layers, c
             if (!contentFromName(contentText, content)) {
                 fail("'" + contentText + "' is not a layer-raster content");
             }
-            def.readsLayerAsRaster(binding.c_str(), layerNamed(layers, layer), content);
+            def.readsLayerAsRaster(binding.c_str(), readQuery(v, layerNamed(layers, layer), store), content);
         }
         const rapidjson::Value& written = member(doc, "writesRaster", "the record");
         if (!written.IsNull()) {

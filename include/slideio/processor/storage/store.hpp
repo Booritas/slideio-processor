@@ -1,4 +1,4 @@
-// Requirements: UR-RES-12, UR-BLD-5, UR-OBS-1, UR-RES-11, UR-SEG-6
+// Requirements: UR-RES-12, UR-BLD-5, UR-OBS-1, UR-RES-11, UR-SEG-6, UR-SEG-11
 #pragma once
 
 /**
@@ -258,6 +258,8 @@ public:
      * @throws Nothing.
      */
     StageStateReader& stageStates() noexcept;
+    /** @copydoc stageStates() */
+    const StageStateReader& stageStates() const noexcept;
     /**
      * @brief Returns the stage state writer of this store.
      *
