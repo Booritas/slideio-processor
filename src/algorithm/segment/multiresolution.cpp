@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8
+// Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8, UR-SEG-11
 // InternalWatershed seeding is the "lattice flood" (assignFromSeeds()): every lattice point inside the level is a
 // seed, its marker nudged to the 3 x 3 gradient minimum when s >= 3; each seed computes on its own a minimax field
 // over its ball, the pixels within R = min(maximumMarkerSpacingPx, 2 * s) (Chebyshev) of its lattice point; each
@@ -676,7 +676,7 @@ public:
             keys[r] = regionAt(first.x, first.y);
         }
         detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 0, kName), 0,
-                            keys.data());
+                            keys.data(), plan_.planeMean() ? &context.input() : nullptr);
     }
 
 private:

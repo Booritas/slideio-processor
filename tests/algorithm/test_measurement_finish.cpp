@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7
+// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-11
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/measurement.hpp>
@@ -288,7 +288,7 @@ TEST(MeasurementSelectionTest, FactoriesAndCounts) {
     MeasurementSelection some;
     some.add(MeasurementKind::Centroid).add(MeasurementKind::Centroid).add(MeasurementKind::IntensityMax);
     EXPECT_EQ(some.count(), 2);
-    EXPECT_EQ(some.addAll().count(), 9);
+    EXPECT_EQ(some.addAll().count(), 10);
 }
 
 TEST(MeasurementSelectionTest, ShapeSpellingRoundTrips) {
@@ -300,10 +300,22 @@ TEST(MeasurementSelectionTest, ShapeSpellingRoundTrips) {
               "Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape");
 }
 
+TEST(MeasurementSelectionTest, PlaneMeanSpellingRoundTrips) {
+    MeasurementSelection selection;
+    ASSERT_TRUE(detail::parseMeasurementSelection("Area,PlaneMean", selection));
+    EXPECT_TRUE(selection.contains(MeasurementKind::PlaneMean));
+    EXPECT_EQ(selection.count(), 2);
+    EXPECT_EQ(detail::formatMeasurementSelection(selection), "Area,PlaneMean");
+    // Opt-in: neither factory selects it, so no existing output changes.
+    EXPECT_FALSE(MeasurementSelection::standard().contains(MeasurementKind::PlaneMean));
+    EXPECT_FALSE(MeasurementSelection::geometryOnly().contains(MeasurementKind::PlaneMean));
+    EXPECT_TRUE(MeasurementSelection().addAll().contains(MeasurementKind::PlaneMean));
+}
+
 TEST(MeasurementSelectionTest, AddRefusesAValueThatIsNotAKind) {
     MeasurementSelection selection;
     selection.add(MeasurementKind::Area);
-    EXPECT_THROW(selection.add(static_cast<MeasurementKind>(9)), InvalidArgumentError);
+    EXPECT_THROW(selection.add(static_cast<MeasurementKind>(10)), InvalidArgumentError);
     EXPECT_THROW(selection.add(static_cast<MeasurementKind>(-1)), InvalidArgumentError);
     EXPECT_EQ(selection.count(), 1);
 }
@@ -705,4 +717,38 @@ TEST(MeasurementFinish, ShapeOfADegenerateObjectIsUnset) {
     EXPECT_TRUE(has(record, "area"));
     EXPECT_FALSE(has(record, "compactness"));
     EXPECT_FALSE(has(record, "smoothness"));
+}
+
+TEST(MeasurementFinish, PlaneMeanNamesAreRemovedWhenUnselected) {
+    // A plane partial travels with channel -(plane + 1); plane 0 here, mean 2.5.
+    const auto planeRecord = [] {
+        Polygon polygon;
+        addBox(polygon, 10, 20, 2, 4, false);
+        ObjectRecord record;
+        record.setGeometry(polygon);
+        record.setLayer(LayerId(1));
+        const IntensityPartial partials[] = {{4, 20.0, 110.0, 2.0, 8.0, 3}, {4, 10.0, 30.0, 1.0, 4.0, -1}};
+        applyStandardMeasurements(polygon, partials, 2, record.measurements());
+        return record;
+    };
+    ObjectRecord without = planeRecord();
+    ASSERT_TRUE(has(without, "plane.0.mean"));
+    MeasurementSelection standard = MeasurementSelection::standard();
+    ASSERT_TRUE(detail::MeasurementPlan(standard, 0.0, 0.0, true).finish(without, kUncalibrated));
+    EXPECT_FALSE(has(without, "plane.0.mean"));
+    EXPECT_TRUE(has(without, "intensity.3.mean"));
+
+    ObjectRecord with = planeRecord();
+    standard.add(MeasurementKind::PlaneMean);
+    ASSERT_TRUE(detail::MeasurementPlan(standard, 0.0, 0.0, true).finish(with, kUncalibrated));
+    EXPECT_EQ(value(with, "plane.0.mean"), 2.5);
+    EXPECT_EQ(unit(with, "plane.0.mean"), MeasurementUnit::Intensity);
+    EXPECT_TRUE(has(with, "intensity.3.mean"));
+
+    // PlaneMean alone keeps the plane mean and drops every intensity name.
+    ObjectRecord alone = planeRecord();
+    ASSERT_TRUE(detail::MeasurementPlan(MeasurementSelection().add(MeasurementKind::PlaneMean), 0.0, 0.0, true)
+                    .finish(alone, kUncalibrated));
+    EXPECT_EQ(value(alone, "plane.0.mean"), 2.5);
+    EXPECT_EQ(alone.measurements().count(), 1);
 }

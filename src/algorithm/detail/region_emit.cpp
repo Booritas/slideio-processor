@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11
 #include "detail/region_emit.hpp"
 
 #include "detail/sample_codec.hpp"
@@ -70,9 +70,11 @@ namespace {
 // The body of emitRegions() and emitWholeRegions(): @p labels covers @p area at
 // the level; only regions r with chosen[r] set are measured and emitted (every
 // region when @p chosen is null); with @p whole, none goes to the seam merger.
+// Each plane of @p planeMeanInput, when not null, adds a partial per region after
+// the intensity ones.
 void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
               const TracedRegions& traced, const uint8_t* chosen, bool whole, const BlockView& input,
-              int32_t firstIntensityPlane, const int64_t* joinKeys) {
+              int32_t firstIntensityPlane, const int64_t* joinKeys, const BlockView* planeMeanInput) {
     const std::vector<TracedRegion>& regions = traced.regions;
     if (regions.empty()) {
         return;
@@ -82,16 +84,29 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
     const int64_t offsetY = area.y - halo.y;
     const auto isChosen = [chosen](size_t region) { return chosen == nullptr || chosen[region] != 0; };
     const int32_t first = std::max<int32_t>(firstIntensityPlane, 0);
-    const int32_t planes = std::max<int32_t>(input.planeCount() - first, 0);
+    const int32_t intensityPlanes = std::max<int32_t>(input.planeCount() - first, 0);
+    const int32_t meanPlanes = planeMeanInput != nullptr ? planeMeanInput->planeCount() : 0;
+    const int32_t planes = intensityPlanes + meanPlanes;
 
-    // partials[region * planes + plane], in the order of the input's planes.
+    // partials[region * planes + plane]: the intensity planes in the order of
+    // the input's planes, then the plane-mean planes.
     std::vector<IntensityPartial> partials(regions.size() * static_cast<size_t>(planes));
     for (size_t r = 0; r < regions.size(); ++r) {
-        for (int32_t p = 0; p < planes; ++p) {
+        for (int32_t p = 0; p < intensityPlanes; ++p) {
             partials[r * static_cast<size_t>(planes) + static_cast<size_t>(p)] =
                 IntensityPartial{0, 0.0, 0.0, 0.0, 0.0, input.planeSourceChannel(first + p)};
         }
+        for (int32_t p = 0; p < meanPlanes; ++p) {
+            partials[r * static_cast<size_t>(planes) + static_cast<size_t>(intensityPlanes + p)] =
+                IntensityPartial{0, 0.0, 0.0, 0.0, 0.0, -(p + 1)};
+        }
     }
+    // Plane @p plane of @p view at (x, y) of the area, as a double.
+    const auto sampleOf = [offsetX, offsetY](const BlockView& view, int32_t plane, int64_t x, int64_t y) {
+        const auto* row = static_cast<const uint8_t*>(view.planeData(plane)) +
+                          (y + offsetY) * view.planeRowStrideBytes(plane);
+        return sampleAsDouble(readSample(row, x + offsetX, view.planeType(plane)));
+    };
     if (planes > 0) {
         const std::vector<int32_t>& regionOfLabel = traced.regionOfLabel;
         for (int64_t y = 0; y < area.height; ++y) {
@@ -106,11 +121,11 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
                     continue;
                 }
                 IntensityPartial* own = &partials[static_cast<size_t>(region) * static_cast<size_t>(planes)];
-                for (int32_t p = 0; p < planes; ++p) {
-                    const int32_t plane = first + p;
-                    const auto* inputRow = static_cast<const uint8_t*>(input.planeData(plane)) +
-                                           (y + offsetY) * input.planeRowStrideBytes(plane);
-                    addSample(own[p], sampleAsDouble(readSample(inputRow, x + offsetX, input.planeType(plane))));
+                for (int32_t p = 0; p < intensityPlanes; ++p) {
+                    addSample(own[p], sampleOf(input, first + p, x, y));
+                }
+                for (int32_t p = 0; p < meanPlanes; ++p) {
+                    addSample(own[intensityPlanes + p], sampleOf(*planeMeanInput, p, x, y));
                 }
             }
         }
@@ -160,15 +175,16 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
 } // namespace
 
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
-                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys) {
+                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
+                 const BlockView* planeMeanInput) {
     emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
-             joinKeys);
+             joinKeys, planeMeanInput);
 }
 
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
                       int32_t firstIntensityPlane) {
-    emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr);
+    emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr, nullptr);
 }
 
 } // namespace slideio::processor::detail

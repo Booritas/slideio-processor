@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10
+// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10, UR-SEG-11
 #pragma once
 
 #include <slideio/processor/algorithm/measure/measure.hpp>
@@ -77,8 +77,13 @@ public:
     ///   and a stale value is removed, when the area or the box is 0;
     /// - when context.pixelSizeMicrons is positive, adds each selected
     ///   geometric measurement in micrometres as `<name>.um`, and `area.um2`;
-    /// - removes every measurement of a kind not selected.
+    /// - removes every measurement of a kind not selected, `plane.<i>.mean`
+    ///   included when PlaneMean is not.
     bool finish(ObjectRecord& record, const ObjectFinishContext& context) const;
+
+    /// Whether PlaneMean is selected: the segmenter then measures every plane of
+    /// its own input (emitRegions()' planeMeanInput).
+    bool planeMean() const noexcept { return planeMean_; }
 
 private:
     bool area_;
@@ -90,6 +95,7 @@ private:
     bool stddev_;
     bool minimum_;
     bool maximum_;
+    bool planeMean_;
     double minimumAreaPx_;
     double maximumAreaPx_;
     bool keepHoles_;

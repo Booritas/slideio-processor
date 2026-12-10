@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-5
+// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-11
 #include <slideio/processor/pipeline/standard_measurements.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -39,6 +39,12 @@ void applyStandardMeasurements(const Polygon& level0Polygon, const IntensityPart
         }
         const double n = static_cast<double>(p.count);
         const double mean = p.sum / n;
+        if (p.channel < 0) {
+            // An input plane, not a scene channel: its mean alone.
+            out.set(("plane." + std::to_string(-(static_cast<int64_t>(p.channel) + 1)) + ".mean").c_str(), mean,
+                    MeasurementUnit::Intensity);
+            continue;
+        }
         // Population deviation; clamped because rounding can make the difference slightly negative.
         const double stddev = std::sqrt(std::max(0.0, p.sumOfSquares / n - mean * mean));
         const std::string prefix = "intensity." + std::to_string(p.channel) + ".";

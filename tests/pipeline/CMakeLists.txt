@@ -56,6 +56,7 @@ add_executable(slideio_processor_pipeline_tests
     test_seam_run.cpp
     test_seam_spill.cpp
     test_seg3_tiling_invariance.cpp
+    test_standard_measurements.cpp
     test_tile_evaluator.cpp
     test_tile_grid.cpp
     test_umbrella.cpp

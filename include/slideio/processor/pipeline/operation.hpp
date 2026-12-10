@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-SEG-3, UR-SEG-5, UR-SEG-7
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11
 #pragma once
 
 /**
@@ -128,7 +128,9 @@ struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS IntensityPartial {
     double  sumOfSquares; ///< Sum of the squares of the samples.
     double  minimum;      ///< Smallest sample.
     double  maximum;      ///< Largest sample.
-    int32_t channel;      ///< The scene channel the samples come from.
+    /// The scene channel the samples come from; a negative value -(i + 1)
+    /// names the operation's input plane i instead (MeasurementKind::PlaneMean).
+    int32_t channel;
 };
 
 /**

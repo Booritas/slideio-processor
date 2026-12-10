@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-8, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-QA-2, UR-ALG-6
+// Requirements: UR-SEG-8, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-QA-2, UR-ALG-6, UR-SEG-11
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
@@ -284,6 +284,47 @@ void expectDropEqualsFail(const std::shared_ptr<slideio::Scene>& scene, const Wa
 }
 
 int64_t packedKey(int64_t x, int64_t y) { return (y << 31) | x; }
+
+// The scene of the PlaneMean tests: one disc per cell of the grid, radius 8 to
+// 11, apart from its neighbours and off the cell's centre so seams cut it
+// anywhere. Plane 0, the surface flooded, is a constant plateau inside each disc,
+// planeMeanValue(i) for disc i, and 0 outside; plane 1 is (7 x + 13 y) mod 251.
+std::vector<Disc> separateDiscs() {
+    std::vector<Disc> discs;
+    for (int64_t row = 0; row < 5; ++row) {
+        for (int64_t column = 0; column < 6; ++column) {
+            const int64_t i = row * 6 + column;
+            discs.push_back({column * kGridCellWidth + kGridCellWidth / 2 + (i % 7) - 3,
+                             row * kGridCellHeight + kGridCellHeight / 2 + (i % 5) - 2, 8 + i % 4});
+        }
+    }
+    return discs;
+}
+
+// Dyadic, so a mean of any number of them is exact.
+double planeMeanValue(size_t disc) { return 1.0 + 0.25 * static_cast<double>(disc % 7); }
+
+std::shared_ptr<slideio::Scene> planeMeanScene() {
+    const std::vector<Disc> discs = separateDiscs();
+    return sceneOf(kGridWidth, kGridHeight, {slideio::DataType::DT_Float32, slideio::DataType::DT_Byte},
+                   [discs](int channel, int64_t x, int64_t y) {
+                       if (channel == 1) {
+                           return static_cast<double>((x * 7 + y * 13) % 251);
+                       }
+                       for (size_t i = 0; i < discs.size(); ++i) {
+                           if (discs[i].contains(x, y)) {
+                               return planeMeanValue(i);
+                           }
+                       }
+                       return 0.0;
+                   });
+}
+
+PipelineSpec planeMeanSpec() {
+    MeasurementSelection selection;
+    selection.add(MeasurementKind::Area).add(MeasurementKind::PlaneMean);
+    return specOf(WatershedParameters().measurements(selection));
+}
 
 } // namespace
 
@@ -1235,4 +1276,43 @@ TEST(Watershed, AreaFilterAndMeasuredPlanes) {
     EXPECT_THROW(op->outputPlaneCount(5), InvalidArgumentError);
     EXPECT_EQ(OperationCatalog::instance().outputPlaneCount(kName, 4), 1);
     EXPECT_THROW(OperationCatalog::instance().outputPlaneCount(kName, 5), InvalidArgumentError);
+}
+
+TEST(Watershed, PlaneMeanMeasuresTheFloodedSurface) {
+    const std::vector<Disc> discs = separateDiscs();
+    const std::vector<ObjectRecord> objects = ts::runEagerObjects(planeMeanScene(), planeMeanSpec(), 512, 4);
+    ASSERT_EQ(objects.size(), discs.size());
+    for (const ObjectRecord& object : objects) {
+        const Rect64 box = object.boundingBox();
+        const auto disc = std::find_if(discs.begin(), discs.end(), [&box](const Disc& d) {
+            return d.cx >= box.x && d.cx < box.x + box.width && d.cy >= box.y && d.cy < box.y + box.height;
+        });
+        ASSERT_NE(disc, discs.end());
+        EXPECT_EQ(measurement(object, "plane.0.mean"),
+                  planeMeanValue(static_cast<size_t>(disc - discs.begin())));
+        EXPECT_TRUE(has(object, "plane.1.mean"));
+        EXPECT_TRUE(has(object, "area"));
+        // Only the selected kinds: no intensity name, no other plane statistic.
+        EXPECT_EQ(object.measurements().count(), 3);
+        for (int32_t k = 0; k < object.measurements().count(); ++k) {
+            EXPECT_NE(std::string(object.measurements().at(k).name()).rfind("intensity.", 0), 0u)
+                << object.measurements().at(k).name();
+        }
+    }
+}
+
+TEST(Watershed, PlaneMeanInvariantAcrossSeams) {
+    const auto scene = planeMeanScene();
+    const PipelineSpec spec = planeMeanSpec();
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 512, 4);
+    ASSERT_EQ(reference.size(), separateDiscs().size());
+    for (const int32_t tile : {64, 100, 257}) {
+        const auto cut = std::count_if(reference.begin(), reference.end(), [tile](const ObjectRecord& r) {
+            const Rect64 b = r.boundingBox();
+            return b.x / tile != (b.x + b.width - 1) / tile || b.y / tile != (b.y + b.height - 1) / tile;
+        });
+        ASSERT_GE(cut, 3) << tile << "-pixel seams should cut several objects";
+        expectSameObjects(reference, ts::runEagerObjects(scene, spec, tile, 4),
+                          std::to_string(tile) + "-pixel tiles");
+    }
 }

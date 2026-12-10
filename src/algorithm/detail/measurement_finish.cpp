@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10
+// Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10, UR-SEG-11
 #include "detail/measurement_finish.hpp"
 #include "detail/measurement_kinds.hpp"
 #include "detail/ring_simplify.hpp"
@@ -175,7 +175,8 @@ MeasurementPlan::MeasurementPlan(const MeasurementSelection& selection, double m
       mean_(selection.contains(MeasurementKind::IntensityMean)),
       stddev_(selection.contains(MeasurementKind::IntensityStdDev)),
       minimum_(selection.contains(MeasurementKind::IntensityMin)),
-      maximum_(selection.contains(MeasurementKind::IntensityMax)), minimumAreaPx_(minimumAreaPx),
+      maximum_(selection.contains(MeasurementKind::IntensityMax)),
+      planeMean_(selection.contains(MeasurementKind::PlaneMean)), minimumAreaPx_(minimumAreaPx),
       maximumAreaPx_(maximumAreaPx), keepHoles_(keepHoles), outline_(outline) {}
 
 bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& context) const {
@@ -300,10 +301,17 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
         set.remove("smoothness");
     }
 
-    // Intensity names are per channel, so the unselected ones are found by name.
+    // Intensity names are per channel and plane means per plane, so the
+    // unselected ones are found by name.
     std::vector<std::string> unselected;
     for (int32_t i = 0; i < set.count(); ++i) {
         const std::string name = set.at(i).name();
+        if (name.compare(0, 6, "plane.") == 0) {
+            if (!planeMean_ && endsWith(name, ".mean")) {
+                unselected.push_back(name);
+            }
+            continue;
+        }
         if (name.compare(0, 10, "intensity.") != 0) {
             continue;
         }

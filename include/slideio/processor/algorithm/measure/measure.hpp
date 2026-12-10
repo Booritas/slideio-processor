@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-5, UR-SEG-6, UR-IMG-2
+// Requirements: UR-SEG-5, UR-SEG-6, UR-IMG-2, UR-SEG-11
 #pragma once
 
 /**
@@ -44,7 +44,12 @@ enum class MeasurementKind : int32_t {
     IntensityMax,    ///< `intensity.<c>.max`.
     /// `compactness` and `smoothness`, Baatz & Schäpe's l/√n and l/b over the
     /// finished outline, dimensionless.
-    Shape
+    Shape,
+    /// `plane.<i>.mean` for each plane i of the segmenter's own input, as the
+    /// chain hands it over at the analysis level (a blurred stain density, say),
+    /// NaN samples skipped. Opt-in: neither standard() nor geometryOnly()
+    /// selects it.
+    PlaneMean
 };
 
 /**
@@ -125,7 +130,7 @@ public:
 
     /**
      * @brief Returns the selection of every kind.
-     * @return All nine kinds, Shape included.
+     * @return Every kind but PlaneMean: the nine of Area to Shape.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -159,7 +164,7 @@ public:
      */
     MeasurementSelection& add(MeasurementKind kind);
     /**
-     * @brief Adds every kind.
+     * @brief Adds every kind, PlaneMean included.
      * @return This selection, so calls can be chained.
      * @throws std::bad_alloc When this selection is empty and allocation
      * fails; it is then unchanged.
@@ -182,7 +187,7 @@ public:
     bool contains(MeasurementKind kind) const noexcept;
     /**
      * @brief Returns the number of kinds selected.
-     * @return From 0 to 8.
+     * @return From 0 to 10.
      * @throws Nothing.
      * @par Thread-safety
      * ThreadCompatible.

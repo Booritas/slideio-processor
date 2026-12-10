@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-ALG-6, UR-ALG-8
+// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-ALG-6, UR-ALG-8, UR-SEG-11
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -182,7 +182,8 @@ public:
         label(in, labels, stride, tile.width, tile.height, tile.x - halo.x, tile.y - halo.y);
         const detail::TracedRegions traced =
             detail::traceRegions(labels, tile.width, tile.height, stride, eightConnected_);
-        detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 1, kName), 0);
+        detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 1, kName), 0, nullptr,
+                            plan_.planeMean() ? &in : nullptr);
     }
 
 private:

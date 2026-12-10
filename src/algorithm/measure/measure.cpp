@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-5, UR-SEG-6
+// Requirements: UR-SEG-5, UR-SEG-6, UR-SEG-11
 #include <slideio/processor/algorithm/measure/measure.hpp>
 
 #include "detail/measurement_kinds.hpp"
@@ -16,6 +16,8 @@ namespace {
 
 constexpr int32_t kKindCount = detail::kMeasurementKindCount;
 constexpr uint32_t kAllKinds = (1u << kKindCount) - 1u;
+// Every kind but the opt-in PlaneMean.
+constexpr uint32_t kStandardKinds = kAllKinds & ~(1u << static_cast<int32_t>(MeasurementKind::PlaneMean));
 constexpr uint32_t kGeometryKinds = (1u << static_cast<int32_t>(MeasurementKind::Area)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Perimeter)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Centroid)) |
@@ -55,7 +57,8 @@ MeasurementSelection::~MeasurementSelection() = default;
 
 MeasurementSelection MeasurementSelection::standard() {
     MeasurementSelection selection;
-    selection.addAll();
+    selection.impl_ = std::make_unique<Impl>();
+    selection.impl_->kinds = kStandardKinds;
     return selection;
 }
 

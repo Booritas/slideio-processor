@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-5
+// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-11
 #pragma once
 
 /**
@@ -25,17 +25,21 @@ namespace slideio::processor {
  * (UR-SEG-3). Sets:
  * - `area` = Polygon::area(), in MeasurementUnit::SquarePixels;
  * - `perimeter` = Polygon::perimeter(), in MeasurementUnit::Pixels;
- * - for each partial with a positive count, in MeasurementUnit::Intensity:
- *   `intensity.<channel>.mean` = sum / count,
+ * - for each partial with a positive count and a channel of 0 or more, in
+ *   MeasurementUnit::Intensity: `intensity.<channel>.mean` = sum / count,
  *   `intensity.<channel>.stddev` = sqrt(max(0, sumOfSquares / count - mean^2))
- *   (population), `intensity.<channel>.min` and `intensity.<channel>.max`.
+ *   (population), `intensity.<channel>.min` and `intensity.<channel>.max`;
+ * - for each partial with a positive count and a negative channel, which
+ *   carries the operation's input plane -channel - 1 rather than a scene
+ *   channel: `plane.<-channel - 1>.mean` = sum / count, in
+ *   MeasurementUnit::Intensity, and nothing else.
  *
  * Lengths and areas are level-0 pixels; calibrated units are added by the
  * algorithm module. A partial with count 0 contributes nothing. Existing
  * measurements of other names in @p out are kept; those of the same name are
  * replaced.
  * @param level0Polygon The object's geometry, in level-0 coordinates.
- * @param partials One partial per channel, already combined across fragments;
+ * @param partials One partial per channel or plane, already combined across fragments;
  * read during this call only. May be null when @p partialCount is 0.
  * @param partialCount Number of partials; not negative.
  * @param out Receives the measurements.

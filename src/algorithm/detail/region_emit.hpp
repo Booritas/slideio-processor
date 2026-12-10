@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11
 #pragma once
 
 #include "detail/region_trace.hpp"
@@ -21,7 +21,9 @@ namespace slideio::processor::detail {
 /// one IntensityPartial per plane, its channel the plane's source channel,
 /// accumulated in double in row-major order over the tile; NaN samples are
 /// skipped, infinite ones counted. @p input covers context.haloRectAtLevel(),
-/// as context.input() does.
+/// as context.input() does. When @p planeMeanInput is not null (PlaneMean is
+/// selected), each region also gets one partial per plane i of it, its channel
+/// -(i + 1), accumulated the same way; it covers context.haloRectAtLevel() too.
 ///
 /// A region touching the tile's edge goes to context.emitSeamFragment() with
 /// its partials, since the rest of it may lie in another tile, and its join
@@ -33,11 +35,13 @@ namespace slideio::processor::detail {
 /// run supplied no object sink it is not emitted. Throws what
 /// OperationContext::toLevel0() and emitSeamFragment() throw.
 ///
-/// Memory: one IntensityPartial (48 bytes) per region and measured plane, and
-/// one buffer of the longest ring's vertices, both allocated once; then, one
-/// region at a time, its polygon and its record.
+/// Memory: one IntensityPartial (48 bytes) per region and measured plane (those
+/// of @p planeMeanInput included), and one buffer of the longest ring's
+/// vertices, both allocated once; then, one region at a time, its polygon and
+/// its record.
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
-                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys = nullptr);
+                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys = nullptr,
+                 const BlockView* planeMeanInput = nullptr);
 
 /// Emits the regions r of @p traced with chosen[r] non-zero, each whole: a
 /// finished object, never a seam fragment, whether or not it touches the
