@@ -87,9 +87,6 @@ std::shared_ptr<ObjectSource> makeFilteredObjectSource(ObjectSource& inner, cons
     if (!filter.hasLayer()) {
         throw InvalidArgumentError("makeFilteredObjectSource: the filter needs a layer");
     }
-    if (filter.hasLimit()) {
-        throw InvalidArgumentError("makeFilteredObjectSource: the filter must not carry a limit");
-    }
     return std::make_shared<FilteredObjectSource>(inner, filter);
 }
 

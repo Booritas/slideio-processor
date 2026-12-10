@@ -55,16 +55,13 @@ TEST(FilteredObjectSource, TileWithoutRectangleKeepsTheFilterRectangle) {
     EXPECT_EQ(inner.lastQuery().intersectingValue(), (Rect64{0, 0, 50, 50}));
 }
 
-TEST(FilteredObjectSource, RefusesLimitAndMissingLayer) {
-    FakeObjectSource inner({});
+TEST(FilteredObjectSource, IgnoresLimitAndRefusesMissingLayer) {
+    FakeObjectSource inner({rec(3, 0, 0, 4)});
     ObjectQuery limited;
     limited.layer(LayerId(3)).limit(5);
-    try {
-        makeFilteredObjectSource(inner, limited);
-        FAIL() << "expected InvalidArgumentError";
-    } catch (const InvalidArgumentError& e) {
-        EXPECT_NE(std::string(e.what()).find("limit"), std::string::npos);
-    }
+    auto source = makeFilteredObjectSource(inner, limited);
+    source->query(ObjectQuery());
+    EXPECT_FALSE(inner.lastQuery().hasLimit());
     ObjectQuery layerless;
     try {
         makeFilteredObjectSource(inner, layerless);

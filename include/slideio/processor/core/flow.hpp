@@ -417,12 +417,12 @@ SLIDEIO_PROCESSOR_DATA_EXPORTS TileRasterSourcePtr makeLayerRasterSource(ObjectS
  * filter's win. A tile query without a rectangle keeps the filter's. When the
  * two rectangles do not overlap no object can match, so query() yields an
  * empty cursor and count() returns 0 without touching `inner`. get() forwards
- * to `inner` unchanged.
+ * to `inner` unchanged. The filter's limit() is not applied: a limit per tile
+ * would drop objects at random, so the merged query never carries one.
  * @param inner The objects; borrowed, must outlive the returned object.
- * @param filter The fixed selection; copied. It must name a layer and must not
- * carry a limit.
+ * @param filter The fixed selection; copied. It must name a layer. Any limit() is ignored.
  * @return The filtering source.
- * @throws InvalidArgumentError When `filter` has no layer or has a limit.
+ * @throws InvalidArgumentError When `filter` has no layer.
  * @par Thread-safety
  * The result is ThreadSafe when `inner` is.
  * @par Requirements
