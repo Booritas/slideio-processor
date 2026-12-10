@@ -203,7 +203,8 @@ public:
      * @param content What the raster holds.
      * @return This definition.
      * @throws InvalidArgumentError When the binding name is null or empty, when the query
-     * has no layer, a limit or IncludeInFlight visibility (the message names the binding),
+     * has no layer, a limit, IncludeInFlight visibility or a non-finite measurement bound (the
+     * message names the binding),
      * or when the binding already binds another input of this stage.
      * @throws std::bad_alloc When memory is exhausted.
      * @par Thread-safety

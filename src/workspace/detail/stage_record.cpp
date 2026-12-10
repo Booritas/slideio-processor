@@ -13,6 +13,7 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -120,11 +121,14 @@ RasterId rasterNamed(const RasterRegistry& rasters, const std::string& name) {
 }
 
 // Writes the bounds of one direction as an array of {"name", "value"}, in the query's order.
-void writeBounds(Writer& w, const ObjectQuery& query, bool lower) {
+void writeBounds(Writer& w, const std::string& stage, const ObjectQuery& query, bool lower) {
     w.StartArray();
     for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
         const MeasurementBound b = query.measurementBoundAt(i);
         if (b.isLowerBound != lower) continue;
+        if (!std::isfinite(b.value)) {
+            fail("stage '" + stage + "' filters on a non-finite value of the measurement '" + b.name + "'");
+        }
         w.StartObject();
         w.Key("name");
         w.String(b.name);
@@ -209,11 +213,11 @@ void writeQuery(Writer& w, const StageDefinition& definition, const ObjectQuery&
     }
     if (anyLower) {
         w.Key("atLeast");
-        writeBounds(w, query, true);
+        writeBounds(w, definition.name(), query, true);
     }
     if (anyUpper) {
         w.Key("atMost");
-        writeBounds(w, query, false);
+        writeBounds(w, definition.name(), query, false);
     }
     w.EndObject();
 }

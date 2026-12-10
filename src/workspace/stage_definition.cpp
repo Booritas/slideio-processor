@@ -6,6 +6,7 @@
 #include <slideio/processor/core/error.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <utility>
@@ -158,7 +159,7 @@ StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, La
 StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, const ObjectQuery& query,
                                                      LayerRasterContent content) {
     requireText(bindingName, "a layer-raster binding name");
-    const auto refuse = [&](const char* why) {
+    const auto refuse = [&](const std::string& why) {
         fail(std::string("readsLayerAsRaster: binding '") + bindingName + "': " + why);
     };
     if (!query.hasLayer()) {
@@ -169,6 +170,12 @@ StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, co
     }
     if (query.visibilityValue() == StageVisibility::IncludeInFlight) {
         refuse("IncludeInFlight is not allowed");
+    }
+    for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
+        const MeasurementBound bound = query.measurementBoundAt(i);
+        if (!std::isfinite(bound.value)) {
+            refuse(std::string("bound '") + bound.name + "' is not finite");
+        }
     }
     impl_->addBinding(impl_->layerRasters, Impl::LayerRaster{bindingName, query, content});
     impl_->noteRead(query.layerValue());

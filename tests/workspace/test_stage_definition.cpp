@@ -21,6 +21,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <string>
 
 using namespace slideio::processor;
@@ -548,4 +549,18 @@ TEST(StageRecord, QueryWithEveryKeyAbsentEqualsThePlainBinding) {
     std::string json = detail::stageRecordJson(plain, *f.store);
     json = replaced(json, "\"content\":\"Label\"", "\"content\":\"Label\",\"query\":{}");
     EXPECT_TRUE(detail::sameDeclaration(plain, detail::stageFromRecord(json.c_str(), *f.store)));
+}
+
+TEST(StageDefinition, LayerRasterQueryRefusesNonFiniteBound) {
+    Fixture f;
+    for (const double bad : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+        StageDefinition def("s");
+        const std::string message = messageOf([&] {
+            def.readsLayerAsRaster("b", ObjectQuery().layer(f.nests).measurementAtLeast("area", bad),
+                                   LayerRasterContent::Label);
+        });
+        EXPECT_TRUE(contains(message, "'b'")) << message;
+        EXPECT_TRUE(contains(message, "'area'")) << message;
+        EXPECT_EQ(def.rasterLayerCount(), 0);
+    }
 }
