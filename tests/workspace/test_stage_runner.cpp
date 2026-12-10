@@ -1587,3 +1587,154 @@ TEST(StageRunner, ReportsDroppedPixels) {
     failing.run();
     EXPECT_EQ(failing.droppedPixels(), 0);
 }
+
+// --- provenance: the layer kinds a tagged stage needs, and the edges it stores ---------
+
+// The grey, threshold and tagging chain: test.tagging tags its first `tagged` runs of a tile
+// from `provenance` up, and names the binding "raw".
+PipelineSpec taggingChain(int64_t provenance, int64_t tagged) {
+    PipelineSpec spec;
+    spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    spec.operation("pixel.threshold_fixed",
+                   OperationParameters().setDouble("value", 128.0).setString("direction", "Below"));
+    spec.operation("test.tagging", OperationParameters().setInt("provenance", provenance).setInt("tagged", tagged));
+    return spec;
+}
+
+// A stage that reads `rawLayer` as the anchors of its tags and writes `target`.
+StageDefinition taggingStage(const char* name, LayerId rawLayer, LayerId target, int64_t provenance = 0,
+                             int64_t tagged = 1) {
+    StageDefinition def(name);
+    def.readsLayerAsRaster("raw", rawLayer, LayerRasterContent::ObjectAnchor)
+        .writesLayer(target)
+        .pipeline(taggingChain(provenance, tagged));
+    return def;
+}
+
+// The refusal a tagging stage meets at the gate: a StageError for `stage`, naming the
+// operation, the binding and both layers, with nothing written.
+void expectLayerKindRefusal(Fixture& f, StageId stage, const char* rawName, const char* targetName) {
+    testing_support::registerAuxProbe();
+    StageRunner runner(*f.workspace, stage);
+    std::string stageName;
+    const std::string message = messageOf(runner, &stageName);
+    EXPECT_EQ(stageName, "tag");
+    EXPECT_NE(message.find("stage \"tag\""), std::string::npos) << message;
+    EXPECT_NE(message.find("test.tagging"), std::string::npos) << message;
+    EXPECT_NE(message.find("\"raw\""), std::string::npos) << message;
+    EXPECT_NE(message.find(std::string("\"") + rawName + "\""), std::string::npos) << message;
+    EXPECT_NE(message.find(std::string("\"") + targetName + "\""), std::string::npos) << message;
+    EXPECT_EQ(f.stages().status(stage), StageStatus::Pending) << "refused at the gate, never Running";
+    EXPECT_EQ(f.objectsOf(f.nuclei), 0);
+    EXPECT_EQ(f.workspace->store()->edges().derivedFromEdgeCount(), 0);
+}
+
+TEST(StageRunner, TaggedStageWithSemanticProvenanceLayerIsRefusedBeforeAnyWrite) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    const StageId tag = f.stages().declare(taggingStage("tag", f.tissue, f.nuclei));
+    expectLayerKindRefusal(f, tag, "tissue", "nuclei");
+}
+
+TEST(StageRunner, TaggedStageWritingAPrimitiveLayerIsRefused) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    LayerLifecycle& life = f.workspace->layerLifecycle();
+    const LayerId raw = life.declarePrimitive("raw");
+    const LayerId other = life.declarePrimitive("other");
+    const StageId tag = f.stages().declare(taggingStage("tag", raw, other));
+    expectLayerKindRefusal(f, tag, "raw", "other");
+}
+
+TEST(StageRunner, TaggedStageOnADroppedPrimitiveLayerIsRefused) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    LayerLifecycle& life = f.workspace->layerLifecycle();
+    const LayerId raw = life.declarePrimitive("raw");
+    const StageId tag = f.stages().declare(taggingStage("tag", raw, f.nuclei));
+    life.drop(raw);
+    expectLayerKindRefusal(f, tag, "raw", "nuclei");
+}
+
+TEST(StageRunner, TaggedRunStoresDerivedFromEdges) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    const LayerId raw = f.workspace->layerLifecycle().declarePrimitive("raw");
+    const StageId rawStage = f.stages().declare(blobStage("rawStage", raw));
+    StageRunner(*f.workspace, rawStage).run();
+    const std::vector<ObjectId> rawIds = idsOf(f, raw);
+    ASSERT_EQ(rawIds.size(), 9u);
+
+    // The first run of each tile that holds foreground is tagged with the first raw object.
+    const StageId tag =
+        f.stages().declare(taggingStage("tag", raw, f.nuclei, rawIds.front().anchorPacked(), 1));
+    StageRunner runner(*f.workspace, tag);
+    runner.run();
+    EXPECT_EQ(f.stages().status(tag), StageStatus::Complete);
+    ASSERT_GT(runner.derivedEdges(), 0);
+    EXPECT_EQ(runner.derivedEdges(), f.workspace->store()->edges().derivedFromEdgeCount());
+    EXPECT_EQ(runner.edgesAsserted(), runner.derivedEdges());
+    const CursorPtr origins = f.workspace->store()->edges().derivedFrom(rawIds.front());
+    int64_t fromFirst = 0;
+    while (origins->next()) ++fromFirst;
+    EXPECT_EQ(fromFirst, runner.derivedEdges());
+}
+
+TEST(StageRunner, TaggedRunEdgesBeyondOneBatchCommit) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    const LayerId raw = f.workspace->layerLifecycle().declarePrimitive("raw");
+    const StageId rawStage = f.stages().declare(blobStage("rawStage", raw));
+    const StageId tag = f.stages().declare(taggingStage("tag", raw, f.nuclei));
+
+    // Seven raw objects in one row, anchored at consecutive x: the tags provenance + i of a
+    // tile's first seven runs name them.
+    {
+        const ObjectWriterPtr rawWriter = f.workspace->store()->objects().writerForStage(rawStage);
+        for (int64_t x = 0; x < 7; ++x) {
+            const Point64 ring[] = {{x, 0}, {x + 1, 0}, {x + 1, 1}, {x, 1}};
+            Polygon polygon;
+            polygon.addRing(ring, 4, false);
+            ObjectRecord record;
+            record.setGeometry(polygon);
+            record.setLayer(raw);
+            rawWriter->emit(record);
+        }
+        rawWriter->flush();
+    }
+    f.workspace->store()->stageStateWriter().setStatus(rawStage, StageStatus::Complete);  // visible to queries
+    const std::vector<ObjectId> rawIds = idsOf(f, raw);
+    ASSERT_EQ(rawIds.size(), 7u);
+    for (size_t i = 1; i < rawIds.size(); ++i) {
+        ASSERT_EQ(rawIds[i].anchorPacked(), rawIds[0].anchorPacked() + static_cast<int64_t>(i));
+    }
+
+    const StageDefinition def = taggingStage("tag", raw, f.nuclei, rawIds.front().anchorPacked(), 7);
+    Pipeline pipeline(f.workspace->scene(), f.workspace->scratchConfiguration(), def.pipeline());
+    const TileRasterSourcePtr source =
+        makeLayerRasterSource(f.workspace->store()->objects(), raw, LayerRasterContent::ObjectAnchor);
+    pipeline.bindLayer("nuclei", f.nuclei).auxiliaryRaster("raw", source.get(), raw);
+    const ObjectWriterPtr sink = f.workspace->store()->objects().writerForStage(tag);
+    const EdgeWriterPtr edges = f.workspace->store()->edges().writerForStage(tag);
+    edges->setBatchSizeEdges(2);
+    pipeline.edgeSink(edges.get());
+    pipeline.runInto(*sink, nullptr, CancellationToken());
+    sink->flush();
+    edges->flush();
+
+
+    // Each tile of the run tags up to seven objects, so the run asserts many more edges than
+    // one batch of two holds; every one of them survives the commits in between.
+    const int64_t tagged = pipeline.provenanceEdgeCount();
+    ASSERT_GT(tagged, 4) << "at least two batch commits";
+    EXPECT_EQ(edges->assertedCount(), tagged);
+    EXPECT_EQ(f.workspace->store()->edges().derivedFromEdgeCount(), tagged);
+    f.workspace->store()->stageStateWriter().setStatus(tag, StageStatus::Complete);  // visible to queries
+    int64_t withOrigin = 0;
+    const CursorPtr stored = f.workspace->store()->objects().query(ObjectQuery().layer(f.nuclei));
+    while (stored->next()) {
+        const CursorPtr origins = f.workspace->store()->edges().originsOf(stored->current().id());
+        if (origins->next()) ++withOrigin;
+    }
+    EXPECT_EQ(withOrigin, tagged) << "one edge per tagged object";
+}

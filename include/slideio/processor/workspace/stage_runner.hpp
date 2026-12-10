@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-11
 #pragma once
 
 /**
@@ -168,6 +168,20 @@ public:
      * UR-STG-3
      */
     int64_t edgesAsserted() const noexcept;
+    /**
+     * @brief The derived-from edges the last run asserted for tagged objects
+     * (Pipeline::provenanceEdgeCount()); 0 before run() and after a failed run.
+     *
+     * Part of edgesAsserted(): a stage that asserts no parent edges reports the
+     * same figure for both.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-11
+     */
+    int64_t derivedEdges() const noexcept;
     /**
      * @brief The objects the operations of the last run dropped as truncated
      * (Pipeline::truncatedObjectCount()); 0 before run() and after a failed run.

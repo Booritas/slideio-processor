@@ -10,6 +10,8 @@
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/log.hpp>
+#include <slideio/processor/pipeline/operation.hpp>
+#include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/pipeline/tile_grid.hpp>
@@ -204,15 +206,67 @@ public:
             }
             size_t next = 0;
             for (int32_t i = 0; i < definition.rasterLayerCount(); ++i) {
-                pipeline.auxiliaryRaster(definition.rasterBindingAt(i), prepared.sources[next++].get());
+                pipeline.auxiliaryRaster(definition.rasterBindingAt(i), prepared.sources[next++].get(),
+                                         definition.rasterLayerAt(i));
             }
             for (int32_t i = 0; i < definition.readRasterCount(); ++i) {
                 pipeline.auxiliaryRaster(definition.readRasterBindingAt(i), prepared.sources[next++].get());
             }
             pipeline.validate();
+            checkProvenanceLayers(prepared);
             return prepared;
         } catch (...) {
             rethrowForStage("\" cannot run: preparing its pipeline failed");
+        }
+    }
+
+    // Storage accepts a derived-from edge only from an object of a semantic layer other
+    // than the pixel layer to an object of an undropped primitive layer. The edges are
+    // asserted at the end of the run, so a stage whose layers storage would refuse is
+    // refused here instead, before anything is written. An operation tags objects when it
+    // names a provenance binding and its derivedFromEdges parameter is not false. After
+    // validate(), such a binding is bound to a layer raster.
+    void checkProvenanceLayers(const Prepared& prepared) const {
+        const StageDefinition& definition = *prepared.definition;
+        const Pipeline& pipeline = *prepared.pipeline;
+        const LayerRegistry& layers = workspace.layers();
+        for (int32_t i = 0; i < pipeline.spec().operationCount(); ++i) {
+            const OperationPtr operation =
+                OperationCatalog::instance().create(pipeline.spec().operationName(i), pipeline.resolvedParameters(i));
+            const char* binding = operation->provenanceBinding();
+            if (binding == nullptr) continue;
+            bool derivedFromEdges = true;
+            pipeline.resolvedParameters(i).getBool("derivedFromEdges", derivedFromEdges);
+            if (!derivedFromEdges) continue;
+            LayerId provenance;
+            for (int32_t b = 0; b < definition.rasterLayerCount(); ++b) {
+                if (std::string(definition.rasterBindingAt(b)) == binding) provenance = definition.rasterLayerAt(b);
+            }
+            ErrorContext context = contextOf(nullptr);
+            context.operationName = operation->name();
+            std::string written;
+            for (int32_t w = 0; w < definition.writtenLayerCount(); ++w) {
+                written += (w == 0 ? "\"" : ", \"") + std::string(layers.name(definition.writtenLayerAt(w))) + "\"";
+            }
+            const std::string prefix = std::string("operation \"") + operation->name() + "\" tags objects with " +
+                                       "binding \"" + binding + "\" (layer \"" + layers.name(provenance) +
+                                       "\") and writes layer " + written;
+            if (layers.kind(provenance) != LayerKind::Primitive || layers.isDropped(provenance)) {
+                throw InvalidArgumentError((prefix +
+                                            "; the provenance layer is not an undropped primitive layer, so its "
+                                            "derived-from edges cannot be stored")
+                                               .c_str(),
+                                           context);
+            }
+            for (int32_t w = 0; w < definition.writtenLayerCount(); ++w) {
+                const LayerId target = definition.writtenLayerAt(w);
+                if (layers.kind(target) != LayerKind::Semantic || target == layers.pixelLayer()) {
+                    throw InvalidArgumentError((prefix + "; layer \"" + layers.name(target) +
+                                                "\" is not a semantic layer, so its derived-from edges cannot be stored")
+                                                   .c_str(),
+                                               context);
+                }
+            }
         }
     }
 
@@ -236,6 +290,7 @@ public:
         // the counts are taken; a failed run reports none of them.
         objects = 0;
         edges = 0;
+        derived = 0;
         truncated = 0;
         dropped = 0;
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
@@ -377,6 +432,7 @@ public:
 
         objects = 0;
         edges = 0;
+        derived = 0;
         truncated = 0;
         dropped = 0;
         RasterWriterPtr rasterWriter;  // outside the try: the failure path abandons it
@@ -413,6 +469,7 @@ public:
             if (rasterWriter) rasterWriter->flush();  // the raster is published last
             objects = sink->emittedCount();
             edges = edgeWriter->assertedCount();
+            derived = pipeline.provenanceEdgeCount();
             truncated = pipeline.truncatedObjectCount();
             dropped = pipeline.droppedPixelCount();
 
@@ -438,6 +495,7 @@ public:
 #endif
     int64_t objects = 0;
     int64_t edges = 0;
+    int64_t derived = 0;
     int64_t truncated = 0;
     int64_t dropped = 0;
 };
@@ -477,6 +535,8 @@ bool StageRunner::isRerun() const noexcept { return impl_->rerun; }
 int64_t StageRunner::objectsWritten() const noexcept { return impl_->objects; }
 
 int64_t StageRunner::edgesAsserted() const noexcept { return impl_->edges; }
+
+int64_t StageRunner::derivedEdges() const noexcept { return impl_->derived; }
 
 int64_t StageRunner::truncatedObjects() const noexcept { return impl_->truncated; }
 
