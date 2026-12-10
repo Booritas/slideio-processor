@@ -173,8 +173,8 @@ public:
      * Each step, in order: its operation must not need global context, its
      * factory must be deterministic (OperationCatalog::isDeterministic()), a
      * step producing objects must be the last and one of the segmenters that
-     * write the region label plane (segment.connected_components,
-     * segment.watershed, segment.multiresolution), it must accept the type it
+     * write the region label plane (segment.connected_components or
+     * segment.watershed), it must accept the type it
      * receives (OperationCatalog::supportedTypes()), a Joint operation declaring
      * uniform types receives them, and it must declare at least one output
      * plane and an output type with a size. A chain that is not empty must end
@@ -273,7 +273,8 @@ public:
      * first step reads the copy, counted once; the last writes the caller's
      * @p out, counted all the same. A sourceInput distinct from the input adds
      * a copy of its own planes, which the caller counts. Per-call working sets
-     * (Operation::workingSetBytesPerTile()) are not included. Saturates at the
+     * (Operation::workingSetBytesPerTile()) are not included: see
+     * workingSetBytesPerCall(). Saturates at the
      * int64 maximum.
      *
      * The figure is for one evaluation at the given input shape. The caller adds
@@ -289,6 +290,23 @@ public:
      * UR-SEG-11
      */
     int64_t workingSetBytesPerPixel(DataType inputType, int32_t planeCount) const;
+
+    /**
+     * @brief Returns the scratch the steps declare per evaluation beyond the
+     * per-pixel buffers: the largest Operation::workingSetBytesPerTile() of the
+     * steps (a negative declaration counts as 0), the steps running one after
+     * another.
+     *
+     * The caller adds it once per evaluation, beside workingSetBytesPerPixel()
+     * times the block grown by halo().
+     * @return The figure; 0 for an empty chain.
+     * @throws Nothing beyond what an operation's workingSetBytesPerTile() throws.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    int64_t workingSetBytesPerCall() const;
 
     /**
      * @brief Runs the steps in order over the block, writing the last step's

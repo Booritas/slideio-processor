@@ -291,6 +291,20 @@ TEST(BlockChain, WorkingSetFollowsTheSteps) {
     const int64_t expected = 4 + std::max(threshold + 2, components + 2 + 4);
     EXPECT_EQ(chain.workingSetBytesPerPixel(DataType::UInt16, 2), expected);
     EXPECT_EQ(BlockChain().workingSetBytesPerPixel(DataType::UInt16, 2), 0);
+
+    // The per-call figure is the largest step's, here segment.connected_components' 16384.
+    const OperationPtr thresholdOp = catalog.create("pixel.threshold_fixed", doubleParameter("value", 100.0));
+    const OperationPtr componentsOp = catalog.create("segment.connected_components", OperationParameters());
+    ASSERT_GT(componentsOp->workingSetBytesPerTile(), thresholdOp->workingSetBytesPerTile());
+    EXPECT_EQ(chain.workingSetBytesPerCall(), componentsOp->workingSetBytesPerTile());
+    EXPECT_EQ(chain.workingSetBytesPerCall(), 16384);
+    BlockChain blur;
+    blur.add("pixel.gaussian_blur", doubleParameter("sigma", 1.5));
+    const int64_t blurPerCall =
+        catalog.create("pixel.gaussian_blur", doubleParameter("sigma", 1.5))->workingSetBytesPerTile();
+    ASSERT_GT(blurPerCall, 0);
+    EXPECT_EQ(blur.workingSetBytesPerCall(), blurPerCall);
+    EXPECT_EQ(BlockChain().workingSetBytesPerCall(), 0);
 }
 
 TEST(BlockChain, PixelChainEqualsOneTilePipeline) {
@@ -445,10 +459,31 @@ TEST(BlockChain, EvaluateRefusesAMismatchedOutput) {
     const BlockView inputView = input.view();
     Block wrongType(6, 4, {DataType::Byte});
     BlockView wrongTypeView = wrongType.view();
-    EXPECT_THROW(chain.evaluate(inputsOf(inputView), wrongTypeView, CancellationToken()), InvalidArgumentError);
+    try {
+        chain.evaluate(inputsOf(inputView), wrongTypeView, CancellationToken());
+        ADD_FAILURE() << "a Byte output was accepted";
+    } catch (const InvalidArgumentError& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find("6 x 4 with 1 planes (Int32)"), std::string::npos) << message;
+        EXPECT_NE(message.find(dataTypeName(DataType::Byte)), std::string::npos) << message;
+    }
     Block wrongSize(5, 4, {DataType::Int32});
     BlockView wrongSizeView = wrongSize.view();
-    EXPECT_THROW(chain.evaluate(inputsOf(inputView), wrongSizeView, CancellationToken()), InvalidArgumentError);
+    try {
+        chain.evaluate(inputsOf(inputView), wrongSizeView, CancellationToken());
+        ADD_FAILURE() << "a 5 x 4 output was accepted";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("not 5 x 4"), std::string::npos) << e.what();
+    }
+    BlockInputs wrongBlock = inputsOf(inputView);
+    wrongBlock.rectAtLevel = Rect64{0, 0, 7, 4};
+    try {
+        chain.evaluate(wrongBlock, wrongSizeView, CancellationToken());
+        ADD_FAILURE() << "an input smaller than the block was accepted";
+    } catch (const InvalidArgumentError& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find("the block is 7 x 4 but the input is 6 x 4"), std::string::npos) << message;
+    }
     BlockInputs noInput = inputsOf(inputView);
     noInput.input = nullptr;
     Block right(6, 4, {DataType::Int32});

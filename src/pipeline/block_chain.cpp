@@ -33,10 +33,10 @@ namespace {
 
 // The operations that produce objects and write the region label plane, each
 // pixel's 1-based region index: the only producers a chain may end in.
-constexpr const char* kLabelWriters[] = {"segment.connected_components", "segment.watershed",
-                                         "segment.multiresolution"};
-constexpr const char* kLabelWriterList =
-    "segment.connected_components, segment.watershed or segment.multiresolution";
+// segment.multiresolution writes it too but needs global context, which
+// validate() refuses first, so it is not listed.
+constexpr const char* kLabelWriters[] = {"segment.connected_components", "segment.watershed"};
+constexpr const char* kLabelWriterList = "segment.connected_components or segment.watershed";
 
 constexpr int64_t kInt64Max = std::numeric_limits<int64_t>::max();
 
@@ -108,6 +108,30 @@ detail::PlaneBuffers padded(const BlockView& view, const Rect64& rect, const Rec
     detail::PlaneBuffers buffers(grownRect.width, grownRect.height, types, channels);
     copyInto(buffers, grownRect, view, rect);
     return buffers;
+}
+
+// "w x h" of a size.
+std::string sizeText(int64_t width, int64_t height) {
+    return std::to_string(width) + " x " + std::to_string(height);
+}
+
+// The plane types of `types`, comma-separated.
+std::string typesText(const std::vector<DataType>& types) {
+    std::string text;
+    for (size_t i = 0; i < types.size(); ++i) {
+        text += (i == 0 ? "" : ", ") + std::string(dataTypeName(types[i]));
+    }
+    return text;
+}
+
+// A view's size, plane count and plane types, for a message.
+std::string viewText(const BlockView& view) {
+    std::vector<DataType> types;
+    for (int32_t plane = 0; plane < view.planeCount(); ++plane) {
+        types.push_back(view.planeType(plane));
+    }
+    return sizeText(view.width(), view.height()) + " with " + std::to_string(view.planeCount()) + " planes (" +
+           typesText(types) + ")";
 }
 
 // Objects a step emits on a block: counted and dropped. An operation may emit
@@ -384,12 +408,26 @@ int64_t BlockChain::workingSetBytesPerPixel(DataType inputType, int32_t planeCou
     return addSat(planeBytes(types.front()), largest);
 }
 
+int64_t BlockChain::workingSetBytesPerCall() const {
+    int64_t largest = 0;
+    if (impl_) {
+        for (const Impl::Step& step : impl_->steps) {
+            largest = std::max(largest, std::max<int64_t>(0, step.operation->workingSetBytesPerTile()));
+        }
+    }
+    return largest;
+}
+
 void BlockChain::evaluate(const BlockInputs& in, BlockView& out, const CancellationToken& token) const {
     if (empty()) {
         return;
     }
-    if (in.input == nullptr || in.input->planeCount() < 1) {
-        throw InvalidArgumentError("BlockChain::evaluate: the input is null or has no plane");
+    if (in.input == nullptr) {
+        throw InvalidArgumentError("BlockChain::evaluate: the input is null");
+    }
+    if (in.input->planeCount() < 1) {
+        throw InvalidArgumentError(
+            ("BlockChain::evaluate: the input has no plane: it is " + viewText(*in.input)).c_str());
     }
     const BlockView& input = *in.input;
     const bool ownSource = in.sourceInput != nullptr && in.sourceInput != in.input;
@@ -397,7 +435,10 @@ void BlockChain::evaluate(const BlockInputs& in, BlockView& out, const Cancellat
     const Rect64 block = in.rectAtLevel;
     if (block.isEmpty() || input.width() != block.width || input.height() != block.height ||
         source.width() != block.width || source.height() != block.height || source.planeCount() < 1) {
-        throw InvalidArgumentError("BlockChain::evaluate: a view's size is not the block's");
+        throw InvalidArgumentError(("BlockChain::evaluate: the block is " + sizeText(block.width, block.height) +
+                                    " but the input is " + viewText(input) +
+                                    (ownSource ? " and the source input " + viewText(source) : std::string()))
+                                       .c_str());
     }
 
     std::vector<DataType> inputTypes;
@@ -412,7 +453,10 @@ void BlockChain::evaluate(const BlockInputs& in, BlockView& out, const Cancellat
         outputMatches = out.planeType(plane) == last[static_cast<size_t>(plane)];
     }
     if (!outputMatches) {
-        throw InvalidArgumentError("BlockChain::evaluate: the output does not hold the last step's planes over the block");
+        throw InvalidArgumentError(("BlockChain::evaluate: the output must be " + sizeText(block.width, block.height) +
+                                    " with " + std::to_string(last.size()) + " planes (" + typesText(last) +
+                                    "), not " + viewText(out))
+                                       .c_str());
     }
 
     // As the tile evaluator on a tile covering the whole level: step k writes the
