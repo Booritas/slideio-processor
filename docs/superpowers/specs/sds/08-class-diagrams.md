@@ -2114,6 +2114,7 @@ classDiagram
         IntensityStdDev
         IntensityMin
         IntensityMax
+        Shape
     }
 
     class MeasurementSelection {

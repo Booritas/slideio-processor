@@ -88,3 +88,15 @@ what is missing is the figures on the objects.
 
 Exact helper placement in the finish step, test fixture reuse, and the
 wording of the doc comments.
+
+## As built
+
+`Shape` is the last enumerator, value 8, so no existing value moved, and it is
+in both the standard and the geometry-only selections. The bindings' docs list
+no spellings, so nothing changes there. The measurement table is in SDS
+`06-algorithm.md` §6.8, not §6.10 as the design text above says, and the same
+SDS section gained a sentence on `segment.multiresolution`'s weights (§6.7).
+Both figures are `Dimensionless` and have no `.um` variant. The finish step
+computes them whether or not `Area`, `Perimeter` or `BoundingBox` are selected,
+and records 0 for a zero area or an empty box. Nothing else deviated.
+

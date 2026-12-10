@@ -2002,7 +2002,9 @@ h_cmpct = n₃l₃/√n₃ − n₁l₁/√n₁ − n₂l₂/√n₂; h_smooth =
 n₂l₂/b₂, with l₃ = l₁ + l₂ − 2 · shared and b the inclusive bounding box's
 perimeter 2(w + h); and f = w_colour h_colour + (1 − w_colour)(w_cmpct h_cmpct +
 (1 − w_cmpct) h_smooth), with w_colour = `colourWeight` and w_cmpct =
-`compactnessWeight`. The band weights `bandWeights` are normalised to sum 1 over
+`compactnessWeight`. The two shape terms are what the `Shape` kind records on the
+finished objects, and for this operation, which keeps holes and does not
+simplify, the recorded values equal the merge's own, the level scale cancelling. The band weights `bandWeights` are normalised to sum 1 over
 the bands present, and default to equal; a zero weight ignores its band in the
 colour term. The factor is symmetric bit for bit. Each iteration computes every
 region's best partner, its neighbour of least factor, ties to the smaller key;
@@ -2177,14 +2179,15 @@ it.
 ```cpp
 enum class MeasurementKind : int32_t {
     Area, Perimeter, Centroid, BoundingBox,
-    IntensityMean, IntensityStdDev, IntensityMin, IntensityMax
+    IntensityMean, IntensityStdDev, IntensityMin, IntensityMax,
+    Shape
 };
 
 class MeasurementSelection {                     // pimpl'd; empty until a kind is added
 public:
     MeasurementSelection();                      // empty; does not allocate
     static MeasurementSelection standard();      // all of the above
-    static MeasurementSelection geometryOnly();  // Area, Perimeter, Centroid, BoundingBox
+    static MeasurementSelection geometryOnly();  // Area, Perimeter, Centroid, BoundingBox, Shape
 
     MeasurementSelection& add(MeasurementKind);
     MeasurementSelection& addAll();
@@ -2234,6 +2237,9 @@ whatever the analysis level:
 | `Centroid` | `centroid.x`, `centroid.y` | `Pixels` |
 | `BoundingBox` | `boundingBox.x`, `.y`, `.width`, `.height` | `Pixels` |
 | `IntensityMean`, `IntensityStdDev`, `IntensityMin`, `IntensityMax` | `intensity.<c>.mean`, `.stddev` (population), `.min`, `.max`, for each measured channel c | `Intensity` |
+| `Shape` | `compactness` (perimeter / √area), `smoothness` (perimeter / the box's perimeter) | `Dimensionless` |
+
+`Shape` has no `.um` variant: both figures are ratios of lengths.
 
 `area` and `perimeter` come from `applyStandardMeasurements`, as do the
 intensity statistics. The centroid is area-weighted, holes weighing

@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.21 (draft) |
-| **Date** | 2026-12-06 |
+| **Version** | 0.22 (draft) |
+| **Date** | 2026-12-10 |
 | **Status** | For review |
+
+**Changes in 0.22** — **UR-SEG-5 amended**: it gains two dimensionless shape
+figures, `compactness` (perimeter / √area) and `smoothness` (perimeter /
+bounding-box perimeter), the Baatz & Schäpe terms `segment.multiresolution`
+merges by, recorded by every segmenter under the `Shape` measurement kind (SDS
+`06-algorithm.md` §6.8; design
+`superpowers/specs/2026-12-10-shape-measurements-design.md`). An amendment, not
+a new requirement.
 
 **Changes in 0.21** — **UR-SEG-9 amended and answered**: the seed scale is
 "declared by the caller, *or derived from the memory ceiling and reported with
@@ -571,8 +579,9 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > `segment.tissue_detect` offers.
 
 - **UR-SEG-5 (Must)** — The library shall compute per-object measurements: area,
-  perimeter, centroid, bounding box, and per-channel intensity statistics
-  (mean, standard deviation, min, max).
+  perimeter, centroid, bounding box, per-channel intensity statistics
+  (mean, standard deviation, min, max), and two dimensionless shape figures,
+  compactness and smoothness.
   *Acceptance:* measurements on synthetic objects of known dimensions match
   analytic values within a documented tolerance.
 

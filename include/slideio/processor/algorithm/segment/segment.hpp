@@ -1635,7 +1635,10 @@ private:
  * the increase in heterogeneity, the fusion factor weighted by `colourWeight`,
  * `compactnessWeight` and `bandWeights`, stays below the square of `scale`.
  * The merged regions are emitted as objects traced along pixel edges in
- * level-0 coordinates, identical at every tile size.
+ * level-0 coordinates, identical at every tile size. The `Shape` measurement
+ * kind records the merge's own two shape terms on them, perimeter over the
+ * square root of the area and perimeter over the box's perimeter, which for
+ * this operation, keeping holes and not simplifying, equal the merge's values.
  *
  * The halo is 2 * `maximumMarkerSpacingPx` + 2 with `InternalWatershed`,
  * which keeps every marker a seed's pixels may depend on in view, and 1 with
