@@ -330,7 +330,7 @@ TEST(ConnectedComponents, TypedAndNamedBagsAreEqual) {
     EXPECT_EQ(defaults->parameters().count(), 5);
     EXPECT_STREQ(defaults->parameters().getString("connectivity", ""), "EightConnected");
     EXPECT_STREQ(defaults->parameters().getString("measurements", ""),
-                 "Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax");
+                 "Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape");
     EXPECT_STREQ(defaults->parameters().getString("targetLayer", "absent"), "absent");
     // A segmenter always finishes: its plan writes or strips the standard measurements.
     EXPECT_TRUE(defaults->finishesObjects());

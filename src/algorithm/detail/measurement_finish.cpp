@@ -120,7 +120,7 @@ double ringArea(const std::vector<Point64>& points) {
 // The spellings of the MeasurementKind enumerators, by value.
 constexpr const char* const kKindSpellings[] = {"Area",          "Perimeter",       "Centroid",
                                                 "BoundingBox",   "IntensityMean",   "IntensityStdDev",
-                                                "IntensityMin",  "IntensityMax"};
+                                                "IntensityMin",  "IntensityMax",    "Shape"};
 constexpr int32_t kKindCount = static_cast<int32_t>(sizeof(kKindSpellings) / sizeof(kKindSpellings[0]));
 
 } // namespace

@@ -46,7 +46,7 @@ what is missing is the figures on the objects.
 ## The design
 
 - `MeasurementKind::Shape`, spelled `Shape` in the `measurements` parameter,
-  after `BoundingBox` in enumerator order. Member of `standard()` (so it is on
+  last in enumerator order (value 8), so the existing values are unchanged. Member of `standard()` (so it is on
   by default for every segmenter, like every kind) and of `geometryOnly()`.
 - Records two values, both `MeasurementUnit::Dimensionless`:
   - `compactness` = perimeter / √area, Baatz & Schäpe's l/√n: 4 for a

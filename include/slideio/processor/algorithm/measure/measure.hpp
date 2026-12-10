@@ -41,7 +41,8 @@ enum class MeasurementKind : int32_t {
     IntensityMean,   ///< `intensity.<c>.mean` for each measured channel c.
     IntensityStdDev, ///< `intensity.<c>.stddev`, the population deviation.
     IntensityMin,    ///< `intensity.<c>.min`.
-    IntensityMax     ///< `intensity.<c>.max`.
+    IntensityMax,    ///< `intensity.<c>.max`.
+    Shape            ///< `compactness` and `smoothness`, Baatz & Schäpe's l/√n and l/b over the finished outline, dimensionless.
 };
 
 /**

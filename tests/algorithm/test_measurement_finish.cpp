@@ -269,15 +269,16 @@ TEST(MeasurementSelectionTest, FactoriesAndCounts) {
     EXPECT_FALSE(empty.contains(MeasurementKind::Area));
 
     const MeasurementSelection all = MeasurementSelection::standard();
-    EXPECT_EQ(all.count(), 8);
-    for (int32_t k = 0; k < 8; ++k) {
+    EXPECT_EQ(all.count(), 9);
+    for (int32_t k = 0; k < 9; ++k) {
         EXPECT_TRUE(all.contains(static_cast<MeasurementKind>(k))) << k;
     }
-    EXPECT_FALSE(all.contains(static_cast<MeasurementKind>(8)));
+    EXPECT_FALSE(all.contains(static_cast<MeasurementKind>(9)));
     EXPECT_FALSE(all.contains(static_cast<MeasurementKind>(-1)));
 
     const MeasurementSelection geometry = MeasurementSelection::geometryOnly();
-    EXPECT_EQ(geometry.count(), 4);
+    EXPECT_EQ(geometry.count(), 5);
+    EXPECT_TRUE(geometry.contains(MeasurementKind::Shape));
     EXPECT_TRUE(geometry.contains(MeasurementKind::Area));
     EXPECT_TRUE(geometry.contains(MeasurementKind::Perimeter));
     EXPECT_TRUE(geometry.contains(MeasurementKind::Centroid));
@@ -287,13 +288,22 @@ TEST(MeasurementSelectionTest, FactoriesAndCounts) {
     MeasurementSelection some;
     some.add(MeasurementKind::Centroid).add(MeasurementKind::Centroid).add(MeasurementKind::IntensityMax);
     EXPECT_EQ(some.count(), 2);
-    EXPECT_EQ(some.addAll().count(), 8);
+    EXPECT_EQ(some.addAll().count(), 9);
+}
+
+TEST(MeasurementSelectionTest, ShapeSpellingRoundTrips) {
+    MeasurementSelection selection;
+    ASSERT_TRUE(detail::parseMeasurementSelection("Shape", selection));
+    EXPECT_TRUE(selection.contains(MeasurementKind::Shape));
+    EXPECT_EQ(selection.count(), 1);
+    EXPECT_EQ(detail::formatMeasurementSelection(MeasurementSelection::standard()),
+              "Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape");
 }
 
 TEST(MeasurementSelectionTest, AddRefusesAValueThatIsNotAKind) {
     MeasurementSelection selection;
     selection.add(MeasurementKind::Area);
-    EXPECT_THROW(selection.add(static_cast<MeasurementKind>(8)), InvalidArgumentError);
+    EXPECT_THROW(selection.add(static_cast<MeasurementKind>(9)), InvalidArgumentError);
     EXPECT_THROW(selection.add(static_cast<MeasurementKind>(-1)), InvalidArgumentError);
     EXPECT_EQ(selection.count(), 1);
 }

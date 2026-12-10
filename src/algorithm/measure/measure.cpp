@@ -12,12 +12,13 @@ namespace slideio::processor {
 
 namespace {
 
-constexpr int32_t kKindCount = 8;
+constexpr int32_t kKindCount = 9;
 constexpr uint32_t kAllKinds = (1u << kKindCount) - 1u;
 constexpr uint32_t kGeometryKinds = (1u << static_cast<int32_t>(MeasurementKind::Area)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Perimeter)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Centroid)) |
-                                    (1u << static_cast<int32_t>(MeasurementKind::BoundingBox));
+                                    (1u << static_cast<int32_t>(MeasurementKind::BoundingBox)) |
+                                    (1u << static_cast<int32_t>(MeasurementKind::Shape));
 
 bool isKind(MeasurementKind kind) noexcept {
     const auto value = static_cast<int32_t>(kind);
