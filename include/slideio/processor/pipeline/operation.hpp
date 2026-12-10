@@ -299,6 +299,19 @@ public:
     /// UR-EXT-4
     const BlockView* auxiliary(const char* name) const noexcept;
 
+    /// The layer bound with the raster bound to this run under `name`
+    /// (Pipeline::auxiliaryRaster() with a layer): the layer whose objects
+    /// the raster draws, and which provenance tags naming this binding refer to.
+    /// @param name The UTF-8 binding name; null is never bound.
+    /// @return The layer, or an invalid LayerId when nothing was bound under
+    /// that name or it was bound without a layer.
+    /// @throws Nothing.
+    /// @par Thread-safety
+    /// ThreadConfined.
+    /// @par Requirements
+    /// UR-SEG-11
+    LayerId auxiliaryLayer(const char* name) const noexcept;
+
     /// The layer this operation writes, already resolved from its
     /// `targetLayer` parameter against the bindings of the run. Invalid for
     /// operations that produce only raster output.
@@ -1052,6 +1065,29 @@ public:
      * UR-SEG-3, UR-SEG-5, UR-SEG-7
      */
     virtual bool finishesObjects() const;
+    /**
+     * @brief Names the auxiliary raster binding the operation's provenance
+     * tags refer to.
+     *
+     * A producer tagging its objects (OperationContext::emitObject() or the
+     * six-argument emitSeamFragment()) tags each with the packed anchor of an
+     * object on the layer bound with this auxiliary raster
+     * (Pipeline::auxiliaryRaster() with a layer). validate() refuses a
+     * producer naming a binding the run has not bound with a layer, and a run
+     * with an edge sink asserts one derived-from edge per tagged object it
+     * stores, from the stored object to the tagged one. When null, the
+     * operation's tags are ignored: they still reach the finishing step and
+     * the object sink, but no edge is asserted. Read only for operations that
+     * produce objects. Constant for the life of the operation.
+     * @return Null by default; otherwise a UTF-8 binding name owned by the
+     * operation, valid for its life.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Must be reentrant: may be called concurrently.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    virtual const char* provenanceBinding() const;
 };
 /** @brief Shared ownership of an operation, as the catalog and pipeline hold it. */
 using OperationPtr = std::shared_ptr<Operation>;

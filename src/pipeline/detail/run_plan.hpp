@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3
+// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-11
 #pragma once
 
 #include <pipeline/detail/level_table.hpp>
@@ -61,6 +61,13 @@ struct RunPlan {
     /// bounds Pipeline::rect(), the raster tiles written and what an accumulation pass
     /// sees; it equals the grid's rect unless the grid tiles levelRect.
     Rect64 region;
+    /// Per operation: the layer bound with the auxiliary raster its
+    /// provenanceBinding() names; invalid when it produces no objects or names none.
+    std::vector<LayerId> provenanceLayers;
+    /// The layers bound with auxiliary rasters, by binding name: only the
+    /// bindings made with a valid layer, names unique. What
+    /// OperationContext::auxiliaryLayer() reads.
+    std::vector<std::pair<std::string, LayerId>> auxiliaryLayers;
 };
 
 /// What buildRunPlan validates against. Every pointer and reference is borrowed
@@ -75,6 +82,8 @@ struct RunPlanInputs {
     const std::vector<std::pair<std::string, TileRasterSource*>>* auxiliaries;
     bool hasMaskSource;
     int64_t ceilingBytes;                          ///< The budget's ceilingBytes().
+    /// The layers bound with auxiliary rasters, by name; null reads as none.
+    const std::vector<std::pair<std::string, LayerId>>* auxiliaryLayers = nullptr;
 };
 
 /// Runs the checks in the order SDS 05 5.5 lists them, and returns the

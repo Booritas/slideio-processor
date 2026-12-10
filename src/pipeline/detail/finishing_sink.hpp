@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -25,6 +26,9 @@ namespace slideio::processor::detail {
 /// join key to finishObject() in the ObjectFinishContext, and when its
 /// provenance is not -1 it is passed on with the target's emitTagged() instead;
 /// every other record reaches finishObject() with provenance -1 and join key 0.
+/// Once traceProvenance() is given a buffer, every record the target keeps
+/// on a traced layer with a provenance other than -1 adds its (id, provenance)
+/// pair to that buffer, under the sink's own mutex.
 /// emit() may be called concurrently, as far as the target and the producers
 /// allow.
 class FinishingSink : public ObjectSink {
@@ -53,6 +57,12 @@ public:
     /// The records the target kept.
     int64_t emittedCount() const override;
 
+    /// From now on, records the target keeps on one of @p layers whose
+    /// provenance is not -1 add their (ObjectRecord::id(), provenance) pair to
+    /// @p buffer. @p buffer is borrowed and must outlive the sink; null stops
+    /// the buffering. Not to be called while records are being emitted.
+    void traceProvenance(std::vector<std::pair<ObjectId, int64_t>>* buffer, std::vector<LayerId> layers);
+
 private:
     // The operation producing @p layer, or null when none is listed.
     const Operation* producerOf(LayerId layer) const;
@@ -63,12 +73,18 @@ private:
     // Hands the finished @p record to the target, tagged when
     // @p provenance is not -1, and counts it when kept.
     bool pass(ObjectRecord& record, int64_t provenance, int64_t joinKey);
+    // Buffers (@p id, @p provenance) when @p provenance is not -1 and the
+    // layer of @p id is traced.
+    void trace(ObjectId id, int64_t provenance);
 
     ObjectSink& target_;
     std::vector<std::pair<LayerId, const Operation*>> producers_;
     ObjectFinishContext context_;
     std::atomic<int64_t>* droppedByFilter_;
     std::atomic<int64_t> emitted_{0};
+    std::vector<std::pair<ObjectId, int64_t>>* provenanceBuffer_ = nullptr;  ///< Guarded by provenanceMutex_.
+    std::vector<LayerId> tracedLayers_;
+    std::mutex provenanceMutex_;
 };
 
 } // namespace slideio::processor::detail

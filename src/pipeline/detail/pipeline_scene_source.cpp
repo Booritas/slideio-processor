@@ -179,7 +179,8 @@ PipelineSceneSource::PipelineSceneSource(PipelineSnapshot snapshot) : snapshot_(
                                        &snapshot_.layers,
                                        &snapshot_.auxiliaries,
                                        snapshot_.maskSource != nullptr,
-                                       snapshot_.budget->ceilingBytes()};
+                                       snapshot_.budget->ceilingBytes(),
+                                       &snapshot_.auxiliaryLayers};
             plan = std::make_shared<const RunPlan>(buildRunPlan(inputs));
         }
         levels_.push_back(Level{plan, plan->region});

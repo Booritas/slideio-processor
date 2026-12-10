@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4, UR-SEG-11
 #include <pipeline/test_support/test_operations.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -547,6 +547,59 @@ void FloatOnlyOperation::apply(OperationContext& context) {
     copyTileAsFloat(context, context.input().planeCount());
 }
 
+// --- TaggingOperation ------------------------------------------------------------
+
+TaggingOperation::TaggingOperation(const OperationParameters& parameters) : parameters_(parameters) {
+    parameters_.getInt("provenance", provenance_);
+    parameters_.getInt("tagged", tagged_);
+    parameters_.getBool("untraced", untraced_);
+}
+
+const char* TaggingOperation::name() const { return "test.tagging"; }
+ChannelArity TaggingOperation::arity() const { return ChannelArity::PerChannel; }
+bool TaggingOperation::requiresUniformTypes() const { return false; }
+DataTypeSet TaggingOperation::supportedTypes() const { return DataTypeSet().add(DataType::Byte); }
+Halo TaggingOperation::halo() const { return Halo::none(); }
+DataType TaggingOperation::outputType(DataType) const { return DataType::Byte; }
+const OperationParameters& TaggingOperation::parameters() const { return parameters_; }
+bool TaggingOperation::producesObjects() const { return true; }
+bool TaggingOperation::finishesObjects() const { return false; }
+const char* TaggingOperation::provenanceBinding() const { return untraced_ ? nullptr : "raw"; }
+
+void TaggingOperation::apply(OperationContext& context) {
+    const BlockView& in = context.input();
+    requireType(name(), in.planeType(0), supportedTypes());
+    BlockView& out = context.output();
+    const Point64 offset = tileOffset(context);
+    const Rect64 tile = context.tileRectAtLevel();
+    int64_t index = 0;
+    for (int64_t y = 0; y < tile.height; ++y) {
+        const unsigned char* row = rowOf(in, 0, y + offset.y) + offset.x;
+        std::memcpy(mutableRowOf(out, 0, y), row, static_cast<size_t>(tile.width));
+        for (int64_t x = 0; x < tile.width;) {
+            if (row[x] == 0) {
+                ++x;
+                continue;
+            }
+            const int64_t start = x;
+            while (x < tile.width && row[x] != 0) {
+                ++x;
+            }
+            const Point64 a = context.toLevel0(Point64{tile.x + start, tile.y + y});
+            const Point64 b = context.toLevel0(Point64{tile.x + x, tile.y + y + 1});
+            const Point64 ring[] = {{a.x, a.y}, {b.x, a.y}, {b.x, b.y}, {a.x, b.y}};
+            Polygon polygon;
+            polygon.addRing(ring, 4, false);
+            ObjectRecord record;
+            record.setGeometry(polygon);
+            record.setLayer(context.targetLayer());
+            const bool tagged = provenance_ != -1 && (tagged_ < 0 || index < tagged_);
+            context.emitObject(record, tagged ? provenance_ + index : -1);
+            ++index;
+        }
+    }
+}
+
 // --- PixelSizeProbeOperation ------------------------------------------------------
 
 namespace {
@@ -692,6 +745,12 @@ OperationFactoryPtr makeWholeLevelFactory() {
         "Analytic: out = in, as Float32, over the whole level", "O(n) in the number of samples");
 }
 
+OperationFactoryPtr makeTaggingFactory() {
+    return std::make_shared<PrototypeFactory>(
+        [](const OperationParameters& p) -> OperationPtr { return std::make_shared<TaggingOperation>(p); },
+        "Analytic: one rectangle per foreground run, tagged from parameters", "O(n) in the number of samples");
+}
+
 OperationFactoryPtr makeJointUniformFactory() {
     return std::make_shared<PrototypeFactory>(
         [](const OperationParameters& p) -> OperationPtr { return std::make_shared<JointUniformOperation>(p); },
@@ -720,7 +779,8 @@ void registerTestOperations() {
     OperationCatalog& catalog = OperationCatalog::instance();
     for (const OperationFactoryPtr& factory :
          {makeThresholdFactory(), makeBoxMeanFactory(), makeComponentsFactory(), makeWholeLevelFactory(),
-          makeJointUniformFactory(), makeFloatOnlyFactory(), makeWorkingSetFactory(), makePixelSizeProbeFactory()}) {
+          makeJointUniformFactory(), makeFloatOnlyFactory(), makeWorkingSetFactory(), makePixelSizeProbeFactory(),
+          makeTaggingFactory()}) {
         if (!catalog.isRegistered(factory->name())) {
             catalog.registerFactory(factory);
         }

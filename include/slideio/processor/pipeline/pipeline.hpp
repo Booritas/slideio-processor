@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-1, UR-ALG-1, UR-ALG-5, UR-PIX-6, UR-IMG-5, UR-STG-3
+// Requirements: UR-EXE-1, UR-ALG-1, UR-ALG-5, UR-PIX-6, UR-IMG-5, UR-STG-3, UR-SEG-11
 #pragma once
 
 /**
@@ -169,6 +169,27 @@ public:
      * UR-EXE-1
      */
     Pipeline& auxiliaryRaster(const char* name, TileRasterSource* source);
+    /**
+     * @brief As the two-argument form, recording the layer whose objects the
+     * raster draws.
+     *
+     * Operations read the layer through OperationContext::auxiliaryLayer(), and
+     * a producer whose Operation::provenanceBinding() names @p name tags its
+     * objects with anchors on that layer, so the run asserts derived-from edges
+     * to objects of @p layer. The two-argument form binds without a layer.
+     * @param name UTF-8 binding name, non-null and non-empty; copied.
+     * @param source The source, or null to remove the binding of @p name, its
+     * layer included.
+     * @param layer The layer the raster draws; may be invalid, for none.
+     * @return This pipeline, for chaining.
+     * @throws InvalidArgumentError When @p name is null or empty.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXE-1, UR-SEG-11
+     */
+    Pipeline& auxiliaryRaster(const char* name, TileRasterSource* source, LayerId layer);
 
     /**
      * @brief The run's restriction to the objects of some region, resolved one
@@ -354,6 +375,16 @@ public:
      * `pipeline-<32 random lowercase hex digits>` under the configuration's
      * scratch directory, exists only while a chain producing objects runs and is
      * removed on every path.
+     *
+     * With an edge sink bound, every object the object sink keeps that its
+     * producer tagged (provenance not -1), when the producer names a
+     * provenance binding (Operation::provenanceBinding()), gets one
+     * derived-from edge: from the stored object to
+     * ObjectId::fromAnchor(binding's layer, the tag unpacked from
+     * (y << 31) | x). The pairs are buffered during the run, outside the
+     * memory budget (two 64-bit values each), and asserted on the calling
+     * thread after @p sink is flushed and before the edge sink is, so an
+     * edge never names an object the object sink has not flushed.
      * @param sink Receives the objects the chain emits; called concurrently.
      * @param progress Receives progress reports; may be null.
      * @param token Cancels the run.
@@ -373,11 +404,14 @@ public:
      * @throws InternalError When a tile failed and its failure could not be
      * recorded, when seam fragments do not merge, or as validate(); nothing is
      * flushed.
+     * @throws ProcessorError What the edge sink's assertDerivedFrom() throws,
+     * after @p sink was flushed; the edge, annotation and raster sinks are
+     * not flushed then.
      * @throws std::bad_alloc When allocation fails outside a tile.
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-EXE-1, UR-ALG-5, UR-IMG-5, UR-STG-3, UR-SEG-3
+     * UR-EXE-1, UR-ALG-5, UR-IMG-5, UR-STG-3, UR-SEG-3, UR-SEG-11
      */
     void runInto(ObjectSink& sink, ProgressObserver* progress, const CancellationToken& token);
     /**
@@ -443,6 +477,21 @@ public:
      * UR-EXE-1, UR-SEG-8
      */
     int64_t droppedPixelCount() const noexcept;
+
+    /**
+     * @brief The derived-from edges the last run asserted for tagged objects.
+     *
+     * One per tagged object the object sink kept, as runInto() describes.
+     * Valid after runInto() or run(); 0 before the first run. Each run starts
+     * from 0, and a run that failed leaves what it had asserted.
+     * @return The count of asserted derived-from edges.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    int64_t provenanceEdgeCount() const noexcept;
 
     /**
      * @brief The number of pyramid levels of the output.

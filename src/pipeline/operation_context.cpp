@@ -74,6 +74,18 @@ const BlockView* OperationContext::auxiliary(const char* name) const noexcept {
     return nullptr;
 }
 
+LayerId OperationContext::auxiliaryLayer(const char* name) const noexcept {
+    if (name == nullptr || impl_->state.auxiliaryLayers == nullptr) {
+        return LayerId();
+    }
+    for (const auto& entry : *impl_->state.auxiliaryLayers) {
+        if (std::strcmp(entry.first.c_str(), name) == 0) {
+            return entry.second;
+        }
+    }
+    return LayerId();
+}
+
 LayerId OperationContext::targetLayer() const noexcept {
     return impl_->state.targetLayer;
 }

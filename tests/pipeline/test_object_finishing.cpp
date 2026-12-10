@@ -21,7 +21,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -489,4 +491,185 @@ TEST(ObjectFinishing, FinishContextSeesProvenanceAndJoinKey) {
     outside.setLayer(kLayer);
     EXPECT_FALSE(filter.emitTagged(outside, 80, 0));
     EXPECT_EQ(producer.seen.size(), 4u);
+}
+
+namespace {
+
+const LayerId kRawLayer{4};
+
+// The inverse of ObjectId's (y << 31) | x anchor packing.
+Point64 unpackAnchor(int64_t packed) {
+    return Point64{packed & ((int64_t{1} << 31) - 1), packed >> 31};
+}
+
+// One Byte plane of zeros: the auxiliary a tagging producer names.
+class ZeroSource : public TileRasterSource {
+public:
+    void fillTile(BlockView& out) override {
+        for (int64_t y = 0; y < out.height(); ++y) {
+            std::memset(static_cast<uint8_t*>(out.planeData(0)) + y * out.planeRowStrideBytes(0), 0,
+                        static_cast<size_t>(out.width()));
+        }
+    }
+    DataType planeType() const override { return DataType::Byte; }
+    int32_t planeCount() const override { return 1; }
+};
+
+// An object sink noting, in a flag shared with an edge sink, that it was flushed.
+class FlaggingObjectSink : public ts::CollectingObjectSink {
+public:
+    explicit FlaggingObjectSink(std::atomic<bool>& flushed) : flushed_(flushed) {}
+    void flush() override { flushed_ = true; }
+
+private:
+    std::atomic<bool>& flushed_;
+};
+
+// An edge sink keeping every derived-from pair and whether the object sink had
+// been flushed when each arrived.
+class CountingEdgeSink : public EdgeSink {
+public:
+    explicit CountingEdgeSink(const std::atomic<bool>* objectsFlushed = nullptr) : objectsFlushed_(objectsFlushed) {}
+    void assertParent(ObjectId, ObjectId) override {}
+    void assertDerivedFrom(ObjectId derived, ObjectId primitive) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        derivedFrom.emplace_back(derived, primitive);
+        afterObjectFlush.push_back(objectsFlushed_ != nullptr && objectsFlushed_->load());
+    }
+    void flush() override { flushed = true; }
+    int64_t assertedCount() const override { return static_cast<int64_t>(derivedFrom.size()); }
+
+    std::vector<std::pair<ObjectId, ObjectId>> derivedFrom;
+    std::vector<bool> afterObjectFlush;
+    bool flushed = false;
+
+private:
+    const std::atomic<bool>* objectsFlushed_;
+    std::mutex mutex_;
+};
+
+// Four foreground runs, one per row, in a 200 x 100 Byte scene.
+double fourRuns(int, int64_t x, int64_t y) {
+    const bool run = (y == 10 && x >= 10 && x < 20) || (y == 20 && x >= 30 && x < 40) ||
+                     (y == 30 && x >= 50 && x < 60) || (y == 40 && x >= 70 && x < 80);
+    return run ? 255.0 : 0.0;
+}
+
+std::shared_ptr<slideio::Scene> runScene() {
+    ts::registerTestOperations();
+    return ts::makeSyntheticScene({{200, 100, 0, 0}}, {slideio::DataType::DT_Byte}, fourRuns);
+}
+
+PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false) {
+    OperationParameters parameters;
+    parameters.setInt("provenance", provenance);
+    parameters.setInt("tagged", tagged);
+    parameters.setBool("untraced", untraced);
+    PipelineSpec spec;
+    spec.operation("test.tagging", parameters);
+    return spec;
+}
+
+std::vector<std::pair<ObjectId, ObjectId>> sortedEdges(std::vector<std::pair<ObjectId, ObjectId>> edges) {
+    std::sort(edges.begin(), edges.end(),
+              [](const std::pair<ObjectId, ObjectId>& a, const std::pair<ObjectId, ObjectId>& b) {
+                  return a.first < b.first;
+              });
+    return edges;
+}
+
+} // namespace
+
+TEST(Provenance, StoredTaggedObjectsGetOneEdgeEach) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    CountingEdgeSink edges;
+    // The first three runs are tagged 5, 6 and 7; the fourth is untagged.
+    Pipeline p(scene, config(256), taggingSpec(5, 3));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+
+    ASSERT_EQ(sink.emittedCount(), 4);
+    const std::vector<std::pair<ObjectId, ObjectId>> expected{
+        {ObjectId::fromAnchor(kLayer, Point64{10, 10}), ObjectId::fromAnchor(kRawLayer, unpackAnchor(5))},
+        {ObjectId::fromAnchor(kLayer, Point64{30, 20}), ObjectId::fromAnchor(kRawLayer, unpackAnchor(6))},
+        {ObjectId::fromAnchor(kLayer, Point64{50, 30}), ObjectId::fromAnchor(kRawLayer, unpackAnchor(7))},
+    };
+    const auto actual = sortedEdges(edges.derivedFrom);
+    ASSERT_EQ(actual.size(), expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        EXPECT_TRUE(actual[i].first == expected[i].first) << "edge " << i;
+        EXPECT_TRUE(actual[i].second == expected[i].second) << "edge " << i;
+    }
+    EXPECT_EQ(p.provenanceEdgeCount(), 3);
+    EXPECT_TRUE(edges.flushed);
+
+    // A second run starts from an empty buffer: three more edges, not six.
+    p.runInto(sink, nullptr, CancellationToken());
+    EXPECT_EQ(edges.derivedFrom.size(), 6u);
+    EXPECT_EQ(p.provenanceEdgeCount(), 3);
+
+    // Untagged objects get no edge.
+    CountingEdgeSink none;
+    Pipeline untagged(scene, config(256), taggingSpec(-1, -1));
+    untagged.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&none);
+    ts::CollectingObjectSink untaggedSink;
+    untagged.runInto(untaggedSink, nullptr, CancellationToken());
+    EXPECT_EQ(untaggedSink.emittedCount(), 4);
+    EXPECT_TRUE(none.derivedFrom.empty());
+    EXPECT_EQ(untagged.provenanceEdgeCount(), 0);
+}
+
+TEST(Provenance, ProducerWithoutABindingAssertsNoEdge) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(256), taggingSpec(5, -1, true));
+    p.bindLayer("objects", kLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+    EXPECT_EQ(sink.emittedCount(), 4);
+    EXPECT_TRUE(edges.derivedFrom.empty());
+    EXPECT_EQ(p.provenanceEdgeCount(), 0);
+}
+
+TEST(Provenance, EdgesAreAssertedAfterTheObjectFlush) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    std::atomic<bool> objectsFlushed{false};
+    CountingEdgeSink edges(&objectsFlushed);
+    Pipeline p(scene, config(64), taggingSpec(5, -1));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    FlaggingObjectSink sink(objectsFlushed);
+    p.runInto(sink, nullptr, CancellationToken());
+    ASSERT_EQ(edges.afterObjectFlush.size(), 4u);
+    for (size_t i = 0; i < edges.afterObjectFlush.size(); ++i) {
+        EXPECT_TRUE(edges.afterObjectFlush[i]) << "edge " << i << " was asserted before the object flush";
+    }
+    EXPECT_TRUE(edges.flushed);
+}
+
+TEST(Provenance, UnboundProvenanceBindingIsRefusedAtValidate) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    for (const bool boundWithoutLayer : {false, true}) {
+        SCOPED_TRACE(boundWithoutLayer ? "bound without a layer" : "not bound");
+        Pipeline p(scene, config(256), taggingSpec(5, -1));
+        p.bindLayer("objects", kLayer);
+        if (boundWithoutLayer) {
+            p.auxiliaryRaster("raw", &raw);
+        }
+        try {
+            p.validate();
+            FAIL() << "validate() accepted an unbound provenance binding";
+        } catch (const InvalidArgumentError& e) {
+            const std::string message = e.what();
+            EXPECT_NE(message.find("test.tagging"), std::string::npos) << message;
+            EXPECT_NE(message.find("\"raw\""), std::string::npos) << message;
+        }
+    }
+    // A producer naming no binding needs none.
+    Pipeline untraced(scene, config(256), taggingSpec(5, -1, true));
+    untraced.bindLayer("objects", kLayer);
+    EXPECT_NO_THROW(untraced.validate());
 }

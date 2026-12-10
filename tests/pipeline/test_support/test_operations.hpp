@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4, UR-SEG-11
 #pragma once
 
 // Operations the pipeline tests run, written against the public headers only,
@@ -275,6 +275,36 @@ private:
     int64_t perTile_;
 };
 
+/// "test.tagging": PerChannel, Byte, halo 0, produces objects, output Byte: a copy of
+/// the tile. Emits one object per foreground run (a maximal horizontal run of
+/// non-zero samples in one row of the tile), in raster order: a one-pixel-high
+/// rectangle in level-0 coordinates, through OperationContext::emitObject().
+/// The i-th run of a tile (from 0) is tagged int parameter "provenance" + i while
+/// i is below int parameter "tagged" (default: every run), and -1 after; a
+/// "provenance" of -1 (the default) tags none. provenanceBinding() is "raw",
+/// or null when bool parameter "untraced" is true (default false).
+class TaggingOperation : public Operation {
+public:
+    explicit TaggingOperation(const OperationParameters& parameters);
+    const char* name() const override;
+    ChannelArity arity() const override;
+    bool requiresUniformTypes() const override;
+    DataTypeSet supportedTypes() const override;
+    Halo halo() const override;
+    DataType outputType(DataType inputType) const override;
+    const OperationParameters& parameters() const override;
+    void apply(OperationContext& context) override;
+    bool producesObjects() const override;
+    bool finishesObjects() const override;
+    const char* provenanceBinding() const override;
+
+private:
+    OperationParameters parameters_;
+    int64_t provenance_ = -1;
+    int64_t tagged_ = -1;
+    bool untraced_ = false;
+};
+
 /// A factory whose declarations are read from a prototype operation built from
 /// default parameters, so they describe the operation create() returns for
 /// default parameters. The catalog's create() compares only the
@@ -316,7 +346,8 @@ OperationFactoryPtr makeWholeLevelFactory();
 OperationFactoryPtr makeJointUniformFactory();
 OperationFactoryPtr makeFloatOnlyFactory();
 OperationFactoryPtr makeWorkingSetFactory();
-/// Registers the seven factories above, skipping any already registered.
+OperationFactoryPtr makeTaggingFactory();
+/// Registers the factories above, skipping any already registered.
 void registerTestOperations();
 
 } // namespace slideio::processor::testing_support

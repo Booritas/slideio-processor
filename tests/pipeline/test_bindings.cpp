@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-1, UR-RES-5, UR-PIX-6
+// Requirements: UR-EXE-1, UR-RES-5, UR-PIX-6, UR-SEG-11
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
@@ -137,6 +137,7 @@ struct Seen {
     DataType auxType = DataType::Unknown;
     int64_t auxFirst = -1, auxLast = -1, auxFirst1 = -1;
     bool unboundIsNull = false;
+    LayerId auxLayer, unboundLayer{1};
 };
 
 std::mutex gMutex;
@@ -193,6 +194,8 @@ public:
             s.auxFirst1 = sampleOf(*aux, 1, 0, 0);
         }
         s.unboundIsNull = context.auxiliary("other") == nullptr;
+        s.auxLayer = context.auxiliaryLayer("coarse");
+        s.unboundLayer = context.auxiliaryLayer("other");
         if (assert_ == 1) {
             const ObjectId child = ObjectId::fromAnchor(LayerId(1), Point64{3, 4});
             const ObjectId parent = ObjectId::fromAnchor(LayerId(1), Point64{5, 6});
@@ -395,6 +398,45 @@ TEST(Bindings, AuxiliaryReplaceAndRemove) {
     EXPECT_THROW(p.auxiliaryRaster("", &first), InvalidArgumentError);
     EXPECT_THROW(p.auxiliaryRaster(nullptr, nullptr), InvalidArgumentError);
     EXPECT_THROW(p.auxiliaryRaster("", nullptr), InvalidArgumentError);
+}
+
+TEST(Bindings, AuxiliaryRasterRecordsItsLayer) {
+    registerProbes();
+    auto scene = pyramidScene();
+    PipelineSpec spec;
+    spec.operation("test.B6.probe", probeParams(0, 1));
+    PatternSource coarse;
+    Pipeline p(scene, config(500), spec);
+
+    p.auxiliaryRaster("coarse", &coarse, LayerId(9));
+    takeSeen();
+    p.run(nullptr, CancellationToken());
+    std::vector<Seen> seen = takeSeen();
+    ASSERT_FALSE(seen.empty());
+    for (const Seen& s : seen) {
+        EXPECT_TRUE(s.hasAuxiliary);
+        EXPECT_TRUE(s.auxLayer == LayerId(9));
+        EXPECT_FALSE(s.unboundLayer.isValid()) << "an unknown name has an invalid layer";
+    }
+
+    // The two-argument form binds the same name without a layer.
+    p.auxiliaryRaster("coarse", &coarse);
+    p.run(nullptr, CancellationToken());
+    seen = takeSeen();
+    ASSERT_FALSE(seen.empty());
+    for (const Seen& s : seen) {
+        EXPECT_TRUE(s.hasAuxiliary);
+        EXPECT_FALSE(s.auxLayer.isValid());
+    }
+
+    // Removing the binding removes its layer.
+    p.auxiliaryRaster("coarse", &coarse, LayerId(9));
+    p.auxiliaryRaster("coarse", nullptr);
+    p.run(nullptr, CancellationToken());
+    for (const Seen& s : takeSeen()) {
+        EXPECT_FALSE(s.hasAuxiliary);
+        EXPECT_FALSE(s.auxLayer.isValid());
+    }
 }
 
 TEST(Bindings, EdgeAndAnnotationSinksReachOperations) {

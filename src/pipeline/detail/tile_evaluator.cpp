@@ -326,6 +326,7 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
         for (size_t a = 0; a < bindings_.auxiliaries.size(); ++a) {
             state.auxiliaries.emplace_back(bindings_.auxiliaries[a].first, &auxiliaryViews[a]);
         }
+        state.auxiliaryLayers = &plan_.auxiliaryLayers;
         state.sourceInput = &sourceView;
         state.targetLayer = plan_.targetLayers[k];
         state.level = plan_.level;

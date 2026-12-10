@@ -35,6 +35,9 @@ struct OperationContextState {
     EdgeSink* edgeSink = nullptr;
     AnnotationSink* annotationSink = nullptr;
     std::vector<std::pair<std::string, const BlockView*>> auxiliaries;
+    /// The layers the auxiliaries were bound with, by name (RunPlan::auxiliaryLayers);
+    /// null reads as none.
+    const std::vector<std::pair<std::string, LayerId>>* auxiliaryLayers = nullptr;
     LayerId targetLayer;
     int32_t level = 0;
     Rect64 tileRectAtLevel{0, 0, 0, 0}, haloRectAtLevel{0, 0, 0, 0}, tileRect{0, 0, 0, 0},

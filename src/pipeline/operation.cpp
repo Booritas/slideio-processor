@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-SEG-3, UR-SEG-5, UR-SEG-7
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11
 #include <slideio/processor/pipeline/operation.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -75,6 +75,10 @@ bool Operation::objectsAreEightConnected() const {
 
 bool Operation::finishesObjects() const {
     return true;
+}
+
+const char* Operation::provenanceBinding() const {
+    return nullptr;
 }
 
 } // namespace slideio::processor

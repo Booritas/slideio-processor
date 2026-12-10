@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-1, UR-IMG-5, UR-STG-3
+// Requirements: UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-11
 #pragma once
 
 #include <pipeline/detail/level_table.hpp>
@@ -44,6 +44,9 @@ public:
     AnnotationSink* annotationSink = nullptr;
     RasterSink* rasterSink = nullptr;
     std::vector<std::pair<std::string, TileRasterSource*>> auxiliaries; ///< In binding order, names unique.
+    /// The layers auxiliaries were bound with, by name: only valid layers, names
+    /// unique; a name absent here is bound without a layer (an invalid one).
+    std::vector<std::pair<std::string, LayerId>> auxiliaryLayers;
     TileMaskSource* maskSource = nullptr;
     std::vector<std::pair<std::string, LayerId>> layers;          ///< In binding order, names unique.
     std::string stageName = "pipeline";
@@ -67,6 +70,14 @@ public:
     /// accumulated global-context instances in their positions. Set when a run
     /// starts; empty before the first. Never read by a run.
     std::vector<OperationPtr> lastRunOperations;
+
+    /// The (stored object, provenance tag) pairs of the current run, buffered by the
+    /// finishing sink when an edge sink is bound and turned into derived-from edges
+    /// after the object flush. Cleared when a run starts and after the edges are
+    /// asserted. Outside the memory budget: 16 bytes per tagged object kept.
+    std::vector<std::pair<ObjectId, int64_t>> provenanceBuffer;
+    /// The derived-from edges the last run asserted; reset when a run starts.
+    int64_t provenanceEdges = 0;
 
     /// What levelCount(), rect(), readBlock() and asScene() evaluate through: built
     /// under `lazyMutex` from a snapshot of the bindings and set only when the build
@@ -106,6 +117,7 @@ struct PipelineSnapshot {
     MemoryBudgetPtr budget;                        ///< Never null.
     std::string stageName;
     double pixelSizeMicrons = 0.0;                 ///< The override; 0: the scene's own.
+    std::vector<std::pair<std::string, LayerId>> auxiliaryLayers;  ///< As Pipeline::Impl's.
 };
 
 /// The engine's way into a Pipeline's state (the executor and tests use it), so
@@ -130,7 +142,8 @@ struct PipelineAccess {
         const Pipeline::Impl& impl = *pipeline.impl_;
         return PipelineSnapshot{impl.plan,       impl.scene,  impl.config,      impl.spec,
                                 impl.reader,     impl.selector, impl.levels,  impl.auxiliaries,
-                                impl.maskSource, impl.layers, impl.budget,    impl.stageName, impl.pixelSizeMicrons};
+                                impl.maskSource, impl.layers, impl.budget,    impl.stageName, impl.pixelSizeMicrons,
+                                impl.auxiliaryLayers};
     }
 };
 

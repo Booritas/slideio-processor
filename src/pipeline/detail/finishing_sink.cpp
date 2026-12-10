@@ -57,6 +57,7 @@ bool FinishingSink::emitTagged(const ObjectRecord& record, int64_t provenance, i
         const bool kept = provenance == -1 ? target_.emitKept(record) : target_.emitTagged(record, provenance, joinKey);
         if (kept) {
             ++emitted_;
+            trace(record.id(), provenance);
         }
         return kept;
     }
@@ -99,8 +100,31 @@ bool FinishingSink::pass(ObjectRecord& record, int64_t provenance, int64_t joinK
         provenance == -1 ? target_.emitOwned(std::move(record)) : target_.emitTagged(record, provenance, joinKey);
     if (kept) {
         ++emitted_;
+        // An untagged record was moved from, but is never traced.
+        if (provenance != -1) {
+            trace(record.id(), provenance);
+        }
     }
     return kept;
+}
+
+void FinishingSink::traceProvenance(std::vector<std::pair<ObjectId, int64_t>>* buffer,
+                                    std::vector<LayerId> layers) {
+    std::lock_guard<std::mutex> lock(provenanceMutex_);
+    provenanceBuffer_ = buffer;
+    tracedLayers_ = std::move(layers);
+}
+
+void FinishingSink::trace(ObjectId id, int64_t provenance) {
+    if (provenance == -1) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(provenanceMutex_);
+    if (provenanceBuffer_ == nullptr ||
+        std::find(tracedLayers_.begin(), tracedLayers_.end(), id.layer()) == tracedLayers_.end()) {
+        return;
+    }
+    provenanceBuffer_->emplace_back(id, provenance);
 }
 
 void FinishingSink::flush() { target_.flush(); }

@@ -464,6 +464,7 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
     impl_->completed = 0;
     impl_->total = total;
     state.counters.reset();
+    state.provenanceBuffer.clear();
 
     // Each run accumulates into fresh instances of its own, never on top of an
     // earlier run's and never in the plan: the run applies the plan's operations
@@ -511,6 +512,19 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
     }
     detail::FinishingSink finishing(sink, std::move(producers), pixelSizeMicrons, plan.level,
                                     plan.levelScale, &state.counters.droppedByFilter);
+    // With an edge sink, the tagged objects of producers naming a provenance
+    // binding are buffered for Pipeline::runInto() to turn into derived-from edges.
+    if (state.edgeSink != nullptr) {
+        std::vector<LayerId> traced;
+        for (size_t k = 0; k < operations.size(); ++k) {
+            if (plan.provenanceLayers[k].isValid()) {
+                traced.push_back(plan.targetLayers[k]);
+            }
+        }
+        if (!traced.empty()) {
+            finishing.traceProvenance(&state.provenanceBuffer, std::move(traced));
+        }
+    }
 
     detail::Bindings bindings;
     bindings.objectSink = &finishing;

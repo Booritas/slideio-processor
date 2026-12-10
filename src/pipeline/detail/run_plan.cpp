@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-3
+// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-3, UR-SEG-11
 #include <pipeline/detail/run_plan.hpp>
 
 #include <pipeline/detail/type_contract.hpp>
@@ -215,6 +215,30 @@ std::vector<LayerId> resolveTargetLayers(const std::vector<OperationPtr>& operat
     return targets;
 }
 
+// The layer behind each producer's provenance binding: a producer naming a
+// binding needs it bound with a layer, which its tags' anchors lie on.
+std::vector<LayerId> resolveProvenanceLayers(const std::vector<OperationPtr>& operations,
+                                             const std::vector<std::pair<std::string, LayerId>>& auxiliaryLayers) {
+    std::vector<LayerId> layers;
+    for (const OperationPtr& op : operations) {
+        const char* binding = op->producesObjects() ? op->provenanceBinding() : nullptr;
+        if (binding == nullptr) {
+            layers.emplace_back();
+            continue;
+        }
+        const auto found = std::find_if(auxiliaryLayers.begin(), auxiliaryLayers.end(),
+                                        [binding](const std::pair<std::string, LayerId>& a) {
+                                            return a.first == binding;
+                                        });
+        if (found == auxiliaryLayers.end()) {
+            invalid(op->name(), std::string("the operation's provenance binding \"") + binding +
+                                    "\" is not bound to an auxiliary raster with a layer");
+        }
+        layers.push_back(found->second);
+    }
+    return layers;
+}
+
 // An operation producing objects finds its seams on its own tile rect, which a
 // later operation's halo would grow: no operation with a halo may follow it.
 void checkNothingGrowsObjectTiles(const std::vector<OperationPtr>& operations) {
@@ -314,6 +338,9 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     std::vector<LayerId> targetLayers = resolveTargetLayers(operations, spec, *inputs.layers);
     checkNothingGrowsObjectTiles(operations);
     checkPerChannelProducersGetOnePlane(operations, planeTypes);
+    std::vector<std::pair<std::string, LayerId>> auxiliaryLayers =
+        inputs.auxiliaryLayers != nullptr ? *inputs.auxiliaryLayers : std::vector<std::pair<std::string, LayerId>>();
+    std::vector<LayerId> provenanceLayers = resolveProvenanceLayers(operations, auxiliaryLayers);
 
     // Bound auxiliary rasters: each declares at least one plane of a type with a size.
     for (const auto& auxiliary : *inputs.auxiliaries) {
@@ -615,7 +642,9 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                    restricted,
                    tileBytes,
                    levelRect,
-                   region};
+                   region,
+                   std::move(provenanceLayers),
+                   std::move(auxiliaryLayers)};
 }
 
 } // namespace slideio::processor::detail

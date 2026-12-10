@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-1, UR-ALG-1, UR-ALG-5, UR-PIX-6, UR-IMG-5, UR-STG-3
+// Requirements: UR-EXE-1, UR-ALG-1, UR-ALG-5, UR-PIX-6, UR-IMG-5, UR-STG-3, UR-SEG-11
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -41,6 +41,31 @@ void bindByName(std::vector<std::pair<std::string, T>>& bindings, const char* na
     } else {
         bindings.emplace_back(name, value);
     }
+}
+
+// Removes the binding of `name`, if any.
+template <typename T>
+void unbindByName(std::vector<std::pair<std::string, T>>& bindings, const char* name) {
+    bindings.erase(std::remove_if(bindings.begin(), bindings.end(),
+                                  [name](const std::pair<std::string, T>& b) { return b.first == name; }),
+                   bindings.end());
+}
+
+// The layer whose anchors the provenance tags of objects stored in `layer` refer to:
+// the provenance layer of the operation producing `layer`, or an invalid one.
+LayerId provenanceLayerOf(const detail::RunPlan& plan, LayerId layer) {
+    for (size_t k = 0; k < plan.targetLayers.size(); ++k) {
+        if (plan.targetLayers[k] == layer) {
+            return plan.provenanceLayers[k];
+        }
+    }
+    return LayerId();
+}
+
+// The anchor packed as (y << 31) | x (ObjectId::anchorPacked()).
+Point64 unpackAnchor(int64_t packed) {
+    constexpr int64_t kXMask = (int64_t{1} << 31) - 1;
+    return Point64{packed & kXMask, packed >> 31};
 }
 
 // The object sink of run(): counts what it is given and keeps nothing. Workers
@@ -105,17 +130,21 @@ Pipeline& Pipeline::rasterSink(RasterSink* sink) {
 }
 
 Pipeline& Pipeline::auxiliaryRaster(const char* name, TileRasterSource* source) {
+    return auxiliaryRaster(name, source, LayerId());
+}
+
+Pipeline& Pipeline::auxiliaryRaster(const char* name, TileRasterSource* source, LayerId layer) {
     requireName(name, "auxiliaryRaster");
     impl_->bindingsChanged();
+    // Only valid layers are recorded: a name bound without one, or removed, has none.
+    unbindByName(impl_->auxiliaryLayers, name);
     if (source == nullptr) {
-        auto& bindings = impl_->auxiliaries;
-        bindings.erase(std::remove_if(bindings.begin(), bindings.end(),
-                                      [name](const std::pair<std::string, TileRasterSource*>& b) {
-                                          return b.first == name;
-                                      }),
-                       bindings.end());
+        unbindByName(impl_->auxiliaries, name);
     } else {
         bindByName(impl_->auxiliaries, name, source);
+        if (layer.isValid()) {
+            bindByName(impl_->auxiliaryLayers, name, layer);
+        }
     }
     return *this;
 }
@@ -195,6 +224,7 @@ std::shared_ptr<slideio::Scene> Pipeline::asScene() const {
 void Pipeline::runInto(ObjectSink& sink, ProgressObserver* progress, const CancellationToken& token) {
     validate();
     Impl& impl = *impl_;
+    impl.provenanceEdges = 0;
     {
         // The pool lives for this run only: its destructor joins every thread, on
         // the failure path too.
@@ -204,9 +234,18 @@ void Pipeline::runInto(ObjectSink& sink, ProgressObserver* progress, const Cance
         pool.shutdown();
     }
 
-    // On success only, in this order.
+    // On success only, in this order. The derived-from edges of tagged objects
+    // follow the object flush, so each names an object already flushed.
     sink.flush();
     if (impl.edgeSink != nullptr) {
+        std::vector<std::pair<ObjectId, int64_t>> tagged;
+        tagged.swap(impl.provenanceBuffer);
+        for (const std::pair<ObjectId, int64_t>& entry : tagged) {
+            const LayerId primitiveLayer = provenanceLayerOf(*impl.plan, entry.first.layer());
+            impl.edgeSink->assertDerivedFrom(entry.first,
+                                             ObjectId::fromAnchor(primitiveLayer, unpackAnchor(entry.second)));
+            ++impl.provenanceEdges;
+        }
         impl.edgeSink->flush();
     }
     if (impl.annotationSink != nullptr) {
@@ -225,6 +264,8 @@ void Pipeline::run(ProgressObserver* progress, const CancellationToken& token) {
 int64_t Pipeline::truncatedObjectCount() const noexcept { return impl_->counters.truncatedObjects.load(); }
 
 int64_t Pipeline::droppedPixelCount() const noexcept { return impl_->counters.droppedPixels.load(); }
+
+int64_t Pipeline::provenanceEdgeCount() const noexcept { return impl_->provenanceEdges; }
 
 int32_t Pipeline::levelCount() const { return lazySource(*this)->levelCount(); }
 
@@ -262,7 +303,7 @@ void Pipeline::validate() const {
     detail::RunPlanInputs inputs{&impl.spec,          &impl.config,  &channelTypes,
                                  impl.selector.get(), &impl.levels,  &impl.layers,
                                  &impl.auxiliaries,   impl.maskSource != nullptr,
-                                 impl.budget->ceilingBytes()};
+                                 impl.budget->ceilingBytes(), &impl.auxiliaryLayers};
     // A new plan is swapped in; a plan a run or a snapshot still holds is never touched.
     impl.plan = std::make_shared<const detail::RunPlan>(detail::buildRunPlan(inputs));
 }
