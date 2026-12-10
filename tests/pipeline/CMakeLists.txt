@@ -37,6 +37,7 @@ add_executable(slideio_processor_pipeline_tests
     test_accumulated_state_over.cpp
     test_backend.cpp
     test_bindings.cpp
+    test_block_chain.cpp
     test_executor.cpp
     test_fragment_merge.cpp
     test_global_context.cpp
@@ -64,6 +65,7 @@ add_executable(slideio_processor_pipeline_tests
     $<TARGET_OBJECTS:pipeline_public_only>
     # Not exported from the library, so compiled into the test directly
     # (fragment_merge.cpp and parameters_json.cpp come with the test-support library).
+    ${PROJECT_SOURCE_DIR}/src/pipeline/detail/chain_step.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/combine_partials.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/finishing_sink.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/half.cpp
@@ -102,6 +104,7 @@ add_library(pipeline_headers_are_opencv_free OBJECT
     header_check/check_algorithm_segment_label_image.cpp
     header_check/check_algorithm_segment_segment.cpp
     header_check/check_backend.cpp
+    header_check/check_block_chain.cpp
     header_check/check_executor.cpp
     header_check/check_export.cpp
     header_check/check_operation.cpp

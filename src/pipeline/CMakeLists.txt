@@ -1,5 +1,6 @@
 add_library(slideio-processor-pipeline OBJECT
     backend.cpp
+    block_chain.cpp
     level_selector.cpp
     operation.cpp
     operation_context.cpp
@@ -12,6 +13,7 @@ add_library(slideio-processor-pipeline OBJECT
     standard_measurements.cpp
     tile_grid.cpp
     executor.cpp
+    detail/chain_step.cpp
     detail/combine_partials.cpp
     detail/finishing_sink.cpp
     detail/fragment_merge.cpp

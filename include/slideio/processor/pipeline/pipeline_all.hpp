@@ -1,3 +1,4 @@
+// Requirements: UR-API-2, UR-SEG-11
 #pragma once
 
 /**
@@ -6,7 +7,7 @@
  *
  * Including this file is equivalent to including each header under
  * slideio/processor/pipeline/ individually: export.hpp, backend.hpp,
- * operation.hpp, operation_parameters.hpp, operation_catalog.hpp,
+ * block_chain.hpp, operation.hpp, operation_parameters.hpp, operation_catalog.hpp,
  * pipeline_spec.hpp, tile_grid.hpp, reduction.hpp, standard_measurements.hpp,
  * seam_merger.hpp, executor.hpp and pipeline.hpp. The name pipeline.hpp
  * belongs to the Pipeline class, so the umbrella is pipeline_all.hpp.
@@ -14,10 +15,11 @@
  * Like every public pipeline header, it pulls in no OpenCV header.
  *
  * Thread-safety: not applicable (declarations only).
- * Requirements: UR-API-2.
+ * Requirements: UR-API-2, UR-SEG-11.
  */
 
 #include <slideio/processor/pipeline/backend.hpp>
+#include <slideio/processor/pipeline/block_chain.hpp>
 #include <slideio/processor/pipeline/executor.hpp>
 #include <slideio/processor/pipeline/export.hpp>
 #include <slideio/processor/pipeline/operation.hpp>

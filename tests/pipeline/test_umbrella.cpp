@@ -1,4 +1,4 @@
-// Requirements: UR-API-2
+// Requirements: UR-API-2, UR-SEG-11
 #include <slideio/processor/pipeline/pipeline_all.hpp>
 
 #include <gtest/gtest.h>
@@ -12,6 +12,7 @@ using namespace slideio::processor;
 // One name from each public pipeline header, reached through the umbrella alone.
 TEST(PipelineUmbrella, ExposesTheWholeModule) {
     EXPECT_STREQ(Backend::instance().name(), "OpenCV");                     // backend.hpp
+    EXPECT_TRUE(BlockChain().empty());                                      // block_chain.hpp
     (void)sizeof(WorkerPool);                                               // executor.hpp
     (void)sizeof(TileExecutor);                                             // executor.hpp
     EXPECT_TRUE(Halo::none().isEmpty());                                    // operation.hpp

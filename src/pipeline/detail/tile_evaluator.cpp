@@ -1,6 +1,7 @@
 // Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-3, UR-SEG-11
 #include <pipeline/detail/tile_evaluator.hpp>
 
+#include <pipeline/detail/chain_step.hpp>
 #include <pipeline/detail/fragment_merge.hpp>
 #include <core/detail/level_mapping.hpp>
 #include <pipeline/detail/operation_context_state.hpp>
@@ -11,7 +12,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cstring>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -20,10 +20,6 @@
 namespace slideio::processor::detail {
 
 namespace {
-
-Rect64 grow(const Rect64& r, const Halo& h) {
-    return Rect64{r.x - h.left, r.y - h.top, r.width + h.left + h.right, r.height + h.top + h.bottom};
-}
 
 bool holds(const Rect64& r, Point64 p) {
     return p.x >= r.x && p.y >= r.y && p.x - r.x < r.width && p.y - r.y < r.height;
@@ -101,63 +97,6 @@ bool TileObjectFilter::passed(bool kept) {
 }
 
 namespace {
-
-// Plane `plane` of `view` as a view of its own.
-BlockView singlePlane(const BlockView& view, int32_t plane) {
-    const BlockPlane p{view.planeData(plane), view.planeType(plane), view.planeRowStrideBytes(plane),
-                       view.planeSourceChannel(plane)};
-    return BlockView(view.width(), view.height(), view.slideRect(), view.level(), &p, 1);
-}
-
-// The part of `buffers`, which cover `bufferRect`, lying over `rect` (inside it), as a
-// view of its own: same memory, offset and stride, and the edge-mapped slideRect of `rect`.
-BlockView subView(PlaneBuffers& buffers, const Rect64& bufferRect, const Rect64& rect, int32_t level,
-                  double levelScale) {
-    std::vector<BlockPlane> planes;
-    for (int32_t plane = 0; plane < buffers.planeCount(); ++plane) {
-        const int64_t size = dataTypeSizeBytes(buffers.planeType(plane));
-        const int64_t stride = buffers.rowStrideBytes(plane);
-        uint8_t* first = buffers.planeData(plane) + (rect.y - bufferRect.y) * stride + (rect.x - bufferRect.x) * size;
-        planes.push_back(BlockPlane{first, buffers.planeType(plane), stride, buffers.sourceChannel(plane)});
-    }
-    return BlockView(rect.width, rect.height, rectToLevel0(rect, levelScale), level, planes.data(),
-                     static_cast<int32_t>(planes.size()));
-}
-
-// Zeroes every sample of `buffers`, which cover `rect`, lying outside `extent`, so
-// a later operation reads beyond the level exactly as it reads the source there.
-void zeroOutside(PlaneBuffers& buffers, const Rect64& rect, const Rect64& extent) {
-    const Rect64 keep = rect.intersected(extent);
-    for (int32_t plane = 0; plane < buffers.planeCount(); ++plane) {
-        const int64_t size = dataTypeSizeBytes(buffers.planeType(plane));
-        const int64_t stride = buffers.rowStrideBytes(plane);
-        uint8_t* data = buffers.planeData(plane);
-        for (int64_t y = 0; y < rect.height; ++y) {
-            uint8_t* row = data + y * stride;
-            const int64_t levelY = rect.y + y;
-            if (keep.isEmpty() || levelY < keep.y || levelY >= keep.y + keep.height) {
-                std::memset(row, 0, static_cast<size_t>(stride));
-                continue;
-            }
-            const int64_t from = keep.x - rect.x;
-            const int64_t to = from + keep.width;
-            std::memset(row, 0, static_cast<size_t>(from * size));
-            std::memset(row + to * size, 0, static_cast<size_t>((rect.width - to) * size));
-        }
-    }
-}
-
-// The scene channel each output plane of operation `op` reports: a PerChannel
-// plane keeps its input plane's; plane j of a Joint output reports input plane j's,
-// or the last input plane's when there are fewer.
-std::vector<int32_t> outputChannels(const PlaneBuffers& input, size_t outputCount) {
-    std::vector<int32_t> channels;
-    for (size_t j = 0; j < outputCount; ++j) {
-        const int32_t from = static_cast<int32_t>(std::min(j, static_cast<size_t>(input.planeCount() - 1)));
-        channels.push_back(input.sourceChannel(from));
-    }
-    return channels;
-}
 
 template <typename T>
 T& required(T* binding, const char* what) {
@@ -249,7 +188,7 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
     Rect64 sourceRect = applied;
     for (size_t k = end; k-- > 0;) {
         outputRects[k] = sourceRect;
-        sourceRect = grow(sourceRect, operations[k]->halo());
+        sourceRect = growByHalo(sourceRect, operations[k]->halo());
     }
 
     // The samples as read stay alive for the whole chain: each operation sees them
@@ -354,21 +293,7 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
         if (runningOperation != nullptr) {
             *runningOperation = op.name();
         }
-        if (op.arity() == ChannelArity::PerChannel) {
-            for (int32_t plane = 0; plane < inputView.planeCount(); ++plane) {
-                const BlockView in = singlePlane(inputView, plane);
-                BlockView out = accumulates ? BlockView() : singlePlane(outputView, plane);
-                OperationContextState planeState = state;
-                planeState.input = &in;
-                planeState.output = accumulates ? nullptr : &out;
-                call(*makeOperationContext(std::move(planeState)));
-            }
-        } else {
-            BlockView out = outputView;
-            state.input = &inputView;
-            state.output = accumulates ? nullptr : &out;
-            call(*makeOperationContext(std::move(state)));
-        }
+        applyStep(op.arity(), std::move(state), inputView, accumulates ? nullptr : &outputView, call);
         if (runningOperation != nullptr) {
             *runningOperation = nullptr;
         }
