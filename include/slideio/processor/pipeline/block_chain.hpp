@@ -275,6 +275,10 @@ public:
      * a copy of its own planes, which the caller counts. Per-call working sets
      * (Operation::workingSetBytesPerTile()) are not included. Saturates at the
      * int64 maximum.
+     *
+     * The figure is for one evaluation at the given input shape. The caller adds
+     * its own block: the planes it hands in as BlockInputs::input and the
+     * output it receives in.
      * @param inputType The type of every input plane.
      * @param planeCount The number of input planes.
      * @return The figure; 0 for an empty chain.
