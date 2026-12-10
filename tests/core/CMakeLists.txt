@@ -5,6 +5,7 @@ add_executable(slideio_processor_core_tests
     test_channel_selection.cpp
     test_control.cpp
     test_error.cpp
+    test_filtered_object_source.cpp
     test_flow.cpp
     test_geojson_reader.cpp
     test_geojson_writer.cpp

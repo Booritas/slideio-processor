@@ -4,6 +4,7 @@ add_library(slideio-processor-core OBJECT
     control.cpp
     data_type.cpp
     error.cpp
+    filtered_object_source.cpp
     geojson_reader.cpp
     geojson_writer.cpp
     geometry.cpp

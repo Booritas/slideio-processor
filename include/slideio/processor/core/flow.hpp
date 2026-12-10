@@ -407,4 +407,28 @@ SLIDEIO_PROCESSOR_DATA_EXPORTS TileRasterSourcePtr makeLayerRasterSource(ObjectS
                                                                          LayerId layer,
                                                                          LayerRasterContent content);
 
+/**
+ * @brief Wraps an ObjectSource so every query is merged into a fixed filter.
+ *
+ * The returned source's query() and count() forward to `inner` the filter's
+ * layer, stage, polygon, label, label filter, attachment, measurement bounds
+ * and visibility, with the tile query's rectangle intersected with the
+ * filter's. The tile query's own layer and visibility are ignored: the
+ * filter's win. A tile query without a rectangle keeps the filter's. When the
+ * two rectangles do not overlap no object can match, so query() yields an
+ * empty cursor and count() returns 0 without touching `inner`. get() forwards
+ * to `inner` unchanged.
+ * @param inner The objects; borrowed, must outlive the returned object.
+ * @param filter The fixed selection; copied. It must name a layer and must not
+ * carry a limit.
+ * @return The filtering source.
+ * @throws InvalidArgumentError When `filter` has no layer or has a limit.
+ * @par Thread-safety
+ * The result is ThreadSafe when `inner` is.
+ * @par Requirements
+ * UR-SEG-11, UR-RES-2
+ */
+SLIDEIO_PROCESSOR_DATA_EXPORTS std::shared_ptr<ObjectSource> makeFilteredObjectSource(ObjectSource& inner,
+                                                                                      const ObjectQuery& filter);
+
 } // namespace slideio::processor
