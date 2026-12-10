@@ -287,7 +287,7 @@ TEST(ConnectedComponents, MeasurementsAnalytic) {
     EXPECT_EQ(measurement(r, "boundingBox.width.um"), 5.0);
     EXPECT_EQ(measurement(r, "boundingBox.height.um"), 3.0);
     EXPECT_FALSE(has(r, "intensity.0.mean"));
-    EXPECT_EQ(r.measurements().count(), 20);
+    EXPECT_EQ(r.measurements().count(), 22);
 
     // Only the selected kinds are kept, whichever path made the operation.
     OperationParameters bag;

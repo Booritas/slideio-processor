@@ -22,6 +22,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -657,8 +658,8 @@ int64_t cellKey(int64_t x, int64_t y) { return (y / 10) * 1000 + x / 10; }
 // least factor, ties to the smaller key), until nothing merges. A region is
 // named by its smallest cell key. Only fusionFactor, which
 // RegionGraph.FusionFactorByHand pins, comes from the module. Returns the
-// regions' pixel counts, sorted.
-std::vector<int64_t> referenceRegionSizes(double scale) {
+// final regions, in key order.
+std::vector<detail::RegionNode> referenceRegions(double scale) {
     namespace sd = slideio::processor::detail;
     sd::GrowthWeights w{};
     w.scale = scale;
@@ -730,12 +731,11 @@ std::vector<int64_t> referenceRegionSizes(double scale) {
             }
         }
         if (rename.empty()) {
-            std::vector<int64_t> sizes;
+            std::vector<sd::RegionNode> finals;
             for (const auto& entry : regions) {
-                sizes.push_back(entry.second.pixels);
+                finals.push_back(entry.second);
             }
-            std::sort(sizes.begin(), sizes.end());
-            return sizes;
+            return finals;
         }
         for (auto& entry : label) {
             const auto it = rename.find(entry.second);
@@ -744,6 +744,16 @@ std::vector<int64_t> referenceRegionSizes(double scale) {
             }
         }
     }
+}
+
+// The final regions' pixel counts, sorted.
+std::vector<int64_t> referenceRegionSizes(double scale) {
+    std::vector<int64_t> sizes;
+    for (const detail::RegionNode& r : referenceRegions(scale)) {
+        sizes.push_back(r.pixels);
+    }
+    std::sort(sizes.begin(), sizes.end());
+    return sizes;
 }
 
 // The objects' areas, sorted; each must be a whole pixel count.
@@ -771,6 +781,37 @@ std::string anchoredRunMessage(const std::shared_ptr<slideio::Scene>& scene, con
 }
 
 } // namespace
+
+TEST(Multiresolution, ShapeMeasurementsEqualTheMergeTerms) {
+    // The merge evaluates l / sqrt(n) and l / (2 (w + h)) per region in level pixels;
+    // the finish step records perimeter / sqrt(area) and perimeter / the box's
+    // perimeter from the level-0 rings. At level 0 with holes kept and no
+    // simplification they are the same numbers, seam-merged regions included.
+    const auto scene = referenceScene();
+    ts::AnchorSource cells([](int64_t x, int64_t y) { return cellKey(x, y); });
+    for (const double scale : {30.0, 300.0}) {
+        SCOPED_TRACE(scale);
+        std::vector<std::array<double, 3>> expected;
+        for (const detail::RegionNode& r : referenceRegions(scale)) {
+            const double n = static_cast<double>(r.pixels);
+            const double l = static_cast<double>(r.perimeter);
+            const double b = 2.0 * static_cast<double>(r.maxX - r.minX + 1 + r.maxY - r.minY + 1);
+            expected.push_back({n, l / std::sqrt(n), l / b});
+        }
+        std::vector<std::array<double, 3>> got;
+        for (const ObjectRecord& o : ts::runWithAnchors(scene, specOf(auxiliary().scale(scale)), 64, cells)) {
+            got.push_back({measurement(o, "area"), measurement(o, "compactness"), measurement(o, "smoothness")});
+        }
+        std::sort(expected.begin(), expected.end());
+        std::sort(got.begin(), got.end());
+        ASSERT_EQ(got.size(), expected.size());
+        for (size_t i = 0; i < got.size(); ++i) {
+            EXPECT_EQ(got[i][0], expected[i][0]) << i;
+            EXPECT_NEAR(got[i][1], expected[i][1], 1e-9 * expected[i][1]) << i;
+            EXPECT_NEAR(got[i][2], expected[i][2], 1e-9 * expected[i][2]) << i;
+        }
+    }
+}
 
 TEST(Multiresolution, SuppliedPartitionMatchesThePublishedDefinition) {
     const auto scene = referenceScene();
