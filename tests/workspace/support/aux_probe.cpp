@@ -1,4 +1,4 @@
-// Requirements: UR-STG-10
+// Requirements: UR-STG-10, UR-SEG-11
 #include "workspace/support/aux_probe.hpp"
 
 #include "pipeline/test_support/test_operations.hpp"
@@ -19,6 +19,7 @@ namespace {
 
 std::mutex gMutex;
 std::map<std::string, int64_t> gTiles;  // tiles on which each binding was seen
+std::map<std::string, int64_t> gForeground;  // nonzero plane-0 samples seen per binding
 
 // Operations have no hook to declare an auxiliary input, so the probe reads the binding by
 // the name its "binding" parameter gives.
@@ -35,9 +36,19 @@ public:
     DataType outputType(DataType) const override { return DataType::Byte; }
     const OperationParameters& parameters() const override { return parameters_; }
     void apply(OperationContext& context) override {
-        if (context.auxiliary(binding_.c_str()) == nullptr) return;
+        const BlockView* aux = context.auxiliary(binding_.c_str());
+        if (aux == nullptr) return;
+        // Plane 0 of a Membership raster is Byte; any other type is counted as zero.
+        int64_t foreground = 0;
+        if (aux->planeCount() > 0 && aux->planeType(0) == DataType::Byte) {
+            for (int64_t y = 0; y < aux->height(); ++y) {
+                const uint8_t* row = static_cast<const uint8_t*>(aux->planeData(0)) + y * aux->planeRowStrideBytes(0);
+                for (int64_t x = 0; x < aux->width(); ++x) foreground += row[x] != 0 ? 1 : 0;
+            }
+        }
         std::lock_guard<std::mutex> lock(gMutex);
         ++gTiles[binding_];
+        gForeground[binding_] += foreground;
     }
 
 private:
@@ -106,12 +117,19 @@ void registerAuxProbe() {
 void resetAuxProbe() {
     std::lock_guard<std::mutex> lock(gMutex);
     gTiles.clear();
+    gForeground.clear();
 }
 
 int64_t auxProbeTiles(const std::string& binding) {
     std::lock_guard<std::mutex> lock(gMutex);
     const auto it = gTiles.find(binding);
     return it == gTiles.end() ? 0 : it->second;
+}
+
+int64_t auxProbeForeground(const std::string& binding) {
+    std::lock_guard<std::mutex> lock(gMutex);
+    const auto it = gForeground.find(binding);
+    return it == gForeground.end() ? 0 : it->second;
 }
 
 } // namespace slideio::processor::testing_support

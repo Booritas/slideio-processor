@@ -1,10 +1,11 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-6
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-6, UR-SEG-11
 #include "core/detail/diagnostics.hpp"
 
 #include <slideio/processor/workspace/stage_runner.hpp>
 
 #include <workspace/detail/run_fault.hpp>
 #include <workspace/detail/run_slot.hpp>
+#include <workspace/detail/stage_record.hpp>
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
@@ -148,6 +149,9 @@ public:
         std::optional<StageDefinition> definition;
         StorePtr store;
         TileMaskSourcePtr mask;  // null when the stage is unrestricted
+        // One per layer-raster binding: the filtering object source of a query-bound
+        // binding, null for a plain one. Declared before `sources`, which borrow them.
+        std::vector<std::shared_ptr<ObjectSource>> filtered;
         std::vector<TileRasterSourcePtr> sources;  // the layer-backed first, then the stored
         std::unique_ptr<Pipeline> pipeline;
     };
@@ -174,8 +178,17 @@ public:
                 prepared.mask = makeLayerMaskSource(store.objects(), source, halfStep);
             }
             for (int32_t i = 0; i < definition.rasterLayerCount(); ++i) {
-                prepared.sources.push_back(makeLayerRasterSource(store.objects(), definition.rasterLayerAt(i),
-                                                                 definition.rasterContentAt(i)));
+                const ObjectQuery& query = definition.rasterQueryAt(i);
+                if (detail::canonicalQueryText(query).empty()) {
+                    prepared.filtered.push_back(nullptr);
+                    prepared.sources.push_back(makeLayerRasterSource(store.objects(), definition.rasterLayerAt(i),
+                                                                     definition.rasterContentAt(i)));
+                } else {
+                    prepared.filtered.push_back(makeFilteredObjectSource(store.objects(), query));
+                    prepared.sources.push_back(makeLayerRasterSource(*prepared.filtered.back(),
+                                                                     definition.rasterLayerAt(i),
+                                                                     definition.rasterContentAt(i)));
+                }
             }
             for (int32_t i = 0; i < definition.readRasterCount(); ++i) {
                 prepared.sources.push_back(store.rasters().sourceFor(definition.readRasterAt(i)));

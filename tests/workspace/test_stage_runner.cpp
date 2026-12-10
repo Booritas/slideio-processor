@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-8, UR-STG-10, UR-STG-11, UR-EXE-1, UR-EXE-4, UR-EXE-5
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-8, UR-STG-10, UR-STG-11, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-11
 #include "pipeline/test_support/executor_support.hpp"
 #include "pipeline/test_support/test_operations.hpp"
 #include "storage/raster_test_util.hpp"
@@ -876,6 +876,36 @@ TEST(StageRunner, LayerAsRasterIsBound) {
     StageRunner(*f.workspace, second).run();
     EXPECT_EQ(f.stages().status(second), StageStatus::Complete);
     EXPECT_GT(testing_support::auxProbeTiles("coarse"), 0);
+}
+
+TEST(StageRunner, LayerAsRasterThroughAQuerySelectsObjects) {
+    testing_support::registerAuxProbe();
+    testing_support::resetAuxProbe();
+    Fixture f;
+    const StageId first = f.stages().declare(blobStage("nuclei", f.nuclei));
+    StageRunner(*f.workspace, first).run();
+
+    // The nine discs are equal in every measurement, so the query selects by position: the
+    // left column of three discs ("left"), with a measurement bound every disc passes.
+    StageDefinition probe("probe");
+    probe.readsLayerAsRaster("all", f.nuclei, LayerRasterContent::Membership)
+        .readsLayerAsRaster("left",
+                            ObjectQuery()
+                                .layer(f.nuclei)
+                                .intersecting(Rect64{0, 0, 200, 600})
+                                .measurementAtLeast("area", 1.0),
+                            LayerRasterContent::Membership);
+    PipelineSpec both = probeChain("all");
+    both.operation("test.ws.auxProbe", OperationParameters().setString("binding", "left"));
+    probe.pipeline(both);
+    const StageId second = f.stages().declare(probe);
+    StageRunner(*f.workspace, second).run();
+
+    EXPECT_EQ(f.stages().status(second), StageStatus::Complete);
+    const int64_t all = testing_support::auxProbeForeground("all");
+    const int64_t left = testing_support::auxProbeForeground("left");
+    EXPECT_GT(left, 0);
+    EXPECT_LT(left, all);
 }
 
 TEST(StageRunner, FlushOrderObjectsEdgesAnnotationsRaster) {
