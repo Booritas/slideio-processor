@@ -126,6 +126,10 @@ TEST(DistanceWeight, NaNGivesZeroAndNegativeKeepsItsSign) {
 
 TEST(DistanceWeight, TiledEqualsSingleTile) {
     const auto pattern = [](int, int64_t x, int64_t y) {
+        // A solid block across the tile seams of every tile size (64, 100, 257), whose distances reach the clamp.
+        if (x >= 20 && x < 290 && y >= 10 && y < 250) {
+            return 7.0;
+        }
         const bool blob = ((x / 9 + y / 7) % 3) != 0;
         const bool speckle = (x * 31 + y * 17) % 53 == 0;
         return blob && !speckle ? 1.0 + static_cast<double>((x * 3 + y) % 50) : 0.0;

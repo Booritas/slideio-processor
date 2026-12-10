@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-11
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -325,6 +325,17 @@ TEST(WorkingSetFilter, DistanceTransformDeclarationBoundsTheMeasuredPeak) {
                            {type});
         expectApplyBounded("distance_transform 64", [] { return makeDistanceTransform(64); }, {type});
         expectApplyBounded("distance_transform 1", [] { return makeDistanceTransform(1); }, {type});
+    }
+}
+
+TEST(WorkingSetFilter, DistanceWeightDeclarationBoundsTheMeasuredPeak) {
+    // pixel.distance_weight computes in the module's own memory, all of it metered:
+    // the default and the extreme halos, on a type read as integers and one read as floats.
+    for (DataType type : {DataType::Byte, DataType::Float32}) {
+        expectApplyBounded("distance_weight default",
+                           [] { return createOperation("pixel.distance_weight", OperationParameters()); }, {type});
+        expectApplyBounded("distance_weight 64", [] { return makeDistanceWeight(64); }, {type});
+        expectApplyBounded("distance_weight 1", [] { return makeDistanceWeight(1); }, {type});
     }
 }
 
