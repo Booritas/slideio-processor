@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-3, UR-PIX-4, UR-PIX-7, UR-PIX-8, UR-PIX-9, UR-EXT-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-8
+// Requirements: UR-PIX-3, UR-PIX-4, UR-PIX-7, UR-PIX-8, UR-PIX-9, UR-EXT-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-8, UR-SEG-11
 #pragma once
 
 /**
@@ -150,6 +150,37 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeMedianBlur(int32_t kernelSize)
  * UR-PIX-7, UR-QA-2, UR-ALG-6
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeDistanceTransform(int32_t maximumDistancePx);
+
+/**
+ * @brief Creates `pixel.distance_weight`: PerChannel, halo
+ * @p maximumDistancePx on every side, every input type, output `Float32`.
+ *
+ * Each output sample is the input sample times its distance to background:
+ * `in * min(distance, maximumDistancePx)`, where a pixel is foreground when its
+ * sample is neither 0 nor NaN and the distance is the one of
+ * `pixel.distance_transform` (exact, to the centre of the nearest background
+ * pixel, the outside of the level being background). A background pixel gives
+ * 0 and so does a NaN sample. It gives a watershed a plane that combines a
+ * density with how deep inside an object a pixel lies. The halo is the clamp,
+ * so the result is bitwise the same at every tile size.
+ *
+ * Its parameter is `maximumDistancePx` (an integer; 64 when created by name
+ * without it), and Operation::parameters() always holds it. Creating it by
+ * name with the same value gives equal parameters. By name, an unknown key, a
+ * value of the wrong type or a value out of range throws InvalidArgumentError
+ * naming the key, never the value.
+ * @param maximumDistancePx The clamp and the halo, in pixels; from 1 to 4096.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When @p maximumDistancePx is outside 1 to 4096;
+ * the message names the operation and the parameter, never the value.
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. The operation's apply() may run concurrently on
+ * different contexts.
+ * @par Requirements
+ * UR-PIX-7, UR-QA-2, UR-ALG-6, UR-SEG-11
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeDistanceWeight(int32_t maximumDistancePx);
 
 /**
  * @brief Creates `pixel.fill_holes`: PerChannel, halo @p maximumHoleSizePx on

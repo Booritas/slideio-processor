@@ -9,6 +9,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/region_emit.cpp
     detail/region_trace.cpp
     detail/ring_simplify.cpp
+    detail/exact_distance.cpp
     detail/rgb_input.cpp
     detail/sample_codec.cpp
     detail/separable.cpp
@@ -19,6 +20,7 @@ add_library(slideio-processor-algorithm OBJECT
     pixel/convert_type.cpp
     pixel/derivatives.cpp
     pixel/distance_transform.cpp
+    pixel/distance_weight.cpp
     pixel/fill_holes.cpp
     pixel/remove_large_objects.cpp
     pixel/gaussian_blur.cpp

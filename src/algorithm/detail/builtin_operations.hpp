@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-ALG-4
+// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11
 #pragma once
 
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -40,6 +40,9 @@ OperationFactoryPtr makeMedianBlurFactory();
 
 /// pixel.distance_transform
 OperationFactoryPtr makeDistanceTransformFactory();
+
+/// pixel.distance_weight
+OperationFactoryPtr makeDistanceWeightFactory();
 
 /// pixel.fill_holes
 OperationFactoryPtr makeFillHolesFactory();

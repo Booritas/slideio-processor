@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-STG-4
+// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-STG-4, UR-SEG-11
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
@@ -90,7 +90,7 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.gaussian_blur", "pixel.median_blur",
           "pixel.sobel", "pixel.scharr", "pixel.laplacian", "pixel.canny", "pixel.bilateral_filter",
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
-          "pixel.distance_transform", "pixel.fill_holes", "pixel.remove_large_objects",
+          "pixel.distance_transform", "pixel.distance_weight", "pixel.fill_holes", "pixel.remove_large_objects",
           "segment.connected_components", "segment.contours", "segment.watershed", "segment.multiresolution",
           "segment.tissue_detect"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;

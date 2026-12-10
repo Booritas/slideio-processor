@@ -28,6 +28,7 @@ add_executable(slideio_processor_algorithm_tests
     test_derivatives.cpp
     test_median_blur.cpp
     test_distance_transform.cpp
+    test_distance_weight.cpp
     test_fill_holes.cpp
     test_remove_large_objects.cpp
     test_nuclei_chain.cpp

@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12
+// Requirements: UR-EXT-5, UR-IMG-12, UR-SEG-11
 #include <slideio/processor/algorithm/registry.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -77,6 +77,7 @@ void registerPixelOperations() {
     registerOne("pixel.morph_open", &detail::makeOpenFactory);
     registerOne("pixel.morph_close", &detail::makeCloseFactory);
     registerOne("pixel.distance_transform", &detail::makeDistanceTransformFactory);
+    registerOne("pixel.distance_weight", &detail::makeDistanceWeightFactory);
     registerOne("pixel.fill_holes", &detail::makeFillHolesFactory);
     registerOne("pixel.remove_large_objects", &detail::makeRemoveLargeObjectsFactory);
     registerOne("pixel.bilateral_filter", &detail::makeBilateralFilterFactory);
