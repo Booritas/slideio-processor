@@ -125,7 +125,7 @@ public:
 
     /**
      * @brief Returns the selection of every kind.
-     * @return All eight kinds.
+     * @return All nine kinds, Shape included.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -135,7 +135,7 @@ public:
     static MeasurementSelection standard();
     /**
      * @brief Returns the selection of the geometric kinds.
-     * @return Area, Perimeter, Centroid and BoundingBox.
+     * @return Area, Perimeter, Centroid, BoundingBox and Shape.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.

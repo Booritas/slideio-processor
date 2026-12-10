@@ -469,12 +469,17 @@ AnchorSource::AnchorSource(std::function<int64_t(int64_t, int64_t)> value, DataT
     : value_(std::move(value)), type_(type) {}
 
 void AnchorSource::fillTile(BlockView& out) {
-    const Rect64 origin = out.slideRect();
+    // The block's origin in level pixels: its level-0 rect over its pixel size.
+    const Rect64 rect = out.slideRect();
+    const double pixelW = static_cast<double>(rect.width) / static_cast<double>(out.width());
+    const double pixelH = static_cast<double>(rect.height) / static_cast<double>(out.height());
+    const int64_t originX = std::llround(static_cast<double>(rect.x) / pixelW);
+    const int64_t originY = std::llround(static_cast<double>(rect.y) / pixelH);
     const int64_t size = dataTypeSizeBytes(type_);
     for (int64_t y = 0; y < out.height(); ++y) {
         auto* row = static_cast<uint8_t*>(out.planeData(0)) + y * out.planeRowStrideBytes(0);
         for (int64_t x = 0; x < out.width(); ++x) {
-            const int64_t v = value_(origin.x + x, origin.y + y);
+            const int64_t v = value_(originX + x, originY + y);
             if (type_ == DataType::Int64) {
                 std::memcpy(row + x * size, &v, sizeof v);
             } else {

@@ -73,8 +73,8 @@ public:
     ///   `.height` when selected, in level-0 pixels;
     /// - sets `compactness` (perimeter / sqrt(area)) and `smoothness` (perimeter /
     ///   the bounding box's perimeter) when `Shape` is selected, dimensionless, from
-    ///   the uncalibrated figures after the hole and outline rules; 0 for an area or
-    ///   box of 0;
+    ///   the uncalibrated figures after the hole and outline rules; neither is set,
+    ///   and a stale value is removed, when the area or the box is 0;
     /// - when context.pixelSizeMicrons is positive, adds each selected
     ///   geometric measurement in micrometres as `<name>.um`, and `area.um2`;
     /// - removes every measurement of a kind not selected.

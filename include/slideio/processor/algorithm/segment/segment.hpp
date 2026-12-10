@@ -246,9 +246,12 @@ private:
  * NaN samples skipped and infinite ones counted. The geometric measurements
  * are `area`, `perimeter`, `centroid.x`, `centroid.y` and `boundingBox.x`,
  * `.y`, `.width`, `.height` in level-0 pixels, each also in micrometres, as
- * `<name>.um` or `area.um2`, when the scene is calibrated; only the kinds
- * selected are kept. An object whose final area lies outside the bounds is
- * discarded before it is stored, however it was assembled (UR-SEG-7).
+ * `<name>.um` or `area.um2`, when the scene is calibrated, and the
+ * dimensionless `compactness` (perimeter / √area) and `smoothness` (perimeter
+ * / the bounding box's perimeter), neither set on an object whose area or box
+ * is 0; only the kinds selected are kept. An object whose final area lies
+ * outside the bounds is discarded before it is stored, however it was
+ * assembled (UR-SEG-7).
  *
  * The measured samples are the scene's, as read: for each of input planes 1
  * onward, the selected channel it carries, through
@@ -845,11 +848,12 @@ private:
  * than four. The measurements are those of makeConnectedComponents(): `area`,
  * `perimeter`, `centroid.x`, `centroid.y`, `boundingBox.x`, `.y`, `.width`,
  * `.height` in level-0 pixels, each also in micrometres when the scene is
- * calibrated, and `intensity.<c>.mean`, `.stddev`, `.min` and `.max` per
- * measured channel c over the object's own pixels, NaN samples skipped and
- * infinite ones counted; only the kinds selected are kept. An object whose
- * final area is below `minimumAreaPx` is discarded before it is stored,
- * however it was assembled (UR-SEG-7). Holes are kept.
+ * calibrated, the dimensionless `compactness` and `smoothness`, neither set on
+ * an object whose area or box is 0, and `intensity.<c>.mean`, `.stddev`, `.min`
+ * and `.max` per measured channel c over the object's own pixels, NaN samples
+ * skipped and infinite ones counted; only the kinds selected are kept. An
+ * object whose final area is below `minimumAreaPx` is discarded before it is
+ * stored, however it was assembled (UR-SEG-7). Holes are kept.
  *
  * The measured samples are the scene's, as read: for each of input planes 1
  * onward, the selected channel it carries, through
@@ -1639,8 +1643,8 @@ private:
  * kind records the merge's own two shape terms on them, perimeter over the
  * square root of the area and perimeter over the box's perimeter, which for
  * this operation, keeping holes and not simplifying, equal the merge's values
- * at an integral level scale, and match them to the rounding of
- * `OperationContext::toLevel0()` otherwise.
+ * to floating-point rounding at an integral level scale, and match them to
+ * the rounding of `OperationContext::toLevel0()` otherwise.
  *
  * The halo is 2 * `maximumMarkerSpacingPx` + 2 with `InternalWatershed`,
  * which keeps every marker a seed's pixels may depend on in view, and 1 with

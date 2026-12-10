@@ -647,6 +647,19 @@ std::shared_ptr<slideio::Scene> referenceScene() {
     });
 }
 
+// The reference image as level 1 of a two-level pyramid, so a run at level 1
+// has scale 2: every level is served from the same function of level pixels,
+// so level 1 is the reference image, and level 0, which a run at level 1 never
+// reads, holds the same image in its top-left quarter over zeros.
+std::shared_ptr<slideio::Scene> referencePyramidScene() {
+    return ts::makeSyntheticScene({{2 * kRefWidth, 2 * kRefHeight, 0, 0}, {kRefWidth, kRefHeight, 0, 0}}, kRgb,
+                                  [](int channel, int64_t x, int64_t y) {
+                                      return x < 0 || y < 0 || x >= kRefWidth || y >= kRefHeight
+                                                 ? 0.0
+                                                 : referenceSample(channel, x, y);
+                                  });
+}
+
 // The supplied partition: the 10-pixel lattice cells, keyed (y / 10) * 1000 + x / 10.
 int64_t cellKey(int64_t x, int64_t y) { return (y / 10) * 1000 + x / 10; }
 
@@ -785,30 +798,38 @@ std::string anchoredRunMessage(const std::shared_ptr<slideio::Scene>& scene, con
 TEST(Multiresolution, ShapeMeasurementsEqualTheMergeTerms) {
     // The merge evaluates l / sqrt(n) and l / (2 (w + h)) per region in level pixels;
     // the finish step records perimeter / sqrt(area) and perimeter / the box's
-    // perimeter from the level-0 rings. At level 0 with holes kept and no
-    // simplification they are the same numbers, seam-merged regions included.
-    const auto scene = referenceScene();
+    // perimeter from the level-0 rings. With holes kept and no simplification they
+    // are the same numbers at an integral level scale s, which multiplies the
+    // perimeter and the box by s and the area by s^2, seam-merged regions included:
+    // at level 0 (s = 1) and at level 1 of the pyramid (s = 2), where the rings and
+    // the box are scaled by region_emit.
     ts::AnchorSource cells([](int64_t x, int64_t y) { return cellKey(x, y); });
-    for (const double scale : {30.0, 300.0}) {
-        SCOPED_TRACE(scale);
-        std::vector<std::array<double, 3>> expected;
-        for (const detail::RegionNode& r : referenceRegions(scale)) {
-            const double n = static_cast<double>(r.pixels);
-            const double l = static_cast<double>(r.perimeter);
-            const double b = 2.0 * static_cast<double>(r.maxX - r.minX + 1 + r.maxY - r.minY + 1);
-            expected.push_back({n, l / std::sqrt(n), l / b});
-        }
-        std::vector<std::array<double, 3>> got;
-        for (const ObjectRecord& o : ts::runWithAnchors(scene, specOf(auxiliary().scale(scale)), 64, cells)) {
-            got.push_back({measurement(o, "area"), measurement(o, "compactness"), measurement(o, "smoothness")});
-        }
-        std::sort(expected.begin(), expected.end());
-        std::sort(got.begin(), got.end());
-        ASSERT_EQ(got.size(), expected.size());
-        for (size_t i = 0; i < got.size(); ++i) {
-            EXPECT_EQ(got[i][0], expected[i][0]) << i;
-            EXPECT_NEAR(got[i][1], expected[i][1], 1e-9 * expected[i][1]) << i;
-            EXPECT_NEAR(got[i][2], expected[i][2], 1e-9 * expected[i][2]) << i;
+    for (const int32_t level : {0, 1}) {
+        const auto scene = level == 0 ? referenceScene() : referencePyramidScene();
+        const double s = level == 0 ? 1.0 : 2.0;
+        for (const double scale : {30.0, 300.0}) {
+            SCOPED_TRACE("level " + std::to_string(level) + ", scale " + std::to_string(scale));
+            std::vector<std::array<double, 3>> expected;
+            for (const detail::RegionNode& r : referenceRegions(scale)) {
+                const double n = static_cast<double>(r.pixels);
+                const double l = static_cast<double>(r.perimeter);
+                const double b = 2.0 * static_cast<double>(r.maxX - r.minX + 1 + r.maxY - r.minY + 1);
+                expected.push_back({n * s * s, l / std::sqrt(n), l / b});
+            }
+            PipelineSpec spec = specOf(auxiliary().scale(scale));
+            spec.analysisLevel(level);
+            std::vector<std::array<double, 3>> got;
+            for (const ObjectRecord& o : ts::runWithAnchors(scene, spec, 64, cells)) {
+                got.push_back({measurement(o, "area"), measurement(o, "compactness"), measurement(o, "smoothness")});
+            }
+            std::sort(expected.begin(), expected.end());
+            std::sort(got.begin(), got.end());
+            ASSERT_EQ(got.size(), expected.size());
+            for (size_t i = 0; i < got.size(); ++i) {
+                EXPECT_EQ(got[i][0], expected[i][0]) << i;
+                EXPECT_NEAR(got[i][1], expected[i][1], 1e-9 * expected[i][1]) << i;
+                EXPECT_NEAR(got[i][2], expected[i][2], 1e-9 * expected[i][2]) << i;
+            }
         }
     }
 }

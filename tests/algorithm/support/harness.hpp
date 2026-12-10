@@ -117,8 +117,10 @@ struct CountedRun {
 CountedRun runEagerCounted(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec, int32_t tileSize,
                            int32_t workers, TileRasterSource* anchors = nullptr);
 
-/// An Int64 (or, to test its refusal, UInt16) raster at level 0: value(x, y) at
-/// each pixel, asked for pixels beyond the level too. @p value must be
+/// An Int64 (or, to test its refusal, UInt16) raster: value(x, y) at each pixel
+/// of the level being filled, in that level's pixels (the block's level-0 rect
+/// over its pixel size, the grid the layer raster source reads on; at level 0
+/// the rect itself), asked for pixels beyond the level too. @p value must be
 /// thread-safe: the run's workers fill tiles concurrently.
 class AnchorSource : public TileRasterSource {
 public:

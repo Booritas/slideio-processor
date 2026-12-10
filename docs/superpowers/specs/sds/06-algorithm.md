@@ -2004,7 +2004,7 @@ perimeter 2(w + h); and f = w_colour h_colour + (1 − w_colour)(w_cmpct h_cmpct
 (1 − w_cmpct) h_smooth), with w_colour = `colourWeight` and w_cmpct =
 `compactnessWeight`. The two shape terms are what the `Shape` kind records on the
 finished objects, and for this operation, which keeps holes and does not
-simplify, the recorded values equal the merge's own at an integral level scale, and match it to the rounding of `OperationContext::toLevel0()` otherwise. The band weights `bandWeights` are normalised to sum 1 over
+simplify, the recorded values equal the merge's own to floating-point rounding at an integral level scale, and match it to the rounding of `OperationContext::toLevel0()` otherwise. The band weights `bandWeights` are normalised to sum 1 over
 the bands present, and default to equal; a zero weight ignores its band in the
 colour term. The factor is symmetric bit for bit. Each iteration computes every
 region's best partner, its neighbour of least factor, ties to the smaller key;
@@ -2239,7 +2239,10 @@ whatever the analysis level:
 | `IntensityMean`, `IntensityStdDev`, `IntensityMin`, `IntensityMax` | `intensity.<c>.mean`, `.stddev` (population), `.min`, `.max`, for each measured channel c | `Intensity` |
 | `Shape` | `compactness` (perimeter / √area), `smoothness` (perimeter / the box's perimeter) | `Dimensionless` |
 
-`Shape` has no `.um` variant: both figures are ratios of lengths.
+`Shape` has no `.um` variant: both figures are ratios of lengths. Neither is set
+on an object whose area or bounding box is 0, and a stale value is removed: a
+degenerate object has no shape, and a 0 would read as the most compact object
+possible to a threshold.
 
 `area` and `perimeter` come from `applyStandardMeasurements`, as do the
 intensity statistics. The centroid is area-weighted, holes weighing

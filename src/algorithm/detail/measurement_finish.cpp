@@ -1,5 +1,6 @@
 // Requirements: UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-10
 #include "detail/measurement_finish.hpp"
+#include "detail/measurement_kinds.hpp"
 #include "detail/ring_simplify.hpp"
 
 #include <slideio/processor/core/error.hpp>
@@ -117,12 +118,6 @@ double ringArea(const std::vector<Point64>& points) {
     return std::fabs(twice) / 2.0;
 }
 
-// The spellings of the MeasurementKind enumerators, by value.
-constexpr const char* const kKindSpellings[] = {"Area",          "Perimeter",       "Centroid",
-                                                "BoundingBox",   "IntensityMean",   "IntensityStdDev",
-                                                "IntensityMin",  "IntensityMax",    "Shape"};
-constexpr int32_t kKindCount = static_cast<int32_t>(sizeof(kKindSpellings) / sizeof(kKindSpellings[0]));
-
 } // namespace
 
 void checkMeasuredPlaneCount(const char* operation, int32_t inputPlaneCount) {
@@ -142,10 +137,10 @@ bool parseMeasurementSelection(const char* text, MeasurementSelection& selection
             const size_t end = all.find(',', begin);
             const std::string item = all.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
             int32_t kind = 0;
-            while (kind < kKindCount && item != kKindSpellings[kind]) {
+            while (kind < kMeasurementKindCount && item != kMeasurementKindSpellings[kind]) {
                 ++kind;
             }
-            if (kind == kKindCount) {
+            if (kind == kMeasurementKindCount) {
                 return false;
             }
             parsed.add(static_cast<MeasurementKind>(kind));
@@ -161,10 +156,10 @@ bool parseMeasurementSelection(const char* text, MeasurementSelection& selection
 
 std::string formatMeasurementSelection(const MeasurementSelection& selection) {
     std::string text;
-    for (int32_t kind = 0; kind < kKindCount; ++kind) {
+    for (int32_t kind = 0; kind < kMeasurementKindCount; ++kind) {
         if (selection.contains(static_cast<MeasurementKind>(kind))) {
             text += (text.empty() ? "" : ",");
-            text += kKindSpellings[kind];
+            text += kMeasurementKindSpellings[kind];
         }
     }
     return text;
@@ -293,13 +288,13 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
     setGeometric(set, boundingBox_, "boundingBox.height", static_cast<double>(box.height), s,
                  MeasurementUnit::Pixels, ".um", MeasurementUnit::Micrometres);
 
-    // Shape figures are ratios of the uncalibrated values above, so they carry no micrometre variant.
-    if (shape_) {
-        const double boxPerimeter = 2.0 * (static_cast<double>(box.width) + static_cast<double>(box.height));
-        const double compactness = area > 0.0 ? perimeter / std::sqrt(area) : 0.0;
-        const double smoothness = boxPerimeter > 0.0 ? perimeter / boxPerimeter : 0.0;
-        set.set("compactness", compactness, MeasurementUnit::Dimensionless);
-        set.set("smoothness", smoothness, MeasurementUnit::Dimensionless);
+    // Shape figures are ratios of the uncalibrated values above, so they carry no
+    // micrometre variant. An object with no area or no box has no shape: neither
+    // name is set on it, where a 0 would read as the most compact object possible.
+    const double boxPerimeter = 2.0 * (static_cast<double>(box.width) + static_cast<double>(box.height));
+    if (shape_ && area > 0.0 && boxPerimeter > 0.0) {
+        set.set("compactness", perimeter / std::sqrt(area), MeasurementUnit::Dimensionless);
+        set.set("smoothness", perimeter / boxPerimeter, MeasurementUnit::Dimensionless);
     } else {
         set.remove("compactness");
         set.remove("smoothness");

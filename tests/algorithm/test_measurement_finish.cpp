@@ -688,15 +688,21 @@ TEST(MeasurementFinish, ShapeUnselectedRecordsNeither) {
     EXPECT_FALSE(has(record, "smoothness"));
 }
 
-TEST(MeasurementFinish, ShapeOfADegenerateObjectIsZero) {
+TEST(MeasurementFinish, ShapeOfADegenerateObjectIsUnset) {
     // A polygon whose rings enclose no area under the even-odd rule: an outer ring and
     // a hole on the same box (addRing accepts both; area 16 - 16 = 0, perimeter 32).
+    // It has no shape: neither name is set and a stale value is removed, where a 0
+    // would read as the most compact object possible to a threshold, and the box's
+    // perimeter alone would still give a smoothness.
     Polygon polygon;
     addBox(polygon, 0, 0, 4, 4, false);
     addBox(polygon, 0, 0, 4, 4, true);
     ObjectRecord record = recordOf(polygon);
+    record.measurements().set("compactness", 9.0, MeasurementUnit::Dimensionless);
+    record.measurements().set("smoothness", 9.0, MeasurementUnit::Dimensionless);
     const detail::MeasurementPlan plan(MeasurementSelection::standard(), 0.0, 0.0, true);
     ASSERT_TRUE(plan.finish(record, kHalfMicron));
-    EXPECT_EQ(value(record, "compactness"), 0.0);
-    EXPECT_DOUBLE_EQ(value(record, "smoothness"), 32.0 / 16.0);
+    EXPECT_TRUE(has(record, "area"));
+    EXPECT_FALSE(has(record, "compactness"));
+    EXPECT_FALSE(has(record, "smoothness"));
 }

@@ -1,6 +1,8 @@
 // Requirements: UR-SEG-5, UR-SEG-6
 #include <slideio/processor/algorithm/measure/measure.hpp>
 
+#include "detail/measurement_kinds.hpp"
+
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/slideio/scene.hpp>
@@ -12,7 +14,7 @@ namespace slideio::processor {
 
 namespace {
 
-constexpr int32_t kKindCount = 9;
+constexpr int32_t kKindCount = detail::kMeasurementKindCount;
 constexpr uint32_t kAllKinds = (1u << kKindCount) - 1u;
 constexpr uint32_t kGeometryKinds = (1u << static_cast<int32_t>(MeasurementKind::Area)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Perimeter)) |
