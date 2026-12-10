@@ -91,12 +91,22 @@ constexpr const char* const kConnectivitySpellings[] = {"FourConnected", "EightC
 // planes and on an 8-connected checkerboard kept inside the tile, one object
 // with a hole at every other pixel.
 constexpr int64_t kBytesPerPixel = 192;
+// What PlaneMean adds when selected: one IntensityPartial (48) per object and
+// input plane, up to four (plane 0 and kMaxMeasuredPlanes more), beside the
+// measured planes' own, at most N / 2 objects: 96 per pixel, so 128 + 96 = 224
+// on the many-small-objects bound, under 192 + 96 = 288. The partials are held
+// once, in the emission's array; the records and the finishing sink's copy
+// carry up to four more names, one object at a time, within kBytesPerTile. The
+// meter measures at most 225 per pixel (MSVC) on the adversarial masks with
+// "Area,PlaneMean": a 4-connected checkerboard with three measured planes.
+constexpr int64_t kPlaneMeanBytesPerPixel = 96;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy each holding up to 28 measurements (8 geometric and
 // 12 intensity names, and 8 in micrometres) at a 48-byte entry with vector
 // growth and a 32-byte name, about 10 KiB for the two; plus the small arrays
-// of a tile with few objects. The meter measures 4.6 KiB for one object with
-// three measured planes.
+// of a tile with few objects. PlaneMean adds up to four names, about 1.3 KiB
+// for the two. The meter measures 4.6 KiB for one object with three measured
+// planes.
 constexpr int64_t kBytesPerTile = 16384;
 
 [[noreturn]] void fail(const std::string& problem) {
@@ -160,7 +170,9 @@ public:
     bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const override {
         return plan_.finish(record, context);
     }
-    int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
+    int64_t workingSetBytesPerLevelPixel() const override {
+        return kBytesPerPixel + (plan_.planeMean() ? kPlaneMeanBytesPerPixel : 0);
+    }
     int64_t workingSetBytesPerTile() const override { return kBytesPerTile; }
 
     void apply(OperationContext& context) override {

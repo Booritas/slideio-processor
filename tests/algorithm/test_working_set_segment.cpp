@@ -1,4 +1,5 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11
+#include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -82,9 +83,52 @@ std::vector<std::vector<uint8_t>> planesOf(const Mask& mask, int64_t width, int6
     return planes;
 }
 
-OperationPtr connectedComponents(Connectivity connectivity, bool extractHoles) {
-    return makeConnectedComponents(
-        ConnectedComponentsParameters().connectivity(connectivity).extractHoles(extractHoles));
+OperationPtr connectedComponents(Connectivity connectivity, bool extractHoles,
+                                 const MeasurementSelection& measurements = MeasurementSelection::standard()) {
+    return makeConnectedComponents(ConnectedComponentsParameters()
+                                       .connectivity(connectivity)
+                                       .extractHoles(extractHoles)
+                                       .measurements(measurements));
+}
+
+// Area and PlaneMean: every input plane is measured, plane 0 included.
+MeasurementSelection areaAndPlaneMean() {
+    MeasurementSelection selection;
+    selection.add(MeasurementKind::Area).add(MeasurementKind::PlaneMean);
+    return selection;
+}
+
+// The body of ConnectedComponentsBoundedOnAdversarialMasks, with @p measurements.
+void expectConnectedComponentsBoundedOnAdversarialMasks(const MeasurementSelection& measurements) {
+    for (const int64_t tile : ts::kWorkingSetTileSizes) {
+        const int64_t haloSide = tile;
+        for (const Mask& mask : adversarialMasks()) {
+            for (const bool interior : {false, true}) {
+                for (const int32_t intensityPlanes : {0, 1, 3}) {
+                    std::vector<DataType> types{DataType::Byte};
+                    types.insert(types.end(), static_cast<size_t>(intensityPlanes), DataType::Float64);
+                    const std::vector<std::vector<uint8_t>> planes =
+                        planesOf(mask, haloSide, haloSide, intensityPlanes, interior);
+                    for (const Connectivity connectivity :
+                         {Connectivity::FourConnected, Connectivity::EightConnected}) {
+                        for (const bool extractHoles : {true, false}) {
+                            const OperationPtr op = connectedComponents(connectivity, extractHoles, measurements);
+                            const int64_t peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile,
+                                                                             ts::WorkingSetCall::Apply);
+                            const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                            EXPECT_LE(peak, declared)
+                                << mask.name << (interior ? ", kept inside" : "") << ", tile " << tile << ", "
+                                << intensityPlanes << " measured planes, "
+                                << (connectivity == Connectivity::EightConnected ? "8" : "4") << "-connected, "
+                                << (extractHoles ? "holes kept" : "holes removed") << ", "
+                                << measurements.count() << " kinds: measured " << peak << ", declared "
+                                << declared;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 } // namespace
@@ -106,34 +150,13 @@ TEST(WorkingSetSegment, ConnectedComponentsBoundedOnThePattern) {
 // each object emitted as a seam fragment (the masks reach the tile's edge) or
 // as a finished object (the masks kept inside).
 TEST(WorkingSetSegment, ConnectedComponentsBoundedOnAdversarialMasks) {
-    for (const int64_t tile : ts::kWorkingSetTileSizes) {
-        const int64_t haloSide = tile;
-        for (const Mask& mask : adversarialMasks()) {
-            for (const bool interior : {false, true}) {
-                for (const int32_t intensityPlanes : {0, 1, 3}) {
-                    std::vector<DataType> types{DataType::Byte};
-                    types.insert(types.end(), static_cast<size_t>(intensityPlanes), DataType::Float64);
-                    const std::vector<std::vector<uint8_t>> planes =
-                        planesOf(mask, haloSide, haloSide, intensityPlanes, interior);
-                    for (const Connectivity connectivity :
-                         {Connectivity::FourConnected, Connectivity::EightConnected}) {
-                        for (const bool extractHoles : {true, false}) {
-                            const OperationPtr op = connectedComponents(connectivity, extractHoles);
-                            const int64_t peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile,
-                                                                             ts::WorkingSetCall::Apply);
-                            const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
-                            EXPECT_LE(peak, declared)
-                                << mask.name << (interior ? ", kept inside" : "") << ", tile " << tile << ", "
-                                << intensityPlanes << " measured planes, "
-                                << (connectivity == Connectivity::EightConnected ? "8" : "4") << "-connected, "
-                                << (extractHoles ? "holes kept" : "holes removed") << ": measured " << peak
-                                << ", declared " << declared;
-                        }
-                    }
-                }
-            }
-        }
-    }
+    expectConnectedComponentsBoundedOnAdversarialMasks(MeasurementSelection::standard());
+}
+
+// PlaneMean adds a partial per object and input plane, up to four, beside the
+// measured planes' own: the same masks with "Area,PlaneMean".
+TEST(WorkingSetSegment, ConnectedComponentsPlaneMeanBoundedOnAdversarialMasks) {
+    expectConnectedComponentsBoundedOnAdversarialMasks(areaAndPlaneMean());
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsConnectedComponents) {
@@ -142,6 +165,12 @@ TEST(WorkingSetSegment, CatalogMirrorsConnectedComponents) {
     EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("segment.connected_components"),
               op->workingSetBytesPerLevelPixel());
     EXPECT_EQ(catalog.workingSetBytesPerTile("segment.connected_components"), op->workingSetBytesPerTile());
+    // The catalog's figure is the default selection's, which has no PlaneMean;
+    // an instance that selects it declares more.
+    const OperationPtr planeMean =
+        makeConnectedComponents(ConnectedComponentsParameters().measurements(areaAndPlaneMean()));
+    EXPECT_GT(planeMean->workingSetBytesPerLevelPixel(),
+              catalog.workingSetBytesPerLevelPixel("segment.connected_components"));
 }
 
 // One small object finished whole, with three measured planes and every
@@ -305,12 +334,14 @@ ts::WorkingSetAuxiliary anchorsOf(const std::function<int64_t(int64_t x, int64_t
 
 // A spacing of 2 keeps the halo small beside the tile, so what scales with
 // the tile weighs most against the declaration.
-OperationPtr watershed(WatershedMarkers markers) {
+OperationPtr watershed(WatershedMarkers markers,
+                       const MeasurementSelection& measurements = MeasurementSelection::standard()) {
     return makeWatershed(WatershedParameters()
                              .markers(markers)
                              .auxiliaryName("anchors")
                              .minimumMarkerDistancePx(1)
-                             .maximumMarkerSpacingPx(2));
+                             .maximumMarkerSpacingPx(2)
+                             .measurements(measurements));
 }
 
 } // namespace
@@ -354,14 +385,10 @@ TEST(WorkingSetSegment, WatershedBoundedOnCones) {
     }
 }
 
-// The declaration covers the worst inputs with up to three measured planes,
-// each basin emitted as seam fragments (the input reaches the tile's edge) or
-// as finished objects (kept inside): with LocalMaxima markers, a maximum at
-// every other pixel of every other row, so that many basins of four pixels
-// flood; with AuxiliaryRaster markers, the label rasters of segment.contours
-// as anchors, every pixel its own basin at worst, and sparse anchors, so that
-// most pixels wait in the queue.
-TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
+namespace {
+
+// The body of WatershedBoundedOnAdversarialInputs, with @p measurements.
+void expectWatershedBoundedOnAdversarialInputs(const MeasurementSelection& measurements) {
     struct Input {
         const char* name;
         WatershedMarkers markers;
@@ -396,7 +423,7 @@ TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
     }
     for (const int64_t tile : ts::kWorkingSetTileSizes) {
         for (const Input& input : inputs) {
-            const OperationPtr probe = watershed(input.markers);
+            const OperationPtr probe = watershed(input.markers, measurements);
             const int64_t haloSide = tile + probe->halo().left + probe->halo().right;
             const ts::WorkingSetAuxiliary anchors = anchorsOf(input.anchor, haloSide, haloSide);
             for (const bool interior : {false, true}) {
@@ -405,7 +432,7 @@ TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
                     const std::vector<DataType> types(1 + static_cast<size_t>(intensityPlanes), DataType::Float64);
                     const std::vector<std::vector<uint8_t>> planes =
                         valuePlanesOf(input.value, haloSide, haloSide, intensityPlanes, margin);
-                    const OperationPtr op = watershed(input.markers);
+                    const OperationPtr op = watershed(input.markers, measurements);
                     int64_t peak = 0;
                     try {
                         peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,
@@ -416,7 +443,8 @@ TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
                     }
                     const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
                     EXPECT_LE(peak, declared) << input.name << (interior ? ", kept inside" : "") << ", tile "
-                                              << tile << ", " << intensityPlanes << " measured planes: measured "
+                                              << tile << ", " << intensityPlanes << " measured planes, "
+                                              << measurements.count() << " kinds: measured "
                                               << peak << ", declared " << declared;
                 }
             }
@@ -424,11 +452,34 @@ TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
     }
 }
 
+} // namespace
+
+// The declaration covers the worst inputs with up to three measured planes,
+// each basin emitted as seam fragments (the input reaches the tile's edge) or
+// as finished objects (kept inside): with LocalMaxima markers, a maximum at
+// every other pixel of every other row, so that many basins of four pixels
+// flood; with AuxiliaryRaster markers, the label rasters of segment.contours
+// as anchors, every pixel its own basin at worst, and sparse anchors, so that
+// most pixels wait in the queue.
+TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
+    expectWatershedBoundedOnAdversarialInputs(MeasurementSelection::standard());
+}
+
+// PlaneMean adds a partial per basin and input plane, up to four, beside the
+// measured planes' own: the same inputs with "Area,PlaneMean".
+TEST(WorkingSetSegment, WatershedPlaneMeanBoundedOnAdversarialInputs) {
+    expectWatershedBoundedOnAdversarialInputs(areaAndPlaneMean());
+}
+
 TEST(WorkingSetSegment, CatalogMirrorsWatershed) {
     const OperationPtr op = makeWatershed(WatershedParameters());
     const OperationCatalog& catalog = OperationCatalog::instance();
     EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("segment.watershed"), op->workingSetBytesPerLevelPixel());
     EXPECT_EQ(catalog.workingSetBytesPerTile("segment.watershed"), op->workingSetBytesPerTile());
+    // The catalog's figure is the default selection's, which has no PlaneMean;
+    // an instance that selects it declares more.
+    const OperationPtr planeMean = makeWatershed(WatershedParameters().measurements(areaAndPlaneMean()));
+    EXPECT_GT(planeMean->workingSetBytesPerLevelPixel(), catalog.workingSetBytesPerLevelPixel("segment.watershed"));
 }
 
 // One small object finished whole, with three measured planes and every
@@ -706,18 +757,16 @@ TEST(WorkingSetSegment, MultiresolutionBoundedOnFourPlanes) {
     }
 }
 
-// apply() after a finalisation that merged next to nothing, so that nearly
-// every seed is its own region: the most regions, rings and fragments. The
-// lattice at seed scales 1 and 2 (the most seeds per pixel, and every pixel
-// its own seed at 1) and the same cells supplied as a partition, with one,
-// three and four planes. accumulate() is checked too, against the working
-// set and the tile instance's state together.
-TEST(WorkingSetSegment, MultiresolutionBoundedOnAdversarialInputs) {
+namespace {
+
+// The body of MultiresolutionBoundedOnAdversarialInputs, with @p measurements.
+void expectMultiresolutionBoundedOnAdversarialInputs(const MeasurementSelection& measurements) {
     for (const int64_t tile : ts::kWorkingSetTileSizes) {
         for (const int32_t cell : {1, 2}) {
             for (const bool supplied : {false, true}) {
                 MultiresolutionParameters parameters;
-                parameters.seedScalePx(cell).maximumMarkerSpacingPx(2).scale(1e-3).compactnessWeight(0.0);
+                parameters.seedScalePx(cell).maximumMarkerSpacingPx(2).scale(1e-3).compactnessWeight(0.0).measurements(
+                    measurements);
                 if (supplied) {
                     parameters.partitionSource(PartitionSource::AuxiliaryRaster).auxiliaryName("anchors");
                 }
@@ -730,7 +779,8 @@ TEST(WorkingSetSegment, MultiresolutionBoundedOnAdversarialInputs) {
                     const OperationPtr op = makeMultiresolutionSegmentation(parameters);
                     const std::string label = std::string(supplied ? "supplied" : "lattice") + " cells of " +
                                               std::to_string(cell) + ", tile " + std::to_string(tile) + ", " +
-                                              std::to_string(planeCount) + " planes";
+                                              std::to_string(planeCount) + " planes, " +
+                                              std::to_string(measurements.count()) + " kinds";
                     const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
                     // accumulate() also builds the tile instance's region graph,
                     // which the run plan reserves as that instance's state.
@@ -759,6 +809,24 @@ TEST(WorkingSetSegment, MultiresolutionBoundedOnAdversarialInputs) {
             }
         }
     }
+}
+
+} // namespace
+
+// apply() after a finalisation that merged next to nothing, so that nearly
+// every seed is its own region: the most regions, rings and fragments. The
+// lattice at seed scales 1 and 2 (the most seeds per pixel, and every pixel
+// its own seed at 1) and the same cells supplied as a partition, with one,
+// three and four planes. accumulate() is checked too, against the working
+// set and the tile instance's state together.
+TEST(WorkingSetSegment, MultiresolutionBoundedOnAdversarialInputs) {
+    expectMultiresolutionBoundedOnAdversarialInputs(MeasurementSelection::standard());
+}
+
+// PlaneMean adds a partial per region and input plane, up to four, beside the
+// bands' own: the same inputs with "Area,PlaneMean".
+TEST(WorkingSetSegment, MultiresolutionPlaneMeanBoundedOnAdversarialInputs) {
+    expectMultiresolutionBoundedOnAdversarialInputs(areaAndPlaneMean());
 }
 
 // What an instance holds between calls, measured by the meter: a tile
@@ -836,6 +904,11 @@ TEST(WorkingSetSegment, CatalogMirrorsMultiresolution) {
     EXPECT_EQ(catalog.accumulatedStateBytes(kMultiresolution, 3), op->accumulatedStateBytes(3));
     EXPECT_EQ(catalog.accumulatedStateBytesOver(kMultiresolution, int64_t{1} << 20, 3),
               op->accumulatedStateBytesOver(int64_t{1} << 20, 3));
+    // The catalog's figure is the default selection's, which has no PlaneMean;
+    // an instance that selects it declares more.
+    const OperationPtr planeMean =
+        makeMultiresolutionSegmentation(MultiresolutionParameters().measurements(areaAndPlaneMean()));
+    EXPECT_GT(planeMean->workingSetBytesPerLevelPixel(), catalog.workingSetBytesPerLevelPixel(kMultiresolution));
 }
 
 // What does not scale with the tile: on a 6 x 6 tile (18 x 18 halo'd at a

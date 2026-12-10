@@ -122,6 +122,15 @@ static_assert(2 * kMaximumSpacingPx + 2 <= std::numeric_limits<int32_t>::max(), 
 // accumulate() measures the seeding alone against this figure; the region
 // graph it builds is the tile instance's accumulated state, declared below.
 constexpr int64_t kBytesPerPixel = 352;
+// What PlaneMean adds when selected: one IntensityPartial (48) per region and
+// input plane, up to four, beside the bands' own, every pixel its own region at
+// worst: 192 per pixel, so 336 + 192 = 528 (536 under doubling), under
+// 352 + 192 = 544. The partials are held once, in the emission's array; the
+// records and the finishing sink's copy carry up to four more names, one object
+// at a time, within kBytesPerTile. The meter measures at most 520 per halo'd
+// pixel (MSVC) on the adversarial inputs with "Area,PlaneMean": the supplied
+// partition of one-pixel cells, a 257-pixel tile, four planes, apply().
+constexpr int64_t kPlaneMeanBytesPerPixel = 192;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy, as for segment.watershed, plus the small arrays
 // of a tile with few seeds. The meter measures a whole call on a 6 x 6 tile
@@ -430,7 +439,9 @@ public:
     bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const override {
         return plan_.finish(record, context);
     }
-    int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
+    int64_t workingSetBytesPerLevelPixel() const override {
+        return kBytesPerPixel + (plan_.planeMean() ? kPlaneMeanBytesPerPixel : 0);
+    }
     int64_t workingSetBytesPerTile() const override { return kBytesPerTile; }
 
     bool needsGlobalContext() const override { return true; }

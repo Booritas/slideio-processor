@@ -100,6 +100,16 @@ constexpr int64_t kMaximumDropSpacingPx = (std::numeric_limits<int32_t>::max() -
 // a checkerboard of basins, with three measured planes; about 120 on one
 // basin with an island of another at every other pixel.
 constexpr int64_t kBytesPerPixel = 288;
+// What PlaneMean adds when selected: one IntensityPartial (48) per basin and
+// input plane, up to four (plane 0 and kMaxMeasuredPlanes more), beside the
+// measured planes' own, every tile pixel its own basin at worst: 192 per pixel,
+// so 268 + 192 = 460 on the small-object bound, under 288 + 192 = 480. The
+// partials are held once, in the emission's array; the records and the
+// finishing sink's copy carry up to four more names, one object at a time,
+// within kBytesPerTile. The meter measures at most 427 per halo'd pixel (MSVC)
+// on the adversarial inputs with "Area,PlaneMean": a checkerboard of four
+// anchor values, a 257-pixel tile, three measured planes.
+constexpr int64_t kPlaneMeanBytesPerPixel = 192;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy each holding up to 28 measurements, as for
 // segment.connected_components, plus the small arrays of a tile with few
@@ -205,7 +215,9 @@ public:
     bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const override {
         return plan_.finish(record, context);
     }
-    int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
+    int64_t workingSetBytesPerLevelPixel() const override {
+        return kBytesPerPixel + (plan_.planeMean() ? kPlaneMeanBytesPerPixel : 0);
+    }
     int64_t workingSetBytesPerTile() const override { return kBytesPerTile; }
 
     void apply(OperationContext& context) override {
