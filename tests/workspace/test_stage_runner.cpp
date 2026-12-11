@@ -1699,6 +1699,81 @@ TEST(StageRunner, TaggedStageMayWriteAPrimitiveLayerThroughAnotherProducer) {
     EXPECT_EQ(f.objectsOf(other), 9);
 }
 
+// A stage whose test.tagging asserts `edge`, tagging with the anchor of the first object
+// of `taggedLayer` (already written) and writing `target`.
+StageDefinition edgeTaggingStage(const char* edge, LayerId taggedLayer, LayerId target, int64_t provenance) {
+    PipelineSpec spec;
+    spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    spec.operation("pixel.threshold_fixed",
+                   OperationParameters().setDouble("value", 128.0).setString("direction", "Below"));
+    spec.operation("test.tagging", OperationParameters()
+                                       .setInt("provenance", provenance)
+                                       .setInt("tagged", 1)
+                                       .setString("edge", edge));
+    StageDefinition def("tag");
+    def.readsLayerAsRaster("raw", taggedLayer, LayerRasterContent::ObjectAnchor)
+        .writesLayer(target)
+        .pipeline(spec);
+    return def;
+}
+
+TEST(StageRunner, ContainsTagStoresAParentEdge) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    LayerLifecycle& life = f.workspace->layerLifecycle();
+    const LayerId cells = life.declareSemantic("outer", f.workspace->layers().pixelLayer());
+    const LayerId nuclei = life.declareSemantic("inner", cells);
+    StageRunner(*f.workspace, f.stages().declare(blobStage("blobs", nuclei))).run();
+    const std::vector<ObjectId> rawIds = idsOf(f, nuclei);
+    ASSERT_EQ(rawIds.size(), 9u);
+
+    const StageId tag =
+        f.stages().declare(edgeTaggingStage("Contains", nuclei, cells, rawIds.front().anchorPacked()));
+    StageRunner runner(*f.workspace, tag);
+    runner.run();
+    EXPECT_EQ(f.stages().status(tag), StageStatus::Complete);
+    EXPECT_EQ(f.workspace->store()->edges().parentEdgeCount(), 1);
+    EXPECT_EQ(f.workspace->store()->edges().derivedFromEdgeCount(), 0);
+    ObjectId parent;
+    ASSERT_TRUE(f.workspace->store()->edges().parentOf(rawIds.front(), parent));
+    EXPECT_EQ(parent.layer(), cells);
+}
+
+TEST(StageRunner, ParentEdgeNeedsTheTaggedLayerBeneathTheTarget) {
+    testing_support::registerAuxProbe();
+    Fixture f; // nuclei and cells are siblings under tissue
+    StageRunner(*f.workspace, f.stages().declare(blobStage("blobs", f.nuclei))).run();
+    const std::vector<ObjectId> rawIds = idsOf(f, f.nuclei);
+    ASSERT_EQ(rawIds.size(), 9u);
+
+    const StageId tag =
+        f.stages().declare(edgeTaggingStage("Contains", f.nuclei, f.cells, rawIds.front().anchorPacked()));
+    StageRunner runner(*f.workspace, tag);
+    const std::string message = messageOf(runner);
+    EXPECT_NE(message.find("is not a proper ancestor of layer \"nuclei\""), std::string::npos) << message;
+    EXPECT_NE(message.find("stage \"tag\""), std::string::npos) << message;
+    EXPECT_EQ(f.stages().status(tag), StageStatus::Pending);
+    EXPECT_EQ(f.objectsOf(f.cells), 0);
+    EXPECT_EQ(f.workspace->store()->edges().parentEdgeCount(), 0);
+}
+
+TEST(StageRunner, NoEdgeTagStoresNoEdge) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    StageRunner(*f.workspace, f.stages().declare(blobStage("blobs", f.nuclei))).run();
+    const std::vector<ObjectId> rawIds = idsOf(f, f.nuclei);
+    ASSERT_EQ(rawIds.size(), 9u);
+
+    const StageId tag =
+        f.stages().declare(edgeTaggingStage("NoEdge", f.nuclei, f.cells, rawIds.front().anchorPacked()));
+    StageRunner runner(*f.workspace, tag);
+    runner.run();
+    EXPECT_EQ(f.stages().status(tag), StageStatus::Complete);
+    EXPECT_EQ(f.workspace->store()->edges().parentEdgeCount(), 0);
+    EXPECT_EQ(f.workspace->store()->edges().derivedFromEdgeCount(), 0);
+    EXPECT_GT(f.objectsOf(f.cells), 0);
+}
+
 TEST(StageRunner, TaggedStageOnADroppedPrimitiveLayerIsRefused) {
     testing_support::registerAuxProbe();
     Fixture f;

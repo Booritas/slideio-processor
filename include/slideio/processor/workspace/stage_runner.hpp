@@ -172,8 +172,9 @@ public:
      * @brief The derived-from edges the last run asserted for tagged objects
      * (Pipeline::provenanceEdgeCount()); 0 before run() and after a failed run.
      *
-     * Part of edgesAsserted(): a stage that asserts no parent edges reports the
-     * same figure for both.
+     * Part of edgesAsserted(): the parent edges a stage asserts for Contains tags
+     * count in edgesAsserted() only, so a stage that asserts none reports the same
+     * figure for both.
      * @return The count; each run reports its own, not a sum.
      * @throws Nothing.
      * @par Thread-safety

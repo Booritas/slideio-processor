@@ -221,7 +221,9 @@ public:
     }
 
     // Storage accepts a derived-from edge only from an object of a semantic layer other
-    // than the pixel layer to an object of an undropped primitive layer. The edges are
+    // than the pixel layer to an object of an undropped primitive layer, and a parent edge
+    // only between two semantic layers where the parent's is a proper ancestor of the
+    // child's (a Contains tag; a NoEdge tag stores none and needs only the layer raster). The edges are
     // asserted at the end of the run, so a stage whose layers storage would refuse is
     // refused here instead, before anything is written. An operation tags objects when it
     // names a provenance binding (null when its derivedFromEdges parameter is false). The
@@ -255,18 +257,49 @@ public:
             const std::string prefix = std::string("operation \"") + operation->name() + "\" tags objects with " +
                                        "binding \"" + binding + "\" (layer \"" + layers.name(provenance) +
                                        "\") and writes layer \"" + layers.name(target) + "\"";
-            if (layers.kind(provenance) != LayerKind::Primitive || layers.isDropped(provenance)) {
-                throw InvalidArgumentError((prefix +
-                                            "; the provenance layer is not an undropped primitive layer, so its "
-                                            "derived-from edges cannot be stored")
-                                               .c_str(),
-                                           context);
-            }
-            if (layers.kind(target) != LayerKind::Semantic || target == layers.pixelLayer()) {
-                throw InvalidArgumentError((prefix + "; layer \"" + layers.name(target) +
-                                            "\" is not a semantic layer, so its derived-from edges cannot be stored")
-                                               .c_str(),
-                                           context);
+            switch (plan.provenanceEdges[k]) {
+            case EmitEdge::NoEdge: break; // admission only: no edge is stored
+            case EmitEdge::DerivedFrom:
+                if (layers.kind(provenance) != LayerKind::Primitive || layers.isDropped(provenance)) {
+                    throw InvalidArgumentError((prefix +
+                                                "; the provenance layer is not an undropped primitive layer, so its "
+                                                "derived-from edges cannot be stored")
+                                                   .c_str(),
+                                               context);
+                }
+                if (layers.kind(target) != LayerKind::Semantic || target == layers.pixelLayer()) {
+                    throw InvalidArgumentError(
+                        (prefix + "; layer \"" + layers.name(target) +
+                         "\" is not a semantic layer, so its derived-from edges cannot be stored")
+                            .c_str(),
+                        context);
+                }
+                break;
+            case EmitEdge::Contains:
+                // The checks EdgeWriter::assertParent makes: both layers semantic, the
+                // target a proper ancestor of the tagged layer.
+                if (layers.kind(provenance) != LayerKind::Semantic || provenance == layers.pixelLayer() ||
+                    layers.isDropped(provenance)) {
+                    throw InvalidArgumentError((prefix +
+                                                "; the tagged layer is not an undropped semantic layer, so its "
+                                                "parent edges cannot be stored")
+                                                   .c_str(),
+                                               context);
+                }
+                if (layers.kind(target) != LayerKind::Semantic || target == layers.pixelLayer()) {
+                    throw InvalidArgumentError((prefix + "; layer \"" + layers.name(target) +
+                                                "\" is not a semantic layer, so its parent edges cannot be stored")
+                                                   .c_str(),
+                                               context);
+                }
+                if (!layers.isAbove(provenance, target)) {
+                    throw InvalidArgumentError((prefix + "; layer \"" + layers.name(target) +
+                                                "\" is not a proper ancestor of layer \"" + layers.name(provenance) +
+                                                "\", so its parent edges cannot be stored")
+                                                   .c_str(),
+                                               context);
+                }
+                break;
             }
         }
     }
