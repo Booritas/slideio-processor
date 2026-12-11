@@ -72,12 +72,30 @@ constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the halo rect (the tile grown by 2 * maximumNucleusSizePx +
-// 2 * radiusPx on every side). In bytes per pixel:
-// the seed copy (8), the blocked flags (1), the distance transform's vertical
-// distances (2) and nearest rows (4), the distances (4), the labels (8) and the
-// component labels (4); the per-component sums and each cell's compartment
-// sums are amortised over the cells' pixels.
-constexpr int64_t kBytesPerPixel = 48;
+// 2 * radiusPx on every side), cells emitted included (the run's tile filter
+// and finishing sink handle each inside apply()). Every halo pixel can be a
+// nucleus of its own, so a component and a traced region of its own, and
+// every tile pixel a cell. In bytes per pixel:
+// - The nuclei's boxes, held throughout: per nucleus a hash-map node, its
+//   anchor and box beside two links (48 under MSVC), and its buckets (16
+//   each, up to two per node after growth): 80, 96 while they are rehashed.
+// - Growth, freed before tracing but for the labels: the seed copy (8), the
+//   blocked flags (1), the distance transform's vertical distances (2) and
+//   nearest rows (4), the distances (4) and the labels (8): 27.
+// - Tracing and emission: as segment.watershed declares, 288, which holds the
+//   traced arrays (112), the join keys (8), the visited flags and cursors (5),
+//   one IntensityPartial per region and measured plane (144) and a per-pixel
+//   int32 (4, here the component labels); beside it, per region, its chosen
+//   flag (1), tag (8) and cell index (4), and per cell, at most one per tile
+//   pixel, its two compartments' sums (2 x 56): 288 + 13 + 112 = 413, the
+//   labels (8) freed before the cell indices and sums are taken.
+// The peak is 96 + 413 = 509. The meter, which sees the core library's
+// allocations too, measures at most 457 per halo'd pixel (MSVC) on the
+// adversarial inputs of test_working_set_segment.cpp: every pixel a nucleus
+// of its own, three measured planes, a 257-pixel tile (361 with one plane);
+// 231 on one-pixel nuclei on a checkerboard, and under 46 on long thin cells.
+// PlaneMean adds nothing: the compartment means come from the sums above.
+constexpr int64_t kBytesPerPixel = 96 + 288 + 1 + 8 + 4 + 2 * 56;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy, as for segment.connected_components.
 constexpr int64_t kBytesPerTile = 16384;

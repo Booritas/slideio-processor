@@ -278,7 +278,7 @@ TEST(ExpandCells, ParametersRoundTripByNameAndTyped) {
     EXPECT_EQ(plain->halo().bottom, 2 * 16 + 2 * 4);
     EXPECT_STREQ(plain->provenanceBinding(), "nuclei");
     EXPECT_EQ(plain->provenanceEdge(), EmitEdge::Contains);
-    EXPECT_EQ(plain->workingSetBytesPerLevelPixel(), 48);
+    EXPECT_EQ(plain->workingSetBytesPerLevelPixel(), 509);
     EXPECT_EQ(plain->workingSetBytesPerTile(), 16384);
     EXPECT_EQ(jsonOf(catalog.create(kName, p)->parameters()), jsonOf(p));
     // The same by name from the three required keys.
@@ -714,5 +714,183 @@ TEST(ExpandCells, NaNSamplesAreSkippedPerCompartment) {
         const double mean = sum / static_cast<double>(samples);
         EXPECT_NEAR(measurement(cell, planeMean("cytoplasm", 0).c_str()), mean, 1e-9) << label;
         EXPECT_NEAR(measurement(cell, planeMean("cell", 0).c_str()), mean, 1e-9) << label;
+    }
+}
+
+namespace {
+
+// The seam scene of test_refine_objects.cpp: a 700 x 700 level whose nuclei
+// cross the seams of 64-, 100- and 257-pixel tiles. At radius 12 and size 40,
+// its two-disc clumps (43 px across) and its 90 x 6 bar are oversize; its
+// neck object (35 px), blobs and singles grow cells, as do a 40 x 40 square,
+// whose cell is 64 px across, the widest a cell can be at that size and
+// radius, and four discs on the column seams the clumps alone crossed.
+constexpr int64_t kSeamSide = 700;
+constexpr int32_t kWholeLevel = 1024;
+constexpr int32_t kSeamTileSizes[] = {64, 100, 257};
+
+Shape across(int64_t cx, int64_t cy) {
+    Shape shape;
+    shape.discs = {{cx, cy, 12}, {cx + 18, cy, 12}};
+    return shape;
+}
+
+Shape down(int64_t cx, int64_t cy) {
+    Shape shape;
+    shape.discs = {{cx, cy, 12}, {cx, cy + 18, 12}};
+    return shape;
+}
+
+Layout seamLayout() {
+    std::vector<Shape> shapes = {across(56, 60),   across(98, 126),  across(180, 194), across(240, 256),
+                                 across(295, 310), across(375, 390), across(440, 448), across(495, 507),
+                                 across(570, 640), down(640, 580),   across(150, 95)};
+    Shape knobbed = across(330, 160);
+    knobbed.rects = {{361, 159, 3, 3}};
+    shapes.push_back(knobbed);
+    Shape neck;
+    neck.discs = {{120, 250, 12}, {130, 250, 12}};
+    shapes.push_back(neck);
+    const std::pair<int64_t, int64_t> blobs[] = {{200, 64}, {400, 128}, {514, 300}, {257, 448}};
+    for (const auto& centre : blobs) {
+        shapes.push_back(disc(centre.first, centre.second, 9));
+    }
+    shapes.push_back(disc(600, 400, 10));
+    shapes.push_back(rect(20, 20, 90, 6));
+    const std::pair<int64_t, int64_t> singles[] = {
+        {30, 150},  {30, 300},  {30, 450},  {30, 600},  {30, 680},  {170, 350}, {170, 500},
+        {170, 650}, {330, 40},  {330, 500}, {330, 640}, {460, 40},  {460, 250}, {460, 560},
+        {600, 40},  {600, 200}, {680, 120}, {680, 300}, {680, 470}, {250, 560}};
+    for (const auto& centre : singles) {
+        shapes.push_back(disc(centre.first, centre.second, 10));
+    }
+    shapes.push_back(rect(190, 600, 40, 40));
+    // Discs on the column seams only oversize clumps cross: 64, 300, 576, 640.
+    const std::pair<int64_t, int64_t> onSeams[] = {{64, 230}, {300, 580}, {576, 300}, {640, 30}};
+    for (const auto& centre : onSeams) {
+        shapes.push_back(disc(centre.first, centre.second, 10));
+    }
+    return Layout(kSeamSide, kSeamSide, std::move(shapes));
+}
+
+// Whether a box from @p from, @p extent long, has pixels on both sides of the
+// seam before column or row @p seam.
+bool crosses(int64_t from, int64_t extent, int64_t seam) { return from < seam && from + extent > seam; }
+
+} // namespace
+
+TEST(ExpandCells, TilingInvariantAtThreeSizes) {
+    const Layout layout = seamLayout();
+    ASSERT_FALSE(layout.shapesTouch());
+    ts::AnchorSource raw = layout.raw();
+    // A non-integer plane, so that the measurements compared bit for bit
+    // across tile sizes also guard the order of the sums.
+    const auto scene = ts::makeSyntheticScene(
+        {{kSeamSide, kSeamSide, 0, 0}}, {slideio::DataType::DT_Float32},
+        [](int, int64_t x, int64_t y) { return static_cast<double>(static_cast<float>(x * 0.37 + y * 0.11)); });
+    const auto runAt = [&](int32_t tileSize) {
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(12, 40)));
+        Cells result;
+        result.objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}}, 4, &result.provenance,
+                                            nullptr, &result.counts);
+        return result;
+    };
+    int64_t grown = 0;
+    int64_t oversize = 0;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        const Rect64 box = layout.box(s);
+        if (box.width <= 40 && box.height <= 40) {
+            ++grown;
+        } else {
+            ++oversize;
+        }
+    }
+    ASSERT_EQ(oversize, 13);
+
+    const Cells reference = runAt(kWholeLevel);
+    ASSERT_EQ(static_cast<int64_t>(reference.objects.size()), grown);
+    EXPECT_EQ(reference.counts.oversize, oversize);
+    // Every cell is tagged with its own nucleus, once.
+    std::vector<int64_t> tags = reference.provenance;
+    std::sort(tags.begin(), tags.end());
+    EXPECT_TRUE(std::adjacent_find(tags.begin(), tags.end()) == tags.end());
+    // The widest cell is 64 px across, and every seam of every tile size,
+    // column and row, is crossed by a cell.
+    int64_t widest = 0;
+    for (const ObjectRecord& cell : reference.objects) {
+        widest = std::max(widest, cell.geometry().boundingBox().width);
+    }
+    EXPECT_EQ(widest, 64);
+    for (const int32_t tile : kSeamTileSizes) {
+        for (int64_t seam = tile; seam < kSeamSide; seam += tile) {
+            bool column = false;
+            bool row = false;
+            for (const ObjectRecord& cell : reference.objects) {
+                const Rect64 box = cell.geometry().boundingBox();
+                column = column || crosses(box.x, box.width, seam);
+                row = row || crosses(box.y, box.height, seam);
+            }
+            EXPECT_TRUE(column) << "no cell crosses column seam " << seam << " of " << tile;
+            EXPECT_TRUE(row) << "no cell crosses row seam " << seam << " of " << tile;
+        }
+    }
+
+    for (const int32_t tile : kSeamTileSizes) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Cells tiled = runAt(tile);
+        ts::expectSameObjects(reference.objects, tiled.objects, label);
+        EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+        EXPECT_EQ(tiled.counts.oversize, reference.counts.oversize) << label;
+    }
+}
+
+TEST(ExpandCells, RestrictionAdmitsACellWhereItsNucleusIs) {
+    // Disc 0's nucleus is anchored at (60, 40), its cell reaching up to row 30;
+    // disc 1's at (120, 60).
+    const Layout layout(160, 100, {disc(60, 50, 10), disc(120, 70, 10)});
+    ts::AnchorSource raw = layout.raw();
+    ASSERT_EQ(layout.anchor(0), ts::packedPixel(60, 40));
+    ASSERT_EQ(layout.anchor(1), ts::packedPixel(120, 60));
+    const Cells whole = run(layout, cellParameters(10, 40), {{"nuclei", &raw}}, 256);
+    ASSERT_EQ(whole.objects.size(), 2u);
+    ASSERT_EQ(whole.objects[0].geometry().boundingBox().y, 30);
+
+    // The first ROI's top edge cuts through disc 0's cell above its nucleus
+    // and holds both anchors; the second holds that cell's top rows, not its
+    // anchor; each as a rectangle and as a polygon.
+    const Rect64 rois[] = {{0, 35, 160, 65}, {0, 0, 160, 40}};
+    for (const Rect64& roi : rois) {
+        const bool holdsAnchors = roi.y == 35;
+        const Point64 corners[] = {{roi.x, roi.y},
+                                   {roi.x + roi.width, roi.y},
+                                   {roi.x + roi.width, roi.y + roi.height},
+                                   {roi.x, roi.y + roi.height}};
+        Polygon polygon;
+        polygon.addRing(corners, 4, false);
+        for (const bool asPolygon : {false, true}) {
+            PipelineSpec spec;
+            spec.then(makeExpandCells(cellParameters(10, 40)));
+            if (asPolygon) {
+                spec.restrictToPolygon(polygon);
+            } else {
+                spec.restrictTo(roi);
+            }
+            for (const int32_t tile : {256, 32}) {
+                const std::string label = "ROI at y = " + std::to_string(roi.y) +
+                                          (asPolygon ? ", polygon" : ", rect") + ", " + std::to_string(tile) +
+                                          "-pixel tiles";
+                std::vector<int64_t> provenance;
+                const std::vector<ObjectRecord> restricted =
+                    ts::runWithRasters(layout.scene(), spec, tile, {{"nuclei", &raw}}, 4, &provenance);
+                if (holdsAnchors) {
+                    // Whole, the rows above the ROI included.
+                    ts::expectSameObjects(whole.objects, restricted, label);
+                    EXPECT_EQ(provenance, whole.provenance) << label;
+                } else {
+                    EXPECT_TRUE(restricted.empty()) << label << ": " << restricted.size() << " cells";
+                }
+            }
+        }
     }
 }

@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
@@ -1115,4 +1115,110 @@ TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {
               catalog.workingSetBytesPerLevelPixel("segment.refine_objects"));
     EXPECT_GT(refineObjects(Refinement::Split, 64, MeasurementSelection::standard())->workingSetBytesPerTile(),
               catalog.workingSetBytesPerTile("segment.refine_objects"));
+}
+
+namespace {
+
+// segment.expand_cells with the nuclei bound as "anchors".
+OperationPtr expandCells(int32_t radiusPx, int32_t maximumNucleusSizePx, const MeasurementSelection& measurements) {
+    return makeExpandCells(ExpandCellsParameters()
+                               .nuclei("anchors")
+                               .radiusPx(radiusPx)
+                               .maximumNucleusSizePx(maximumNucleusSizePx)
+                               .measurements(measurements));
+}
+
+// One meter input of segment.expand_cells: its nuclei raster, by halo'd pixel
+// coordinates (the tile lies inside its level, so these are level coordinates
+// too).
+struct ExpandInput {
+    const char* name;
+    int32_t radiusPx;
+    int32_t maximumNucleusSizePx;
+    std::function<int64_t(int64_t x, int64_t y)> anchor;
+};
+
+// Inputs that maximise what expansion allocates beside its blocks: the most
+// cells (every pixel a nucleus of its own, or one-pixel nuclei a pixel or two
+// apart, so that the cells are tiny and touch), and long thin cells with the
+// most vertices (diagonal nuclei, whose cells are staircases). Small sizes
+// and radii keep the halo small beside the tile, so what scales with the tile
+// weighs most against the declaration.
+std::vector<ExpandInput> adversarialExpandInputs() {
+    return {
+        {"every pixel its own nucleus", 1, 1, [](int64_t x, int64_t y) { return packedPixel(x, y); }},
+        {"one-pixel nuclei on a checkerboard", 1, 1,
+         [](int64_t x, int64_t y) { return (x + y) % 2 == 0 ? packedPixel(x, y) : int64_t{-1}; }},
+        {"one-pixel nuclei every other row and column", 1, 1,
+         [](int64_t x, int64_t y) { return x % 2 == 0 && y % 2 == 0 ? packedPixel(x, y) : int64_t{-1}; }},
+        {"one-pixel nuclei every third row and column", 2, 1,
+         [](int64_t x, int64_t y) { return x % 3 == 0 && y % 3 == 0 ? packedPixel(x, y) : int64_t{-1}; }},
+        // Columns of 16 pixels in every other column: cells 2 x 16.
+        {"thin columns", 1, 16,
+         [](int64_t x, int64_t y) { return x % 2 == 0 ? packedPixel(x, y - y % 16) : int64_t{-1}; }},
+        // Every third anti-diagonal, cut into 16-column pieces, each anchored
+        // at its first pixel (its rightmost): cells that are staircases three
+        // pixels thick.
+        {"diagonal staircases", 1, 16,
+         [](int64_t x, int64_t y) {
+             if ((x + y) % 3 != 0) {
+                 return int64_t{-1};
+             }
+             const int64_t first = std::min(x - x % 16 + 15, x + y);
+             return packedPixel(first, x + y - first);
+         }},
+    };
+}
+
+// The body of the expand_cells meter tests: each input at every tile size,
+// with one and three measured planes, every apply() within the declaration.
+void expectExpandCellsBounded(const MeasurementSelection& measurements) {
+    for (const int64_t tile : ts::kWorkingSetTileSizes) {
+        for (const ExpandInput& input : adversarialExpandInputs()) {
+            const OperationPtr probe = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements);
+            const int64_t haloSide = tile + probe->halo().left + probe->halo().right;
+            const ts::WorkingSetAuxiliary anchors = anchorsOf(input.anchor, haloSide, haloSide);
+            for (const int32_t intensityPlanes : {0, 2}) {
+                const std::vector<DataType> types(1 + static_cast<size_t>(intensityPlanes), DataType::Float64);
+                const std::vector<std::vector<uint8_t>> planes = valuePlanesOf(
+                    [](int64_t x, int64_t y) { return static_cast<double>((x * 3 + y) % 17); }, haloSide, haloSide,
+                    intensityPlanes, 0);
+                const OperationPtr op = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements);
+                int64_t peak = 0;
+                try {
+                    peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,
+                                                       &anchors, ts::WorkingSetPlacement::Interior);
+                } catch (const std::exception& e) {
+                    ADD_FAILURE() << input.name << ", tile " << tile << ": " << e.what();
+                    continue;
+                }
+                const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                const double perPixel = static_cast<double>(peak) / static_cast<double>(haloSide * haloSide);
+                EXPECT_LE(peak, declared) << input.name << ", tile " << tile << ", " << intensityPlanes + 1
+                                          << " planes, " << measurements.count() << " kinds: measured " << peak
+                                          << " (" << perPixel << " per halo'd pixel), declared " << declared;
+            }
+        }
+    }
+}
+
+} // namespace
+
+TEST(WorkingSetSegment, ExpandCellsBoundedOnAdversarialInputs) {
+    expectExpandCellsBounded(MeasurementSelection::standard());
+}
+
+// The cells' compartment means come from the operation's own sums, so
+// "Area,PlaneMean" stays within the same declaration.
+TEST(WorkingSetSegment, ExpandCellsPlaneMeanBoundedOnAdversarialInputs) {
+    expectExpandCellsBounded(areaAndPlaneMean());
+}
+
+TEST(WorkingSetSegment, CatalogMirrorsExpandCells) {
+    // The catalog declares for the defaults with the nucleus binding and sizes named.
+    const OperationPtr op =
+        makeExpandCells(ExpandCellsParameters().nuclei("nuclei").radiusPx(1).maximumNucleusSizePx(1));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("segment.expand_cells"), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile("segment.expand_cells"), op->workingSetBytesPerTile());
 }
