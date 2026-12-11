@@ -86,8 +86,8 @@ constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 // The widest sample, which the per-tile block is declared for.
 constexpr int64_t kWidestSampleBytes = 8;
 // The data types a chain is checked against at construction, as the support
-// matrix enumerates them.
-constexpr int32_t kDataTypeCount = 11;
+// matrix enumerates them: every enumerator before Unknown, the last.
+constexpr int32_t kDataTypeCount = static_cast<int32_t>(DataType::Unknown);
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the halo'd tile, objects emitted included (the run's tile filter
