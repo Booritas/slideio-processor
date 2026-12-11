@@ -557,12 +557,12 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
     if (admits && !admits(merged.anchor())) {
         return;
     }
+    // Handed over uncopied either way: the finishing step finishes it in place.
     if (component.provenance == -1 && component.joinKey == 0) {
-        // Nothing to tell the finishing step: handed over uncopied, as always.
         sink.emitOwned(std::move(record));
         return;
     }
-    sink.emitTagged(record, component.provenance, component.joinKey);
+    sink.emitTaggedOwned(std::move(record), component.provenance, component.joinKey);
 }
 
 SeamMerger::SeamMerger(const TileGrid& grid, MemoryBudgetPtr budget, const char* scratchDirectory) {

@@ -224,10 +224,23 @@ public:
         records.push_back(std::move(record));
         return true;
     }
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t) override {
+        owned.push_back(false);
+        tags.push_back(provenance);
+        records.push_back(record);
+        return true;
+    }
+    bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t) override {
+        owned.push_back(true);
+        tags.push_back(provenance);
+        records.push_back(std::move(record));
+        return true;
+    }
     void flush() override {}
     int64_t emittedCount() const override { return static_cast<int64_t>(owned.size()); }
 
     std::vector<bool> owned;
+    std::vector<int64_t> tags;  ///< Per tagged record, its provenance.
     std::vector<ObjectRecord> records;
 };
 
@@ -275,6 +288,28 @@ TEST(ObjectFinishing, OwnedRecordsAreNotCopied) {
     EXPECT_TRUE(outer.front() == target.records.back().geometry().anchor());
     EXPECT_EQ(filter.emittedCount(), 3);
     EXPECT_EQ(finishing.emittedCount(), 3);
+}
+
+// A tagged record handed over through emitTaggedOwned() keeps its owner all the
+// way: the tile filter normalises it in place and the finishing sink passes it on
+// owned, with its tag; one handed over by reference arrives by reference.
+TEST(ObjectFinishing, TaggedOwnedRecordsAreNotCopied) {
+    OwnershipSink target;
+    detail::FinishingSink finishing(target, {}, 0.0, 0, 1.0);
+    detail::RunCounters counters;
+    detail::TileObjectFilter filter(&finishing, Rect64{0, 0, 100, 100}, nullptr, nullptr, counters);
+
+    EXPECT_TRUE(filter.emitTaggedOwned(squareRecord(false), 42, 0));
+    EXPECT_TRUE(filter.emitTagged(squareRecord(true), 43, 0));
+    EXPECT_EQ(target.owned, (std::vector<bool>{true, false}));
+    EXPECT_EQ(target.tags, (std::vector<int64_t>{42, 43}));
+    ASSERT_EQ(target.records.size(), 2u);
+    const std::vector<Point64> outer = ringOf(target.records.front().geometry(), 0);
+    ASSERT_FALSE(outer.empty());
+    EXPECT_TRUE(outer.front() == (Point64{10, 10})) << "normalised in place";
+    EXPECT_TRUE(outer.front() == target.records.front().geometry().anchor());
+    EXPECT_EQ(filter.emittedCount(), 2);
+    EXPECT_EQ(finishing.emittedCount(), 2);
 }
 
 TEST(ObjectFinishing, OperationWithoutFinishingIsPassedThrough) {
@@ -491,6 +526,62 @@ TEST(ObjectFinishing, FinishContextSeesProvenanceAndJoinKey) {
     outside.setLayer(kLayer);
     EXPECT_FALSE(filter.emitTagged(outside, 80, 0));
     EXPECT_EQ(producer.seen.size(), 4u);
+}
+
+namespace {
+
+// A sink noting how each record arrived: "owned", "tagged p k" or "tagged-owned p k".
+class ArrivalSink : public ObjectSink {
+public:
+    void emit(const ObjectRecord&) override { arrivals.emplace_back("copied"); }
+    bool emitOwned(ObjectRecord&&) override {
+        arrivals.emplace_back("owned");
+        return true;
+    }
+    bool emitTagged(const ObjectRecord&, int64_t provenance, int64_t joinKey) override {
+        arrivals.push_back("tagged " + std::to_string(provenance) + " " + std::to_string(joinKey));
+        return true;
+    }
+    bool emitTaggedOwned(ObjectRecord&&, int64_t provenance, int64_t joinKey) override {
+        arrivals.push_back("tagged-owned " + std::to_string(provenance) + " " + std::to_string(joinKey));
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return static_cast<int64_t>(arrivals.size()); }
+
+    std::vector<std::string> arrivals;
+};
+
+} // namespace
+
+// A record handed over with emitTaggedOwned() is finished in place and passed
+// on owned: untagged through emitOwned(), tagged through emitTaggedOwned(); the
+// finishing context sees the tag either way, and a sink that overrides neither
+// receives it through emitTagged().
+TEST(ObjectFinishing, OwnedTaggedRecordIsFinishedInPlace) {
+    using Tag = std::pair<int64_t, int64_t>;
+    ProvenanceRecorder producer;
+    ArrivalSink target;
+    detail::FinishingSink finishing(target, {{kLayer, &producer}}, 0.0, 0, 1.0);
+    EXPECT_TRUE(finishing.emitTaggedOwned(squareRecord(true), -1, 5));
+    EXPECT_TRUE(finishing.emitTaggedOwned(squareRecord(true), 77, 5));
+    EXPECT_EQ(producer.seen, (std::vector<Tag>{{-1, 5}, {77, 5}}));
+    EXPECT_EQ(target.arrivals, (std::vector<std::string>{"owned", "tagged-owned 77 5"}));
+    EXPECT_EQ(finishing.emittedCount(), 2);
+
+    // Without a producer the record passes straight on, owned.
+    ArrivalSink plain;
+    detail::FinishingSink pass(plain, {}, 0.0, 0, 1.0);
+    EXPECT_TRUE(pass.emitTaggedOwned(squareRecord(true), -1, 5));
+    EXPECT_TRUE(pass.emitTaggedOwned(squareRecord(true), 78, 0));
+    EXPECT_EQ(plain.arrivals, (std::vector<std::string>{"owned", "tagged-owned 78 0"}));
+
+    // The default of emitTaggedOwned() is emitTagged(): a sink overriding only
+    // that still sees the tag.
+    TagSink fallback;
+    detail::FinishingSink toFallback(fallback, {{kLayer, &producer}}, 0.0, 0, 1.0);
+    EXPECT_TRUE(toFallback.emitTaggedOwned(squareRecord(true), 79, 2));
+    EXPECT_EQ(fallback.tags, (std::vector<Tag>{{79, 2}}));
 }
 
 namespace {

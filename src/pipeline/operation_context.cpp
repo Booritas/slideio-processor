@@ -206,4 +206,11 @@ void OperationContext::emitObject(const ObjectRecord& record, int64_t provenance
     impl_->state.objectSink->emitTagged(record, provenance, 0);
 }
 
+void OperationContext::emitObject(ObjectRecord&& record, int64_t provenance) {
+    if (impl_->state.objectSink == nullptr) {
+        throw InternalError("emitObject: this run has no object sink");
+    }
+    impl_->state.objectSink->emitTaggedOwned(std::move(record), provenance, 0);
+}
+
 } // namespace slideio::processor

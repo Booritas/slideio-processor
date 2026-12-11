@@ -234,8 +234,9 @@ public:
      *
      * As objectSink()->emit(record), except that the tag travels with the
      * record to the run's finishing step (ObjectFinishContext::provenance)
-     * and its object sink (ObjectSink::emitTagged(), join key 0). The record
-     * is filtered as any object emitted through objectSink() is.
+     * and its object sink (ObjectSink::emitTaggedOwned() with join key 0;
+     * a sink overriding only emitTagged() is reached through its default).
+     * The record is filtered as any object emitted through objectSink() is.
      * @param record The object, read during this call only.
      * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
      * object it derives from, or -1 for none.
@@ -247,6 +248,24 @@ public:
      * UR-EXT-4, UR-SEG-11
      */
     void emitObject(const ObjectRecord& record, int64_t provenance);
+    /**
+     * @brief As emitObject(const ObjectRecord&, int64_t), for a record the
+     * operation gives up.
+     *
+     * The run filters, normalises and finishes @p record itself rather than
+     * a copy of it, so an operation emitting many large objects prefers this
+     * form. @p record is unspecified afterwards.
+     * @param record The object, given up.
+     * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
+     * object it derives from, or -1 for none.
+     * @throws InternalError When the run has no object sink.
+     * @throws ProcessorError What the sink throws.
+     * @par Thread-safety
+     * ThreadConfined; the sink behind it is ThreadSafe.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11
+     */
+    void emitObject(ObjectRecord&& record, int64_t provenance);
 
     /// Where asserted containment goes (UR-RES-5). Null when the run has no
     /// store behind it — a directly-constructed Pipeline — so an operation
@@ -621,7 +640,7 @@ public:
      *
      * The merged object carries the tag to the run's finishing step
      * (ObjectFinishContext::provenance) and its object sink
-     * (ObjectSink::emitTagged()). Every fragment of one object must carry the
+     * (ObjectSink::emitTaggedOwned()). Every fragment of one object must carry the
      * same tag: fragments that join with different tags are an InternalError
      * of the run, naming the join key.
      * @param fragment The fragment, in level-0 coordinates.

@@ -11,9 +11,9 @@
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/log.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
-#include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <pipeline/detail/pipeline_impl.hpp>
 #include <slideio/processor/pipeline/tile_grid.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/edge_store.hpp>
@@ -224,21 +224,18 @@ public:
     // than the pixel layer to an object of an undropped primitive layer. The edges are
     // asserted at the end of the run, so a stage whose layers storage would refuse is
     // refused here instead, before anything is written. An operation tags objects when it
-    // names a provenance binding and its derivedFromEdges parameter is not false. The
+    // names a provenance binding (null when its derivedFromEdges parameter is false). The
     // binding must be one of the stage's layer rasters: validate() checks that only when
     // an edge sink is bound, and the run binds the stage's EdgeWriter after this gate.
+    // The operations are the ones validate() built for the run plan, not created again.
     void checkProvenanceLayers(const Prepared& prepared) const {
         const StageDefinition& definition = *prepared.definition;
-        const Pipeline& pipeline = *prepared.pipeline;
         const LayerRegistry& layers = workspace.layers();
-        for (int32_t i = 0; i < pipeline.spec().operationCount(); ++i) {
-            const OperationPtr operation =
-                OperationCatalog::instance().create(pipeline.spec().operationName(i), pipeline.resolvedParameters(i));
+        const detail::RunPlan& plan = detail::PipelineAccess::plan(*prepared.pipeline);
+        for (size_t k = 0; k < plan.operations.size(); ++k) {
+            const Operation* operation = plan.operations[k].get();
             const char* binding = operation->provenanceBinding();
             if (binding == nullptr) continue;
-            bool derivedFromEdges = true;
-            pipeline.resolvedParameters(i).getBool("derivedFromEdges", derivedFromEdges);
-            if (!derivedFromEdges) continue;
             LayerId provenance;
             for (int32_t b = 0; b < definition.rasterLayerCount(); ++b) {
                 if (std::string(definition.rasterBindingAt(b)) == binding) provenance = definition.rasterLayerAt(b);
@@ -252,13 +249,12 @@ public:
                                                .c_str(),
                                            context);
             }
-            std::string written;
-            for (int32_t w = 0; w < definition.writtenLayerCount(); ++w) {
-                written += (w == 0 ? "\"" : ", \"") + std::string(layers.name(definition.writtenLayerAt(w))) + "\"";
-            }
+            // The edges are asserted from the operation's own target layer (the run plan's,
+            // which validate() resolved); what the stage's other producers write is theirs.
+            const LayerId target = plan.targetLayers[k];
             const std::string prefix = std::string("operation \"") + operation->name() + "\" tags objects with " +
                                        "binding \"" + binding + "\" (layer \"" + layers.name(provenance) +
-                                       "\") and writes layer " + written;
+                                       "\") and writes layer \"" + layers.name(target) + "\"";
             if (layers.kind(provenance) != LayerKind::Primitive || layers.isDropped(provenance)) {
                 throw InvalidArgumentError((prefix +
                                             "; the provenance layer is not an undropped primitive layer, so its "
@@ -266,14 +262,11 @@ public:
                                                .c_str(),
                                            context);
             }
-            for (int32_t w = 0; w < definition.writtenLayerCount(); ++w) {
-                const LayerId target = definition.writtenLayerAt(w);
-                if (layers.kind(target) != LayerKind::Semantic || target == layers.pixelLayer()) {
-                    throw InvalidArgumentError((prefix + "; layer \"" + layers.name(target) +
-                                                "\" is not a semantic layer, so its derived-from edges cannot be stored")
-                                                   .c_str(),
-                                               context);
-                }
+            if (layers.kind(target) != LayerKind::Semantic || target == layers.pixelLayer()) {
+                throw InvalidArgumentError((prefix + "; layer \"" + layers.name(target) +
+                                            "\" is not a semantic layer, so its derived-from edges cannot be stored")
+                                               .c_str(),
+                                           context);
             }
         }
     }

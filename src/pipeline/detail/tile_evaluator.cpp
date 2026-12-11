@@ -67,6 +67,16 @@ bool TileObjectFilter::emitTagged(const ObjectRecord& record, int64_t provenance
     return passed(target_->emitTagged(normalised, provenance, joinKey));
 }
 
+bool TileObjectFilter::emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) {
+    if (!admits(record)) {
+        return false;
+    }
+    if (!ringsAreNormalised(record.geometry())) {
+        normalise(record);
+    }
+    return passed(target_->emitTaggedOwned(std::move(record), provenance, joinKey));
+}
+
 bool TileObjectFilter::admits(const ObjectRecord& record) {
     const Point64 anchor = record.geometry().anchor();
     if (!holds(tileRect_, anchor)) {

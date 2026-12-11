@@ -17,14 +17,14 @@ namespace slideio::processor::detail {
 
 namespace {
 
-[[noreturn]] void throwInternal(const std::string& problem) {
-    throw InternalError(("exactDistance: " + problem).c_str());
+[[noreturn]] void throwInternal(const char* operationName, const std::string& problem) {
+    throw InternalError((std::string(operationName) + ": exactDistance: " + problem).c_str());
 }
 
 // Pass 2 on one row: @p g the capped column distances of the context's
 // @p inWidth columns; writes the tile's @p width outputs from column @p originX.
-void transformRow(int32_t maximum, const uint16_t* g, int64_t inWidth, int64_t* v, int64_t originX, int64_t width,
-                  unsigned char* outRow) {
+void transformRow(const char* operationName, int32_t maximum, const uint16_t* g, int64_t inWidth, int64_t* v,
+                  int64_t originX, int64_t width, unsigned char* outRow) {
     const int64_t h = maximum;
     const float capValue = static_cast<float>(maximum);
     for (int64_t x = 0; x < width; ++x) {
@@ -70,7 +70,7 @@ void transformRow(int32_t maximum, const uint16_t* g, int64_t inWidth, int64_t* 
                 const int64_t alpha = b - a;
                 const int64_t gamma = q - b;
                 if (alpha > 4 * h + 1) {
-                    throwInternal("an envelope gap exceeds its bound");
+                    throwInternal(operationName, "an envelope gap exceeds its bound");
                 }
                 if ((f(b) - f(a) - alpha * alpha) * gamma < (f(q) - f(b) + gamma * gamma) * alpha) {
                     break;
@@ -128,7 +128,8 @@ bool isForegroundSample(double value) {
 // The output is the square root of the least integer squared distance, in
 // double, then as float; or H when that is at least H^2. That is
 // min(true distance, H) at every pixel, whatever the tiling.
-void exactDistance(const BlockView& in, int32_t plane, int32_t maximum, int64_t originX, int64_t originY,
+void exactDistance(const char* operationName, const BlockView& in, int32_t plane, int32_t maximum,
+                   int64_t originX, int64_t originY,
                    int64_t width, int64_t height, unsigned char* outPlane, int64_t outStrideBytes) {
     const DataType type = in.planeType(plane);
     const int64_t inWidth = in.width();
@@ -169,7 +170,7 @@ void exactDistance(const BlockView& in, int32_t plane, int32_t maximum, int64_t 
         for (size_t x = 0; x < columns; ++x) {
             g[x] = std::min(g[x], running[x]);
         }
-        transformRow(maximum, g, inWidth, envelope.data(), originX, width,
+        transformRow(operationName, maximum, g, inWidth, envelope.data(), originX, width,
                      outPlane + (y - originY) * outStrideBytes);
     }
 }

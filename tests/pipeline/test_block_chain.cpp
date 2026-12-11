@@ -210,9 +210,10 @@ TEST(BlockChain, FromJsonAndToJsonRoundTrip) {
     const Halo halo = chain.halo();
     EXPECT_EQ(halo.left, blur.left);
     EXPECT_EQ(halo.bottom, blur.bottom);
-    EXPECT_EQ(chain.outputType(DataType::Byte), DataType::Int32);
+    EXPECT_EQ(chain.outputType(DataType::Byte, 1), DataType::Int32);
     EXPECT_EQ(chain.outputPlaneCount(1), 1);
-    EXPECT_EQ(BlockChain().outputType(DataType::UInt16), DataType::UInt16);
+    EXPECT_EQ(BlockChain().outputType(DataType::UInt16, 1), DataType::UInt16);
+    EXPECT_THROW(BlockChain().outputType(DataType::UInt16, 0), InvalidArgumentError);
     EXPECT_EQ(BlockChain().outputPlaneCount(3), 3);
     EXPECT_TRUE(BlockChain().halo().isEmpty());
 
@@ -290,6 +291,33 @@ TEST(BlockChain, ValidationRefusals) {
     EXPECT_NE(refusal(good, DataType::Byte, 0).find("BlockChain: "), std::string::npos);
 }
 
+// A Joint first step that takes three planes: the chain's output type is asked
+// for the plane count validate() passed, not for one plane.
+TEST(BlockChain, OutputTypeFollowsThePlaneCount) {
+    registerOperations();
+    ts::registerTestOperations();
+    BlockChain chain;
+    chain.add("test.threePlanes", OperationParameters()).add("segment.connected_components", OperationParameters());
+    ASSERT_EQ(refusal(chain, DataType::Byte, 3), "");
+    EXPECT_EQ(chain.outputType(DataType::Byte, 3), DataType::Int32);
+    EXPECT_EQ(chain.outputPlaneCount(3), 1);
+    EXPECT_THROW(chain.outputType(DataType::Byte, 1), InvalidArgumentError);
+    EXPECT_EQ(BlockChain().outputType(DataType::UInt16, 3), DataType::UInt16);
+}
+
+// What a chain is made of is refused before what it is fed: a chain that does
+// not end in a segmenter says so for every input, plane count aside.
+TEST(BlockChain, StructureIsRefusedBeforeTypes) {
+    registerOperations();
+    ts::registerTestOperations();
+    BlockChain chain;
+    chain.add("test.threePlanes", OperationParameters()).add("pixel.threshold_fixed", doubleParameter("value", 100.0));
+    const std::string onePlane = refusal(chain, DataType::Byte, 1);
+    EXPECT_NE(onePlane.find("BlockChain: step 1 (pixel.threshold_fixed)"), std::string::npos) << onePlane;
+    EXPECT_NE(onePlane.find("must end"), std::string::npos) << onePlane;
+    EXPECT_EQ(onePlane, refusal(chain, DataType::Byte, 3));
+}
+
 TEST(BlockChain, WorkingSetFollowsTheSteps) {
     registerOperations();
     BlockChain chain;
@@ -351,7 +379,7 @@ TEST(BlockChain, PixelChainEqualsOneTilePipeline) {
             input.at<uint8_t>(0, x, y) = static_cast<uint8_t>(pixel(x, y));
         }
     }
-    ASSERT_EQ(chain.outputType(DataType::Byte), DataType::Byte);
+    ASSERT_EQ(chain.outputType(DataType::Byte, 1), DataType::Byte);
     Block output(kSize, kSize, {DataType::Byte});
     const BlockView inputView = input.view();
     BlockView outputView = output.view();

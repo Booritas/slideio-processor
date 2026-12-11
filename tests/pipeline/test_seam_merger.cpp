@@ -887,6 +887,70 @@ TEST(SeamMerger, MergedObjectCarriesItsFragmentsProvenance) {
     }
 }
 
+namespace {
+
+// A sink that takes a merged object only when it is handed over: a copy is a failure.
+class OwnedTaggedSink : public ObjectSink {
+public:
+    struct Tagged {
+        ObjectRecord record;
+        int64_t provenance;
+        int64_t joinKey;
+    };
+    void emit(const ObjectRecord&) override { ADD_FAILURE() << "a merged object arrived copied, through emit()"; }
+    bool emitTagged(const ObjectRecord&, int64_t, int64_t) override {
+        ADD_FAILURE() << "a merged object arrived copied, through emitTagged()";
+        return true;
+    }
+    bool emitOwned(ObjectRecord&& record) override {
+        tagged.push_back({std::move(record), -1, 0});
+        return true;
+    }
+    bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) override {
+        tagged.push_back({std::move(record), provenance, joinKey});
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return static_cast<int64_t>(tagged.size()); }
+
+    std::vector<Tagged> tagged;
+};
+
+} // namespace
+
+// Every merged object is handed over owned: a keyed one and a tagged one through
+// emitTaggedOwned(), an unkeyed untagged one through emitOwned(), as before.
+TEST(SeamMerger, MergedObjectIsHandedOverUncopied) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    auto merger = mergerFor(grid);
+    OwnedTaggedSink sink;
+    // Three objects across the seam between tiles 0 and 1, none touching another seam.
+    merger->addFragment(0, rectangle(5, 1, 5, 2), kLayer, nullptr, 0, 3);       // keyed, untagged
+    merger->addFragment(1, rectangle(10, 1, 5, 2), kLayer, nullptr, 0, 3);
+    merger->addFragment(0, rectangle(5, 4, 5, 2), kLayer, nullptr, 0, 0, 77);   // tagged
+    merger->addFragment(1, rectangle(10, 4, 5, 2), kLayer, nullptr, 0, 0, 77);
+    merger->addFragment(0, rectangle(5, 7, 5, 2), kLayer, nullptr, 0);          // neither
+    merger->addFragment(1, rectangle(10, 7, 5, 2), kLayer, nullptr, 0);
+    merger->notifyTileComplete(0, sink);
+    merger->notifyTileComplete(1, sink);
+    merger->resolve(sink, nullptr, CancellationToken());
+
+    ASSERT_EQ(sink.tagged.size(), 3u);
+    std::sort(sink.tagged.begin(), sink.tagged.end(),
+              [](const OwnedTaggedSink::Tagged& a, const OwnedTaggedSink::Tagged& b) { return a.record.id() < b.record.id(); });
+    EXPECT_EQ(sink.tagged[0].record.id(), ObjectId::fromAnchor(kLayer, Point64{5, 1}));
+    EXPECT_EQ(sink.tagged[0].provenance, -1);
+    EXPECT_EQ(sink.tagged[0].joinKey, 3);
+    EXPECT_EQ(sink.tagged[1].record.id(), ObjectId::fromAnchor(kLayer, Point64{5, 4}));
+    EXPECT_EQ(sink.tagged[1].provenance, 77);
+    EXPECT_EQ(sink.tagged[1].joinKey, 0);
+    EXPECT_EQ(sink.tagged[2].record.id(), ObjectId::fromAnchor(kLayer, Point64{5, 7}));
+    EXPECT_EQ(sink.tagged[2].joinKey, 0);
+    for (const OwnedTaggedSink::Tagged& t : sink.tagged) {
+        EXPECT_EQ(measurement(t.record, "area"), 20.0);
+    }
+}
+
 // Fragments of one object tagged differently mean the operation is wrong: the
 // join is refused, naming the key. Fragments that do not join may differ.
 TEST(SeamMerger, DisagreeingProvenanceIsInternalError) {

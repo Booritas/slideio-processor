@@ -522,6 +522,24 @@ TEST(StageRecord, QueryRoundTripsEveryFilter) {
     EXPECT_FALSE(q.measurementBoundAt(2).isLowerBound);
 }
 
+// A bound the shortest round-trip text spells with 17 significant digits comes
+// back bit for bit: the record is parsed at full precision, as it is written.
+TEST(StageRecord, QueryBoundKeepsEveryDoubleBit) {
+    Fixture f;
+    const double bound = 0.9999999999999999;  // the double below 1.0
+    ASSERT_NE(bound, 1.0);
+    StageDefinition def("refine");
+    def.readsLayerAsRaster("filtered", ObjectQuery().layer(f.nests).measurementAtMost("compactness", bound),
+                           LayerRasterContent::Membership);
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    EXPECT_TRUE(contains(json, "0.9999999999999999")) << json;
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
+    ASSERT_EQ(back.rasterQueryAt(0).measurementBoundCount(), 1);
+    EXPECT_EQ(back.rasterQueryAt(0).measurementBoundAt(0).value, bound);
+    EXPECT_TRUE(detail::sameDeclaration(def, back));
+    EXPECT_EQ(detail::stageRecordJson(back, *f.store), json);
+}
+
 TEST(StageRecord, RecordWithoutQueryIsByteIdenticalToBefore) {
     Fixture f;
     StageDefinition def = fullDefinition(f);

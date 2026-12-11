@@ -71,6 +71,9 @@ public:
     /// As emitKept(), passing @p provenance and @p joinKey on with the target's
     /// emitTagged().
     bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override;
+    /// As emitTagged(), normalising @p record itself rather than a copy of it
+    /// and passing it on with the target's emitTaggedOwned().
+    bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) override;
     void flush() override {}
     /// The objects the target kept, not those its finishing step discarded.
     int64_t emittedCount() const override { return emitted_.load(); }

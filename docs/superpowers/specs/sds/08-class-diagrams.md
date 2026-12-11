@@ -1404,6 +1404,7 @@ classDiagram
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey) void
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey, int64_t provenance) void
         +emitObject(ObjectRecord, int64_t provenance) void
+        +emitObject(ObjectRecord&& record, int64_t provenance) void
         +auxiliaryLayer(cstr name) LayerId
     }
 
@@ -1888,7 +1889,7 @@ classDiagram
         +empty() bool
         +size() int32_t
         +halo() Halo
-        +outputType(DataType) DataType
+        +outputType(DataType, int32_t planeCount) DataType
         +outputPlaneCount(int32_t) int32_t
         +producesObjects() bool
         +workingSetBytesPerPixel(DataType, int32_t planeCount) int64_t

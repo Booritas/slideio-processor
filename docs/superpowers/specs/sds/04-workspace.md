@@ -1149,9 +1149,11 @@ the definition and throws `InvalidArgumentError`, naming the stage, the
 operation and the binding, when the binding is not one of the stage's layer
 rasters (`validate()` checks that only with an edge sink bound, and the runner
 binds its `EdgeWriter` after the gate), and otherwise, naming the operation,
-the binding, the provenance layer and the layers the stage writes, unless the
-provenance layer is primitive and not dropped and every layer the stage writes
-is semantic and not the pixel layer. The check lives here and not in
+the binding, the provenance layer and the operation's target layer (the run
+plan's, which `validate()` resolved), unless the provenance layer is primitive
+and not dropped and that target layer is semantic and not the pixel layer. What
+the stage's other producers write is not judged: a primitive layer another
+operation writes stores no derived-from edges. The check lives here and not in
 `Pipeline::validate()` because the pipeline module has no layer kinds (a
 `LayerId` carries none) and the runner holds the `LayerRegistry`. An operation
 that switches tagging off through its `derivedFromEdges` parameter (false) is

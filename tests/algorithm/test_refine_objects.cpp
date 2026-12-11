@@ -14,6 +14,7 @@
 #include <algorithm/support/harness.hpp>
 #include <detail/refine_pieces.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
+#include <pipeline/test_support/test_operations.hpp>
 
 #include <slideio/slideio/scene.hpp>
 
@@ -446,6 +447,49 @@ TEST(RefineObjects, ParametersRoundTripByNameAndTyped) {
     EXPECT_THROW(makeRefineObjects(defaults().addAction(RefineAction())), InvalidArgumentError);
     EXPECT_THROW(makeRefineObjects(defaults().addAction(RefineAction().select("a").maximumNeckRatio(-0.5))),
                  InvalidArgumentError);
+}
+
+// A double the shortest round-trip text spells with 17 significant digits comes
+// back bit for bit from the actions text, as an action's own key and as a chain
+// parameter: the text is parsed at full precision, as the chain's JSON is.
+TEST(RefineObjects, ActionsTextKeepsEveryDoubleBit) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const double value = 0.9999999999999999;  // the double below 1.0; "0.9999999999999999" is its shortest text
+    ASSERT_NE(value, 1.0);
+    const OperationPtr op =
+        makeRefineObjects(defaults().addAction(thresholdAction("clumps", value).maximumNeckRatio(value)));
+    const std::string text = jsonOf(op->parameters());
+    EXPECT_TRUE(contains(text, "0.9999999999999999")) << text;
+    EXPECT_FALSE(contains(text, "\\\"value\\\":1")) << text;
+    const OperationPtr again = catalog.create(kName, op->parameters());
+    EXPECT_EQ(jsonOf(again->parameters()), text);
+}
+
+// A chain refused for every input is reported by what is wrong with the chain
+// itself when that is the fault, and otherwise as fitting no input.
+TEST(RefineObjects, RefusedChainNamesTheRealFault) {
+    ts::registerTestOperations();
+    const auto refusal = [](const char* actions) {
+        return failureOf([&] {
+            OperationCatalog::instance().create(kName,
+                                                OperationParameters().setString("auxiliaryName", "raw").setString("actions", actions));
+        });
+    };
+    // test.threePlanes refuses one plane, but the chain does not end in a segmenter
+    // for any plane count: that is the fault to report.
+    std::string message = refusal(
+        "[{\"select\":\"a\",\"operations\":[{\"name\":\"test.threePlanes\",\"parameters\":{}},"
+        "{\"name\":\"pixel.threshold_fixed\",\"parameters\":{\"value\":100}}]}]");
+    EXPECT_TRUE(contains(message, "action 0") && contains(message, "must end")) << message;
+    EXPECT_FALSE(contains(message, "three planes")) << message;
+    // pixel.threshold_fixed writes Byte and test.floatOnly reads only Float32: no
+    // input type or plane count fits, and the message says so.
+    message = refusal(
+        "[{\"select\":\"a\",\"operations\":[{\"name\":\"pixel.threshold_fixed\",\"parameters\":{\"value\":100}},"
+        "{\"name\":\"test.floatOnly\",\"parameters\":{}},"
+        "{\"name\":\"segment.connected_components\",\"parameters\":{}}]}]");
+    EXPECT_TRUE(contains(message, "action 0") && contains(message, "no input")) << message;
+    EXPECT_TRUE(contains(message, "test.floatOnly") && contains(message, "Byte")) << message;
 }
 
 TEST(RefineObjects, ObjectInNoSelectionPassesThroughUnchanged) {

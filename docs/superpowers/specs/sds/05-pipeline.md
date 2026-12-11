@@ -169,10 +169,12 @@ public:
                           int64_t joinKey, int64_t provenance);
 
     /// Emits a whole object with its provenance, as `objectSink()->emit(record)`
-    /// would, the tag travelling beside the record (`ObjectSink::emitTagged`,
+    /// would, the tag travelling beside the record (`ObjectSink::emitTaggedOwned`,
     /// 1.9) with join key 0. Filtered as any emitted object is. Throws
-    /// `InternalError` when the run has no object sink.
+    /// `InternalError` when the run has no object sink. The second form gives
+    /// the record up, so the run filters, normalises and finishes it in place.
     void emitObject(const ObjectRecord& record, int64_t provenance);
+    void emitObject(ObjectRecord&& record, int64_t provenance);
 
     /// The layer the raster bound under `name` draws (`Pipeline::auxiliaryRaster`
     /// with a layer, 5.5), or an invalid id when nothing was bound under that
@@ -443,8 +445,9 @@ run**, which `validate()` checks
 (5.5); the framework routes each record by its layer to that producer, through
 one wrapper of the run's sink (`detail::FinishingSink`) that the tile filter
 and the merger both emit into. The merger hands each merged record over with
-`ObjectSink::emitOwned` (`01-core.md` 1.9), so the finishing step finishes that
-record in place; the tile filter does the same with any record it owns (5.5),
+`ObjectSink::emitOwned`, or `emitTaggedOwned` when it is keyed or tagged
+(`01-core.md` 1.9), so the finishing step finishes that record in place; the
+tile filter does the same with any record it owns (5.5),
 and counts an object only when the finishing step's `emitKept` or `emitOwned`
 returns true, that is, when the object was not discarded.
 
@@ -536,7 +539,7 @@ provenance)` emits a whole object with a tag, beside the sink; the six-argument
 `emitSeamFragment` tags a fragment, and the five-argument form passes -1. The
 tag is not a field of `ObjectRecord`, which is stored and part of the format:
 it travels beside the record through the tile filter and the finishing step
-(`ObjectSink::emitTagged`, `01-core.md` 1.9) and is handed to `finishObject()`
+(`ObjectSink::emitTagged`, `emitTaggedOwned`; `01-core.md` 1.9) and is handed to `finishObject()`
 in the `ObjectFinishContext`. The merger carries it with each fragment; fragments
 of one object must agree, and a disagreement is an `InternalError` naming the
 join key, since the operation that produced them is wrong (5.7).
@@ -2775,7 +2778,7 @@ public:
     bool    empty() const noexcept;
     int32_t size() const noexcept;
     Halo    halo() const;                                     // the steps' halos, summed
-    DataType outputType(DataType inputType) const;
+    DataType outputType(DataType inputType, int32_t planeCount) const;
     int32_t outputPlaneCount(int32_t planeCount) const;
     bool    producesObjects() const noexcept;
 

@@ -547,6 +547,37 @@ void FloatOnlyOperation::apply(OperationContext& context) {
     copyTileAsFloat(context, context.input().planeCount());
 }
 
+// --- ThreePlanesOperation ---------------------------------------------------------
+
+ThreePlanesOperation::ThreePlanesOperation(const OperationParameters& parameters) : parameters_(parameters) {}
+
+const char* ThreePlanesOperation::name() const { return "test.threePlanes"; }
+ChannelArity ThreePlanesOperation::arity() const { return ChannelArity::Joint; }
+bool ThreePlanesOperation::requiresUniformTypes() const { return false; }
+DataTypeSet ThreePlanesOperation::supportedTypes() const {
+    return DataTypeSet().add(DataType::Byte).add(DataType::Float32);
+}
+Halo ThreePlanesOperation::halo() const { return Halo::none(); }
+DataType ThreePlanesOperation::outputType(DataType) const { return DataType::Float32; }
+const OperationParameters& ThreePlanesOperation::parameters() const { return parameters_; }
+
+int32_t ThreePlanesOperation::outputPlaneCount(int32_t inputPlaneCount) const {
+    if (inputPlaneCount != 3) {
+        throw InvalidArgumentError(
+            ("test.threePlanes: takes three planes; the input has " + std::to_string(inputPlaneCount)).c_str());
+    }
+    return 1;
+}
+
+void ThreePlanesOperation::apply(OperationContext& context) {
+    const BlockView& in = context.input();
+    if (in.planeCount() != 3) {
+        throw ChannelArityError("test.threePlanes: takes three planes", in.planeCount());
+    }
+    requireType(name(), in.planeType(0), supportedTypes());
+    copyTileAsFloat(context, 1);
+}
+
 // --- TaggingOperation ------------------------------------------------------------
 
 TaggingOperation::TaggingOperation(const OperationParameters& parameters) : parameters_(parameters) {
@@ -763,6 +794,12 @@ OperationFactoryPtr makeFloatOnlyFactory() {
         "Analytic: out = in", "O(n) in the number of samples");
 }
 
+OperationFactoryPtr makeThreePlanesFactory() {
+    return std::make_shared<PrototypeFactory>(
+        [](const OperationParameters& p) -> OperationPtr { return std::make_shared<ThreePlanesOperation>(p); },
+        "Analytic: out = plane 0 of in, as Float32", "O(n) in the number of samples");
+}
+
 OperationFactoryPtr makePixelSizeProbeFactory() {
     return std::make_shared<PrototypeFactory>(
         [](const OperationParameters& p) -> OperationPtr { return std::make_shared<PixelSizeProbeOperation>(p); },
@@ -780,7 +817,7 @@ void registerTestOperations() {
     for (const OperationFactoryPtr& factory :
          {makeThresholdFactory(), makeBoxMeanFactory(), makeComponentsFactory(), makeWholeLevelFactory(),
           makeJointUniformFactory(), makeFloatOnlyFactory(), makeWorkingSetFactory(), makePixelSizeProbeFactory(),
-          makeTaggingFactory()}) {
+          makeTaggingFactory(), makeThreePlanesFactory()}) {
         if (!catalog.isRegistered(factory->name())) {
             catalog.registerFactory(factory);
         }

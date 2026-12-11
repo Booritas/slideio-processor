@@ -136,8 +136,10 @@ public:
     /// the merged object's and must be valid. A fragment written to the
     /// scratch file keeps its key: it still joins only fragments of that key.
     /// The fragments of one object must carry one provenance, which the merged
-    /// object is emitted with (ObjectSink::emitTagged()); an object whose
-    /// provenance is -1 and whose key is 0 is emitted untagged, as before.
+    /// object is emitted with (ObjectSink::emitTaggedOwned()); an object whose
+    /// provenance is -1 and whose key is 0 is emitted untagged
+    /// (ObjectSink::emitOwned()), as before. Either way the record is handed
+    /// over, not copied.
     /// @param tileIndex The index in the grid of the tile that emitted it.
     /// @param partials One partial per channel, read during this call only;
     /// may be null when @p partialCount is 0.

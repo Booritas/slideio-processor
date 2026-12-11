@@ -88,6 +88,21 @@ public:
      * @throws ProcessorError Implementation-defined.
      */
     virtual bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey);
+    /**
+     * @brief As emitTagged(), for a record the caller gives up.
+     *
+     * The sink may move from @p record or finish it in place, as emitOwned()
+     * allows; the caller must not rely on its state afterwards. The default
+     * returns emitTagged(record, provenance, joinKey).
+     * @param record The object, handed over.
+     * @param provenance The packed anchor of the object it derives from, or -1
+     * for none.
+     * @param joinKey The join key its seam fragments were merged under; 0 for
+     * an object emitted whole.
+     * @return True when the sink kept the object, false when it discarded it.
+     * @throws ProcessorError Implementation-defined.
+     */
+    virtual bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey);
 };
 
 /**

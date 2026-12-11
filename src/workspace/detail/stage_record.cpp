@@ -584,7 +584,9 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
     }
     try {
         rapidjson::Document doc;
-        doc.Parse<rapidjson::kParseIterativeFlag>(json);
+        // Full precision: a query bound is written at full precision and compared as
+        // text (canonicalQueryText), so it must read back bit for bit.
+        doc.Parse<rapidjson::kParseFullPrecisionFlag | rapidjson::kParseIterativeFlag>(json);
         if (doc.HasParseError()) {
             fail(std::string("the JSON does not parse: ") + rapidjson::GetParseError_En(doc.GetParseError()) +
                  " (offset " + std::to_string(doc.GetErrorOffset()) + ")");

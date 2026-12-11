@@ -268,7 +268,9 @@ void BlockChain::validate(DataType inputType, int32_t planeCount) const {
     }
     const OperationCatalog& catalog = OperationCatalog::instance();
     const std::vector<Impl::Step>& steps = impl_->steps;
-    std::vector<DataType> in(static_cast<size_t>(planeCount), inputType);
+    // What the chain is made of comes first: these refusals hold for every input,
+    // so a chain that fits no input is refused for what is wrong with it rather
+    // than for the input it was tried with.
     for (size_t k = 0; k < steps.size(); ++k) {
         const Operation& op = *steps[k].operation;
         const char* name = steps[k].name.c_str();
@@ -292,6 +294,18 @@ void BlockChain::validate(DataType inputType, int32_t planeCount) const {
         if (h.left < 0 || h.top < 0 || h.right < 0 || h.bottom < 0) {
             refuse(k, name, "the operation declares a negative halo");
         }
+    }
+    const Impl::Step& last = steps.back();
+    if (!last.operation->producesObjects()) {
+        refuse(steps.size() - 1, last.name.c_str(),
+               std::string("a chain must end in a segmenter that writes the region label plane: ") + kLabelWriterList);
+    }
+    halo();  // The sum must fit int32.
+    // Then the input, step by step.
+    std::vector<DataType> in(static_cast<size_t>(planeCount), inputType);
+    for (size_t k = 0; k < steps.size(); ++k) {
+        const Operation& op = *steps[k].operation;
+        const char* name = steps[k].name.c_str();
         const DataTypeSet supported = catalog.supportedTypes(name);
         for (DataType type : in) {
             if (!detail::operationAccepts(supported, type)) {
@@ -326,12 +340,6 @@ void BlockChain::validate(DataType inputType, int32_t planeCount) const {
         }
         in = std::move(out);
     }
-    const Impl::Step& last = steps.back();
-    if (!last.operation->producesObjects()) {
-        refuse(steps.size() - 1, last.name.c_str(),
-               std::string("a chain must end in a segmenter that writes the region label plane: ") + kLabelWriterList);
-    }
-    halo();  // The sum must fit int32.
 }
 
 bool BlockChain::empty() const noexcept { return !impl_ || impl_->steps.empty(); }
@@ -361,11 +369,15 @@ Halo BlockChain::halo() const {
                 static_cast<int32_t>(bottom)};
 }
 
-DataType BlockChain::outputType(DataType inputType) const {
+DataType BlockChain::outputType(DataType inputType, int32_t planeCount) const {
+    if (planeCount < 1) {
+        fail("the input needs at least one plane, not " + std::to_string(planeCount));
+    }
     if (empty()) {
         return inputType;
     }
-    const std::vector<DataType> out = impl_->walk({inputType}).back();
+    const std::vector<DataType> out =
+        impl_->walk(std::vector<DataType>(static_cast<size_t>(planeCount), inputType)).back();
     return out.empty() ? DataType::Unknown : out.front();
 }
 

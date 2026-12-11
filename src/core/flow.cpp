@@ -14,6 +14,10 @@ bool ObjectSink::emitOwned(ObjectRecord&& record) { return emitKept(record); }
 
 bool ObjectSink::emitTagged(const ObjectRecord& record, int64_t, int64_t) { return emitKept(record); }
 
+bool ObjectSink::emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) {
+    return emitTagged(record, provenance, joinKey);
+}
+
 EdgeSink::~EdgeSink() = default;
 RasterSink::~RasterSink() = default;
 AnnotationSink::~AnnotationSink() = default;

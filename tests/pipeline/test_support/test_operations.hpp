@@ -243,6 +243,27 @@ private:
     OperationParameters parameters_;
 };
 
+/// "test.threePlanes": Joint, Byte and Float32, halo 0, output one Float32 plane,
+/// a copy of plane 0's tile; its outputPlaneCount() refuses any input but three
+/// planes, as a Joint operation with a fixed input shape does.
+class ThreePlanesOperation : public Operation {
+public:
+    explicit ThreePlanesOperation(const OperationParameters& parameters);
+    const char* name() const override;
+    ChannelArity arity() const override;
+    bool requiresUniformTypes() const override;
+    DataTypeSet supportedTypes() const override;
+    Halo halo() const override;
+    DataType outputType(DataType inputType) const override;
+    const OperationParameters& parameters() const override;
+    void apply(OperationContext& context) override;
+    /// 1 for three input planes; InvalidArgumentError for any other count.
+    int32_t outputPlaneCount(int32_t inputPlaneCount) const override;
+
+private:
+    OperationParameters parameters_;
+};
+
 /// "test.workingSet": PerChannel, Byte and Float32, halo 0, output Float32: a copy
 /// of the tile as Float32. It declares a working set from its int parameters
 /// "perPixel" (default 2) and "perTile" (default 512), unchecked, so a test can
@@ -345,6 +366,7 @@ OperationFactoryPtr makeComponentsFactory();
 OperationFactoryPtr makeWholeLevelFactory();
 OperationFactoryPtr makeJointUniformFactory();
 OperationFactoryPtr makeFloatOnlyFactory();
+OperationFactoryPtr makeThreePlanesFactory();
 OperationFactoryPtr makeWorkingSetFactory();
 OperationFactoryPtr makeTaggingFactory();
 /// Registers the factories above, skipping any already registered.

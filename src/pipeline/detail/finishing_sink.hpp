@@ -22,10 +22,11 @@ namespace slideio::processor::detail {
 /// is false (read once, when the sink is built), and flush() is passed on to
 /// the target.
 /// A record is passed on with the target's emitOwned(), so it is copied at most
-/// once here. A record arriving through emitTagged() hands its provenance and
-/// join key to finishObject() in the ObjectFinishContext, and when its
-/// provenance is not -1 it is passed on with the target's emitTagged() instead;
-/// every other record reaches finishObject() with provenance -1 and join key 0.
+/// once here, and one arriving through emitOwned() or emitTaggedOwned() is not
+/// copied at all. A record arriving tagged hands its provenance and join key to
+/// finishObject() in the ObjectFinishContext, and when its provenance is not -1
+/// it is passed on with the target's emitTaggedOwned() instead; every other
+/// record reaches finishObject() with provenance -1 and join key 0.
 /// Once traceProvenance() is given a buffer, every record the target keeps
 /// on a traced layer with a provenance other than -1 adds its (id, provenance)
 /// pair to that buffer, under the sink's own mutex.
@@ -51,8 +52,10 @@ public:
     bool emitOwned(ObjectRecord&& record) override;
     /// As emitKept(), with @p provenance and @p joinKey in the finishing
     /// context; a record whose provenance is not -1 is passed on with the
-    /// target's emitTagged().
+    /// target's emitTaggedOwned().
     bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override;
+    /// As emitTagged(), finishing @p record itself rather than a copy of it.
+    bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) override;
     void flush() override;
     /// The records the target kept.
     int64_t emittedCount() const override;
@@ -70,7 +73,7 @@ private:
     // and hands it to the target unless discarded; true when the target kept it.
     bool finishAndPass(const Operation& producer, ObjectRecord& record, int64_t provenance = -1,
                        int64_t joinKey = 0);
-    // Hands the finished @p record to the target, tagged when
+    // Hands the finished @p record to the target, owned, tagged when
     // @p provenance is not -1, and counts it when kept.
     bool pass(ObjectRecord& record, int64_t provenance, int64_t joinKey);
     // Buffers (@p id, @p provenance) when @p provenance is not -1 and the

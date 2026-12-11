@@ -175,7 +175,7 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
         record.setLayer(context.targetLayer());
         applyStandardMeasurements(record.geometry(), own, planes, record.measurements());
         if (provenance != nullptr) {
-            context.emitObject(record, provenance[r]);
+            context.emitObject(std::move(record), provenance[r]);
         } else {
             sink->emitOwned(std::move(record));
         }

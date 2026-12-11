@@ -17,8 +17,11 @@ namespace slideio::processor::detail {
 /// the tile on every side, or the level edge. The integer squared distance is
 /// exact and the result is the same at every tiling. @p maximum is 1 to 4096.
 /// Computes in its own memory: see pixel.distance_transform's declaration.
-void exactDistance(const BlockView& in, int32_t plane, int32_t maximum, int64_t originX, int64_t originY,
-                   int64_t width, int64_t height, unsigned char* outPlane, int64_t outStrideBytes);
+/// @p operationName, the caller's, prefixes the InternalError an invariant
+/// failure raises, so a run names the operation that hit it.
+void exactDistance(const char* operationName, const BlockView& in, int32_t plane, int32_t maximum,
+                   int64_t originX, int64_t originY, int64_t width, int64_t height, unsigned char* outPlane,
+                   int64_t outStrideBytes);
 
 /// Whether a sample is foreground: neither 0 nor NaN, as for segment.watershed.
 bool isForegroundSample(double value);

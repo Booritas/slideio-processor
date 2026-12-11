@@ -91,7 +91,7 @@ public:
             if (tile.width <= 0 || tile.height <= 0) {
                 continue;
             }
-            detail::exactDistance(in, plane, maximum_, originX, originY, tile.width, tile.height,
+            detail::exactDistance(name(), in, plane, maximum_, originX, originY, tile.width, tile.height,
                                   static_cast<unsigned char*>(out.planeData(plane)), out.planeRowStrideBytes(plane));
         }
     }

@@ -99,7 +99,7 @@ private:
                     int64_t width, int64_t height) const {
         auto* outBase = static_cast<unsigned char*>(out.planeData(plane));
         const int64_t outStride = out.planeRowStrideBytes(plane);
-        detail::exactDistance(in, plane, maximum_, originX, originY, width, height, outBase, outStride);
+        detail::exactDistance(name(), in, plane, maximum_, originX, originY, width, height, outBase, outStride);
         const DataType type = in.planeType(plane);
         const auto* inBase = static_cast<const unsigned char*>(in.planeData(plane));
         const int64_t inStride = in.planeRowStrideBytes(plane);

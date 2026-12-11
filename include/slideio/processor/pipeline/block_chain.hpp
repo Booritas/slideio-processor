@@ -226,17 +226,19 @@ public:
     Halo halo() const;
 
     /**
-     * @brief Returns the type of the last step's planes for input planes of
-     * @p inputType.
+     * @brief Returns the type of the last step's planes for @p planeCount input
+     * planes of @p inputType.
      * @param inputType The type of every input plane.
+     * @param planeCount The number of input planes; at least one.
      * @return The last step's output type; @p inputType for an empty chain.
-     * @throws Whatever an operation's outputType() throws.
+     * @throws InvalidArgumentError When @p planeCount is below one.
+     * @throws Whatever an operation's outputType() or outputPlaneCount() throws.
      * @par Thread-safety
      * Safe to call concurrently.
      * @par Requirements
      * UR-SEG-11
      */
-    DataType outputType(DataType inputType) const;
+    DataType outputType(DataType inputType, int32_t planeCount) const;
     /**
      * @brief Returns the number of the last step's planes for @p planeCount input
      * planes.

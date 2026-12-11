@@ -408,7 +408,8 @@ public:
      * @param index Position, 0 to rasterLayerCount() - 1.
      * @return The query, which names the layer. A binding declared with a layer only
      * holds the query selecting that layer's objects unfiltered. The reference is valid
-     * for the life of the definition.
+     * until the definition's next readsLayerAsRaster() call, which may move its
+     * bindings, or until the definition is assigned to or destroyed.
      * @throws InvalidArgumentError When the index is out of range.
      * @par Thread-safety
      * ThreadConfined.

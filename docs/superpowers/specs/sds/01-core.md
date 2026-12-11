@@ -721,6 +721,9 @@ public:
     /// emitted whole) beside the record, which does not carry them. Default:
     /// return emitKept(record).
     virtual bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey);
+    /// As emitTagged(), for a record the caller gives up, as emitOwned() is to
+    /// emitKept(). Default: return emitTagged(record, provenance, joinKey).
+    virtual bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey);
 };
 
 class EdgeSink {
@@ -1034,7 +1037,11 @@ the framework builds in front of the run's own sink (`05-pipeline.md` 5.1,
 5.5) keeps the tag through its filters and finishing step; the sink at the end
 of it records the pair for the derived-from edge. A sink with no use for the
 tag does not override it and receives the record through `emitKept()`, as
-before.
+before. `emitTaggedOwned()` is to `emitTagged()` what `emitOwned()` is to
+`emitKept()`: the merger hands every merged record over with one of the two
+owned forms, so the finishing step finishes it in place whether or not it is
+tagged, and a sink overriding only `emitTagged()` still receives the tag
+through the default. Each of the five names has one signature.
 
 `EdgeSink` is the same arrangement for containment. UR-RES-5 and UR-STG-3
 require a stage to assert parent edges — a `cells` stage attaching

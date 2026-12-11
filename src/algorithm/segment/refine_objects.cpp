@@ -213,7 +213,10 @@ BlockChain chainOf(size_t index, const detail::RefineActionValues& values) {
 // "select", "operations", "minimumPieceAreaPx" and "maximumNeckRatio".
 std::vector<Action> parseActions(const char* text) {
     rapidjson::Document doc;
-    doc.Parse(text);
+    // Full precision, as BlockChain::fromJson and PipelineSpec::fromJson parse: the
+    // text is what writeActions() wrote at full precision, and an operation created
+    // by name from parameters() must equal the one that wrote them.
+    doc.Parse<rapidjson::kParseFullPrecisionFlag | rapidjson::kParseIterativeFlag>(text);
     if (doc.HasParseError()) {
         fail("parameter 'actions' is not valid JSON");
     }
@@ -304,8 +307,11 @@ std::string writeActions(const std::vector<Action>& actions) {
 }
 
 // Refuses an action a run could never apply. A chain is checked against every
-// type and plane count the operation takes; its refusal for Float32 and one
-// plane is reported when none passes.
+// type and plane count the operation takes. When none passes, the refusal for
+// Float32 and one plane is reported. BlockChain::validate() refuses what is
+// wrong with the chain itself before what is wrong with its input, so that
+// refusal names the chain's own fault when it has one; otherwise it is a
+// refusal of one input among all of them, and the message says so.
 void checkAction(size_t index, const Action& action) {
     if (action.select.empty()) {
         failAction(index, "key 'select' must not be empty");
@@ -341,7 +347,8 @@ void checkAction(size_t index, const Action& action) {
     try {
         action.chain.validate(DataType::Float32, 1);
     } catch (const InvalidArgumentError& e) {
-        failAction(index, e.what());
+        failAction(index, std::string("the chain takes no input type or plane count; for Float32 and one plane: ") +
+                              e.what());
     }
 }
 
@@ -492,7 +499,7 @@ public:
                     fail("action " + std::to_string(k) + ": " + e.what());
                 }
                 if (action.chain.outputPlaneCount(in.planeCount()) != 1 ||
-                    action.chain.outputType(in.planeType(0)) != DataType::Int32) {
+                    action.chain.outputType(in.planeType(0), in.planeCount()) != DataType::Int32) {
                     internal("an action's chain does not end in one Int32 label plane");
                 }
             }
@@ -866,7 +873,8 @@ private:
         const BlockPlane plane{mask.data(), DataType::Byte, maskWidth, sourceChannel};
         const BlockView view(maskWidth, height + 2, slideRect, level, &plane, 1);
         std::vector<float> distance(static_cast<size_t>(width * height), 0.0f);
-        detail::exactDistance(view, 0, size_, 1, 1, width, height, reinterpret_cast<unsigned char*>(distance.data()),
+        detail::exactDistance(name(), view, 0, size_, 1, 1, width, height,
+                              reinterpret_cast<unsigned char*>(distance.data()),
                               width * static_cast<int64_t>(sizeof(float)));
         return distance;
     }

@@ -1664,6 +1664,41 @@ TEST(StageRunner, TaggedStageWritingAPrimitiveLayerIsRefused) {
     expectLayerKindRefusal(f, tag, "raw", "other");
 }
 
+// The gate judges the tagging operation's own target layer: another producer in the
+// same stage may write a primitive layer, which stores no derived-from edges.
+TEST(StageRunner, TaggedStageMayWriteAPrimitiveLayerThroughAnotherProducer) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    LayerLifecycle& life = f.workspace->layerLifecycle();
+    const LayerId raw = life.declarePrimitive("raw");
+    StageRunner(*f.workspace, f.stages().declare(blobStage("rawStage", raw))).run();
+    const std::vector<ObjectId> rawIds = idsOf(f, raw);
+    ASSERT_EQ(rawIds.size(), 9u);
+    const LayerId other = life.declarePrimitive("other");
+
+    PipelineSpec spec;
+    spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    spec.operation("pixel.threshold_fixed",
+                   OperationParameters().setDouble("value", 128.0).setString("direction", "Below"));
+    spec.operation("test.tagging", OperationParameters()
+                                       .setInt("provenance", rawIds.front().anchorPacked())
+                                       .setInt("tagged", 1)
+                                       .setString("targetLayer", "nuclei"));
+    spec.operation("segment.connected_components", OperationParameters().setString("targetLayer", "other"));
+    StageDefinition def("tag");
+    def.readsLayerAsRaster("raw", raw, LayerRasterContent::ObjectAnchor)
+        .writesLayer(f.nuclei)
+        .writesLayer(other)
+        .pipeline(spec);
+    const StageId tag = f.stages().declare(def);
+    StageRunner runner(*f.workspace, tag);
+    runner.run();
+    EXPECT_EQ(f.stages().status(tag), StageStatus::Complete);
+    EXPECT_GT(runner.derivedEdges(), 0);
+    EXPECT_EQ(runner.derivedEdges(), f.workspace->store()->edges().derivedFromEdgeCount());
+    EXPECT_EQ(f.objectsOf(other), 9);
+}
+
 TEST(StageRunner, TaggedStageOnADroppedPrimitiveLayerIsRefused) {
     testing_support::registerAuxProbe();
     Fixture f;

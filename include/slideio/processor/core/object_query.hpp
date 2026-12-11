@@ -124,8 +124,11 @@ public:
 
     // The filter setters, layer() to visibility(). A new filter added here must also be
     // copied in makeFilteredObjectSource() in src/core/filtered_object_source.cpp, which
-    // rebuilds the caller's query filter by filter; a filter it omits is silently dropped
-    // from every label mask and every other filtered source.
+    // rebuilds the caller's query filter by filter, and in canonicalQueryText(),
+    // writeQuery() and readQuery() in src/workspace/detail/stage_record.cpp, which spell
+    // a stage's selection into its record and read it back. A filter one of them omits
+    // is silently dropped: from every label mask and every other filtered source, or
+    // from the stored stage, its reloaded selection and its equality with a redeclaration.
 
     /**
      * @brief Restricts to one layer. A repeated call keeps the last value.

@@ -65,6 +65,14 @@ bool FinishingSink::emitTagged(const ObjectRecord& record, int64_t provenance, i
     return finishAndPass(*producer, finished, provenance, joinKey);
 }
 
+bool FinishingSink::emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) {
+    const Operation* producer = producerOf(record.layer());
+    if (producer == nullptr) {
+        return pass(record, provenance, joinKey);
+    }
+    return finishAndPass(*producer, record, provenance, joinKey);
+}
+
 const Operation* FinishingSink::producerOf(LayerId layer) const {
     const auto producer = std::find_if(producers_.begin(), producers_.end(),
                                        [layer](const std::pair<LayerId, const Operation*>& p) {
@@ -96,14 +104,12 @@ bool FinishingSink::finishAndPass(const Operation& producer, ObjectRecord& recor
 }
 
 bool FinishingSink::pass(ObjectRecord& record, int64_t provenance, int64_t joinKey) {
-    const bool kept =
-        provenance == -1 ? target_.emitOwned(std::move(record)) : target_.emitTagged(record, provenance, joinKey);
+    const ObjectId id = record.id();  // The target may move from the record.
+    const bool kept = provenance == -1 ? target_.emitOwned(std::move(record))
+                                       : target_.emitTaggedOwned(std::move(record), provenance, joinKey);
     if (kept) {
         ++emitted_;
-        // An untagged record was moved from, but is never traced.
-        if (provenance != -1) {
-            trace(record.id(), provenance);
-        }
+        trace(id, provenance);
     }
     return kept;
 }
