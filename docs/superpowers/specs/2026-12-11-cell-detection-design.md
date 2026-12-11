@@ -233,7 +233,9 @@ Three new measurement names per plane and compartment, the compartments being
 | `nucleus.fraction` | Dimensionless | `nucleus.area / (nucleus.area + cytoplasm.area)`, a ratio of pixel counts: at a non-integer level scale the polygon's `area` drifts from the compartments' pixel sum by O(perimeter) and `nucleus.area / area` could exceed 1 |
 | `nucleus.plane.<i>.mean`, `cytoplasm.plane.<i>.mean`, `cell.plane.<i>.mean` | Intensity | mean of input plane `i` over the compartment |
 
-A `cytoplasm.*` mean is absent, not zero, when `cytoplasm.area` is 0 (A3). `<i>` is
+A compartment's plane mean (`nucleus`, `cytoplasm` or `cell`) is absent, not zero, when
+the compartment has no sample of that plane that is not NaN; infinities count as
+samples (A3). `<i>` is
 the plane index in the chain's input to the operation, so a caller who orders the
 deconvolution's planes knows which is the marker. No `MeasurementKind` is added: the
 cell operation always writes these; `measure.*` kinds stay as they are.
