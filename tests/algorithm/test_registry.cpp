@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-STG-4, UR-SEG-11
+// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-STG-4, UR-SEG-11, UR-SEG-12
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
