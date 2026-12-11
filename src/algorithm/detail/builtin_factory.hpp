@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-8
+// Requirements: UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-SEG-11
 #pragma once
 
 #include <slideio/processor/pipeline/operation.hpp>
@@ -18,6 +18,12 @@ public:
     using Maker = OperationPtr (*)(const OperationParameters&);
     BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), const char* correctnessReference,
                    const char* complexityNote);
+    /// As above, for an operation the empty bag cannot build (a parameter
+    /// without a usable default, such as a binding name): the declarations are
+    /// read from @p prototype, the operation created from the defaults with
+    /// only those parameters filled in.
+    BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), OperationPtr prototype,
+                   const char* correctnessReference, const char* complexityNote);
 
     OperationPtr create(const OperationParameters& parameters) const override;
     const char* name() const override;

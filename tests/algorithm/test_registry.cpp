@@ -54,6 +54,18 @@ std::vector<std::string> splitCsv(const std::string& line) {
     return cells;
 }
 
+// The parameters a built-in is created with for the catalog-wide checks: none,
+// except for an operation with a parameter that has no usable default.
+// segment.refine_objects needs the binding of its raw objects; without
+// derived-from edges, validation does not ask for the binding's layer.
+OperationParameters parametersFor(const std::string& name) {
+    OperationParameters parameters;
+    if (name == "segment.refine_objects") {
+        parameters.setString("auxiliaryName", "raw").setBool("derivedFromEdges", false);
+    }
+    return parameters;
+}
+
 // Whether a one-operation pipeline over a 3-channel synthetic scene of @p type
 // validates; an operation producing objects gets one bound layer to write to.
 bool pipelineValidates(const char* name, DataType type) {
@@ -61,7 +73,7 @@ bool pipelineValidates(const char* name, DataType type) {
     auto scene = ts::makeSyntheticScene({{16, 16, 0, 0}}, {slideioType, slideioType, slideioType},
                                         [](int, int64_t, int64_t) { return 0.0; });
     PipelineSpec spec;
-    spec.operation(name, OperationParameters());
+    spec.operation(name, parametersFor(name));
     const OperationCatalog& catalog = OperationCatalog::instance();
     // A per-channel object producer takes exactly one channel; the others take all three.
     if (catalog.producesObjects(name) && catalog.arity(name) == ChannelArity::PerChannel) {
@@ -92,7 +104,7 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.distance_weight", "pixel.fill_holes", "pixel.remove_large_objects",
           "segment.connected_components", "segment.contours", "segment.watershed", "segment.multiresolution",
-          "segment.tissue_detect"}) {
+          "segment.tissue_detect", "segment.refine_objects"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;
     }
 }
@@ -127,7 +139,7 @@ TEST(Registry, EveryBuiltinIsConformant) {
     ASSERT_FALSE(names.empty());
     const OperationCatalog& catalog = OperationCatalog::instance();
     for (const std::string& name : names) {
-        ts::expectConformant(name.c_str());
+        ts::expectConformant(name.c_str(), parametersFor(name));
         EXPECT_GT(std::strlen(catalog.correctnessReference(name.c_str())), 0u) << name;
         EXPECT_GT(std::strlen(catalog.complexityNote(name.c_str())), 0u) << name;
     }

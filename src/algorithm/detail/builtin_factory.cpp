@@ -1,17 +1,24 @@
-// Requirements: UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-8
+// Requirements: UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-SEG-11
 #include "detail/builtin_factory.hpp"
 
 #include <slideio/processor/core/error.hpp>
+
+#include <utility>
 
 namespace slideio::processor::detail {
 
 BuiltinFactory::BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), const char* correctnessReference,
                                const char* complexityNote)
+    : BuiltinFactory(maker, maker != nullptr ? maker(OperationParameters()) : nullptr, correctnessReference,
+                     complexityNote) {}
+
+BuiltinFactory::BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), OperationPtr prototype,
+                               const char* correctnessReference, const char* complexityNote)
     : maker_(maker),
-      prototype_(maker != nullptr ? maker(OperationParameters()) : nullptr),
+      prototype_(std::move(prototype)),
       correctnessReference_(correctnessReference),
       complexityNote_(complexityNote) {
-    if (prototype_ == nullptr) {
+    if (maker_ == nullptr || prototype_ == nullptr) {
         throw InternalError("BuiltinFactory: the maker is null or returned null for default parameters");
     }
 }

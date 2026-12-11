@@ -71,10 +71,12 @@ namespace {
 // the level; only regions r with chosen[r] set are measured and emitted (every
 // region when @p chosen is null); with @p whole, none goes to the seam merger.
 // Each plane of @p planeMeanInput, when not null, adds a partial per region after
-// the intensity ones.
+// the intensity ones. Region r is tagged with provenance[r] when @p provenance is
+// not null.
 void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
               const TracedRegions& traced, const uint8_t* chosen, bool whole, const BlockView& input,
-              int32_t firstIntensityPlane, const int64_t* joinKeys, const BlockView* planeMeanInput) {
+              int32_t firstIntensityPlane, const int64_t* joinKeys, const BlockView* planeMeanInput,
+              const int64_t* provenance) {
     const std::vector<TracedRegion>& regions = traced.regions;
     if (regions.empty()) {
         return;
@@ -160,15 +162,23 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
                 polygon.addRing(mapped.data(), ring.count, ring.isHole);
             }
             if (fragment) {
-                context.emitSeamFragment(polygon, context.targetLayer(), own, planes,
-                                         joinKeys != nullptr ? joinKeys[r] : 0);
+                const int64_t joinKey = joinKeys != nullptr ? joinKeys[r] : 0;
+                if (provenance != nullptr) {
+                    context.emitSeamFragment(polygon, context.targetLayer(), own, planes, joinKey, provenance[r]);
+                } else {
+                    context.emitSeamFragment(polygon, context.targetLayer(), own, planes, joinKey);
+                }
                 continue;
             }
             record.setGeometry(polygon);
         }
         record.setLayer(context.targetLayer());
         applyStandardMeasurements(record.geometry(), own, planes, record.measurements());
-        sink->emitOwned(std::move(record));
+        if (provenance != nullptr) {
+            context.emitObject(record, provenance[r]);
+        } else {
+            sink->emitOwned(std::move(record));
+        }
     }
 }
 
@@ -176,15 +186,16 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
 
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
-                 const BlockView* planeMeanInput) {
+                 const BlockView* planeMeanInput, const int64_t* provenance) {
     emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
-             joinKeys, planeMeanInput);
+             joinKeys, planeMeanInput, provenance);
 }
 
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
                       int32_t firstIntensityPlane) {
-    emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr, nullptr);
+    emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr, nullptr,
+             nullptr);
 }
 
 } // namespace slideio::processor::detail

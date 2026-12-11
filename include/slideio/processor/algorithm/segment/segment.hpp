@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10, UR-SEG-11
 #pragma once
 
 /**
@@ -34,6 +34,7 @@ struct ContourParametersAccess;
 struct WatershedParametersAccess;
 struct TissueDetectParametersAccess;
 struct MultiresolutionParametersAccess;
+struct RefineObjectsParametersAccess;
 } // namespace detail
 
 /**
@@ -898,6 +899,455 @@ private:
  * UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-SEG-8
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeWatershed(const WatershedParameters& parameters);
+
+/**
+ * @brief What `segment.refine_objects` does with a raw object wider or higher
+ * than `maximumObjectSizePx`.
+ *
+ * Stored in the operation's parameters as its enumerator spelling, `"Keep"`,
+ * `"Drop"` or `"Fail"`.
+ * @par Requirements
+ * UR-SEG-11
+ */
+enum class OversizeObjects : int32_t {
+    /// The object is emitted unchanged, whatever action selects it.
+    Keep,
+    /// The object is left out.
+    Drop,
+    /// The tile, and so the run, fails with InvalidArgumentError naming the
+    /// operation, the object's anchor and its size.
+    Fail
+};
+
+/**
+ * @brief One action of `segment.refine_objects`: the selection it applies to and
+ * the chain that segments a selected object, set one by one and passed to
+ * RefineObjectsParameters::addAction().
+ *
+ * The action is spelt in the operation's `actions` parameter as one element of
+ * a JSON array:
+ * | Key | Type | Default | Meaning |
+ * |---|---|---|---|
+ * | `select` | string | required | the binding of the selection raster, not empty |
+ * | `operations` | array | `[]` | the chain, in a PipelineSpec's spelling; empty removes the object |
+ * | `minimumPieceAreaPx` | int | 0 | at least 0, level pixels |
+ * | `maximumNeckRatio` | double | 1 | 0 to 1 |
+ *
+ * A moved-from object may only be assigned to or destroyed.
+ * @par Thread-safety
+ * ThreadCompatible.
+ * @par Requirements
+ * UR-SEG-11
+ */
+class SLIDEIO_PROCESSOR_ENGINE_EXPORTS RefineAction {
+public:
+    /**
+     * @brief Creates an action with no selection, an empty chain, no minimum
+     * piece area and a neck ratio of 1.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction();
+    /**
+     * @brief Copies an action; the copy shares nothing with the original.
+     * @param other The action to copy; not moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Reads @p other; ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction(const RefineAction& other);
+    /**
+     * @brief Moves an action. The moved-from object may only be assigned to or
+     * destroyed.
+     * @param other The action to move from.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction(RefineAction&& other) noexcept;
+    /**
+     * @brief Replaces this action with a copy of another.
+     * @param other The action to copy; not moved-from.
+     * @return This action.
+     * @throws std::bad_alloc When allocation fails; this action is then unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction& operator=(const RefineAction& other);
+    /**
+     * @brief Replaces this action by moving another. The moved-from object may
+     * only be assigned to or destroyed.
+     * @param other The action to move from.
+     * @return This action.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction& operator=(RefineAction&& other) noexcept;
+    /**
+     * @brief Destroys the action.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    ~RefineAction();
+
+    /**
+     * @brief Names the selection raster the action applies to: an `Int64`
+     * LayerRasterContent::ObjectAnchor raster of the raw layer bound to the run.
+     * @param binding The binding's name, UTF-8; not null; copied; checked by
+     * makeRefineObjects(): not empty.
+     * @return This action, so calls can be chained.
+     * @throws InvalidArgumentError When @p binding is null or this action is
+     * moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction& select(const char* binding);
+    /**
+     * @brief Appends a step to the action's chain: the catalog operation
+     * @p name with @p parameters, created by makeRefineObjects().
+     * @param name The operation's catalog name, UTF-8; not null; copied.
+     * @param parameters Its parameters; copied.
+     * @return This action, so calls can be chained.
+     * @throws InvalidArgumentError When @p name is null or this action is
+     * moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction& addOperation(const char* name, const OperationParameters& parameters);
+    /**
+     * @brief Sets the area, in level pixels, below which a piece is absorbed
+     * into a neighbouring piece; 0 by default.
+     * @param areaPx The area; checked by makeRefineObjects(): at least 0.
+     * @return This action, so calls can be chained.
+     * @throws InvalidArgumentError When this action is moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction& minimumPieceAreaPx(int64_t areaPx);
+    /**
+     * @brief Sets the largest ratio of the cut's width to the narrowest piece's
+     * width at which a split is accepted; 1 by default, accepting every split.
+     * @param ratio The ratio; checked by makeRefineObjects(): 0 to 1.
+     * @return This action, so calls can be chained.
+     * @throws InvalidArgumentError When this action is moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineAction& maximumNeckRatio(double ratio);
+
+private:
+    friend struct detail::RefineObjectsParametersAccess;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief The parameters of `segment.refine_objects`, set one by one and passed
+ * to makeRefineObjects().
+ *
+ * Each setter stores what the operation's parameter bag records under the key
+ * of the same name, so the typed factory and the catalog build the same
+ * operation from the same bag:
+ * | Key | Type | Default | Range |
+ * |---|---|---|---|
+ * | `auxiliaryName` | string | `""` | the binding of the raw layer's anchor raster, not empty |
+ * | `maximumObjectSizePx` | int | 64 | 1 to 4096 |
+ * | `oversizeObjects` | string | `"Keep"` | an OversizeObjects spelling |
+ * | `actions` | string | `"[]"` | a JSON array of actions (RefineAction) |
+ * | `derivedFromEdges` | bool | true | |
+ * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces |
+ * | `minimumAreaPx` | int | 0 | at least 0 |
+ * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
+ *
+ * A moved-from object may only be assigned to or destroyed.
+ * @par Thread-safety
+ * ThreadCompatible.
+ * @par Requirements
+ * UR-SEG-11
+ */
+class SLIDEIO_PROCESSOR_ENGINE_EXPORTS RefineObjectsParameters {
+public:
+    /**
+     * @brief Creates the default parameters: no raw binding (which
+     * makeRefineObjects() refuses), a size of 64, oversize objects kept, no
+     * action, derived-from edges, the standard measurements, no area bound, the
+     * run's only bound layer.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters();
+    /**
+     * @brief Copies parameters; the copy shares nothing with the original.
+     * @param other The parameters to copy; not moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Reads @p other; ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters(const RefineObjectsParameters& other);
+    /**
+     * @brief Moves parameters. The moved-from object may only be assigned to
+     * or destroyed.
+     * @param other The parameters to move from.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters(RefineObjectsParameters&& other) noexcept;
+    /**
+     * @brief Replaces these parameters with a copy of others.
+     * @param other The parameters to copy; not moved-from.
+     * @return These parameters.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& operator=(const RefineObjectsParameters& other);
+    /**
+     * @brief Replaces these parameters by moving others. The moved-from object
+     * may only be assigned to or destroyed.
+     * @param other The parameters to move from.
+     * @return These parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& operator=(RefineObjectsParameters&& other) noexcept;
+    /**
+     * @brief Destroys the parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    ~RefineObjectsParameters();
+
+    /**
+     * @brief Names the bound raster of the raw objects: the unfiltered `Int64`
+     * LayerRasterContent::ObjectAnchor raster of the layer being refined.
+     * @param bindingName The binding's name, UTF-8; not null; copied; checked
+     * by makeRefineObjects(): not empty.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p bindingName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& auxiliaryName(const char* bindingName);
+    /**
+     * @brief Sets the declared size, in level pixels: an object whose bounding
+     * box is wider or higher is oversize; 64 by default.
+     * @param sizePx The size; checked by makeRefineObjects(): 1 to 4096.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& maximumObjectSizePx(int32_t sizePx);
+    /**
+     * @brief Sets what happens to an oversize object; `Keep` by default.
+     * @param behaviour The behaviour; checked by makeRefineObjects().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& oversizeObjects(OversizeObjects behaviour);
+    /**
+     * @brief Appends an action; actions apply in the order they are added, the
+     * first whose selection holds an object being the one applied to it.
+     * @param action The action; copied; not moved-from.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p action or these parameters are
+     * moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& addAction(const RefineAction& action);
+    /**
+     * @brief Sets whether each emitted object is tagged with its raw object's
+     * anchor, so the run asserts a derived-from edge to it; true by default.
+     * @param tagged False to emit untagged objects, for a raw layer that is
+     * semantic.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& derivedFromEdges(bool tagged);
+    /**
+     * @brief Selects the measurements kept on each object; the standard
+     * selection by default.
+     * @param selection The kinds; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& measurements(const MeasurementSelection& selection);
+    /**
+     * @brief Sets the smallest area, in square level-0 pixels, of an object
+     * that is kept; 0, no bound, by default.
+     * @param areaPx The bound; checked by makeRefineObjects(): at least 0.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& minimumAreaPx(int64_t areaPx);
+    /**
+     * @brief Names the bound layer the objects go to.
+     *
+     * An empty name, the default, leaves the key out of the parameter bag, and
+     * the run then uses its only bound layer.
+     * @param layerName The layer's name, UTF-8; not null; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p layerName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    RefineObjectsParameters& targetLayer(const char* layerName);
+
+private:
+    friend struct detail::RefineObjectsParametersAccess;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief Creates `segment.refine_objects`: Joint over one to three planes of one
+ * type, every input type, halo `maximumObjectSizePx` plus the largest action
+ * chain's halo on every side, one `Int32` output plane, producing objects.
+ *
+ * The raw objects are read from the `Int64` anchor raster bound under
+ * `auxiliaryName`: a raw object in a tile's context is the set of pixels
+ * inside the level holding one anchor value other than -1 (a restriction never
+ * cuts it; it governs emission only). For each raw object with a pixel in the
+ * tile:
+ * - **Extent.** It is oversize when one of its pixels lies on a side of the
+ *   context that is inside the level, or its bounding box is wider or higher
+ *   than `maximumObjectSizePx`. `oversizeObjects` then keeps it unchanged,
+ *   leaves it out, or fails the run with "segment.refine_objects: the object
+ *   anchored at level-0 pixel (x, y) is wider or higher than
+ *   maximumObjectSizePx (S): its bounding box spans at least W x H level
+ *   pixels".
+ * - **Select.** The first action whose selection raster holds the object's
+ *   anchor at its anchor pixel applies; with none, the object is emitted
+ *   unchanged.
+ * - **Block.** The object's bounding box grown by the action chain's halo,
+ *   holding the input planes under the object's pixels and zero elsewhere, is
+ *   evaluated by the chain (BlockChain) as its own level.
+ * - **Pieces.** An empty chain removes the object. Otherwise the pieces are the
+ *   4-connected parts of the object's pixels the chain's segmenter labelled,
+ *   two parts of one label being two pieces and two labels meeting being two
+ *   pieces; pixels it left at 0 belong to no piece. No piece removes the
+ *   object.
+ * - **Emit.** Each piece, or the unchanged object, is traced over the tile's
+ *   pixels, mapped to level 0 and measured over its own pixels in input
+ *   planes 0 to 2 (the scene channels behind them, through
+ *   OperationContext::sourceInput()); one touching the tile's edge goes to
+ *   the seam merger. A piece's join key is the packed level-0 corner of its
+ *   first pixel in row-major order, an unchanged object's its raw anchor. With
+ *   `derivedFromEdges`, each is tagged with its raw object's anchor
+ *   (OperationContext::emitObject()), and provenanceBinding() names
+ *   `auxiliaryName`, so the run asserts a derived-from edge per stored object.
+ *
+ * Objects whose final area is below `minimumAreaPx` are discarded before they
+ * are stored; holes are kept. The measurements are those of
+ * makeConnectedComponents(), and `plane.<i>.mean` over the input planes when
+ * PlaneMean is selected.
+ *
+ * The output plane holds, for each pixel of an emitted object, the object's
+ * 1-based index among the objects of its tile in the order their first pixel
+ * is met row by row, and 0 elsewhere.
+ *
+ * Every tile checks, before it emits anything, that `auxiliaryName` and every
+ * action's selection are bound to one `Int64` plane, that a selection's layer
+ * is `auxiliaryName`'s when both were bound with a layer, and that each
+ * action's chain accepts the operation's input type and plane count
+ * (BlockChain::validate()); a refusal is InvalidArgumentError naming the
+ * operation, the action's index and the binding.
+ *
+ * By name, an unknown key, a value of the wrong type or out of range, or
+ * malformed `actions` throws InvalidArgumentError naming the key and, for an
+ * action, its index.
+ * @param parameters The parameters; not moved-from.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When @p parameters is moved-from,
+ * `auxiliaryName` or an action's selection is empty, `maximumObjectSizePx` is
+ * outside 1 to 4096, `oversizeObjects` is not an enumerator, `minimumAreaPx`
+ * or a minimum piece area is negative, a neck ratio is outside 0 to 1, an
+ * action's chain names an operation the catalog refuses, has a halo that is
+ * not the same on every side, or is refused by BlockChain::validate() for
+ * every input type and one to three planes, or the halo does not fit int32;
+ * prefixed "segment.refine_objects: ".
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. The operation's apply() and finishObject() may
+ * run concurrently on different contexts and objects.
+ * @par Requirements
+ * UR-SEG-11, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObjectsParameters& parameters);
 
 /**
  * @brief What `segment.tissue_detect` takes tissue to look like.

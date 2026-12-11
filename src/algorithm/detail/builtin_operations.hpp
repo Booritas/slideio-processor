@@ -89,6 +89,9 @@ OperationFactoryPtr makeWatershedFactory();
 /// segment.multiresolution
 OperationFactoryPtr makeMultiresolutionFactory();
 
+/// segment.refine_objects
+OperationFactoryPtr makeRefineObjectsFactory();
+
 /// segment.tissue_detect
 OperationFactoryPtr makeTissueDetectFactory();
 

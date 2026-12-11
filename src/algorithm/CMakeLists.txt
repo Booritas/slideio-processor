@@ -39,6 +39,7 @@ add_library(slideio-processor-algorithm OBJECT
     segment/contours.cpp
     segment/label_image.cpp
     segment/multiresolution.cpp
+    segment/refine_objects.cpp
     segment/watershed.cpp
     segment/tissue_detect.cpp
 )
@@ -56,7 +57,7 @@ endif()
 # tests/pipeline verifies for algorithm/ as well.
 target_link_libraries(slideio-processor-algorithm
     PUBLIC slideio-processor-data slideio::slideio
-    PRIVATE opencv_core opencv_imgproc)
+    PRIVATE opencv_core opencv_imgproc rapidjson)
 # Public headers, plus this module's own directory as the root of its
 # "detail/..." includes. src/ itself is deliberately absent: the algorithm
 # module is compiled against public headers only and cannot reach the

@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-5, UR-ALG-4, UR-STG-4
+// Requirements: UR-EXT-1, UR-EXT-5, UR-ALG-4, UR-STG-4, UR-SEG-11
 #include <pipeline/test_support/operation_conformance.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -44,12 +44,12 @@ void expectSameDeclarations(const Operation& a, const Operation& b) {
 
 } // namespace
 
-void expectConformant(const char* name) {
+void expectConformant(const char* name, const OperationParameters& parameters) {
     SCOPED_TRACE(std::string("operation ") + (name != nullptr ? name : "(null)"));
     const OperationCatalog& catalog = OperationCatalog::instance();
     ASSERT_TRUE(catalog.isRegistered(name));
 
-    const OperationPtr op = catalog.create(name, OperationParameters());
+    const OperationPtr op = catalog.create(name, parameters);
     ASSERT_NE(op, nullptr);
     EXPECT_STREQ(op->name(), name);
     EXPECT_EQ(op->arity(), catalog.arity(name));

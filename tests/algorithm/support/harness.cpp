@@ -330,18 +330,13 @@ namespace {
 // finishing sink do to an object found whole in one tile.
 class DirectObjectSink : public ObjectSink {
 public:
-    DirectObjectSink(const Operation& op, double pixelSizeMicrons, std::vector<ObjectRecord>& out)
-        : op_(op), context_{pixelSizeMicrons, 0}, out_(out) {}
+    DirectObjectSink(const Operation& op, double pixelSizeMicrons, std::vector<ObjectRecord>& out,
+                     std::vector<int64_t>& provenance)
+        : op_(op), context_{pixelSizeMicrons, 0}, out_(out), provenance_(provenance) {}
 
-    void emit(const ObjectRecord& record) override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        ObjectRecord finished(record);
-        Polygon geometry = record.geometry();
-        detail::normaliseRings(geometry);
-        finished.setGeometry(geometry);
-        if (op_.finishObject(finished, context_)) {
-            out_.push_back(std::move(finished));
-        }
+    void emit(const ObjectRecord& record) override { finish(record, -1); }
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t) override {
+        return finish(record, provenance);
     }
     void flush() override {}
     int64_t emittedCount() const override {
@@ -350,17 +345,35 @@ public:
     }
 
 private:
+    bool finish(const ObjectRecord& record, int64_t provenance) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ObjectRecord finished(record);
+        Polygon geometry = record.geometry();
+        detail::normaliseRings(geometry);
+        finished.setGeometry(geometry);
+        ObjectFinishContext context = context_;
+        context.provenance = provenance;
+        if (!op_.finishObject(finished, context)) {
+            return false;
+        }
+        out_.push_back(std::move(finished));
+        provenance_.push_back(provenance);
+        return true;
+    }
+
     const Operation& op_;
     ObjectFinishContext context_;
     std::vector<ObjectRecord>& out_;
+    std::vector<int64_t>& provenance_;
     mutable std::mutex mutex_;
 };
 
 class CollectingSink : public ObjectSink {
 public:
-    void emit(const ObjectRecord& record) override {
-        std::lock_guard<std::mutex> lock(mutex_);
-        records_.push_back(record);
+    void emit(const ObjectRecord& record) override { keep(record, -1); }
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t) override {
+        keep(record, provenance);
+        return true;
     }
     void flush() override {}
     int64_t emittedCount() const override {
@@ -371,10 +384,22 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return std::move(records_);
     }
+    // Each taken record's tag, -1 for an untagged one; parallel to take().
+    std::vector<int64_t> takeProvenance() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::move(provenance_);
+    }
 
 private:
+    void keep(const ObjectRecord& record, int64_t provenance) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        records_.push_back(record);
+        provenance_.push_back(provenance);
+    }
+
     mutable std::mutex mutex_;
     std::vector<ObjectRecord> records_;
+    std::vector<int64_t> provenance_;
 };
 
 } // namespace
@@ -384,13 +409,14 @@ DirectObjects applyDirectObjects(Operation& op, const std::vector<DataType>& inp
                                  const std::function<double(int32_t plane, int64_t x, int64_t y)>& pixel,
                                  double pixelSizeMicrons) {
     DirectObjects result;
-    DirectObjectSink sink(op, pixelSizeMicrons, result.objects);
+    DirectObjectSink sink(op, pixelSizeMicrons, result.objects, result.provenance);
     ObjectPlumbing plumbing;
     plumbing.sink = &sink;
     plumbing.fragments = [&result](const Polygon& fragment, LayerId, const IntensityPartial*, int32_t,
-                                   int64_t joinKey, int64_t, int64_t) {
+                                   int64_t joinKey, int64_t, int64_t provenance) {
         result.fragments.push_back(fragment);
         result.fragmentKeys.push_back(joinKey);
+        result.fragmentProvenance.push_back(provenance);
     };
     applyRaw(op, inputTypes, sourceChannels, width, height, encodePlanes(inputTypes, width, height, pixel),
              [](const ApplyCall& apply) { apply(); }, pixelSizeMicrons, &plumbing);
@@ -399,16 +425,25 @@ DirectObjects applyDirectObjects(Operation& op, const std::vector<DataType>& inp
 
 namespace {
 
+// Each raster bound under its name, with rasterLayer().
+using NamedRasters = std::vector<std::pair<std::string, TileRasterSource*>>;
+
 std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                      int32_t tileSize, int32_t workers, TileRasterSource* anchors,
                                      AssemblingRasterSink* raster, int64_t* droppedPixels = nullptr,
-                                     int64_t* truncatedObjects = nullptr) {
+                                     int64_t* truncatedObjects = nullptr, const NamedRasters* rasters = nullptr,
+                                     std::vector<int64_t>* provenance = nullptr) {
     const Configuration config =
         ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(workers).build();
     Pipeline pipeline(scene, config, spec);
     pipeline.bindLayer("objects", objectsLayer());
     if (anchors != nullptr) {
         pipeline.auxiliaryRaster("anchors", anchors);
+    }
+    if (rasters != nullptr) {
+        for (const auto& named : *rasters) {
+            pipeline.auxiliaryRaster(named.first.c_str(), named.second, rasterLayer());
+        }
     }
     if (raster != nullptr) {
         pipeline.rasterSink(raster);
@@ -422,9 +457,24 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
         *truncatedObjects = pipeline.truncatedObjectCount();
     }
     std::vector<ObjectRecord> records = sink.take();
-    std::sort(records.begin(), records.end(),
-              [](const ObjectRecord& a, const ObjectRecord& b) { return a.id() < b.id(); });
-    return records;
+    const std::vector<int64_t> tags = sink.takeProvenance();
+    std::vector<size_t> order(records.size());
+    for (size_t i = 0; i < order.size(); ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&records](size_t a, size_t b) { return records[a].id() < records[b].id(); });
+    std::vector<ObjectRecord> sorted;
+    sorted.reserve(records.size());
+    if (provenance != nullptr) {
+        provenance->clear();
+    }
+    for (const size_t i : order) {
+        sorted.push_back(std::move(records[i]));
+        if (provenance != nullptr) {
+            provenance->push_back(tags[i]);
+        }
+    }
+    return sorted;
 }
 
 std::vector<Point64> ringOf(const Polygon& polygon, int32_t ring) {
@@ -510,6 +560,15 @@ EagerRun runEagerAll(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& 
 std::vector<ObjectRecord> runWithAnchors(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                          int32_t tileSize, TileRasterSource& anchors, int32_t workers) {
     return runObjects(scene, spec, tileSize, workers, &anchors, nullptr);
+}
+
+LayerId rasterLayer() { return LayerId(2); }
+
+std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
+                                         int32_t tileSize,
+                                         const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
+                                         int32_t workers, std::vector<int64_t>* provenance) {
+    return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, nullptr, nullptr, &rasters, provenance);
 }
 
 std::string objectsDifference(const std::vector<ObjectRecord>& reference, const std::vector<ObjectRecord>& objects) {

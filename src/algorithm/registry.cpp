@@ -90,6 +90,7 @@ void registerSegmentationOperations() {
     registerOne("segment.watershed", &detail::makeWatershedFactory);
     registerOne("segment.multiresolution", &detail::makeMultiresolutionFactory);
     registerOne("segment.tissue_detect", &detail::makeTissueDetectFactory);
+    registerOne("segment.refine_objects", &detail::makeRefineObjectsFactory);
 }
 
 void registerMeasurementOperations() {}

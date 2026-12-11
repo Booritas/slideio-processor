@@ -1,4 +1,4 @@
-// Requirements: UR-ALG-6, UR-IMG-10, UR-IMG-11, UR-QA-2
+// Requirements: UR-ALG-6, UR-IMG-10, UR-IMG-11, UR-QA-2, UR-SEG-11
 #pragma once
 
 // The harness every algorithm test uses: apply an operation to one tile built in
@@ -16,6 +16,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace slideio {
@@ -85,10 +86,16 @@ struct DirectObjects {
     /// passed through the operation's finishObject() (those it refuses are
     /// left out), in emission order.
     std::vector<ObjectRecord> objects;
+    /// Each finished object's provenance tag (OperationContext::emitObject()),
+    /// -1 for an untagged one; parallel to objects.
+    std::vector<int64_t> provenance;
     /// Seam fragments, level-0 polygons as emitted, in emission order.
     std::vector<Polygon> fragments;
     /// Each seam fragment's join key, parallel to fragments.
     std::vector<int64_t> fragmentKeys;
+    /// Each seam fragment's provenance tag, -1 for an untagged one; parallel to
+    /// fragments.
+    std::vector<int64_t> fragmentProvenance;
 };
 
 /// As applyDirect, for an operation producing objects: the context has an
@@ -154,6 +161,20 @@ EagerRun runEagerAll(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& 
 /// As runEagerObjects, with @p anchors bound as auxiliary raster "anchors".
 std::vector<ObjectRecord> runWithAnchors(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                          int32_t tileSize, TileRasterSource& anchors, int32_t workers = 4);
+
+/// The layer runWithRasters() binds every raster with.
+LayerId rasterLayer();
+
+/// As runEagerObjects, with each of @p rasters bound as an auxiliary raster
+/// under its name and with rasterLayer() (Pipeline::auxiliaryRaster() with a
+/// layer), so an operation's provenance binding resolves. When @p provenance
+/// is not null it receives each returned object's provenance tag, as the run
+/// hands it to the object sink (ObjectSink::emitTagged()), -1 for an untagged
+/// object; parallel to the result.
+std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
+                                         int32_t tileSize,
+                                         const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
+                                         int32_t workers = 4, std::vector<int64_t>* provenance = nullptr);
 
 /// The first difference between @p objects and @p reference, compared object
 /// by object: ids, layers, rings point for point and every measurement

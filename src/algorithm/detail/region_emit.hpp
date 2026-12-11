@@ -32,8 +32,11 @@ namespace slideio::processor::detail {
 /// key, so a key must name the region identically in every tile. Any other is
 /// a finished object on context.targetLayer() with applyStandardMeasurements()
 /// over its polygon and partials, emitted to context.objectSink(); when the
-/// run supplied no object sink it is not emitted. Throws what
-/// OperationContext::toLevel0() and emitSeamFragment() throw.
+/// run supplied no object sink it is not emitted. When @p provenance is not
+/// null, region r is tagged with @p provenance[r] (the six-argument
+/// emitSeamFragment(), or context.emitObject() for a finished object); null
+/// leaves every region untagged. Throws what OperationContext::toLevel0(),
+/// emitSeamFragment() and emitObject() throw.
 ///
 /// Memory: one IntensityPartial (48 bytes) per region and measured plane (those
 /// of @p planeMeanInput included), and one buffer of the longest ring's
@@ -41,7 +44,7 @@ namespace slideio::processor::detail {
 /// its record.
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys = nullptr,
-                 const BlockView* planeMeanInput = nullptr);
+                 const BlockView* planeMeanInput = nullptr, const int64_t* provenance = nullptr);
 
 /// Emits the regions r of @p traced with chosen[r] non-zero, each whole: a
 /// finished object, never a seam fragment, whether or not it touches the
