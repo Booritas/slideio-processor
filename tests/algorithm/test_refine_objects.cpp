@@ -142,6 +142,38 @@ public:
         return shape < 0 ? 0.0 : shapes_[static_cast<size_t>(shape)].value(x, y);
     }
     const Shape& shape(int32_t s) const { return shapes_[static_cast<size_t>(s)]; }
+    int32_t shapeCount() const { return static_cast<int32_t>(shapes_.size()); }
+    // The bounding box of a shape's pixels.
+    Rect64 box(int32_t s) const {
+        int64_t minX = width_, minY = height_, maxX = -1, maxY = -1;
+        for (int64_t y = 0; y < height_; ++y) {
+            for (int64_t x = 0; x < width_; ++x) {
+                if (owner_[static_cast<size_t>(y * width_ + x)] == s) {
+                    minX = std::min(minX, x);
+                    minY = std::min(minY, y);
+                    maxX = std::max(maxX, x);
+                    maxY = std::max(maxY, y);
+                }
+            }
+        }
+        return Rect64{minX, minY, maxX - minX + 1, maxY - minY + 1};
+    }
+    // Whether two shapes overlap or touch, 8-connected.
+    bool shapesTouch() const {
+        for (int64_t y = 0; y < height_; ++y) {
+            for (int64_t x = 0; x < width_; ++x) {
+                const int32_t s = shapeAt(x, y);
+                for (const auto& d : {std::make_pair(1, 0), std::make_pair(0, 1), std::make_pair(1, 1),
+                                      std::make_pair(-1, 1)}) {
+                    const int32_t t = shapeAt(x + d.first, y + d.second);
+                    if (s >= 0 && t >= 0 && s != t) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
 
     std::shared_ptr<slideio::Scene> scene() const {
         const Layout copy = *this;
@@ -313,6 +345,8 @@ TEST(RefineObjects, ParametersRoundTripByNameAndTyped) {
     EXPECT_EQ(plain->outputType(DataType::Float32), DataType::Int32);
     EXPECT_EQ(plain->outputPlaneCount(3), 1);
     EXPECT_THROW(plain->outputPlaneCount(4), InvalidArgumentError);
+    const std::string planes = failureOf([&plain] { plain->outputPlaneCount(4); });
+    EXPECT_TRUE(contains(planes, "one to three planes") && contains(planes, "has 4")) << planes;
     EXPECT_EQ(plain->halo().left, 64);
     EXPECT_EQ(plain->halo().bottom, 64);
     EXPECT_STREQ(plain->provenanceBinding(), "raw");
@@ -852,4 +886,295 @@ TEST(RefineObjects, MinimumPieceAreaAbsorbsSlivers) {
         EXPECT_EQ(provenance, layout.anchor(0));
     }
     ts::expectSameObjects(absorbed.objects, run(layout, absorbing, rasters, 64).objects, "64-pixel tiles");
+}
+
+namespace {
+
+// The tile sizes the invariance tests run at, and the reference's, which holds
+// the whole 700-pixel level in one tile.
+constexpr int32_t kTileSizes[] = {64, 100, 257};
+constexpr int32_t kWholeLevel = 1024;
+constexpr int64_t kSeamSide = 700;
+
+// A 700 x 700 level whose selected objects cross every seam of 64-, 100- and
+// 257-pixel tiles: twelve two-disc clumps (one with a knob the absorption
+// takes), a two-disc object whose split the neck test refuses, four pale
+// blobs, one object in both selections and a bar wider than
+// maximumObjectSizePx, among twenty singles in no selection.
+struct SeamScene {
+    std::vector<int32_t> clumps;
+    std::vector<int32_t> blobs;
+    std::vector<int32_t> singles;
+    int32_t neck = -1;
+    int32_t shared = -1;
+    int32_t bar = -1;
+    Layout layout{1, 1, {}};
+};
+
+// A clump of two discs of radius 12, centres 18 apart, across or down.
+Shape across(int64_t cx, int64_t cy) {
+    Shape shape;
+    shape.discs = {{cx, cy, 12}, {cx + 18, cy, 12}};
+    return shape;
+}
+
+Shape down(int64_t cx, int64_t cy) {
+    Shape shape;
+    shape.discs = {{cx, cy, 12}, {cx, cy + 18, 12}};
+    return shape;
+}
+
+Shape disc(int64_t cx, int64_t cy, int64_t r) {
+    Shape shape;
+    shape.discs = {{cx, cy, r}};
+    return shape;
+}
+
+SeamScene seamScene() {
+    SeamScene scene;
+    std::vector<Shape> shapes;
+    const auto add = [&shapes](Shape shape) {
+        shapes.push_back(std::move(shape));
+        return static_cast<int32_t>(shapes.size()) - 1;
+    };
+    // Each clump's box crosses the seams named beside it (columns | rows).
+    scene.clumps = {
+        add(across(56, 60)),   // 64 | 64
+        add(across(98, 126)),  // 100, 128 | 128
+        add(across(180, 194)), // 192, 200 | 192, 200
+        add(across(240, 256)), // 256, 257 | 256, 257
+        add(across(295, 310)), // 300, 320 | 300, 320
+        add(across(375, 390)), // 384, 400 | 384, 400
+        add(across(440, 448)), // 448 | 448
+        add(across(495, 507)), // 500, 512, 514 | 500, 512, 514
+        add(across(570, 640)), // 576, 600 | 640
+        add(down(640, 580)),   // 640 | 576, 600
+        add(across(150, 95)),  // - | 100
+    };
+    // The knob makes a third basin, under minimumPieceAreaPx (30).
+    Shape knobbed = across(330, 160);
+    knobbed.rects = {{361, 159, 3, 3}};
+    scene.clumps.push_back(add(knobbed)); // 320 | -
+    // Centres 10 apart: the cut is nearly as long as the halves are wide.
+    Shape neck;
+    neck.discs = {{120, 250, 12}, {130, 250, 12}};
+    scene.neck = add(neck); // 128 | 256, 257
+    scene.blobs = {add(disc(200, 64, 9)), add(disc(400, 128, 9)), add(disc(514, 300, 9)), add(disc(257, 448, 9))};
+    scene.shared = add(disc(600, 400, 10)); // 600 | 400
+    Shape bar;
+    bar.rects = {{20, 20, 90, 6}}; // 64, 100 | -
+    scene.bar = add(bar);
+    const std::pair<int64_t, int64_t> singles[] = {
+        {30, 150},  {30, 300},  {30, 450},  {30, 600},  {30, 680},  {170, 350}, {170, 500},
+        {170, 650}, {330, 40},  {330, 500}, {330, 640}, {460, 40},  {460, 250}, {460, 560},
+        {600, 40},  {600, 200}, {680, 120}, {680, 300}, {680, 470}, {250, 560}};
+    for (const auto& centre : singles) {
+        scene.singles.push_back(add(disc(centre.first, centre.second, 10)));
+    }
+    scene.layout = Layout(kSeamSide, kSeamSide, std::move(shapes));
+    return scene;
+}
+
+// Junk removed first; then clumps split, slivers absorbed and wide cuts refused.
+RefineObjectsParameters seamParameters(OversizeObjects oversize, double neckRatio = 0.85) {
+    return defaults()
+        .oversizeObjects(oversize)
+        .addAction(RefineAction().select("junk"))
+        .addAction(splitAction("clumps").maximumNeckRatio(neckRatio).minimumPieceAreaPx(30));
+}
+
+// The rasters of the seam scene: junk holds the blobs and the shared object,
+// clumps the clumps, the neck object, the shared object and the bar.
+struct SeamRasters {
+    explicit SeamRasters(const SeamScene& scene)
+        : raw(scene.layout.raw()),
+          junk(scene.layout.selection(junkOf(scene))),
+          clumps(scene.layout.selection(clumpsOf(scene))) {}
+
+    static std::set<int32_t> junkOf(const SeamScene& scene) {
+        std::set<int32_t> selected(scene.blobs.begin(), scene.blobs.end());
+        selected.insert(scene.shared);
+        return selected;
+    }
+    static std::set<int32_t> clumpsOf(const SeamScene& scene) {
+        std::set<int32_t> selected(scene.clumps.begin(), scene.clumps.end());
+        selected.insert({scene.neck, scene.shared, scene.bar});
+        return selected;
+    }
+    Rasters all() { return {{"raw", &raw}, {"junk", &junk}, {"clumps", &clumps}}; }
+
+    ts::AnchorSource raw;
+    ts::AnchorSource junk;
+    ts::AnchorSource clumps;
+};
+
+// Whether a box from @p from, @p extent long, has pixels on both sides of the
+// seam before column or row @p seam.
+bool crosses(int64_t from, int64_t extent, int64_t seam) { return from < seam && from + extent > seam; }
+
+// How many objects carry provenance @p anchor.
+int32_t countTagged(const Tagged& refined, int64_t anchor) {
+    return static_cast<int32_t>(std::count(refined.provenance.begin(), refined.provenance.end(), anchor));
+}
+
+} // namespace
+
+TEST(RefineObjects, TilingInvariantAtThreeSizes) {
+    const SeamScene scene = seamScene();
+    const Layout& layout = scene.layout;
+    ASSERT_FALSE(layout.shapesTouch());
+    std::set<int32_t> selected = SeamRasters::junkOf(scene);
+    const std::set<int32_t> clumps = SeamRasters::clumpsOf(scene);
+    selected.insert(clumps.begin(), clumps.end());
+    std::vector<Rect64> boxes;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        boxes.push_back(layout.box(s));
+    }
+    // Every seam of every tile size, column and row, is crossed by a selected object.
+    for (const int32_t tile : kTileSizes) {
+        for (int64_t seam = tile; seam < kSeamSide; seam += tile) {
+            bool column = false;
+            bool row = false;
+            for (const int32_t s : selected) {
+                const Rect64& box = boxes[static_cast<size_t>(s)];
+                column = column || crosses(box.x, box.width, seam);
+                row = row || crosses(box.y, box.height, seam);
+            }
+            EXPECT_TRUE(column) << "no selected object crosses column seam " << seam << " of " << tile;
+            EXPECT_TRUE(row) << "no selected object crosses row seam " << seam << " of " << tile;
+        }
+    }
+    // At least six clumps are cut by a seam of 64-pixel tiles.
+    int32_t cut = 0;
+    for (const int32_t s : scene.clumps) {
+        const Rect64& box = boxes[static_cast<size_t>(s)];
+        cut += box.x / 64 != (box.x + box.width - 1) / 64 || box.y / 64 != (box.y + box.height - 1) / 64 ? 1 : 0;
+    }
+    EXPECT_GE(cut, 6);
+    // The neck object and the bar cross seams too; the bar is oversize.
+    const Rect64& neckBox = boxes[static_cast<size_t>(scene.neck)];
+    const Rect64& barBox = boxes[static_cast<size_t>(scene.bar)];
+    EXPECT_TRUE(crosses(neckBox.x, neckBox.width, 128));
+    EXPECT_TRUE(crosses(barBox.x, barBox.width, 64));
+    EXPECT_GT(barBox.width, 64);
+
+    SeamRasters rasters(scene);
+    for (const OversizeObjects oversize : {OversizeObjects::Keep, OversizeObjects::Drop}) {
+        const bool keep = oversize == OversizeObjects::Keep;
+        const std::string policy = keep ? "Keep" : "Drop";
+        const RefineObjectsParameters parameters = seamParameters(oversize);
+        const Tagged reference = run(layout, parameters, rasters.all(), kWholeLevel);
+        // The reference does what the scene is built for: each clump in two,
+        // the junk and the shared object removed, the neck object whole, the
+        // bar as the policy says, the singles unchanged.
+        for (const int32_t s : scene.clumps) {
+            EXPECT_EQ(countTagged(reference, layout.anchor(s)), 2) << policy << ": clump " << s;
+        }
+        for (const int32_t s : SeamRasters::junkOf(scene)) {
+            EXPECT_EQ(countTagged(reference, layout.anchor(s)), 0) << policy << ": junk " << s;
+        }
+        EXPECT_EQ(countTagged(reference, layout.anchor(scene.neck)), 1) << policy;
+        EXPECT_GE(objectAnchoredAt(reference.objects, layout.anchor(scene.neck)), 0) << policy;
+        EXPECT_EQ(countTagged(reference, layout.anchor(scene.bar)), keep ? 1 : 0) << policy;
+        for (const int32_t s : scene.singles) {
+            EXPECT_GE(objectAnchoredAt(reference.objects, layout.anchor(s)), 0) << policy << ": single " << s;
+        }
+        EXPECT_EQ(reference.objects.size(), 2 * scene.clumps.size() + 1 + scene.singles.size() + (keep ? 1 : 0))
+            << policy;
+        for (const int32_t tile : kTileSizes) {
+            const std::string label = policy + ", " + std::to_string(tile) + "-pixel tiles";
+            const Tagged tiled = run(layout, parameters, rasters.all(), tile);
+            ts::expectSameObjects(reference.objects, tiled.objects, label);
+            EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+        }
+    }
+    // The neck test is what keeps the neck object whole: every split accepted, it is in two.
+    const Tagged accepting = run(layout, seamParameters(OversizeObjects::Keep, 1.0), rasters.all(), kWholeLevel);
+    EXPECT_EQ(countTagged(accepting, layout.anchor(scene.neck)), 2);
+}
+
+TEST(RefineObjects, OversizeKeptLeavesAsOneObject) {
+    const SeamScene scene = seamScene();
+    const Layout& layout = scene.layout;
+    SeamRasters rasters(scene);
+    const int64_t anchor = layout.anchor(scene.bar);
+    for (const int32_t tile : {64, 100, 257, kWholeLevel}) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        // Kept: one object, the bar's pixels, keyed and tagged by its raw anchor.
+        const Tagged kept = run(layout, seamParameters(OversizeObjects::Keep), rasters.all(), tile);
+        const int32_t i = objectAnchoredAt(kept.objects, anchor);
+        ASSERT_GE(i, 0) << label;
+        EXPECT_EQ(countTagged(kept, anchor), 1) << label;
+        EXPECT_EQ(kept.provenance[static_cast<size_t>(i)], anchor) << label;
+        EXPECT_EQ(measurement(kept.objects[static_cast<size_t>(i)], "area"), 90.0 * 6.0) << label;
+        EXPECT_EQ(kept.objects[static_cast<size_t>(i)].geometry().ringCount(), 1) << label;
+        // Dropped: nothing of it.
+        const Tagged dropped = run(layout, seamParameters(OversizeObjects::Drop), rasters.all(), tile);
+        EXPECT_EQ(countTagged(dropped, anchor), 0) << label;
+        EXPECT_LT(objectAnchoredAt(dropped.objects, anchor), 0) << label;
+        // Fail: the run fails, naming the bar.
+        const std::string message =
+            failureOf([&] { run(layout, seamParameters(OversizeObjects::Fail), rasters.all(), tile); });
+        EXPECT_TRUE(contains(message, "(20, 20)") && contains(message, "90 x 6")) << label << ": " << message;
+    }
+}
+
+TEST(RefineObjects, RestrictionKeepsPiecesAnchoredInsideTheRoi) {
+    // The standard clump's pieces are anchored at the tops of its discs,
+    // (80, 28) and (98, 28); its raw anchor is (80, 28).
+    const Layout layout = standardLayout();
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource clumps = layout.selection({kClump});
+    const Rasters rasters{{"raw", &raw}, {"clumps", &clumps}};
+    const RefineObjectsParameters parameters = defaults().addAction(splitAction("clumps"));
+    const Tagged whole = run(layout, parameters, rasters);
+    const int32_t left = objectAnchoredAt(whole.objects, packed(80, 28));
+    const int32_t right = objectAnchoredAt(whole.objects, packed(98, 28));
+    ASSERT_GE(left, 0);
+    ASSERT_GE(right, 0);
+    // The clump reaches across the ROIs' shared edge at x = 90, or the test
+    // proves nothing.
+    ASSERT_LT(layout.box(kClump).x, 90);
+    ASSERT_GT(layout.box(kClump).x + layout.box(kClump).width, 90);
+
+    // The ROI holding the raw anchor and the left piece's, and the one holding
+    // only the right piece's; each as a rectangle and as a polygon.
+    const Rect64 rois[] = {{0, 0, 90, 100}, {90, 0, 70, 100}};
+    for (const Rect64& roi : rois) {
+        std::vector<ObjectRecord> expected;
+        for (const ObjectRecord& object : whole.objects) {
+            const Point64 a = object.geometry().anchor();
+            if (a.x >= roi.x && a.x < roi.x + roi.width && a.y >= roi.y && a.y < roi.y + roi.height) {
+                expected.push_back(object);
+            }
+        }
+        const Point64 corners[] = {{roi.x, roi.y},
+                                   {roi.x + roi.width, roi.y},
+                                   {roi.x + roi.width, roi.y + roi.height},
+                                   {roi.x, roi.y + roi.height}};
+        Polygon polygon;
+        polygon.addRing(corners, 4, false);
+        for (const bool asPolygon : {false, true}) {
+            PipelineSpec spec = specOf(parameters);
+            if (asPolygon) {
+                spec.restrictToPolygon(polygon);
+            } else {
+                spec.restrictTo(roi);
+            }
+            for (const int32_t tile : {256, 32}) {
+                const std::string label = "ROI at x = " + std::to_string(roi.x) + (asPolygon ? ", polygon" : ", rect") +
+                                          ", " + std::to_string(tile) + "-pixel tiles";
+                std::vector<int64_t> provenance;
+                const std::vector<ObjectRecord> restricted =
+                    ts::runWithRasters(layout.scene(), spec, tile, rasters, 4, &provenance);
+                // The pieces kept are those anchored inside, each as the
+                // whole-image run refined it on the clump's whole pixel set.
+                ts::expectSameObjects(expected, restricted, label);
+                const bool holdsLeft = roi.x == 0;
+                EXPECT_EQ(objectAnchoredAt(restricted, packed(80, 28)) >= 0, holdsLeft) << label;
+                EXPECT_EQ(objectAnchoredAt(restricted, packed(98, 28)) >= 0, !holdsLeft) << label;
+                EXPECT_EQ(std::count(provenance.begin(), provenance.end(), layout.anchor(kClump)), 1) << label;
+            }
+        }
+    }
 }

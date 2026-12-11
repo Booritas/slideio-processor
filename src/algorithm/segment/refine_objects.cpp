@@ -91,19 +91,37 @@ constexpr int64_t kWidestSampleBytes = 8;
 constexpr int32_t kDataTypeCount = 11;
 
 // What one apply() call allocates beyond the input and output blocks, per
-// pixel of the halo'd tile:
-// - the raw objects' parts, one int32 per pixel (4), and while they are
-//   labelled the union-find parents (4), freed on return; per part its anchor
-//   and index while parts are grouped into objects (16), and per object its
-//   anchor and bounding box (32); all freed before tracing;
-// - each tile pixel's emission entry, an int32 (4), and the entries' keys and
-//   tags (16 per entry, at most one per tile pixel);
-// - the tracer and emission, as for segment.connected_components: 192.
-// Tracing holds 4 + 16 + 192; grouping at most 4 + 4 + 16 + 32 + 4 + 16. The
-// figure is declared, not yet measured (Task 13 measures it).
-constexpr int64_t kBytesPerPixel = 4 + 4 + 16 + 192;
-// What PlaneMean adds when selected, as for segment.connected_components.
-constexpr int64_t kPlaneMeanBytesPerPixel = 96;
+// pixel of the halo'd tile, objects emitted included (the run's tile filter
+// and finishing sink handle each inside apply()). Every tile pixel can be an
+// emitted region of its own, regions of different anchors side by side (the
+// pieces of neighbouring objects), so the tracer is declared as for
+// segment.watershed, whose basins touch likewise. In bytes per pixel:
+// - Grouping: the raw objects' parts, one int32 per halo'd pixel (4), and
+//   while they are labelled the union-find parents (4), freed on return; per
+//   part its anchor and index (16) and its object (4); per object, at most one
+//   per pixel, its anchor and bounding box (32, 96 while the vector grows).
+//   While the objects are refined the parts, the objects (64 with slack), each
+//   tile pixel's emission entry (4) and the emitted entries (16 each, at most
+//   one per tile pixel, 48 while the vector grows) are held: at most 124. All
+//   but the entries and their slack are freed before tracing.
+// - Tracing and emission: as segment.watershed declares, 288, which holds the
+//   traced arrays (112), the join keys (8), the visited flags and cursors (5),
+//   one IntensityPartial per region and measured plane (144) and a per-pixel
+//   int32 (4, here the emission entry); beside it the emitted entries (16, 32
+//   with the vector's slack under doubling) and the tags (8): 328.
+// The meter, which sees the core library's allocations too, measures at most
+// 285 per halo'd pixel (298 per tile pixel, MSVC) on the adversarial inputs of
+// test_working_set_segment.cpp at maximumObjectSizePx 3: every pixel its own
+// object with three measured planes, each replaced by itself or left
+// unchanged, at a 257-pixel tile; while grouping alone (every object
+// removed) at most 95.
+constexpr int64_t kBytesPerPixel = 288 + 32 + 8;
+// What PlaneMean adds when selected: one IntensityPartial (48) per region and
+// input plane, up to four, beside the measured planes' own, every tile pixel
+// its own region at worst: 192, as for segment.watershed. The meter measures
+// at most 422 per halo'd pixel (MSVC) with "Area,PlaneMean" on the same
+// inputs, under 328 + 192 = 520.
+constexpr int64_t kPlaneMeanBytesPerPixel = 192;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy, as for segment.connected_components.
 constexpr int64_t kBytesPerTile = 16384;
@@ -120,7 +138,10 @@ constexpr int64_t kBytesPerTile = 16384;
 // its width (4), and per pixel at most four (piece, touching piece) entries
 // (32, 64 with growth) beside their per-pair counts (at most four, 16 each:
 // 64, 128 with growth): 203, beneath the absorption's figure even with the
-// mask's border at the smallest block.
+// mask's border at the smallest block. On the two-disc clumps of
+// test_working_set_segment.cpp, split by a distance-transform watershed chain
+// at the default size of 64 (a declared 65.8 MB per tile), the meter measures
+// a whole apply() at most 8.6 MB (MSVC, three planes, a 257-pixel tile).
 constexpr int64_t kPiecesBytesPerPixel = 288;
 constexpr int64_t kBlockBytesPerPixel = kMaximumPlanes * kWidestSampleBytes + 4 + 4 + kPiecesBytesPerPixel;
 
@@ -411,7 +432,8 @@ public:
     DataType outputType(DataType) const override { return DataType::Int32; }
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
         if (inputPlaneCount < 1 || inputPlaneCount > kMaximumPlanes) {
-            fail("takes one to three planes, each a measured channel");
+            fail("takes one to three planes, each a measured channel; the input has " +
+                 std::to_string(inputPlaneCount));
         }
         return 1;
     }

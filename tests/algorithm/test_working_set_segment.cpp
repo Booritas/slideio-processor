@@ -947,3 +947,172 @@ TEST(WorkingSetSegment, MultiresolutionPerCallCoversASmallTile) {
         }
     }
 }
+
+namespace {
+
+int64_t packedPixel(int64_t x, int64_t y) { return (y << 31) | x; }
+
+// What a refine_objects meter input's one action does with every raw object.
+enum class Refinement {
+    None,      // no action: every object leaves unchanged
+    Remove,    // an empty chain: every object is removed
+    Threshold, // the pixels above 0.5, one piece per 4-connected part
+    Split      // the clump split: a distance transform of the mask, flooded
+};
+
+// segment.refine_objects with the raw objects and the one selection both bound
+// as "anchors", so that every raw object is selected.
+OperationPtr refineObjects(Refinement refinement, int32_t maximumObjectSizePx,
+                           const MeasurementSelection& measurements) {
+    RefineObjectsParameters parameters = RefineObjectsParameters()
+                                             .auxiliaryName("anchors")
+                                             .maximumObjectSizePx(maximumObjectSizePx)
+                                             .measurements(measurements);
+    RefineAction action = RefineAction().select("anchors");
+    if (refinement == Refinement::Threshold) {
+        action.addOperation("pixel.threshold_fixed", OperationParameters().setDouble("value", 0.5))
+            .addOperation("segment.connected_components", OperationParameters());
+    } else if (refinement == Refinement::Split) {
+        action.addOperation("pixel.distance_transform", OperationParameters().setInt("maximumDistancePx", 16))
+            .addOperation("segment.watershed", OperationParameters().setInt("minimumMarkerDistancePx", 3))
+            .minimumPieceAreaPx(30)
+            .maximumNeckRatio(0.85);
+    }
+    if (refinement != Refinement::None) {
+        parameters.addAction(action);
+    }
+    return makeRefineObjects(parameters);
+}
+
+// One meter input of segment.refine_objects, by halo'd pixel coordinates (the
+// tile lies inside its level, so these are level coordinates too).
+struct RefineInput {
+    const char* name;
+    Refinement refinement;
+    int32_t maximumObjectSizePx;
+    std::function<double(int64_t x, int64_t y)> value;
+    std::function<int64_t(int64_t x, int64_t y)> anchor;
+};
+
+// The two-disc clump of test_refine_objects.cpp on a grid, every 60 columns
+// and 40 rows: discs of radius 12, centres 18 apart, the samples falling from
+// 200 at each centre; each clump anchored at the top of its left disc.
+double clumpValue(int64_t x, int64_t y, int64_t* anchor) {
+    *anchor = -1;
+    if (x < 8 || y < 8) {
+        return 0.0;
+    }
+    const int64_t cx = 20 + 60 * ((x - 8) / 60);
+    const int64_t cy = 20 + 40 * ((y - 8) / 40);
+    const int64_t d0 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
+    const int64_t d1 = (x - cx - 18) * (x - cx - 18) + (y - cy) * (y - cy);
+    if (std::min(d0, d1) > 144) {
+        return 0.0;
+    }
+    *anchor = packedPixel(cx, cy - 12);
+    return 200.0 - static_cast<double>(std::min(d0, d1));
+}
+
+// The body of the refine_objects meter tests: each input at every tile size,
+// with one and three measured planes, every apply() within the declaration.
+void expectRefineObjectsBounded(const std::vector<RefineInput>& inputs, const MeasurementSelection& measurements) {
+    for (const int64_t tile : ts::kWorkingSetTileSizes) {
+        for (const RefineInput& input : inputs) {
+            const OperationPtr probe = refineObjects(input.refinement, input.maximumObjectSizePx, measurements);
+            const int64_t haloSide = tile + probe->halo().left + probe->halo().right;
+            const ts::WorkingSetAuxiliary anchors = anchorsOf(input.anchor, haloSide, haloSide);
+            for (const int32_t intensityPlanes : {0, 2}) {
+                const std::vector<DataType> types(1 + static_cast<size_t>(intensityPlanes), DataType::Float64);
+                const std::vector<std::vector<uint8_t>> planes =
+                    valuePlanesOf(input.value, haloSide, haloSide, intensityPlanes, 0);
+                const OperationPtr op = refineObjects(input.refinement, input.maximumObjectSizePx, measurements);
+                int64_t peak = 0;
+                try {
+                    peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,
+                                                       &anchors, ts::WorkingSetPlacement::Interior);
+                } catch (const std::exception& e) {
+                    ADD_FAILURE() << input.name << ", tile " << tile << ": " << e.what();
+                    continue;
+                }
+                const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                const double perPixel = static_cast<double>(peak) / static_cast<double>(haloSide * haloSide);
+                EXPECT_LE(peak, declared) << input.name << ", tile " << tile << ", " << intensityPlanes + 1
+                                          << " planes, " << measurements.count() << " kinds: measured " << peak
+                                          << " (" << perPixel << " per halo'd pixel), declared " << declared;
+            }
+        }
+    }
+}
+
+// Inputs that maximise what refinement allocates beside its blocks: the most
+// raw objects (every pixel its own) and the most emitted regions, objects
+// with different anchors side by side, each replaced by itself, split, left
+// unchanged or removed. A size of 3 keeps the halo small beside the tile, so
+// what scales with the tile weighs most against the declaration.
+std::vector<RefineInput> adversarialRefineInputs() {
+    const auto one = [](int64_t, int64_t) { return 1.0; };
+    const auto ownAnchor = [](int64_t x, int64_t y) { return packedPixel(x, y); };
+    return {
+        {"every pixel its own object, each replaced by itself", Refinement::Threshold, 3, one, ownAnchor},
+        {"every pixel its own object, left unchanged", Refinement::None, 3, one, ownAnchor},
+        {"every pixel its own object, removed", Refinement::Remove, 3, one, ownAnchor},
+        // Each object three pixels across, its middle pixel dark: split into
+        // two one-pixel pieces, each touching other objects' pieces on three sides.
+        {"triples split in two", Refinement::Threshold, 3,
+         [](int64_t x, int64_t) { return x % 3 == 1 ? 0.0 : 1.0; },
+         [](int64_t x, int64_t y) { return packedPixel(x - x % 3, y); }},
+        {"two-pixel objects, every other pixel kept", Refinement::Threshold, 3,
+         [](int64_t x, int64_t y) { return (x + y) % 2 == 0 ? 1.0 : 0.0; },
+         [](int64_t x, int64_t y) { return packedPixel(x - x % 2, y); }},
+        {"checkerboard of one-pixel objects", Refinement::Threshold, 3, one,
+         [](int64_t x, int64_t y) { return (x + y) % 2 == 0 ? packedPixel(x, y) : int64_t{-1}; }},
+    };
+}
+
+std::vector<RefineInput> clumpInputs() {
+    return {{"two-disc clumps split", Refinement::Split, 64,
+             [](int64_t x, int64_t y) {
+                 int64_t anchor = -1;
+                 return clumpValue(x, y, &anchor);
+             },
+             [](int64_t x, int64_t y) {
+                 int64_t anchor = -1;
+                 clumpValue(x, y, &anchor);
+                 return anchor;
+             }}};
+}
+
+} // namespace
+
+// The clumps of the tiling tests, split by a distance-transform watershed
+// chain with the absorption and the neck test: one block at a time, within
+// the per-tile figure, beside the per-pixel arrays.
+TEST(WorkingSetSegment, RefineObjectsBoundedOnClumps) {
+    expectRefineObjectsBounded(clumpInputs(), MeasurementSelection::standard());
+}
+
+TEST(WorkingSetSegment, RefineObjectsBoundedOnAdversarialInputs) {
+    expectRefineObjectsBounded(adversarialRefineInputs(), MeasurementSelection::standard());
+}
+
+// PlaneMean adds a partial per emitted region and input plane, up to four,
+// every tile pixel its own region at worst: the same inputs with "Area,PlaneMean".
+TEST(WorkingSetSegment, RefineObjectsPlaneMeanBoundedOnAdversarialInputs) {
+    expectRefineObjectsBounded(adversarialRefineInputs(), areaAndPlaneMean());
+}
+
+TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {
+    // The catalog declares for the defaults with a raw binding named.
+    const OperationPtr op = makeRefineObjects(RefineObjectsParameters().auxiliaryName("raw"));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("segment.refine_objects"), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile("segment.refine_objects"), op->workingSetBytesPerTile());
+    // An instance that selects PlaneMean declares more per pixel; one with a
+    // chain declares more per tile, its blocks.
+    const OperationPtr planeMean =
+        makeRefineObjects(RefineObjectsParameters().auxiliaryName("raw").measurements(areaAndPlaneMean()));
+    EXPECT_GT(planeMean->workingSetBytesPerLevelPixel(),
+              catalog.workingSetBytesPerLevelPixel("segment.refine_objects"));
+    EXPECT_GT(refineObjects(Refinement::Split, 64, MeasurementSelection::standard())->workingSetBytesPerTile(),
+              catalog.workingSetBytesPerTile("segment.refine_objects"));
+}
