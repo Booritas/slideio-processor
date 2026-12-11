@@ -176,6 +176,9 @@ TEST(WorkspaceRefine, TwoStageLayoutRefinesAndLinks) {
     EXPECT_EQ(refinedCount, kRawObjects - kPale + kClumps);
     EXPECT_GT(refinedCount, selected);
     EXPECT_EQ(runner.objectsWritten(), refinedCount);
+    EXPECT_EQ(runner.removedObjects(), kPale);
+    EXPECT_EQ(runner.keptWholeObjects(), 0);
+    EXPECT_EQ(runner.oversizeObjects(), 0);
     EXPECT_EQ(runner.derivedEdges(), refinedCount);
     EXPECT_EQ(runner.edgesAsserted(), runner.derivedEdges());
     EXPECT_EQ(f.store().edges().derivedFromEdgeCount(), refinedCount);

@@ -148,6 +148,13 @@ public:
     /// of the analysis level, never halo pixels; a negative count throws
     /// InvalidArgumentError. ThreadSafe.
     void countDroppedPixels(int64_t count);
+    /// Add to the run's totals of raw objects a refinement removed, selected
+    /// objects it left whole and raw objects it found oversize, each object
+    /// once, by the tile owning it where mask() admits it (5.5); a negative
+    /// count throws InvalidArgumentError. ThreadSafe.
+    void countRemovedObjects(int64_t count);
+    void countKeptWholeObjects(int64_t count);
+    void countOversizeObjects(int64_t count);
 
     /// Records a fragment touching a tile seam, for cross-tile merging.
     /// Level-0 coordinates, like every emitted polygon.
@@ -1053,6 +1060,12 @@ public:
     /// independent of the tile size;
     /// 0 before the first run.
     int64_t droppedPixelCount() const noexcept;
+    /// What the last run's operations reported through countRemovedObjects(),
+    /// countKeptWholeObjects() and countOversizeObjects(): objects, each once,
+    /// so independent of the tile size; 0 before the first run.
+    int64_t removedObjectCount() const noexcept;
+    int64_t keptWholeObjectCount() const noexcept;
+    int64_t oversizeObjectCount() const noexcept;
     /// The derived-from edges the last run asserted for tagged objects, one per
     /// tagged object the object sink kept; 0 before the first run, reset by each.
     int64_t provenanceEdgeCount() const noexcept;
@@ -1776,6 +1789,30 @@ the first run and keeps what a failed run had counted;
 `StageRunner::droppedPixels()` (SDS 04) copies it as `truncatedObjects()` copies
 the truncated count, and `SlideRunResult::stageDroppedPixels()` (SDS 09) reports
 it per stage.
+
+**Refinement counts.** An operation that refines the objects of a bound layer
+(`segment.refine_objects`, SDS 06 6.10) reports what it did with
+`OperationContext::countRemovedObjects(count)` (selected objects an action
+removed, by an empty chain or a chain labelling nothing),
+`countKeptWholeObjects(count)` (selected objects left as they were, their
+pieces absorbed into one or their split failing the neck test) and
+`countOversizeObjects(count)` (raw objects wider or higher than the size,
+kept or left out as the policy says). The pass semantics are those of the
+dropped-pixel count: the same run counters, reset per run, the final pass
+only, an accumulation pass validating and dropping, a lazy read counting into
+counters it discards, a negative count failing the run. The unit is an object,
+and the operation counts each once: a raw object is held whole by every tile
+whose context it reaches, so it is counted by the tile whose rect holds its
+first pixel in row-major order at the level (an oversize object, which no tile
+holds whole, by the tile whose rect holds the level pixel of its raw anchor),
+and only where `mask()` admits that pixel, so skipped tiles hold nothing to
+count and the totals do not depend on the tile size.
+`Pipeline::removedObjectCount()`, `keptWholeObjectCount()` and
+`oversizeObjectCount()` read them after `runInto` or `run`, 0 before the first
+run; `StageRunner::removedObjects()`, `keptWholeObjects()` and
+`oversizeObjects()` (SDS 04) copy them, and `SlideRunResult::stageRemovedObjects()`,
+`stageKeptWholeObjects()` and `stageOversizeObjects()` (SDS 09) report them per
+stage.
 
 **The level rect.** `OperationContext::levelRectAtLevel()` is the whole analysis
 level, `{0, 0, width, height}` in level pixels, which the tile evaluator copies

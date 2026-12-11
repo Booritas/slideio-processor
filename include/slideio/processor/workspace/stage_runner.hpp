@@ -212,6 +212,45 @@ public:
      * UR-STG-3, UR-SEG-8
      */
     int64_t droppedPixels() const noexcept;
+    /**
+     * @brief The raw objects the last run's refinement removed
+     * (Pipeline::removedObjectCount()); 0 before run() and after a failed run.
+     *
+     * Selected objects a `segment.refine_objects` action removed, each
+     * counted once by the tile holding its first pixel inside the stage's
+     * restriction, so the figure does not depend on the tile size.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-11
+     */
+    int64_t removedObjects() const noexcept;
+    /**
+     * @brief The selected objects the last run's refinement left whole
+     * (Pipeline::keptWholeObjectCount()): their pieces absorbed into one or
+     * their split failed the neck test; 0 before run() and after a failed run.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-11
+     */
+    int64_t keptWholeObjects() const noexcept;
+    /**
+     * @brief The raw objects the last run's refinement found oversize
+     * (Pipeline::oversizeObjectCount()), kept or left out as the stage's
+     * operation says; 0 before run() and after a failed run.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-11
+     */
+    int64_t oversizeObjects() const noexcept;
 
 private:
     class Impl;

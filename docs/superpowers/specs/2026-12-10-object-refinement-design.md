@@ -418,10 +418,11 @@ For each raw object with at least one pixel in the tile rect:
    the context beyond it serves the decision alone.
 
 A raw object rasterised at a coarse level into several 4-connected parts is
-emitted part by part, each traced on its own, under the raw anchor key when
-unchanged (the parts never touch, and the merger joins only fragments with
-overlapping contact on a seam line, so they stay separate objects with one
-provenance in the tiled run and in the whole-image reference alike) and
+emitted part by part, each traced on its own, under the object's first-pixel
+key when unchanged (the parts share it; they never touch, and the merger joins
+only fragments with overlapping contact on a seam line, so they stay separate
+objects with one provenance in the tiled run and in the whole-image reference
+alike) and
 under the piece rule when refined (the block holds every part; the chain
 labels them as it labels anything else).
 
@@ -431,10 +432,14 @@ as for every segmenter. A chain that labels only part of the object (a
 stricter threshold) leaves the rest unassigned: the pieces are what it
 labelled, which is the replace case.
 
-The run counts removed objects, objects kept whole by the neck test and
-oversize objects dropped or kept in `RunResult` as the finisher's discards are
-counted today (builder's call where a counter is not reachable from
-`apply()`).
+The run counts removed objects, objects kept whole (pieces absorbed into one,
+or the neck test failing) and oversize objects, dropped or kept, as the
+dropped pixels of `segment.watershed` are counted: the operation reports them
+through `OperationContext::countRemovedObjects()`, `countKeptWholeObjects()`
+and `countOversizeObjects()`, each object once, by the tile holding its first
+pixel (an oversize object, the level pixel of its raw anchor) where the
+restriction admits it, so the counts are tile-invariant; `Pipeline`,
+`StageRunner` and `SlideRunResult` expose them beside the dropped-pixel count.
 
 ### 6.4 The neck test
 

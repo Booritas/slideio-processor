@@ -269,6 +269,9 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
             state.seamFragment = bindings_.seamFragment;
             state.truncatedCounter = &bindings_.counters->truncatedObjects;
             state.droppedCounter = &bindings_.counters->droppedPixels;
+            state.removedCounter = &bindings_.counters->removedObjects;
+            state.keptWholeCounter = &bindings_.counters->keptWholeObjects;
+            state.oversizeCounter = &bindings_.counters->oversizeObjects;
         } else {
             state.seamFragment = dropFragment;
         }

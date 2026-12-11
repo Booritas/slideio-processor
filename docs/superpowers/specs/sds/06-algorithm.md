@@ -2296,13 +2296,28 @@ provenance (`OperationContext::emitObject`, the six-argument
 `auxiliaryName`, so the run asserts one derived-from edge from each stored
 object to its raw object (`05-pipeline.md` 5.5). A raw object rasterised at a
 coarse level into several 4-connected parts is emitted part by part, each traced
-on its own: under the raw anchor key when unchanged (the parts never touch, and
-the merger joins only fragments with overlapping contact on a seam line, so
-they stay separate objects with one provenance in the tiled run and in the
-whole-image reference alike) and under the piece rule when refined (the block
-holds every part and the chain labels them as it labels anything else). The
-operation reports no counter of its own for removed, kept-whole or oversize
-objects in this version; a raw object with no derived object was removed.
+on its own: under the object's first-pixel key when unchanged (the parts share
+it; they never touch, and the merger joins only fragments with overlapping
+contact on a seam line, so they stay separate objects with one provenance in
+the tiled run and in the whole-image reference alike) and under the piece rule
+when refined (the block holds every part and the chain labels them as it labels
+anything else).
+
+**Counts.** The operation counts the selected objects it removed (an empty
+chain, or a chain labelling none of the object's pixels) with
+`OperationContext::countRemovedObjects()`, those it left whole (pieces absorbed
+into one, or the neck test failing) with `countKeptWholeObjects()`, and the raw
+objects it found oversize, kept or left out, with `countOversizeObjects()`
+(`05-pipeline.md` 5.5). Every tile whose context reaches a raw object decides
+it alike, so an object is counted once, by the tile whose rect holds its first
+pixel in row-major order at the run's level, an oversize object by the tile
+whose rect holds the level pixel of its raw anchor, and only where the run's
+restriction (`mask()`) admits that pixel: the counts do not depend on the tile
+size. A policy that fails the run counts nothing. They reach the caller as
+`Pipeline::removedObjectCount()`, `keptWholeObjectCount()` and
+`oversizeObjectCount()`, `StageRunner::removedObjects()`, `keptWholeObjects()`
+and `oversizeObjects()`, and `SlideRunResult::stageRemovedObjects()`,
+`stageKeptWholeObjects()` and `stageOversizeObjects()`.
 
 **The neck test.** Let *d* be the exact Euclidean distance transform of the
 object's own mask (every pixel outside the object background), after small

@@ -283,7 +283,11 @@ Copyable, pimpl, count-and-index accessors:
   analysis level its operations left out of every object because no marker
   reaches them (`segment.watershed` with `unreachedForeground` `"Drop"`), inside
   the stage's restriction, each counted once, so it does not depend on the tile
-  size; 0 means nothing was dropped;
+  size; 0 means nothing was dropped. `stageRemovedObjects`,
+  `stageKeptWholeObjects` and `stageOversizeObjects` (`StageRunner::removedObjects()`,
+  `keptWholeObjects()` and `oversizeObjects()`; 0 when it did not run) are what a
+  `segment.refine_objects` stage removed, left whole and found oversize, each
+  object counted once, so independent of the tile size (SDS 05, 5.5);
 - per export, in file order: `exportFile` (the plain name of the file) and
   `exportBytes` (`ExportResult::bytesWritten()`, the file's size).
 

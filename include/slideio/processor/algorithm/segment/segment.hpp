@@ -1313,6 +1313,19 @@ private:
  *   (OperationContext::emitObject()), and provenanceBinding() names
  *   `auxiliaryName`, so the run asserts a derived-from edge per stored object.
  *
+ * The run counts what the refinement did: the selected objects removed
+ * (OperationContext::countRemovedObjects()), those left whole because their
+ * pieces absorbed into one or their split failed the neck test
+ * (countKeptWholeObjects()) and the raw objects found oversize, kept or left
+ * out (countOversizeObjects()). An object is counted once, by the tile
+ * holding its first pixel (an oversize one, by the tile holding the level
+ * pixel of its raw anchor) and only where the run's restriction
+ * (OperationContext::mask()) admits that pixel, so the counts do not depend
+ * on the tile size; the run reports them as Pipeline::removedObjectCount(),
+ * keptWholeObjectCount() and oversizeObjectCount(), StageRunner::removedObjects(),
+ * keptWholeObjects() and oversizeObjects(), and SlideRunResult::stageRemovedObjects(),
+ * stageKeptWholeObjects() and stageOversizeObjects().
+ *
  * Objects whose final area is below `minimumAreaPx` are discarded before they
  * are stored; holes are kept. The measurements are those of
  * makeConnectedComponents(), and `plane.<i>.mean` over the input planes when

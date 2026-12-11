@@ -165,6 +165,14 @@ std::vector<ObjectRecord> runWithAnchors(const std::shared_ptr<slideio::Scene>& 
 /// The layer runWithRasters() binds every raster with.
 LayerId rasterLayer();
 
+/// What a refining run counted: Pipeline::removedObjectCount(),
+/// keptWholeObjectCount() and oversizeObjectCount().
+struct RefinementCounts {
+    int64_t removed = 0;
+    int64_t keptWhole = 0;
+    int64_t oversize = 0;
+};
+
 /// As runEagerObjects, with each of @p rasters bound as an auxiliary raster
 /// under its name and with rasterLayer() (Pipeline::auxiliaryRaster() with a
 /// layer), so an operation's provenance binding resolves. When @p provenance
@@ -172,12 +180,14 @@ LayerId rasterLayer();
 /// hands it to the object sink (ObjectSink::emitTagged()), -1 for an untagged
 /// object; parallel to the result. When @p joinKeys is not null it receives
 /// each returned object's join key as the sink was handed it, 0 for an object
-/// that left whole rather than merged from seam fragments; parallel too.
+/// that left whole rather than merged from seam fragments; parallel too. When
+/// @p counts is not null it receives the run's refinement counts.
 std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                          int32_t tileSize,
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
                                          int32_t workers = 4, std::vector<int64_t>* provenance = nullptr,
-                                         std::vector<int64_t>* joinKeys = nullptr);
+                                         std::vector<int64_t>* joinKeys = nullptr,
+                                         RefinementCounts* counts = nullptr);
 
 /// The first difference between @p objects and @p reference, compared object
 /// by object: ids, layers, rings point for point and every measurement

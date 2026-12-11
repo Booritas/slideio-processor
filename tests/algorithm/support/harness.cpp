@@ -440,7 +440,8 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
                                      AssemblingRasterSink* raster, int64_t* droppedPixels = nullptr,
                                      int64_t* truncatedObjects = nullptr, const NamedRasters* rasters = nullptr,
                                      std::vector<int64_t>* provenance = nullptr,
-                                     std::vector<int64_t>* joinKeys = nullptr) {
+                                     std::vector<int64_t>* joinKeys = nullptr,
+                                     RefinementCounts* counts = nullptr) {
     const Configuration config =
         ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(workers).build();
     Pipeline pipeline(scene, config, spec);
@@ -463,6 +464,11 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
     }
     if (truncatedObjects != nullptr) {
         *truncatedObjects = pipeline.truncatedObjectCount();
+    }
+    if (counts != nullptr) {
+        counts->removed = pipeline.removedObjectCount();
+        counts->keptWhole = pipeline.keptWholeObjectCount();
+        counts->oversize = pipeline.oversizeObjectCount();
     }
     std::vector<ObjectRecord> records = sink.take();
     const std::vector<int64_t> tags = sink.takeProvenance();
@@ -583,9 +589,9 @@ std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& 
                                          int32_t tileSize,
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
                                          int32_t workers, std::vector<int64_t>* provenance,
-                                         std::vector<int64_t>* joinKeys) {
+                                         std::vector<int64_t>* joinKeys, RefinementCounts* counts) {
     return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, nullptr, nullptr, &rasters, provenance,
-                      joinKeys);
+                      joinKeys, counts);
 }
 
 std::string objectsDifference(const std::vector<ObjectRecord>& reference, const std::vector<ObjectRecord>& objects) {

@@ -253,13 +253,22 @@ struct Tagged {
     std::vector<ObjectRecord> objects;
     std::vector<int64_t> provenance;
     std::vector<int64_t> joinKeys; // 0 for an object that left whole
+    ts::RefinementCounts counts;   // what the run counted
 };
+
+// Expects @p run's counts to be @p removed, @p keptWhole and @p oversize.
+void expectCounts(const Tagged& run, int64_t removed, int64_t keptWhole, int64_t oversize,
+                  const std::string& label = "") {
+    EXPECT_EQ(run.counts.removed, removed) << label;
+    EXPECT_EQ(run.counts.keptWhole, keptWhole) << label;
+    EXPECT_EQ(run.counts.oversize, oversize) << label;
+}
 
 Tagged run(const Layout& layout, const RefineObjectsParameters& parameters, const Rasters& rasters,
            int32_t tileSize = 256) {
     Tagged result;
     result.objects = ts::runWithRasters(layout.scene(), specOf(parameters), tileSize, rasters, 4, &result.provenance,
-                                        &result.joinKeys);
+                                        &result.joinKeys, &result.counts);
     return result;
 }
 
@@ -535,6 +544,7 @@ TEST(RefineObjects, EmptyChainRemovesSelectedObject) {
         run(layout, defaults().addAction(RefineAction().select("junk")), {{"raw", &raw}, {"junk", &junk}});
     ASSERT_EQ(refined.objects.size(), 1u);
     EXPECT_GE(objectAnchoredAt(refined.objects, layout.anchor(0)), 0);
+    expectCounts(refined, 1, 0, 0);
 }
 
 TEST(RefineObjects, ChainSplitsATwoDiscClump) {
@@ -590,6 +600,7 @@ TEST(RefineObjects, ChainLabellingNothingRemoves) {
     for (size_t i = 0; i < refined.objects.size(); ++i) {
         EXPECT_NE(refined.provenance[i], layout.anchor(kSingle));
     }
+    expectCounts(refined, 1, 0, 1); // the layout's bar is oversize
 }
 
 TEST(RefineObjects, ChainLabellingPartReplaces) {
@@ -652,11 +663,13 @@ TEST(RefineObjects, OversizePolicies) {
     ASSERT_GE(bar, 0);
     EXPECT_EQ(measurement(kept.objects[static_cast<size_t>(bar)], "area"), static_cast<double>(kBarArea));
     EXPECT_EQ(kept.provenance[static_cast<size_t>(bar)], layout.anchor(kBar));
+    expectCounts(kept, 0, 0, 1, "Keep");
 
     const Tagged dropped =
         run(layout, RefineObjectsParameters(defaults()).oversizeObjects(OversizeObjects::Drop), rasters);
     ASSERT_EQ(dropped.objects.size(), 3u);
     EXPECT_LT(objectAnchoredAt(dropped.objects, layout.anchor(kBar)), 0);
+    expectCounts(dropped, 0, 0, 1, "Drop");
 
     const std::string message = failureOf(
         [&] { run(layout, RefineObjectsParameters(defaults()).oversizeObjects(OversizeObjects::Fail), rasters); });
@@ -666,7 +679,9 @@ TEST(RefineObjects, OversizePolicies) {
     EXPECT_TRUE(contains(message, "maximumObjectSizePx")) << message;
 
     // A larger size takes the bar in: it is then removed by its action.
-    EXPECT_EQ(run(layout, RefineObjectsParameters(removeBar).maximumObjectSizePx(80), rasters).objects.size(), 3u);
+    const Tagged taken = run(layout, RefineObjectsParameters(removeBar).maximumObjectSizePx(80), rasters);
+    EXPECT_EQ(taken.objects.size(), 3u);
+    expectCounts(taken, 1, 0, 0, "taken in");
 }
 
 TEST(RefineObjects, ValidationRefusals) {
@@ -874,6 +889,7 @@ TEST(RefineObjects, NeckTestKeepsASingleDiscWhole) {
     // Every split accepted: two pieces.
     const Tagged split = run(layout, defaults().addAction(basins(1.0)), rasters);
     ASSERT_EQ(split.objects.size(), 2u);
+    expectCounts(split, 0, 0, 0, "split");
 
     // The cut is as long as the halves are wide: the disc is kept whole, as
     // unrefined.
@@ -882,9 +898,11 @@ TEST(RefineObjects, NeckTestKeepsASingleDiscWhole) {
     EXPECT_EQ(objectAnchoredAt(kept.objects, layout.anchor(0)), 0);
     EXPECT_EQ(kept.provenance[0], layout.anchor(0));
     EXPECT_EQ(measurement(kept.objects[0], "area"), static_cast<double>(area));
+    expectCounts(kept, 0, 1, 0, "kept whole");
     ts::expectSameObjects(run(layout, defaults(), rasters).objects, kept.objects, "kept whole");
-    ts::expectSameObjects(kept.objects, run(layout, defaults().addAction(basins(0.85)), rasters, 32).objects,
-                          "32-pixel tiles");
+    const Tagged kept32 = run(layout, defaults().addAction(basins(0.85)), rasters, 32);
+    ts::expectSameObjects(kept.objects, kept32.objects, "32-pixel tiles");
+    expectCounts(kept32, 0, 1, 0, "32-pixel tiles");
 }
 
 TEST(RefineObjects, MinimumPieceAreaAbsorbsSlivers) {
@@ -1127,11 +1145,17 @@ TEST(RefineObjects, TilingInvariantAtThreeSizes) {
         }
         EXPECT_EQ(reference.objects.size(), 2 * scene.clumps.size() + 1 + scene.singles.size() + (keep ? 1 : 0))
             << policy;
+        // The counts: the junk and the shared object removed, the neck object
+        // kept whole, the bar oversize under either policy; the same at every
+        // tile size.
+        expectCounts(reference, static_cast<int64_t>(SeamRasters::junkOf(scene).size()), 1, 1, policy);
         for (const int32_t tile : kTileSizes) {
             const std::string label = policy + ", " + std::to_string(tile) + "-pixel tiles";
             const Tagged tiled = run(layout, parameters, rasters.all(), tile);
             ts::expectSameObjects(reference.objects, tiled.objects, label);
             EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+            expectCounts(tiled, reference.counts.removed, reference.counts.keptWhole, reference.counts.oversize,
+                         label);
         }
     }
     // The neck test is what keeps the neck object whole: every split accepted, it is in two.

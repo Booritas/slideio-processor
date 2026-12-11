@@ -4,6 +4,7 @@
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/raster_mask.hpp>
 #include <slideio/processor/pipeline/block_chain.hpp>
 
 #include "detail/bag.hpp"
@@ -21,6 +22,7 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -381,6 +383,13 @@ struct RawObject {
     bool inTile = false;   // a pixel in the tile rect
 };
 
+// What refining a selected object came to.
+enum class Refined {
+    Pieces,  // its pieces were marked
+    Whole,   // it is emitted as it was: pieces absorbed into one, or the neck test failed
+    Nothing, // the chain labelled none of its pixels: removed
+};
+
 // What one emitted region is: its join key and its tag.
 struct Emitted {
     int64_t key;
@@ -571,17 +580,41 @@ public:
                 }
             }
         };
-        // The join key of an object the context holds whole: the packed level-0
-        // corner of its first pixel in row-major order at this level, which
-        // every tile computes alike and no other object's pixel shares.
-        const auto firstPixelKey = [&](int32_t index, const RawObject& object) -> int64_t {
+        // The first pixel, in row-major order at this level, of an object the
+        // context holds whole, which every tile computes alike.
+        const auto firstPixel = [&](int32_t index, const RawObject& object) -> Point64 {
             for (int64_t x = object.minX; x <= object.maxX; ++x) {
                 if (objectAt(x, object.minY) == index) {
-                    return packedAnchor(context.toLevel0(Point64{halo.x + x, halo.y + object.minY}));
+                    return Point64{halo.x + x, halo.y + object.minY};
                 }
             }
             internal("an object has no pixel in its top row");
         };
+        // The join key of such an object: the packed level-0 corner of its
+        // first pixel, which no other object's pixel shares.
+        const auto firstPixelKey = [&](int32_t index, const RawObject& object) -> int64_t {
+            return packedAnchor(context.toLevel0(firstPixel(index, object)));
+        };
+        // The counts (countRemovedObjects() and the two beside it): an object
+        // is counted by the tile holding its first pixel (an oversize one,
+        // which no tile holds whole, by the tile holding the level pixel of
+        // its raw anchor), and only where the restriction admits that pixel,
+        // so the totals do not depend on the tile size.
+        const RasterMask* admitted = context.mask();
+        const auto countsHere = [&](Point64 levelPixel) {
+            return levelPixel.x >= tile.x && levelPixel.x < tile.x + tile.width && levelPixel.y >= tile.y &&
+                   levelPixel.y < tile.y + tile.height && (admitted == nullptr || admitted->test(levelPixel));
+        };
+        const double scale = context.levelScale();
+        const auto anchorLevelPixel = [scale](int64_t anchor) {
+            const int64_t x = anchor & ((int64_t(1) << 31) - 1);
+            const int64_t y = anchor >> 31;
+            return Point64{static_cast<int64_t>(std::floor(static_cast<double>(x) / scale)),
+                           static_cast<int64_t>(std::floor(static_cast<double>(y) / scale))};
+        };
+        int64_t removed = 0;
+        int64_t keptWhole = 0;
+        int64_t oversize = 0;
         const auto emitUnchanged = [&](int32_t index, const RawObject& object, int64_t key) {
             emitted.push_back(Emitted{key, object.anchor});
             const auto entry = static_cast<int32_t>(emitted.size());
@@ -601,6 +634,7 @@ public:
                 if (oversize_ == OversizeObjects::Fail) {
                     failOversize(object.anchor, boxWidth, boxHeight);
                 }
+                oversize += countsHere(anchorLevelPixel(object.anchor)) ? 1 : 0;
                 if (oversize_ == OversizeObjects::Keep) {
                     // No tile need hold it whole: keyed by its raw anchor, in
                     // a key range no pixel corner reaches.
@@ -613,12 +647,31 @@ public:
                 emitUnchanged(index, object, firstPixelKey(index, object));
                 continue;
             }
+            const int64_t counted = countsHere(firstPixel(index, object)) ? 1 : 0;
             if (action->chain.empty()) {
-                continue; // removed
+                removed += counted;
+                continue;
             }
-            if (refine(context, *action, index, object, objectAt, mark, emitted)) {
-                emitUnchanged(index, object, firstPixelKey(index, object));
+            switch (refine(context, *action, index, object, objectAt, mark, emitted)) {
+                case Refined::Pieces:
+                    break;
+                case Refined::Whole:
+                    keptWhole += counted;
+                    emitUnchanged(index, object, firstPixelKey(index, object));
+                    break;
+                case Refined::Nothing:
+                    removed += counted;
+                    break;
             }
+        }
+        if (removed > 0) {
+            context.countRemovedObjects(removed);
+        }
+        if (keptWhole > 0) {
+            context.countKeptWholeObjects(keptWhole);
+        }
+        if (oversize > 0) {
+            context.countOversizeObjects(oversize);
         }
         // The parts are no longer needed: free them before tracing.
         std::vector<int32_t>().swap(parts);
@@ -744,12 +797,13 @@ private:
         return nullptr;
     }
 
-    // Evaluates @p action's chain on the object's block and marks its pieces.
-    // Returns true, marking nothing, when the object is to be emitted
-    // unchanged instead: its pieces were absorbed into one, or the split
-    // failed the neck test.
+    // Evaluates @p action's chain on the object's block and marks its pieces
+    // (Pieces). Marks nothing and returns Whole when the object is to be
+    // emitted unchanged instead, its pieces absorbed into one or the split
+    // failing the neck test, and Nothing when the chain labelled none of
+    // its pixels, so the object is removed.
     template <typename ObjectAt, typename Mark>
-    bool refine(const OperationContext& context, const Action& action, int32_t index, const RawObject& object,
+    Refined refine(const OperationContext& context, const Action& action, int32_t index, const RawObject& object,
                 const ObjectAt& objectAt, const Mark& mark, std::vector<Emitted>& emitted) const {
         const BlockView& in = context.input();
         const Rect64 halo = context.haloRectAtLevel();
@@ -824,14 +878,14 @@ private:
         const int32_t pieceCount =
             detail::absorbSmallPieces(pieces.data(), blockWidth, blockHeight, action.minimumPieceAreaPx);
         if (found >= 2 && pieceCount == 1) {
-            return true;
+            return Refined::Whole;
         }
         if (pieceCount >= 2 && action.maximumNeckRatio < 1.0) {
             const std::vector<float> distance = objectDistance(blockWidth, blockHeight, slideRect, context.level(),
                                                                in.planeSourceChannel(0), inObject);
             if (!detail::neckTestPasses(pieces.data(), distance.data(), blockWidth, blockHeight,
                                         action.maximumNeckRatio)) {
-                return true;
+                return Refined::Whole;
             }
         }
 
@@ -851,7 +905,7 @@ private:
             const int32_t piece = pieces[static_cast<size_t>((y - originY) * blockWidth + (x - originX))];
             return piece > 0 ? base + piece : 0;
         });
-        return false;
+        return pieceCount > 0 ? Refined::Pieces : Refined::Nothing;
     }
 
     // The exact Euclidean distance transform of an object's own mask over its

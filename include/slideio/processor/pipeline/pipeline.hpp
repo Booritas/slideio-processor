@@ -477,6 +477,51 @@ public:
      * UR-EXE-1, UR-SEG-8
      */
     int64_t droppedPixelCount() const noexcept;
+    /**
+     * @brief The raw objects the last run's refinement removed
+     * (OperationContext::countRemovedObjects()).
+     *
+     * Selected objects an action removed, by an empty chain or a chain that
+     * labelled nothing (segment.refine_objects), each counted once by the
+     * tile holding its first pixel where the restriction admits it, so the
+     * figure does not depend on the tile size. Valid after runInto() or
+     * run(); 0 before the first run. Each run starts from 0, and a run that
+     * failed leaves what it had counted.
+     * @return The count of removed objects.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXE-1, UR-SEG-11
+     */
+    int64_t removedObjectCount() const noexcept;
+    /**
+     * @brief The selected objects the last run's refinement left whole
+     * (OperationContext::countKeptWholeObjects()): their pieces absorbed
+     * into one, or their split failed the neck test. Counted as
+     * removedObjectCount() is; 0 before the first run.
+     * @return The count of objects kept whole.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXE-1, UR-SEG-11
+     */
+    int64_t keptWholeObjectCount() const noexcept;
+    /**
+     * @brief The raw objects the last run's refinement found oversize
+     * (OperationContext::countOversizeObjects()), kept or left out as the
+     * operation's policy says; each counted once by the tile holding the
+     * level pixel of its raw anchor where the restriction admits it. 0
+     * before the first run.
+     * @return The count of oversize objects.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXE-1, UR-SEG-11
+     */
+    int64_t oversizeObjectCount() const noexcept;
 
     /**
      * @brief The derived-from edges the last run asserted for tagged objects.

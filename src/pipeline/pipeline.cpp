@@ -265,6 +265,12 @@ int64_t Pipeline::truncatedObjectCount() const noexcept { return impl_->counters
 
 int64_t Pipeline::droppedPixelCount() const noexcept { return impl_->counters.droppedPixels.load(); }
 
+int64_t Pipeline::removedObjectCount() const noexcept { return impl_->counters.removedObjects.load(); }
+
+int64_t Pipeline::keptWholeObjectCount() const noexcept { return impl_->counters.keptWholeObjects.load(); }
+
+int64_t Pipeline::oversizeObjectCount() const noexcept { return impl_->counters.oversizeObjects.load(); }
+
 int64_t Pipeline::provenanceEdgeCount() const noexcept { return impl_->provenanceEdges; }
 
 int32_t Pipeline::levelCount() const { return lazySource(*this)->levelCount(); }

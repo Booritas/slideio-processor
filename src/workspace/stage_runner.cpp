@@ -294,6 +294,9 @@ public:
         derived = 0;
         truncated = 0;
         dropped = 0;
+        removed = 0;
+        keptWhole = 0;
+        oversize = 0;
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
         injectFault = gFailNextRecording.exchange(false);
 #endif
@@ -436,6 +439,9 @@ public:
         derived = 0;
         truncated = 0;
         dropped = 0;
+        removed = 0;
+        keptWhole = 0;
+        oversize = 0;
         RasterWriterPtr rasterWriter;  // outside the try: the failure path abandons it
         try {
             // Decision 3's order: dependents stale, then Running, then the discards, so a
@@ -473,6 +479,9 @@ public:
             derived = pipeline.provenanceEdgeCount();
             truncated = pipeline.truncatedObjectCount();
             dropped = pipeline.droppedPixelCount();
+            removed = pipeline.removedObjectCount();
+            keptWhole = pipeline.keptWholeObjectCount();
+            oversize = pipeline.oversizeObjectCount();
 
             for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
                 layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
@@ -499,6 +508,9 @@ public:
     int64_t derived = 0;
     int64_t truncated = 0;
     int64_t dropped = 0;
+    int64_t removed = 0;
+    int64_t keptWhole = 0;
+    int64_t oversize = 0;
 };
 
 StageRunner::StageRunner(Workspace& workspace, StageId stage) : impl_(std::make_unique<Impl>(workspace, stage)) {}
@@ -542,5 +554,11 @@ int64_t StageRunner::derivedEdges() const noexcept { return impl_->derived; }
 int64_t StageRunner::truncatedObjects() const noexcept { return impl_->truncated; }
 
 int64_t StageRunner::droppedPixels() const noexcept { return impl_->dropped; }
+
+int64_t StageRunner::removedObjects() const noexcept { return impl_->removed; }
+
+int64_t StageRunner::keptWholeObjects() const noexcept { return impl_->keptWhole; }
+
+int64_t StageRunner::oversizeObjects() const noexcept { return impl_->oversize; }
 
 } // namespace slideio::processor

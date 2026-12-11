@@ -31,6 +31,9 @@ struct RunCounters {
     std::atomic<int64_t> tilesEvaluatedOnDemand{0}; ///< Skipped tiles evaluated for an object reaching into them.
     std::atomic<int64_t> truncatedObjects{0};       ///< What operations reported through OperationContext::countTruncatedObjects().
     std::atomic<int64_t> droppedPixels{0};          ///< What operations reported through OperationContext::countDroppedPixels().
+    std::atomic<int64_t> removedObjects{0};         ///< What operations reported through OperationContext::countRemovedObjects().
+    std::atomic<int64_t> keptWholeObjects{0};       ///< What operations reported through OperationContext::countKeptWholeObjects().
+    std::atomic<int64_t> oversizeObjects{0};        ///< What operations reported through OperationContext::countOversizeObjects().
 
     void reset() noexcept {
         droppedOutsideTile = 0;
@@ -40,6 +43,9 @@ struct RunCounters {
         tilesEvaluatedOnDemand = 0;
         truncatedObjects = 0;
         droppedPixels = 0;
+        removedObjects = 0;
+        keptWholeObjects = 0;
+        oversizeObjects = 0;
     }
 };
 

@@ -171,6 +171,31 @@ void OperationContext::countDroppedPixels(int64_t count) {
     }
 }
 
+namespace {
+
+void countInto(const char* what, int64_t count, std::atomic<int64_t>* total) {
+    if (count < 0) {
+        throw InvalidArgumentError((std::string(what) + ": the count must not be negative").c_str());
+    }
+    if (total != nullptr) {
+        total->fetch_add(count);
+    }
+}
+
+} // namespace
+
+void OperationContext::countRemovedObjects(int64_t count) {
+    countInto("countRemovedObjects", count, impl_->state.removedCounter);
+}
+
+void OperationContext::countKeptWholeObjects(int64_t count) {
+    countInto("countKeptWholeObjects", count, impl_->state.keptWholeCounter);
+}
+
+void OperationContext::countOversizeObjects(int64_t count) {
+    countInto("countOversizeObjects", count, impl_->state.oversizeCounter);
+}
+
 void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer) {
     emitSeamFragment(fragment, layer, nullptr, 0);
 }

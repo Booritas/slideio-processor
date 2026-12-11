@@ -1019,6 +1019,9 @@ public:
     int64_t derivedEdges() const noexcept;   // the derived-from share of the above
     int64_t truncatedObjects() const noexcept;
     int64_t droppedPixels() const noexcept;
+    int64_t removedObjects() const noexcept;   // what a refinement counted (SDS 05, 5.5)
+    int64_t keptWholeObjects() const noexcept;
+    int64_t oversizeObjects() const noexcept;
 };
 ```
 
@@ -1186,7 +1189,13 @@ means nothing was dropped. `droppedPixels()` is the pipeline's
 object because no marker reaches them (`segment.watershed` with
 `unreachedForeground` `"Drop"`, SDS 06 6.7), read after the run on the same
 terms: 0 before `run()` and after a failed run, and each run reports its own
-count. Its unit is a pixel of the stage's analysis level inside the stage's
+count. `removedObjects()`, `keptWholeObjects()` and `oversizeObjects()` are
+the pipeline's `removedObjectCount()`, `keptWholeObjectCount()` and
+`oversizeObjectCount()` (SDS 05, 5.5), what a `segment.refine_objects` stage
+removed, left whole and found oversize (SDS 06 6.10), read on the same terms:
+0 before `run()` and after a failed run, each run its own; each object counted
+once, by the tile owning its first pixel inside the restriction, so the
+figures do not depend on the tile size. The dropped-pixel count's unit is a pixel of the stage's analysis level inside the stage's
 restriction, each counted once by the tile that owns it, so unlike
 `truncatedObjects()` it does not depend on the tile size; 0 means nothing was
 dropped.

@@ -563,6 +563,64 @@ public:
      * UR-EXT-4, UR-SEG-8
      */
     void countDroppedPixels(int64_t count);
+    /**
+     * @brief Adds to the run's total of raw objects a refinement removed.
+     *
+     * For an operation that refines the objects of a bound layer
+     * (segment.refine_objects): a selected object its action removed, by an
+     * empty chain or by a chain that labelled none of its pixels. The
+     * operation counts an object once, in the tile that holds the object's
+     * first pixel in row-major order at the analysis level, and only when
+     * mask() admits that pixel, so the total does not depend on the tile
+     * size: it is the removed objects whose first pixel lies inside the
+     * run's restriction. The pass semantics are those of
+     * countDroppedPixels(): only the final pass counts, an accumulation
+     * pass validates and drops the call, a lazy read counts into a total
+     * of its own. 0 means nothing was removed.
+     * @param count Objects removed; not negative. Zero is allowed.
+     * @throws InvalidArgumentError When @p count is negative; the run then
+     * fails as any operation error does.
+     * @par Thread-safety
+     * ThreadSafe: the total is atomic.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11
+     */
+    void countRemovedObjects(int64_t count);
+    /**
+     * @brief Adds to the run's total of selected objects a refinement left
+     * whole.
+     *
+     * A selected object emitted as it was because its pieces absorbed into
+     * one or its split failed the neck test (segment.refine_objects), counted
+     * once, in the tile holding its first pixel, where mask() admits it, as
+     * countRemovedObjects() counts. 0 means every selected object was
+     * removed or split.
+     * @param count Objects kept whole; not negative. Zero is allowed.
+     * @throws InvalidArgumentError When @p count is negative.
+     * @par Thread-safety
+     * ThreadSafe: the total is atomic.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11
+     */
+    void countKeptWholeObjects(int64_t count);
+    /**
+     * @brief Adds to the run's total of raw objects a refinement found
+     * oversize.
+     *
+     * A raw object wider or higher than the operation's size
+     * (segment.refine_objects, `maximumObjectSizePx`), kept unchanged or
+     * left out as the operation's policy says; a policy that fails the run
+     * counts nothing. No tile holds such an object whole, so the tile
+     * holding the level pixel of the object's raw anchor counts it, once,
+     * where mask() admits that pixel. 0 means no object was oversize.
+     * @param count Oversize objects; not negative. Zero is allowed.
+     * @throws InvalidArgumentError When @p count is negative.
+     * @par Thread-safety
+     * ThreadSafe: the total is atomic.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11
+     */
+    void countOversizeObjects(int64_t count);
 
     /// Records a fragment touching a tile seam, for cross-tile merging.
     /// Level-0 coordinates, like every emitted polygon.

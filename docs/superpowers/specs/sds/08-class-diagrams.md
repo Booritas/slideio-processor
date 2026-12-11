@@ -2745,6 +2745,9 @@ classDiagram
         +stageObjectsWritten(int32_t) int64_t
         +stageTruncatedObjects(int32_t) int64_t
         +stageDroppedPixels(int32_t) int64_t
+        +stageRemovedObjects(int32_t) int64_t
+        +stageKeptWholeObjects(int32_t) int64_t
+        +stageOversizeObjects(int32_t) int64_t
         +exportFile(int32_t) cstr
         +exportBytes(int32_t) int64_t
     }
