@@ -61,12 +61,20 @@ struct RunCounters {
 /// object is copied at most once on its way to the run's sink. Flushing is the
 /// run's business, so flush() does nothing. One filter serves one tile, but an
 /// operation may emit from threads of its own, so the count is atomic.
+///
+/// With admission at the tag (RunPlan::admitAtTag), emitTagged() and
+/// emitTaggedOwned() judge a tagged object (provenance not -1) by its tag's
+/// level-0 anchor, unpackAnchor(provenance), rather than its own, through the
+/// same tile, ROI and mask tests; so the tile holding the tagged object owns it.
+/// An untagged object, and every object handed to emit(), emitKept() or
+/// emitOwned(), is judged by its own anchor.
 class TileObjectFilter : public ObjectSink {
 public:
     /// `target`, `mask`, `restriction` and `counters` are borrowed; `mask` and
-    /// `restriction` may be null (an unrestricted run).
+    /// `restriction` may be null (an unrestricted run). `admitAtTag`: judge a
+    /// tagged object by its tag's anchor, as above.
     TileObjectFilter(ObjectSink* target, const Rect64& tileRect, const RasterMask* mask,
-                     const RestrictionFilter* restriction, RunCounters& counters);
+                     const RestrictionFilter* restriction, RunCounters& counters, bool admitAtTag = false);
 
     /// As emitKept().
     void emit(const ObjectRecord& record) override;
@@ -85,9 +93,14 @@ public:
     int64_t emittedCount() const override { return emitted_.load(); }
 
 private:
-    // Whether @p record's anchor lies in the tile, the ROI and the mask; counts
-    // it as dropped when not.
+    // Whether @p record's anchor passes admitsPoint().
     bool admits(const ObjectRecord& record);
+    // Whether @p record passes admitsPoint() at its tag's anchor when admitting
+    // at the tag and @p provenance is not -1, else at its own anchor.
+    bool admitsTagged(const ObjectRecord& record, int64_t provenance);
+    // Whether the level-0 @p point lies in the tile, the ROI and the mask;
+    // counts the object as dropped when not.
+    bool admitsPoint(Point64 point);
     // Normalises the rings of @p record.
     static void normalise(ObjectRecord& record);
     // Counts a record the target kept; returns @p kept.
@@ -98,6 +111,7 @@ private:
     const RasterMask* mask_;
     const RestrictionFilter* restriction_;
     RunCounters& counters_;
+    bool admitAtTag_;
     std::atomic<int64_t> emitted_{0};
 };
 

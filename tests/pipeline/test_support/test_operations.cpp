@@ -583,6 +583,7 @@ void ThreePlanesOperation::apply(OperationContext& context) {
 TaggingOperation::TaggingOperation(const OperationParameters& parameters) : parameters_(parameters) {
     parameters_.getInt("provenance", provenance_);
     parameters_.getInt("tagged", tagged_);
+    parameters_.getInt("offsetY", offsetY_);
     parameters_.getBool("untraced", untraced_);
     const std::string edge = parameters_.getString("edge", "DerivedFrom");
     if (edge == "DerivedFrom") {
@@ -629,7 +630,9 @@ void TaggingOperation::apply(OperationContext& context) {
             }
             const Point64 a = context.toLevel0(Point64{tile.x + start, tile.y + y});
             const Point64 b = context.toLevel0(Point64{tile.x + x, tile.y + y + 1});
-            const Point64 ring[] = {{a.x, a.y}, {b.x, a.y}, {b.x, b.y}, {a.x, b.y}};
+            const int64_t top = a.y + offsetY_;
+            const int64_t bottom = b.y + offsetY_;
+            const Point64 ring[] = {{a.x, top}, {b.x, top}, {b.x, bottom}, {a.x, bottom}};
             Polygon polygon;
             polygon.addRing(ring, 4, false);
             ObjectRecord record;

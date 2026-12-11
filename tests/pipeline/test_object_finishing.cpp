@@ -6,11 +6,14 @@
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/core/raster_mask.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 
 #include <pipeline/detail/finishing_sink.hpp>
+#include <pipeline/detail/packed_anchor.hpp>
 #include <pipeline/detail/pipeline_impl.hpp>
+#include <pipeline/detail/restriction.hpp>
 #include <pipeline/detail/tile_evaluator.hpp>
 #include <pipeline/test_support/blob_scene.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
@@ -312,6 +315,83 @@ TEST(ObjectFinishing, TaggedOwnedRecordsAreNotCopied) {
     EXPECT_EQ(finishing.emittedCount(), 2);
 }
 
+// A producer asking for admission at the tag has a tagged object judged by its
+// tag's level-0 anchor, not its own; an untagged one, and every object when it
+// does not ask, by its own anchor.
+TEST(ObjectFinishing, TaggedObjectIsAdmittedAtItsTag) {
+    OwnershipSink target;
+    detail::RunCounters counters;
+    detail::TileObjectFilter filter(&target, Rect64{50, 50, 100, 100}, nullptr, nullptr, counters, true);
+
+    // The square is anchored at (10, 10), outside the tile; its tag lies inside.
+    EXPECT_TRUE(filter.emitTagged(squareRecord(true), detail::packAnchor(Point64{60, 60}), 0));
+    EXPECT_TRUE(filter.emitTaggedOwned(squareRecord(false), detail::packAnchor(Point64{60, 60}), 0));
+    EXPECT_EQ(target.tags, (std::vector<int64_t>{detail::packAnchor(Point64{60, 60}),
+                                                 detail::packAnchor(Point64{60, 60})}));
+    EXPECT_EQ(filter.emittedCount(), 2);
+    EXPECT_EQ(counters.droppedOutsideTile.load(), 0);
+
+    // A tag outside the tile drops the object.
+    EXPECT_FALSE(filter.emitTagged(squareRecord(true), detail::packAnchor(Point64{10, 10}), 0));
+    EXPECT_EQ(counters.droppedOutsideTile.load(), 1);
+    EXPECT_FALSE(filter.emitTaggedOwned(squareRecord(true), detail::packAnchor(Point64{150, 60}), 0));
+    EXPECT_EQ(counters.droppedOutsideTile.load(), 2);
+
+    // An untagged object, and the untagged emits, judge the object's own anchor.
+    EXPECT_FALSE(filter.emitTagged(squareRecord(true), -1, 0));
+    EXPECT_FALSE(filter.emitTaggedOwned(squareRecord(true), -1, 0));
+    EXPECT_FALSE(filter.emitKept(squareRecord(true)));
+    EXPECT_FALSE(filter.emitOwned(squareRecord(true)));
+    EXPECT_EQ(counters.droppedOutsideTile.load(), 6);
+
+    // Without admission at the tag, today's rule: the object's own anchor.
+    detail::RunCounters plainCounters;
+    detail::TileObjectFilter plain(&target, Rect64{50, 50, 100, 100}, nullptr, nullptr, plainCounters);
+    EXPECT_FALSE(plain.emitTagged(squareRecord(true), detail::packAnchor(Point64{60, 60}), 0));
+    EXPECT_FALSE(plain.emitTaggedOwned(squareRecord(true), detail::packAnchor(Point64{60, 60}), 0));
+    EXPECT_EQ(plainCounters.droppedOutsideTile.load(), 2);
+    EXPECT_EQ(plain.emittedCount(), 0);
+}
+
+// The tag's anchor passes the tile's mask and the run's ROI as an object's own
+// anchor would.
+TEST(ObjectFinishing, TagAdmissionHonoursMaskAndRoi) {
+    OwnershipSink target;
+
+    // A mask over the tile, set everywhere but at level-0 (60, 60).
+    RasterMask mask(Rect64{50, 50, 100, 100}, 0, 1.0);
+    for (int64_t y = 0; y < 100; ++y) {
+        std::memset(mask.row(y), 255, 100);
+    }
+    mask.row(10)[10] = 0;
+    detail::RunCounters counters;
+    detail::TileObjectFilter masked(&target, Rect64{50, 50, 100, 100}, &mask, nullptr, counters, true);
+    EXPECT_FALSE(masked.emitTagged(squareRecord(true), detail::packAnchor(Point64{60, 60}), 0));
+    EXPECT_EQ(counters.droppedByRestriction.load(), 1);
+    EXPECT_EQ(counters.droppedOutsideTile.load(), 0);
+    EXPECT_TRUE(masked.emitTaggedOwned(squareRecord(true), detail::packAnchor(Point64{70, 70}), 0));
+    EXPECT_EQ(counters.droppedByRestriction.load(), 1);
+
+    // A run restricted to the ROI {0, 0, 65, 65}.
+    const std::shared_ptr<slideio::Scene> scene = blobScene();
+    PipelineSpec spec;
+    spec.operation("test.components", componentParameters(false));
+    spec.restrictTo(Rect64{0, 0, 65, 65});
+    Pipeline p(scene, config(256), spec);
+    p.bindLayer("objects", kLayer);
+    p.validate();
+    auto& impl = detail::PipelineAccess::impl(p);
+    const detail::RestrictionFilter roi(detail::PipelineAccess::plan(p), impl.spec, *impl.selector, impl.maskSource);
+    ASSERT_TRUE(roi.restricted());
+    detail::RunCounters roiCounters;
+    detail::TileObjectFilter inRoi(&target, Rect64{50, 50, 100, 100}, nullptr, &roi, roiCounters, true);
+    EXPECT_FALSE(inRoi.emitTagged(squareRecord(true), detail::packAnchor(Point64{70, 70}), 0));
+    EXPECT_EQ(roiCounters.droppedByRestriction.load(), 1);
+    EXPECT_TRUE(inRoi.emitTagged(squareRecord(true), detail::packAnchor(Point64{60, 60}), 0));
+    EXPECT_EQ(roiCounters.droppedByRestriction.load(), 1);
+    EXPECT_EQ(roiCounters.droppedOutsideTile.load(), 0);
+}
+
 TEST(ObjectFinishing, OperationWithoutFinishingIsPassedThrough) {
     const std::shared_ptr<slideio::Scene> scene = blobScene();
     for (bool seams : {false, true}) {
@@ -588,11 +668,6 @@ namespace {
 
 const LayerId kRawLayer{4};
 
-// The inverse of ObjectId's (y << 31) | x anchor packing.
-Point64 unpackAnchor(int64_t packed) {
-    return Point64{packed & ((int64_t{1} << 31) - 1), packed >> 31};
-}
-
 // One Byte plane of zeros: the auxiliary a tagging producer names.
 class ZeroSource : public TileRasterSource {
 public:
@@ -655,13 +730,17 @@ std::shared_ptr<slideio::Scene> runScene() {
     return ts::makeSyntheticScene({{200, 100, 0, 0}}, {slideio::DataType::DT_Byte}, fourRuns);
 }
 
-PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false, const char* edge = nullptr) {
+PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false, const char* edge = nullptr,
+                         int64_t offsetY = 0) {
     OperationParameters parameters;
     parameters.setInt("provenance", provenance);
     parameters.setInt("tagged", tagged);
     parameters.setBool("untraced", untraced);
     if (edge != nullptr) {
         parameters.setString("edge", edge);
+    }
+    if (offsetY != 0) {
+        parameters.setInt("offsetY", offsetY);
     }
     PipelineSpec spec;
     spec.operation("test.tagging", parameters);
@@ -690,9 +769,9 @@ TEST(Provenance, StoredTaggedObjectsGetOneEdgeEach) {
 
     ASSERT_EQ(sink.emittedCount(), 4);
     const std::vector<std::pair<ObjectId, ObjectId>> expected{
-        {ObjectId::fromAnchor(kLayer, Point64{10, 10}), ObjectId::fromAnchor(kRawLayer, unpackAnchor(5))},
-        {ObjectId::fromAnchor(kLayer, Point64{30, 20}), ObjectId::fromAnchor(kRawLayer, unpackAnchor(6))},
-        {ObjectId::fromAnchor(kLayer, Point64{50, 30}), ObjectId::fromAnchor(kRawLayer, unpackAnchor(7))},
+        {ObjectId::fromAnchor(kLayer, Point64{10, 10}), ObjectId::fromAnchor(kRawLayer, detail::unpackAnchor(5))},
+        {ObjectId::fromAnchor(kLayer, Point64{30, 20}), ObjectId::fromAnchor(kRawLayer, detail::unpackAnchor(6))},
+        {ObjectId::fromAnchor(kLayer, Point64{50, 30}), ObjectId::fromAnchor(kRawLayer, detail::unpackAnchor(7))},
     };
     const auto actual = sortedEdges(edges.derivedFrom);
     ASSERT_EQ(actual.size(), expected.size());
@@ -736,7 +815,7 @@ TEST(Provenance, ContainsTagAssertsAParentEdgeFromTheTaggedObject) {
     ZeroSource raw;
     CountingEdgeSink edges;
     // Only the first run is tagged: packed(10, 10) on the bound layer.
-    const int64_t packed = (int64_t{10} << 31) | 10;
+    const int64_t packed = detail::packAnchor(Point64{10, 10});
     Pipeline p(scene, config(256), taggingSpec(packed, 1, false, "Contains"));
     p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
     ts::CollectingObjectSink sink;
@@ -799,6 +878,45 @@ TEST(Provenance, EdgesAreAssertedAfterTheObjectFlush) {
         EXPECT_TRUE(edges.afterObjectFlush[i]) << "edge " << i << " was asserted before the object flush";
     }
     EXPECT_TRUE(edges.flushed);
+}
+
+namespace {
+
+// One foreground run, x 10 to 19 on row 80, in a 64 x 128 Byte scene: two
+// 64 x 64 tiles, the run in the lower one.
+double lowerRun(int, int64_t x, int64_t y) { return (y == 80 && x >= 10 && x < 20) ? 255.0 : 0.0; }
+
+} // namespace
+
+// A Contains producer's object is owned by the tile holding its tag's anchor:
+// the lower tile emits a square moved into the upper tile, tagged at its run.
+// A DerivedFrom producer's same object is judged by its own anchor and dropped.
+TEST(Provenance, TagAdmissionMakesTheTaggingTileTheOwner) {
+    ts::registerTestOperations();
+    const std::shared_ptr<slideio::Scene> scene =
+        ts::makeSyntheticScene({{64, 128, 0, 0}}, {slideio::DataType::DT_Byte}, lowerRun);
+    ZeroSource raw;
+    const int64_t tag = detail::packAnchor(Point64{10, 80});
+
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(64), taggingSpec(tag, 1, false, "Contains", -70));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+    ASSERT_EQ(detail::PipelineAccess::plan(p).grid.tileCount(), 2);
+    ASSERT_EQ(sink.emittedCount(), 1);
+    EXPECT_TRUE(sink.records()[0].geometry().anchor() == (Point64{10, 10}));
+    EXPECT_EQ(detail::PipelineAccess::impl(p).counters.droppedOutsideTile.load(), 0);
+    ASSERT_EQ(edges.parents.size(), 1u);
+    EXPECT_TRUE(edges.parents[0].first == ObjectId::fromAnchor(kRawLayer, Point64{10, 80}));
+    EXPECT_TRUE(edges.parents[0].second == ObjectId::fromAnchor(kLayer, Point64{10, 10}));
+
+    Pipeline derived(scene, config(64), taggingSpec(tag, 1, false, "DerivedFrom", -70));
+    derived.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer);
+    ts::CollectingObjectSink derivedSink;
+    derived.runInto(derivedSink, nullptr, CancellationToken());
+    EXPECT_EQ(derivedSink.emittedCount(), 0);
+    EXPECT_EQ(detail::PipelineAccess::impl(derived).counters.droppedOutsideTile.load(), 1);
 }
 
 TEST(Provenance, UnboundProvenanceBindingIsRefusedAtValidate) {

@@ -299,9 +299,11 @@ private:
 /// "test.tagging": PerChannel, Byte, halo 0, produces objects, output Byte: a copy of
 /// the tile. Emits one object per foreground run (a maximal horizontal run of
 /// non-zero samples in one row of the tile), in raster order: a one-pixel-high
-/// rectangle in level-0 coordinates, through OperationContext::emitObject().
-/// The i-th run of a tile (from 0) is tagged int parameter "provenance" + i while
-/// i is below int parameter "tagged" (default: every run), and -1 after; a
+/// rectangle in level-0 coordinates, moved down by int parameter "offsetY"
+/// level-0 pixels (default 0; negative moves it up), through
+/// OperationContext::emitObject(). The i-th run of a tile (from 0) is tagged
+/// int parameter "provenance" + i while i is below int parameter "tagged"
+/// (default: every run), and -1 after; a
 /// "provenance" of -1 (the default) tags none. provenanceBinding() is "raw",
 /// or null when bool parameter "untraced" is true (default false).
 /// provenanceEdge() is string parameter "edge": "DerivedFrom" (the default),
@@ -326,6 +328,7 @@ private:
     OperationParameters parameters_;
     int64_t provenance_ = -1;
     int64_t tagged_ = -1;
+    int64_t offsetY_ = 0;
     bool untraced_ = false;
     EmitEdge edge_ = EmitEdge::DerivedFrom;
 };

@@ -5,6 +5,7 @@
 #include <pipeline/detail/fragment_merge.hpp>
 #include <core/detail/level_mapping.hpp>
 #include <pipeline/detail/operation_context_state.hpp>
+#include <pipeline/detail/packed_anchor.hpp>
 #include <pipeline/detail/plane_buffers.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -28,8 +29,13 @@ bool holds(const Rect64& r, Point64 p) {
 } // namespace
 
 TileObjectFilter::TileObjectFilter(ObjectSink* target, const Rect64& tileRect, const RasterMask* mask,
-                                   const RestrictionFilter* restriction, RunCounters& counters)
-    : target_(target), tileRect_(tileRect), mask_(mask), restriction_(restriction), counters_(counters) {}
+                                   const RestrictionFilter* restriction, RunCounters& counters, bool admitAtTag)
+    : target_(target),
+      tileRect_(tileRect),
+      mask_(mask),
+      restriction_(restriction),
+      counters_(counters),
+      admitAtTag_(admitAtTag) {}
 
 void TileObjectFilter::emit(const ObjectRecord& record) { emitKept(record); }
 
@@ -56,7 +62,7 @@ bool TileObjectFilter::emitOwned(ObjectRecord&& record) {
 }
 
 bool TileObjectFilter::emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) {
-    if (!admits(record)) {
+    if (!admitsTagged(record, provenance)) {
         return false;
     }
     if (ringsAreNormalised(record.geometry())) {
@@ -68,7 +74,7 @@ bool TileObjectFilter::emitTagged(const ObjectRecord& record, int64_t provenance
 }
 
 bool TileObjectFilter::emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) {
-    if (!admits(record)) {
+    if (!admitsTagged(record, provenance)) {
         return false;
     }
     if (!ringsAreNormalised(record.geometry())) {
@@ -77,8 +83,13 @@ bool TileObjectFilter::emitTaggedOwned(ObjectRecord&& record, int64_t provenance
     return passed(target_->emitTaggedOwned(std::move(record), provenance, joinKey));
 }
 
-bool TileObjectFilter::admits(const ObjectRecord& record) {
-    const Point64 anchor = record.geometry().anchor();
+bool TileObjectFilter::admits(const ObjectRecord& record) { return admitsPoint(record.geometry().anchor()); }
+
+bool TileObjectFilter::admitsTagged(const ObjectRecord& record, int64_t provenance) {
+    return (admitAtTag_ && provenance != -1) ? admitsPoint(unpackAnchor(provenance)) : admits(record);
+}
+
+bool TileObjectFilter::admitsPoint(Point64 anchor) {
     if (!holds(tileRect_, anchor)) {
         ++counters_.droppedOutsideTile;
         return false;
@@ -229,7 +240,8 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
     }
 
     TileObjectFilter objects(bindings_.objectSink, grid.tileRect(tileIndex), tileMask,
-                             restriction_.restricted() ? &restriction_ : nullptr, *bindings_.counters);
+                             restriction_.restricted() ? &restriction_ : nullptr, *bindings_.counters,
+                             plan_.admitAtTag);
     // An accumulation pass writes no sink: what the operations before the
     // accumulating one emit is dropped, seam fragments included.
     const SeamFragmentCallback dropFragment = [](const Polygon&, LayerId, const IntensityPartial*, int32_t,

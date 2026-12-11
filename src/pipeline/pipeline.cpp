@@ -2,6 +2,7 @@
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include "core/detail/diagnostics.hpp"
 
+#include <pipeline/detail/packed_anchor.hpp>
 #include <pipeline/detail/pipeline_impl.hpp>
 #include <pipeline/detail/pipeline_scene_source.hpp>
 
@@ -71,12 +72,6 @@ EmitEdge provenanceEdgeOf(const detail::RunPlan& plan, LayerId layer) {
         }
     }
     return EmitEdge::DerivedFrom;
-}
-
-// The anchor packed as (y << 31) | x (ObjectId::anchorPacked()).
-Point64 unpackAnchor(int64_t packed) {
-    constexpr int64_t kXMask = (int64_t{1} << 31) - 1;
-    return Point64{packed & kXMask, packed >> 31};
 }
 
 // The object sink of run(): counts what it is given and keeps nothing. Workers
@@ -256,7 +251,7 @@ void Pipeline::runInto(ObjectSink& sink, ProgressObserver* progress, const Cance
         for (const std::pair<ObjectId, int64_t>& entry : tagged) {
             const LayerId layer = entry.first.layer();
             const ObjectId taggedObject =
-                ObjectId::fromAnchor(provenanceLayerOf(*impl.plan, layer), unpackAnchor(entry.second));
+                ObjectId::fromAnchor(provenanceLayerOf(*impl.plan, layer), detail::unpackAnchor(entry.second));
             switch (provenanceEdgeOf(*impl.plan, layer)) {
             case EmitEdge::DerivedFrom:
                 impl.edgeSink->assertDerivedFrom(entry.first, taggedObject);
