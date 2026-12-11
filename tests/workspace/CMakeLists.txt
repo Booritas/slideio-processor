@@ -19,6 +19,7 @@ add_executable(slideio_processor_workspace_tests
     test_stage_registry.cpp
     test_staleness_graph.cpp
     test_stage_runner.cpp
+    test_refine_stage.cpp
     test_workspace.cpp
     test_workspace_pixel_size.cpp
     test_stage_pixel_size.cpp

@@ -1,4 +1,4 @@
-// Requirements: UR-STG-1
+// Requirements: UR-STG-1, UR-SEG-11
 // Test-only: a slide file SlideIO opens, and a temporary directory that removes itself.
 #pragma once
 
@@ -57,6 +57,14 @@ std::filesystem::path writeEdgeBlobSlide(const std::filesystem::path& file, int3
 // a spacing of 8 and unreachedForeground Drop the strip keeps 18 pixels and drops 282 (the width must
 // be at least 150 and the height at least 6).
 std::filesystem::path writeStripSlide(const std::filesystem::path& file, int32_t width, int32_t height);
+
+// The scene of the refinement tests, bright objects on black, all discs of radius 12: four
+// single discs (grey 220) centred at (50 + 100 i, 50); three clumps of two such discs, centres
+// 18 apart across, at (50 + 120 i, 200) and (68 + 120 i, 200); and two pale discs (grey 100) at
+// (50, 330) and (150, 330). Grey conversion and connected components find nine objects: a single
+// or pale disc has an area of about 450, a clump about 830, and plane.0.mean is the disc's grey.
+// The width and height must be at least 400.
+std::filesystem::path writeClumpSlide(const std::filesystem::path& file, int32_t width, int32_t height);
 
 // A unique path in the temp directory, not created; remove_all on destruction, so a
 // failing test leaves nothing behind.
