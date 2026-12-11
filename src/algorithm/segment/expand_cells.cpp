@@ -6,6 +6,7 @@
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/raster_mask.hpp>
 
+#include "detail/anchor_pixel.hpp"
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
@@ -18,7 +19,6 @@
 #include "detail/sample_codec.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -227,12 +227,7 @@ public:
         // does not depend on the tile size.
         const RasterMask* admitted = context.mask();
         const double scale = context.levelScale();
-        const auto anchorLevelPixel = [scale](int64_t anchor) {
-            const int64_t x = anchor & ((int64_t(1) << 31) - 1);
-            const int64_t y = anchor >> 31;
-            return Point64{static_cast<int64_t>(std::floor(static_cast<double>(x) / scale)),
-                           static_cast<int64_t>(std::floor(static_cast<double>(y) / scale))};
-        };
+        const auto anchorLevelPixel = [scale](int64_t anchor) { return detail::anchorLevelPixel(anchor, scale); };
         int64_t oversize = 0;
         for (auto& entry : boxes) {
             NucleusBox& box = entry.second;
