@@ -216,9 +216,10 @@ std::vector<LayerId> resolveTargetLayers(const std::vector<OperationPtr>& operat
 }
 
 // The layer behind each producer's provenance binding: with an edge sink, a
-// producer naming a binding needs it bound with a layer, which its tags'
-// anchors lie on. Without one no edge is asserted, so an unbound binding
-// resolves to no layer and the tags are ignored.
+// producer naming a binding and asserting an edge (not EmitEdge::NoEdge) needs
+// it bound with a layer, which its tags' anchors lie on. Without a sink, or for
+// a NoEdge producer, no edge is asserted, so an unbound binding resolves to no
+// layer and the tags assert nothing.
 std::vector<LayerId> resolveProvenanceLayers(const std::vector<OperationPtr>& operations,
                                              const std::vector<std::pair<std::string, LayerId>>& auxiliaryLayers,
                                              bool hasEdgeSink) {
@@ -234,7 +235,8 @@ std::vector<LayerId> resolveProvenanceLayers(const std::vector<OperationPtr>& op
                                             return a.first == binding;
                                         });
         if (found == auxiliaryLayers.end()) {
-            if (!hasEdgeSink) {
+            // A NoEdge producer asserts nothing, so it needs no layer either.
+            if (!hasEdgeSink || op->provenanceEdge() == EmitEdge::NoEdge) {
                 layers.emplace_back();
                 continue;
             }

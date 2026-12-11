@@ -953,6 +953,19 @@ TEST(Provenance, UnboundProvenanceBindingIsRefusedAtValidate) {
         // Binding a sink afterwards makes the next validate() refuse.
         unchecked.edgeSink(&edges);
         EXPECT_THROW(unchecked.validate(), InvalidArgumentError);
+        // A NoEdge producer asserts nothing, so even with a sink it needs no layer.
+        CountingEdgeSink noEdges;
+        Pipeline noEdge(scene, config(256), taggingSpec(5, -1, false, "NoEdge"));
+        noEdge.bindLayer("objects", kLayer).edgeSink(&noEdges);
+        if (boundWithoutLayer) {
+            noEdge.auxiliaryRaster("raw", &raw);
+        }
+        EXPECT_NO_THROW(noEdge.validate());
+        ts::CollectingObjectSink noEdgeSink;
+        noEdge.runInto(noEdgeSink, nullptr, CancellationToken());
+        EXPECT_EQ(noEdgeSink.emittedCount(), 4);
+        EXPECT_TRUE(noEdges.derivedFrom.empty());
+        EXPECT_TRUE(noEdges.parents.empty());
     }
     // A producer naming no binding needs none.
     Pipeline untraced(scene, config(256), taggingSpec(5, -1, true));

@@ -1175,9 +1175,11 @@ public:
      * (Pipeline::edgeSink()) asserts the edge provenanceEdge() names per
      * tagged object it stores (by default a derived-from edge from the stored
      * object to the tagged one), and its validate()
-     * refuses a producer naming a binding the run has not bound with a layer.
-     * Without an edge sink nothing is asserted or checked: the binding may be
-     * unbound or bound without a layer, and the tags are ignored. When null, the
+     * refuses a producer naming a binding the run has not bound with a layer,
+     * unless its provenanceEdge() is EmitEdge::NoEdge.
+     * Without an edge sink, or for a NoEdge producer, nothing is asserted or
+     * checked: the binding may be unbound or bound without a layer, and the
+     * tags assert no edge. When null, the
      * operation's tags are ignored: they still reach the finishing step and
      * the object sink, but no edge is asserted. Read only for operations that
      * produce objects. Constant for the life of the operation.
