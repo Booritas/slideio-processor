@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12
 #include "detail/region_emit.hpp"
 
 #include "detail/sample_codec.hpp"
@@ -72,11 +72,12 @@ namespace {
 // region when @p chosen is null); with @p whole, none goes to the seam merger.
 // Each plane of @p planeMeanInput, when not null, adds a partial per region after
 // the intensity ones. Region r is tagged with provenance[r] when @p provenance is
-// not null.
+// not null. @p decorate, when not null, sees each finished object record just
+// before it is emitted.
 void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
               const TracedRegions& traced, const uint8_t* chosen, bool whole, const BlockView& input,
               int32_t firstIntensityPlane, const int64_t* joinKeys, const BlockView* planeMeanInput,
-              const int64_t* provenance) {
+              const int64_t* provenance, const std::function<void(int32_t, ObjectRecord&)>* decorate) {
     const std::vector<TracedRegion>& regions = traced.regions;
     if (regions.empty()) {
         return;
@@ -174,6 +175,9 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
         }
         record.setLayer(context.targetLayer());
         applyStandardMeasurements(record.geometry(), own, planes, record.measurements());
+        if (decorate != nullptr) {
+            (*decorate)(static_cast<int32_t>(r), record);
+        }
         if (provenance != nullptr) {
             context.emitObject(std::move(record), provenance[r]);
         } else {
@@ -188,14 +192,15 @@ void emitRegions(OperationContext& context, const int32_t* labels, int64_t strid
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
                  const BlockView* planeMeanInput, const int64_t* provenance) {
     emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
-             joinKeys, planeMeanInput, provenance);
+             joinKeys, planeMeanInput, provenance, nullptr);
 }
 
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
-                      int32_t firstIntensityPlane) {
+                      int32_t firstIntensityPlane, const int64_t* provenance,
+                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate) {
     emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr, nullptr,
-             nullptr);
+             provenance, decorate);
 }
 
 } // namespace slideio::processor::detail

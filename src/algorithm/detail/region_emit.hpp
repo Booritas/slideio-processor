@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12
 #pragma once
 
 #include "detail/region_trace.hpp"
@@ -7,6 +7,7 @@
 #include <slideio/processor/pipeline/operation.hpp>
 
 #include <cstdint>
+#include <functional>
 
 namespace slideio::processor::detail {
 
@@ -57,11 +58,18 @@ void emitRegions(OperationContext& context, const int32_t* labels, int64_t strid
 /// context.objectSink() on context.targetLayer(), and nowhere when the run
 /// supplied no sink. Throws what OperationContext::toLevel0() throws.
 ///
+/// When @p provenance is not null, region r goes out through
+/// context.emitObject() tagged with provenance[r]; null leaves every region
+/// untagged. When @p decorate is not null, it is called with each finished
+/// record and its region index in @p traced just before emission, so the
+/// caller can add measurements.
+///
 /// Memory: as emitRegions(), counting only the chosen regions' rings for the
 /// mapping buffer.
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
-                      int32_t firstIntensityPlane);
+                      int32_t firstIntensityPlane, const int64_t* provenance = nullptr,
+                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr);
 
 /// The scene's samples a segmenter measures for planes @p first onward of
 /// context.input(): for each, the first plane of context.sourceInput() with
