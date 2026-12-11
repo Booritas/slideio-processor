@@ -43,6 +43,7 @@ add_executable(slideio_processor_algorithm_tests
     test_contours.cpp
     test_watershed.cpp
     test_refine_objects.cpp
+    test_expand_cells.cpp
     test_multiresolution.cpp
     test_flood_model.cpp
     test_tissue_detect.cpp

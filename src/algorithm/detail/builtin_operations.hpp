@@ -92,6 +92,9 @@ OperationFactoryPtr makeMultiresolutionFactory();
 /// segment.refine_objects
 OperationFactoryPtr makeRefineObjectsFactory();
 
+/// segment.expand_cells
+OperationFactoryPtr makeExpandCellsFactory();
+
 /// segment.tissue_detect
 OperationFactoryPtr makeTissueDetectFactory();
 

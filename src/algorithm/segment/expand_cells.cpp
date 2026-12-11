@@ -1,0 +1,574 @@
+// Requirements: UR-SEG-12
+#include <slideio/processor/algorithm/segment/segment.hpp>
+
+#include <slideio/processor/core/block_view.hpp>
+#include <slideio/processor/core/data_type.hpp>
+#include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/raster_mask.hpp>
+
+#include "detail/bag.hpp"
+#include "detail/builtin_factory.hpp"
+#include "detail/builtin_operations.hpp"
+#include "detail/exact_distance.hpp"
+#include "detail/labelled_distance.hpp"
+#include "detail/measurement_finish.hpp"
+#include "detail/region_emit.hpp"
+#include "detail/region_label.hpp"
+#include "detail/region_trace.hpp"
+#include "detail/sample_codec.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace slideio::processor {
+
+namespace detail {
+
+// The values ExpandCellsParameters holds.
+struct ExpandCellsValues {
+    std::string nuclei;
+    int32_t radiusPx = 0;
+    int32_t maximumNucleusSizePx = 0;
+    std::string limit; // empty: no limit
+    bool containsEdges = true;
+    MeasurementSelection measurements = MeasurementSelection::standard();
+    std::string targetLayer; // empty: the run's only bound layer
+};
+
+struct ExpandCellsParametersAccess {
+    // Null for moved-from parameters.
+    static const ExpandCellsValues* values(const ExpandCellsParameters& parameters) noexcept;
+};
+
+} // namespace detail
+
+class ExpandCellsParameters::Impl : public detail::ExpandCellsValues {};
+
+namespace detail {
+
+const ExpandCellsValues* ExpandCellsParametersAccess::values(const ExpandCellsParameters& parameters) noexcept {
+    return parameters.impl_.get();
+}
+
+} // namespace detail
+
+namespace {
+
+constexpr const char* kName = "segment.expand_cells";
+constexpr int64_t kMaximumSizePx = 4096;
+// The input planes are measured from plane 0, so at most kMaxMeasuredPlanes.
+constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
+
+// What one apply() call allocates beyond the input and output blocks, per
+// pixel of the halo rect. In bytes per pixel:
+// the seed copy (8), the blocked flags (1), the distance transform's vertical
+// distances (2) and nearest rows (4), the distances (4), the labels (8) and the
+// component labels (4); the per-component sums are amortised over the cells'
+// pixels.
+constexpr int64_t kBytesPerPixel = 48;
+// What does not scale with the tile: one object being emitted, its record and
+// the finishing sink's copy, as for segment.connected_components.
+constexpr int64_t kBytesPerTile = 16384;
+
+[[noreturn]] void fail(const std::string& problem) {
+    throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
+}
+
+[[noreturn]] void internal(const std::string& problem) {
+    throw InternalError((std::string(kName) + ": " + problem).c_str());
+}
+
+int64_t loadInt64(const BlockView& view, int64_t x, int64_t y) {
+    int64_t value = 0;
+    std::memcpy(&value,
+                static_cast<const uint8_t*>(view.planeData(0)) + y * view.planeRowStrideBytes(0) +
+                    x * static_cast<int64_t>(sizeof(int64_t)),
+                sizeof(value));
+    return value;
+}
+
+// A nucleus as one tile's halo rect shows it: the bounding box of its pixels
+// there, in halo-rect pixels.
+struct NucleusBox {
+    int32_t minX = std::numeric_limits<int32_t>::max();
+    int32_t minY = std::numeric_limits<int32_t>::max();
+    int32_t maxX = -1;
+    int32_t maxY = -1;
+    bool oversize = false;
+};
+
+class ExpandCellsOperation : public Operation {
+public:
+    explicit ExpandCellsOperation(const detail::ExpandCellsValues& p)
+        : nuclei_(p.nuclei),
+          radius_(p.radiusPx),
+          size_(p.maximumNucleusSizePx),
+          limit_(p.limit),
+          containsEdges_(p.containsEdges),
+          plan_(p.measurements, 0.0, 0.0, true) {
+        parameters_.setString("nuclei", p.nuclei.c_str())
+            .setInt("radiusPx", p.radiusPx)
+            .setInt("maximumNucleusSizePx", p.maximumNucleusSizePx)
+            .setString("limit", p.limit.c_str())
+            .setBool("containsEdges", p.containsEdges)
+            .setString("measurements", detail::formatMeasurementSelection(p.measurements).c_str());
+        if (!p.targetLayer.empty()) {
+            parameters_.setString("targetLayer", p.targetLayer.c_str());
+        }
+    }
+
+    const char* name() const override { return kName; }
+    ChannelArity arity() const override { return ChannelArity::Joint; }
+    bool requiresUniformTypes() const override { return true; }
+    DataTypeSet supportedTypes() const override { return DataTypeSet::all(); }
+    // A pixel of a cell this tile owns lies within size - 1 + radius of the
+    // tile rect, and every seed pixel competing for it within radius more.
+    Halo halo() const override { return Halo::uniform(size_ + 2 * radius_); }
+    DataType outputType(DataType) const override { return DataType::Int32; }
+    int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
+        if (inputPlaneCount < 1 || inputPlaneCount > kMaximumPlanes) {
+            fail("takes one to three planes, each a measured channel; the input has " +
+                 std::to_string(inputPlaneCount));
+        }
+        return 1;
+    }
+    const OperationParameters& parameters() const override { return parameters_; }
+    bool producesObjects() const override { return true; }
+    bool objectsAreEightConnected() const override { return false; }
+    bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const override {
+        return plan_.finish(record, context);
+    }
+    int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
+    int64_t workingSetBytesPerTile() const override { return kBytesPerTile; }
+    // Always named: the run admits each cell at its nucleus's anchor.
+    const char* provenanceBinding() const override { return nuclei_.c_str(); }
+    EmitEdge provenanceEdge() const override { return containsEdges_ ? EmitEdge::Contains : EmitEdge::NoEdge; }
+
+    void apply(OperationContext& context) override {
+        const BlockView& in = context.input();
+        BlockView& out = context.output();
+        const Rect64 tile = context.tileRectAtLevel();
+        const Rect64 halo = context.haloRectAtLevel();
+        if (in.planeCount() < 1) {
+            internal("the input has no plane");
+        }
+        outputPlaneCount(in.planeCount());
+        if (out.planeCount() != 1 || out.planeType(0) != DataType::Int32 || out.width() != tile.width ||
+            out.height() != tile.height || out.planeRowStrideBytes(0) % 4 != 0) {
+            internal("the output is not one Int32 plane of the tile");
+        }
+        if (in.width() != halo.width || in.height() != halo.height) {
+            internal("the input does not cover the halo rect");
+        }
+        if (!(halo.intersected(tile) == tile)) {
+            internal("the halo rect does not contain the tile");
+        }
+        // Everything a run could refuse is checked before anything is emitted.
+        const BlockView& nuclei = boundNuclei(context);
+        const BlockView* limit = limit_.empty() ? nullptr : &boundLimit(context);
+
+        const int64_t width = halo.width;
+        const int64_t height = halo.height;
+        if (width * height >= std::numeric_limits<int32_t>::max()) {
+            fail("the tile has too many pixels to label");
+        }
+        const auto pixels = static_cast<size_t>(width * height);
+        const Rect64 level = context.levelRectAtLevel();
+        const bool levelKnown = level.width > 0 && level.height > 0;
+        // Whether halo-rect pixel (x, y) lies inside the level; an unknown
+        // level holds every pixel.
+        const auto insideLevel = [&](int64_t x, int64_t y) {
+            const int64_t lx = halo.x + x;
+            const int64_t ly = halo.y + y;
+            return !levelKnown ||
+                   (lx >= level.x && ly >= level.y && lx < level.x + level.width && ly < level.y + level.height);
+        };
+        // The nucleus at halo-rect pixel (x, y), or -1.
+        const auto nucleusAt = [&](int64_t x, int64_t y) {
+            return insideLevel(x, y) ? loadInt64(nuclei, x, y) : int64_t{-1};
+        };
+
+        // 1-2. Each nucleus's box within the halo rect.
+        std::unordered_map<int64_t, NucleusBox> boxes;
+        {
+            int64_t last = -1;
+            NucleusBox* box = nullptr;
+            for (int64_t y = 0; y < height; ++y) {
+                for (int64_t x = 0; x < width; ++x) {
+                    const int64_t anchor = nucleusAt(x, y);
+                    if (anchor == -1) {
+                        continue;
+                    }
+                    if (box == nullptr || anchor != last) {
+                        box = &boxes[anchor];
+                        last = anchor;
+                    }
+                    box->minX = std::min(box->minX, static_cast<int32_t>(x));
+                    box->minY = std::min(box->minY, static_cast<int32_t>(y));
+                    box->maxX = std::max(box->maxX, static_cast<int32_t>(x));
+                    box->maxY = std::max(box->maxY, static_cast<int32_t>(y));
+                }
+            }
+        }
+
+        // 3. Oversize nuclei grow nothing; each is counted by the tile holding
+        // its anchor pixel, where the restriction admits it, so the total
+        // does not depend on the tile size.
+        const RasterMask* admitted = context.mask();
+        const double scale = context.levelScale();
+        const auto anchorLevelPixel = [scale](int64_t anchor) {
+            const int64_t x = anchor & ((int64_t(1) << 31) - 1);
+            const int64_t y = anchor >> 31;
+            return Point64{static_cast<int64_t>(std::floor(static_cast<double>(x) / scale)),
+                           static_cast<int64_t>(std::floor(static_cast<double>(y) / scale))};
+        };
+        int64_t oversize = 0;
+        for (auto& entry : boxes) {
+            NucleusBox& box = entry.second;
+            box.oversize = static_cast<int64_t>(box.maxX) - box.minX + 1 > size_ ||
+                           static_cast<int64_t>(box.maxY) - box.minY + 1 > size_;
+            const Point64 pixel = anchorLevelPixel(entry.first);
+            if (box.oversize && tile.contains(pixel) && (admitted == nullptr || admitted->test(pixel))) {
+                ++oversize;
+            }
+        }
+        if (oversize > 0) {
+            context.countOversizeObjects(oversize);
+        }
+
+        // 4. The seeds, the eligible nuclei's pixels; the blocked pixels,
+        // beyond the level, of an oversize nucleus or held at 0 by the limit.
+        // Each pixel then belongs to the nearest seed within the radius; a
+        // seed pixel to its own nucleus, a blocked one to none.
+        std::vector<int64_t> labels(pixels);
+        {
+            std::vector<int64_t> seeds(pixels, -1);
+            std::vector<uint8_t> blocked(pixels, 0);
+            int64_t last = -1;
+            bool lastOversize = false;
+            for (int64_t y = 0; y < height; ++y) {
+                const uint8_t* limitRow =
+                    limit == nullptr ? nullptr
+                                     : static_cast<const uint8_t*>(limit->planeData(0)) + y * limit->planeRowStrideBytes(0);
+                for (int64_t x = 0; x < width; ++x) {
+                    const size_t i = static_cast<size_t>(y * width + x);
+                    if (!insideLevel(x, y)) {
+                        blocked[i] = 1;
+                        continue;
+                    }
+                    const int64_t anchor = loadInt64(nuclei, x, y);
+                    if (anchor != -1) {
+                        if (anchor != last) {
+                            last = anchor;
+                            lastOversize = boxes.at(anchor).oversize;
+                        }
+                        if (lastOversize) {
+                            blocked[i] = 1;
+                        } else {
+                            seeds[i] = anchor;
+                        }
+                        continue;
+                    }
+                    if (limitRow != nullptr &&
+                        !detail::isForegroundSample(
+                            detail::sampleAsDouble(detail::readSample(limitRow, x, limit->planeType(0))))) {
+                        blocked[i] = 1;
+                    }
+                }
+            }
+            std::vector<float> distance(pixels);
+            detail::labelledDistance(kName, seeds.data(), width, width, height, radius_, distance.data(),
+                                     labels.data());
+            for (size_t i = 0; i < pixels; ++i) {
+                if (seeds[i] != -1) {
+                    labels[i] = seeds[i];
+                } else if (blocked[i] != 0) {
+                    labels[i] = -1;
+                }
+            }
+        }
+
+        // 5. The 4-connected components of one label each.
+        std::vector<int32_t> components(pixels);
+        detail::labelRegions(
+            components.data(), width, width, height, false, width * height, kName,
+            [&](int64_t x, int64_t y) { return labels[static_cast<size_t>(y * width + x)] != -1; },
+            [&](int64_t x, int64_t y, int64_t nx, int64_t ny) {
+                return labels[static_cast<size_t>(y * width + x)] == labels[static_cast<size_t>(ny * width + nx)];
+            });
+        const detail::TracedRegions traced = detail::traceRegions(components.data(), width, height, width, false);
+
+        // 5-6. A cell is the component holding its nucleus's anchor pixel, and
+        // this tile's when its rect holds that pixel.
+        const size_t regionCount = traced.regions.size();
+        std::vector<uint8_t> chosen(regionCount, 0);
+        std::vector<int64_t> tags(regionCount, -1);
+        for (const auto& entry : boxes) {
+            if (entry.second.oversize) {
+                continue;
+            }
+            const Point64 pixel = anchorLevelPixel(entry.first);
+            if (!tile.contains(pixel)) {
+                continue;
+            }
+            const size_t i = static_cast<size_t>((pixel.y - halo.y) * width + (pixel.x - halo.x));
+            if (labels[i] != entry.first) {
+                continue;
+            }
+            const int32_t region = traced.regionOfLabel[static_cast<size_t>(components[i])];
+            if (region < 0) {
+                internal("a nucleus's anchor pixel lies in no traced region");
+            }
+            chosen[static_cast<size_t>(region)] = 1;
+            tags[static_cast<size_t>(region)] = entry.first;
+        }
+        std::vector<int64_t>().swap(labels);
+
+        // The cells' 1-based indices, in the order they are emitted.
+        std::vector<int32_t> entries(regionCount, 0);
+        int32_t emitted = 0;
+        for (size_t r = 0; r < regionCount; ++r) {
+            if (chosen[r] != 0) {
+                entries[r] = ++emitted;
+            }
+        }
+
+        // One pass over the cells' pixels; 8. writes the output plane: a tile
+        // pixel of a cell holds its index, any other 0.
+        auto* outBase = static_cast<uint8_t*>(out.planeData(0));
+        const int64_t outStride = out.planeRowStrideBytes(0);
+        for (int64_t y = 0; y < tile.height; ++y) {
+            std::fill_n(reinterpret_cast<int32_t*>(outBase + y * outStride), static_cast<size_t>(tile.width), 0);
+        }
+        const int64_t offsetX = tile.x - halo.x;
+        const int64_t offsetY = tile.y - halo.y;
+        for (int64_t y = 0; y < height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                const int32_t component = components[static_cast<size_t>(y * width + x)];
+                if (component == 0) {
+                    continue;
+                }
+                const int32_t region = traced.regionOfLabel[static_cast<size_t>(component)];
+                if (region < 0 || chosen[static_cast<size_t>(region)] == 0) {
+                    continue;
+                }
+                const int64_t tx = x - offsetX;
+                const int64_t ty = y - offsetY;
+                if (tx >= 0 && ty >= 0 && tx < tile.width && ty < tile.height) {
+                    reinterpret_cast<int32_t*>(outBase + ty * outStride)[tx] = entries[static_cast<size_t>(region)];
+                }
+            }
+        }
+
+        // 7. The cells, whole, each tagged with its nucleus's anchor.
+        detail::emitWholeRegions(context, components.data(), width, halo, traced, chosen.data(),
+                                 detail::measuredPlanes(context, 0, kName), 0, tags.data(), nullptr);
+    }
+
+private:
+    // The raster bound under `nuclei`, checked to be one Int64 plane over the
+    // halo rect.
+    const BlockView& boundNuclei(const OperationContext& context) const {
+        const BlockView* raster = context.auxiliary(nuclei_.c_str());
+        if (raster == nullptr) {
+            fail("parameter 'nuclei': no raster is bound under '" + nuclei_ + "'");
+        }
+        if (raster->planeCount() != 1 || raster->planeType(0) != DataType::Int64) {
+            fail("parameter 'nuclei': the raster bound under '" + nuclei_ + "' is not one Int64 plane");
+        }
+        checkCoversHalo(context, *raster, nuclei_);
+        return *raster;
+    }
+
+    // The raster bound under `limit`, checked to be one plane over the halo
+    // rect.
+    const BlockView& boundLimit(const OperationContext& context) const {
+        const BlockView* raster = context.auxiliary(limit_.c_str());
+        if (raster == nullptr) {
+            fail("parameter 'limit': no raster is bound under '" + limit_ + "'");
+        }
+        if (raster->planeCount() != 1) {
+            fail("parameter 'limit': the raster bound under '" + limit_ + "' is not one plane");
+        }
+        checkCoversHalo(context, *raster, limit_);
+        return *raster;
+    }
+
+    static void checkCoversHalo(const OperationContext& context, const BlockView& raster, const std::string& binding) {
+        const Rect64 halo = context.haloRectAtLevel();
+        if (raster.width() != halo.width || raster.height() != halo.height) {
+            internal("the raster bound under '" + binding + "' does not cover the halo rect");
+        }
+    }
+
+    std::string nuclei_;
+    int32_t radius_;
+    int32_t size_;
+    std::string limit_;
+    bool containsEdges_;
+    detail::MeasurementPlan plan_;
+    OperationParameters parameters_;
+};
+
+// Checks the values and creates the operation from them.
+OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
+    if (p.nuclei.empty()) {
+        fail("parameter 'nuclei' must not be empty");
+    }
+    if (p.radiusPx < 1 || p.radiusPx > kMaximumSizePx) {
+        fail("parameter 'radiusPx' must be from 1 to 4096");
+    }
+    if (p.maximumNucleusSizePx < 1 || p.maximumNucleusSizePx > kMaximumSizePx) {
+        fail("parameter 'maximumNucleusSizePx' must be from 1 to 4096");
+    }
+    if (p.limit == p.nuclei) {
+        fail("parameter 'limit' must differ from 'nuclei'");
+    }
+    return std::make_shared<ExpandCellsOperation>(p);
+}
+
+// A size key read from the bag; a value beyond int32 is refused as one out of
+// range.
+int32_t readSize(detail::BagReader& bag, const char* key) {
+    const int64_t value = bag.getInt(key, 0);
+    if (value < 1 || value > kMaximumSizePx) {
+        bag.throwBadValue(key, "must be from 1 to 4096");
+    }
+    return static_cast<int32_t>(value);
+}
+
+OperationPtr expandCellsFromParameters(const OperationParameters& parameters) {
+    detail::BagReader bag(kName, parameters);
+    detail::ExpandCellsValues p;
+    p.nuclei = bag.getString("nuclei", "");
+    p.radiusPx = readSize(bag, "radiusPx");
+    p.maximumNucleusSizePx = readSize(bag, "maximumNucleusSizePx");
+    p.limit = bag.getString("limit", "");
+    p.containsEdges = bag.getBool("containsEdges", true);
+    const char* measurements = bag.getString("measurements", nullptr);
+    if (measurements != nullptr) {
+        MeasurementSelection selection;
+        if (!detail::parseMeasurementSelection(measurements, selection)) {
+            bag.throwBadValue("measurements", "is not a comma-separated list of MeasurementKind spellings");
+        }
+        p.measurements = selection;
+    }
+    p.targetLayer = bag.getString("targetLayer", "");
+    bag.finish();
+    return makeFrom(p);
+}
+
+void checkNotMovedFrom(const void* impl) {
+    if (impl == nullptr) {
+        throw InvalidArgumentError("ExpandCellsParameters: the parameters were moved from");
+    }
+}
+
+void checkNotNull(const char* value, const char* key) {
+    if (value == nullptr) {
+        throw InvalidArgumentError(
+            (std::string("ExpandCellsParameters: parameter '") + key + "' must not be null").c_str());
+    }
+}
+
+} // namespace
+
+ExpandCellsParameters::ExpandCellsParameters() : impl_(std::make_unique<Impl>()) {}
+
+ExpandCellsParameters::ExpandCellsParameters(const ExpandCellsParameters& other)
+    : impl_(other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr) {}
+
+ExpandCellsParameters::ExpandCellsParameters(ExpandCellsParameters&& other) noexcept = default;
+
+ExpandCellsParameters& ExpandCellsParameters::operator=(const ExpandCellsParameters& other) {
+    if (this != &other) {
+        std::unique_ptr<Impl> copy = other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr;
+        impl_ = std::move(copy);
+    }
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::operator=(ExpandCellsParameters&& other) noexcept = default;
+
+ExpandCellsParameters::~ExpandCellsParameters() = default;
+
+ExpandCellsParameters& ExpandCellsParameters::nuclei(const char* bindingName) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(bindingName, "nuclei");
+    impl_->nuclei = bindingName;
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::radiusPx(int32_t radius) {
+    checkNotMovedFrom(impl_.get());
+    impl_->radiusPx = radius;
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::maximumNucleusSizePx(int32_t size) {
+    checkNotMovedFrom(impl_.get());
+    impl_->maximumNucleusSizePx = size;
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::limit(const char* bindingName) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(bindingName, "limit");
+    impl_->limit = bindingName;
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::containsEdges(bool enabled) {
+    checkNotMovedFrom(impl_.get());
+    impl_->containsEdges = enabled;
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::measurements(const MeasurementSelection& selection) {
+    checkNotMovedFrom(impl_.get());
+    impl_->measurements = selection;
+    return *this;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::targetLayer(const char* name) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(name, "targetLayer");
+    impl_->targetLayer = name;
+    return *this;
+}
+
+OperationPtr makeExpandCells(const ExpandCellsParameters& parameters) {
+    const detail::ExpandCellsValues* p = detail::ExpandCellsParametersAccess::values(parameters);
+    if (p == nullptr) {
+        fail("parameter 'parameters' was moved from");
+    }
+    return makeFrom(*p);
+}
+
+namespace detail {
+
+OperationFactoryPtr makeExpandCellsFactory() {
+    // The default bag names no nucleus binding and no sizes, which the
+    // operation refuses; the declarations are those of the defaults with them
+    // filled in.
+    return std::make_shared<BuiltinFactory>(
+        &expandCellsFromParameters,
+        makeExpandCells(ExpandCellsParameters().nuclei("nuclei").radiusPx(1).maximumNucleusSizePx(1)),
+        "Analytic: every pixel within radiusPx of a nucleus's pixels belongs to the nearest one, ties to the "
+        "smaller column then row, pixel for pixel as a brute-force nearest-seed assignment; a limit raster at 0 "
+        "stops growth and the piece cut off from the nucleus is dropped; an oversize nucleus grows no cell, is "
+        "counted once and blocks its neighbours",
+        "O(n) in the pixels of the halo'd tile for the distance transform, labelling and the passes over it, plus "
+        "O(v) in the vertices of the traced rings");
+}
+
+} // namespace detail
+
+} // namespace slideio::processor

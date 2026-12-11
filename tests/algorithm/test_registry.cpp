@@ -58,10 +58,14 @@ std::vector<std::string> splitCsv(const std::string& line) {
 // except for an operation with a parameter that has no usable default.
 // segment.refine_objects needs the binding of its raw objects; without
 // derived-from edges, validation does not ask for the binding's layer.
+// segment.expand_cells needs its nucleus binding and both sizes.
 OperationParameters parametersFor(const std::string& name) {
     OperationParameters parameters;
     if (name == "segment.refine_objects") {
         parameters.setString("auxiliaryName", "raw").setBool("derivedFromEdges", false);
+    }
+    if (name == "segment.expand_cells") {
+        parameters.setString("nuclei", "nuclei").setInt("radiusPx", 4).setInt("maximumNucleusSizePx", 16);
     }
     return parameters;
 }
@@ -104,7 +108,7 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.distance_weight", "pixel.fill_holes", "pixel.remove_large_objects",
           "segment.connected_components", "segment.contours", "segment.watershed", "segment.multiresolution",
-          "segment.tissue_detect", "segment.refine_objects"}) {
+          "segment.tissue_detect", "segment.refine_objects", "segment.expand_cells"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;
     }
 }

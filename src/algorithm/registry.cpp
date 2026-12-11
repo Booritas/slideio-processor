@@ -91,6 +91,7 @@ void registerSegmentationOperations() {
     registerOne("segment.multiresolution", &detail::makeMultiresolutionFactory);
     registerOne("segment.tissue_detect", &detail::makeTissueDetectFactory);
     registerOne("segment.refine_objects", &detail::makeRefineObjectsFactory);
+    registerOne("segment.expand_cells", &detail::makeExpandCellsFactory);
 }
 
 void registerMeasurementOperations() {}

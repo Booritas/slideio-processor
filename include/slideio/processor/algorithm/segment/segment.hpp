@@ -35,6 +35,7 @@ struct WatershedParametersAccess;
 struct TissueDetectParametersAccess;
 struct MultiresolutionParametersAccess;
 struct RefineObjectsParametersAccess;
+struct ExpandCellsParametersAccess;
 } // namespace detail
 
 /**
@@ -1367,6 +1368,275 @@ private:
  * UR-SEG-11, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObjectsParameters& parameters);
+
+/**
+ * @brief The parameters of `segment.expand_cells`, set one by one and passed to
+ * makeExpandCells().
+ *
+ * Each setter stores what the operation's parameter bag records under the key
+ * of the same name, so the typed factory and the catalog build the same
+ * operation from the same bag:
+ * | Key | Type | Default | Range |
+ * |---|---|---|---|
+ * | `nuclei` | string | required | the binding of the nucleus layer's anchor raster, not empty |
+ * | `radiusPx` | int | required | 1 to 4096 |
+ * | `maximumNucleusSizePx` | int | required | 1 to 4096 |
+ * | `limit` | string | `""`: none | the binding of a raster growth may not enter, not `nuclei` |
+ * | `containsEdges` | bool | true | |
+ * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces |
+ * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
+ *
+ * Both sizes are in pixels at the run's analysis level.
+ * A moved-from object may only be assigned to or destroyed.
+ * @par Thread-safety
+ * ThreadCompatible.
+ * @par Requirements
+ * UR-SEG-12
+ */
+class SLIDEIO_PROCESSOR_ENGINE_EXPORTS ExpandCellsParameters {
+public:
+    /**
+     * @brief Creates the default parameters: no nucleus binding, radius or size
+     * (which makeExpandCells() refuses), no limit, parent edges, the standard
+     * measurements, the run's only bound layer.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters();
+    /**
+     * @brief Copies parameters; the copy shares nothing with the original.
+     * @param other The parameters to copy; not moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Reads @p other; ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters(const ExpandCellsParameters& other);
+    /**
+     * @brief Moves parameters. The moved-from object may only be assigned to
+     * or destroyed.
+     * @param other The parameters to move from.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters(ExpandCellsParameters&& other) noexcept;
+    /**
+     * @brief Replaces these parameters with a copy of others.
+     * @param other The parameters to copy; not moved-from.
+     * @return These parameters.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& operator=(const ExpandCellsParameters& other);
+    /**
+     * @brief Replaces these parameters by moving others. The moved-from object
+     * may only be assigned to or destroyed.
+     * @param other The parameters to move from.
+     * @return These parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& operator=(ExpandCellsParameters&& other) noexcept;
+    /**
+     * @brief Destroys the parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ~ExpandCellsParameters();
+
+    /**
+     * @brief Names the bound raster of the nuclei: the `Int64`
+     * LayerRasterContent::ObjectAnchor raster of the nucleus layer.
+     * @param bindingName The binding's name, UTF-8; not null; copied; checked
+     * by makeExpandCells(): not empty.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p bindingName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& nuclei(const char* bindingName);
+    /**
+     * @brief Sets how far a cell grows from its nucleus, in level pixels: the
+     * largest Euclidean distance between pixel centres from a pixel of the
+     * cell to the nucleus.
+     * @param radius The radius; checked by makeExpandCells(): 1 to 4096.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& radiusPx(int32_t radius);
+    /**
+     * @brief Sets the declared nucleus size, in level pixels: a nucleus whose
+     * bounding box is wider or higher is oversize and grows no cell.
+     * @param size The size; checked by makeExpandCells(): 1 to 4096.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& maximumNucleusSizePx(int32_t size);
+    /**
+     * @brief Names the bound raster growth may not enter: a pixel whose first
+     * plane is 0 or NaN is claimed by no cell but its own nucleus's.
+     * @param bindingName The binding's name, UTF-8; not null; copied; empty,
+     * the default, for no limit; checked by makeExpandCells(): not `nuclei`.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p bindingName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& limit(const char* bindingName);
+    /**
+     * @brief Sets whether the run asserts a parent edge from each nucleus to
+     * its cell (EmitEdge::Contains); true by default. False emits with
+     * EmitEdge::NoEdge, for a cell layer that is not a proper ancestor of the
+     * nucleus layer.
+     * @param enabled Whether to assert the edges.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& containsEdges(bool enabled);
+    /**
+     * @brief Selects the measurements kept on each cell; the standard
+     * selection by default.
+     * @param selection The kinds; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& measurements(const MeasurementSelection& selection);
+    /**
+     * @brief Names the bound layer the cells go to.
+     *
+     * An empty name, the default, leaves the key out of the parameter bag, and
+     * the run then uses its only bound layer.
+     * @param name The layer's name, UTF-8; not null; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p name is null or these parameters
+     * are moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& targetLayer(const char* name);
+
+private:
+    friend struct detail::ExpandCellsParametersAccess;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief Creates `segment.expand_cells`: Joint over one to three planes of one
+ * type, every input type, halo `maximumNucleusSizePx + 2 * radiusPx` on every
+ * side, one `Int32` output plane, producing objects: one cell per nucleus.
+ *
+ * The nuclei are read from the `Int64` anchor raster bound under `nuclei`: each
+ * pixel holds the packed level-0 anchor of the nucleus covering it, or -1;
+ * pixels beyond the level hold no nucleus. Per tile, over its halo rect:
+ * - **Seeds.** A nucleus whose bounding box within the halo rect is at most
+ *   `maximumNucleusSizePx` wide and high is a seed. A wider or higher one is
+ *   oversize: it grows no cell, and its pixels are blocked, so no neighbour's
+ *   cell grows into it.
+ * - **Growth.** Every pixel that is not blocked belongs to the seed pixel
+ *   nearest to it, by the Euclidean distance between pixel centres, when that
+ *   distance is at most `radiusPx`; ties go to the seed pixel with the smaller
+ *   column, then the smaller row. With `limit` bound, a pixel whose first plane
+ *   in that raster is 0 or NaN is blocked. A nucleus's own pixels are its
+ *   cell's whatever the limit says, so no cell is empty.
+ * - **One piece per cell.** The cell is the 4-connected set of its nucleus's
+ *   pixels that holds the nucleus's anchor pixel (the level pixel of its
+ *   level-0 anchor); pieces the limit or a neighbour cut off are dropped.
+ * - **Ownership.** A cell is emitted by the tile whose rect holds its
+ *   nucleus's anchor pixel, whole, never as a seam fragment. The run admits it
+ *   by that anchor too (Operation::provenanceEdge() is not DerivedFrom), so a
+ *   restriction admits a cell exactly when it admits its nucleus.
+ * - **Emit.** Each cell is traced, mapped to level 0 and measured over its own
+ *   pixels in input planes 0 to 2 (the scene channels behind them, through
+ *   OperationContext::sourceInput()), with the measurements of
+ *   makeConnectedComponents(). It is tagged with its nucleus's anchor
+ *   (OperationContext::emitObject()); provenanceBinding() names `nuclei`, and
+ *   provenanceEdge() is EmitEdge::Contains with `containsEdges`, so the run
+ *   asserts the nucleus a child of its cell, and EmitEdge::NoEdge without.
+ *
+ * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
+ * the tile owning it, and each seed competing for it within `radiusPx` more,
+ * so the halo holds every competition the tile decides.
+ *
+ * The run counts the oversize nuclei (OperationContext::countOversizeObjects()),
+ * each by the tile whose rect holds its anchor pixel and only where the run's
+ * restriction (OperationContext::mask()) admits that pixel, so the count does
+ * not depend on the tile size; the run reports it as
+ * Pipeline::oversizeObjectCount(), StageRunner::oversizeObjects() and
+ * SlideRunResult::stageOversizeObjects().
+ *
+ * The output plane holds, for each tile pixel of an emitted cell, the cell's
+ * 1-based index among the cells its tile emits, in the order their first
+ * pixel in the halo rect is met row by row, and 0 elsewhere.
+ *
+ * Every tile checks, before it emits anything, that `nuclei` is bound to one
+ * `Int64` plane and, when set, that a raster is bound under `limit`; a refusal
+ * is InvalidArgumentError naming the operation and the binding. These checks
+ * need the run's bindings, which Operation sees only in apply(): they fire on
+ * the first tile of a run, failing the run there, not at Pipeline::validate().
+ *
+ * By name, an unknown key or a value of the wrong type or out of range throws
+ * InvalidArgumentError naming the key.
+ * @param parameters The parameters; not moved-from.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When @p parameters is moved-from, `nuclei` is
+ * empty ("parameter 'nuclei' must not be empty"), `radiusPx` or
+ * `maximumNucleusSizePx` is outside 1 to 4096 ("parameter 'radiusPx' must be
+ * from 1 to 4096"), or `limit` equals `nuclei` ("parameter 'limit' must differ
+ * from 'nuclei'"); prefixed "segment.expand_cells: ".
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. The operation's apply() and finishObject() may
+ * run concurrently on different contexts and objects.
+ * @par Requirements
+ * UR-SEG-12
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeExpandCells(const ExpandCellsParameters& parameters);
 
 /**
  * @brief What `segment.tissue_detect` takes tissue to look like.
