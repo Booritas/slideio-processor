@@ -173,24 +173,27 @@ number of times. Rules register in the catalog under `object.*` beside the
 an `object.*` operation, or an `objectRule` naming a pixel one, is refused at the
 gate by name.
 
-### 4.3 A tagged emit may assert a parent edge: `pipeline/operation.hpp`
+### 4.3 A producer declares the edge its tags assert: `pipeline/operation.hpp`
 
 The refinement design (5.2) lets an operation emit an object with a provenance tag
 that the framework turns into a derived-from edge once the object has its id. A
-cell is not derived from its nucleus; the nucleus is inside it. The tag gains a kind:
+cell is not derived from its nucleus; the nucleus is inside it. The operation
+therefore declares the kind of edge its tags assert, once, for its life:
 
 ```cpp
 enum class EmitEdge : int32_t { DerivedFrom, Contains, NoEdge };
-void emitObject(ObjectRecord&& record, int64_t tag, EmitEdge edge = EmitEdge::DerivedFrom);
+virtual EmitEdge Operation::provenanceEdge() const;   // DerivedFrom
 ```
 
-With `Contains`, the tag is the anchor of an existing object of the layer bound
-through the operation's declared object binding, and the framework asserts
+`emitObject(record, tag)` keeps its two arguments; the kind is the operation's
+`provenanceEdge()`, read for the layer the operation produces. With `Contains`, the
+tag is the anchor of an existing object of the layer bound through the operation's
+`provenanceBinding()`, and the framework asserts
 `assertParent(child = tagged, parent = emitted)` where it asserts derived-from today.
 `EdgeStore::assertParent` requires both layers semantic and the parent's layer a
 proper ancestor of the child's (SDS 03 3.6), so the gate of the stage runner
-(SDS 04 4.4) refuses a `Contains` emit at validation when the target layer is not a
-proper ancestor of the tagged layer, naming both. `EdgeStore` already refuses a
+(SDS 04 4.4) refuses a `Contains` producer at validation when the target layer is not
+a proper ancestor of the tagged layer, naming both. `EdgeStore` already refuses a
 child with two parents, which is the right failure if two cells claim one nucleus.
 `NoEdge` carries the tag without asserting anything; it exists for the admission
 rule below.
@@ -198,11 +201,14 @@ rule below.
 **Admission at the tag.** The tile filter admits an emitted object by its geometry
 anchor, the polygon's top-left vertex (`TileObjectFilter::admits`). A cell's top
 vertex lies up to `radius` above its nucleus, so a cell whose top crosses a seam
-would be admitted by no tile under that rule. For `Contains` and `NoEdge` emits the
-filter and the mask therefore judge the tag's anchor pixel, the nucleus's, not the
-record's own anchor: a cell is owned by the tile that owns its nucleus, and a cell
-is admitted by a mask or ROI exactly when its nucleus is. `DerivedFrom` emits keep
-the rule they have today, so `segment.refine_objects` is unchanged.
+would be admitted by no tile under that rule. The plan therefore decides once for
+the run (`RunPlan::admitAtTag`): true when an object-producing operation names a
+provenance binding and its `provenanceEdge()` is not `DerivedFrom`. The decision is
+plan-wide, and then the filter and the mask judge the tag's anchor pixel, the
+nucleus's, for every tagged object, not the record's own anchor: a cell is owned by
+the tile that owns its nucleus, and a cell is admitted by a mask or ROI exactly when
+its nucleus is. A run with only derived-from producers keeps the rule it has today,
+so `segment.refine_objects` is unchanged. This agrees with SDS 05 5.5.
 
 ### 4.4 Labelled exact distance: `algorithm/detail/labelled_distance.hpp`
 
@@ -246,7 +252,7 @@ planes are what it measures; the nuclei come through a layer-as-raster binding.
 | `maximumNucleusSizePx` | int | required, >= 1 | the longest nucleus bounding-box side the operation grows, analysis-level pixels; longer nuclei get no cell and are counted oversize |
 | `limit` | string | `""` | optional binding name of a raster; growth never enters a pixel whose first plane is 0 |
 | `containsEdges` | bool | `true` | assert a parent edge from each nucleus to its cell (`EmitEdge::Contains`); false emits with `NoEdge` |
-| `targetLayer` | string | required | the cell layer |
+| `targetLayer` | string | absent: valid only when exactly one layer is bound | the cell layer |
 
 The level: the stage's analysis level, as for every producer. Both sizes are in
 pixels at that level, like every other operation's (`maximumDistancePx`,
@@ -280,8 +286,8 @@ as at every other tile size, 5.3).
    pixel and whose mask admits it, the rule of the refinement design, which the
    admission-at-the-tag rule of 4.3 makes the framework's own.
 6. **Emit.** The cell's polygon (rings traced as every producer traces them), with
-   `emitObject(std::move(record), nucleusAnchor, EmitEdge::Contains)` (or `NoEdge`
-   when `containsEdges` is false), and the measurements of 4.5 computed from the
+   `emitObject(std::move(record), nucleusAnchor)` (the operation's `provenanceEdge()`
+   being `Contains`, or `NoEdge` when `containsEdges` is false), and the measurements of 4.5 computed from the
    chain's planes over the three pixel sets.
 7. **Counters.** Oversize as above; `countKeptWholeObjects` is not used; a nucleus
    with no cell for any other reason cannot happen, since the nucleus's own pixels
@@ -387,7 +393,7 @@ Cell operation (`tests/algorithm/test_expand_cells.cpp`, the support harness):
   reference.
 - Two discs 12 px apart, radius 10: the boundary between the cells is the
   perpendicular bisector, pixel for pixel against the reference; a tie pixel goes to
-  the lower anchor.
+  the seed pixel with the smaller column, then the smaller row.
 - A limit raster with a gap: no cell pixel in the gap; a cell cut into two pieces
   keeps the piece with its nucleus.
 - Oversize nucleus: no cell, oversize counter 1, other cells unaffected.

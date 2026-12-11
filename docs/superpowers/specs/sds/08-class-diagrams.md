@@ -2316,7 +2316,7 @@ library.
 `pixel/filter.hpp`, `pixel/threshold.hpp` and `pixel/convert.hpp`;
 `registerPixelOperations()` registers their twenty-three operations. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
 `segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`,
-`PartitionSource`, `OversizeObjects`, `RefineAction` and the six parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
+`PartitionSource`, `OversizeObjects`, `RefineAction` and the seven parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the seven `segment.*` operations,
 and the catalog closes at thirty (`06-algorithm.md` 6.10). There is no
