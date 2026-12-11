@@ -705,7 +705,8 @@ TEST(RefinePieces, IsolatedSmallPieceStays) {
 }
 
 TEST(RefinePieces, NeckTestAcceptsThinNeckRejectsWideCut) {
-    // Two discs of radius 9 joined by a neck 2 pixels high, cut in the neck.
+    // Two discs of radius 9 joined by a neck 2 pixels high, cut in the neck:
+    // a cut of 2 pixels against discs 2 x 9.06 wide, a ratio of 0.11.
     {
         const int64_t width = 50;
         const int64_t height = 21;
@@ -721,10 +722,11 @@ TEST(RefinePieces, NeckTestAcceptsThinNeckRejectsWideCut) {
         }
         const std::vector<float> distance = bruteDistance(mask, width, height);
         EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.85));
-        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.2));
+        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.12));
+        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.1));
     }
-    // One disc of radius 9 cut through its centre: 2 x the median distance
-    // over the cut is 10, the narrower half 2 x 8.06, a ratio of 0.62.
+    // One disc of radius 9 cut through its centre: a cut of 17 pixels on each
+    // side against the narrower half's width of 2 x 8.06, a ratio of 1.05.
     {
         const int64_t width = 21;
         const int64_t height = 21;
@@ -740,9 +742,9 @@ TEST(RefinePieces, NeckTestAcceptsThinNeckRejectsWideCut) {
             }
         }
         const std::vector<float> distance = bruteDistance(mask, width, height);
-        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.5));
-        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.6));
-        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.65));
+        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.85));
+        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.99));
+        // A ratio of 1 accepts every split.
         EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 1.0));
         // One piece always passes.
         EXPECT_TRUE(detail::neckTestPasses(whole.data(), distance.data(), width, height, 0.0));
@@ -752,6 +754,17 @@ TEST(RefinePieces, NeckTestAcceptsThinNeckRejectsWideCut) {
         const Grid grid = gridOf({"11022"});
         const std::vector<float> distance(5, 0.5f);
         EXPECT_TRUE(detail::neckTestPasses(grid.labels.data(), distance.data(), grid.width, grid.height, 0.0));
+    }
+    // Three pieces, every piece 2 x 2.5 wide: each adjacent pair is tested on its
+    // own cut. Pieces 1 and 2 share a cut of 4, 1 and 3 of 2, 2 and 3 of 1.
+    {
+        const Grid grid = gridOf({"11113", "11113", "22223"});
+        const std::vector<float> distance(grid.labels.size(), 2.5f);
+        EXPECT_TRUE(detail::neckTestPasses(grid.labels.data(), distance.data(), grid.width, grid.height, 0.999));
+        EXPECT_FALSE(detail::neckTestPasses(grid.labels.data(), distance.data(), grid.width, grid.height, 0.75))
+            << "the pair of pieces 1 and 2 fails, though the others pass";
+        EXPECT_TRUE(detail::neckTestPasses(gridOf({"11113", "11113", "00003"}).labels.data(), distance.data(),
+                                           grid.width, grid.height, 0.5));
     }
 }
 
@@ -782,14 +795,15 @@ TEST(RefineObjects, NeckTestKeepsASingleDiscWhole) {
     const Tagged split = run(layout, defaults().addAction(basins(1.0)), rasters);
     ASSERT_EQ(split.objects.size(), 2u);
 
-    // The cut is as wide as the halves: the disc is kept whole, as unrefined.
-    const Tagged kept = run(layout, defaults().addAction(basins(0.5)), rasters);
+    // The cut is as long as the halves are wide: the disc is kept whole, as
+    // unrefined.
+    const Tagged kept = run(layout, defaults().addAction(basins(0.85)), rasters);
     ASSERT_EQ(kept.objects.size(), 1u);
     EXPECT_EQ(objectAnchoredAt(kept.objects, layout.anchor(0)), 0);
     EXPECT_EQ(kept.provenance[0], layout.anchor(0));
     EXPECT_EQ(measurement(kept.objects[0], "area"), static_cast<double>(area));
     ts::expectSameObjects(run(layout, defaults(), rasters).objects, kept.objects, "kept whole");
-    ts::expectSameObjects(kept.objects, run(layout, defaults().addAction(basins(0.5)), rasters, 32).objects,
+    ts::expectSameObjects(kept.objects, run(layout, defaults().addAction(basins(0.85)), rasters, 32).objects,
                           "32-pixel tiles");
 }
 

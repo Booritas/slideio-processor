@@ -435,14 +435,24 @@ counted today (builder's call where a counter is not reachable from
 ### 6.4 The neck test
 
 Let `d` be the exact Euclidean distance transform of the object's own mask
-(every pixel outside the object background). The **cut pixels** are the
-object's pixels 4-adjacent to a pixel of another piece. The neck width is
-2 × the median of `d` over the cut pixels; the narrowest piece width is the
-minimum over pieces of 2 × the maximum of `d` within the piece. The split is
-accepted when neck ≤ `maximumNeckRatio` × narrowest. With more than two
-pieces the test is applied to the whole cut set at once (the spike's rule);
-the builder may apply it per adjacent pair if the whole-set form proves too
-lax, recording the choice.
+(every pixel outside the object background), after small pieces are
+absorbed. A piece's **width** is 2 × the maximum of `d` within the piece.
+For two 4-adjacent pieces *i* and *j*, the **cut length** is the smaller of
+two counts: the pixels of *i* 4-adjacent to a pixel of *j*, and the pixels of
+*j* 4-adjacent to a pixel of *i*. The split is accepted when, for every pair
+of adjacent pieces, cut length ≤ `maximumNeckRatio` × the narrower of the
+two widths. One piece, or pieces of which no two touch, pass; a ratio of 1
+accepts every split. For example, a disc of radius 9 cut through its centre
+has a cut of 17 against a narrower half about 16 wide and is kept whole at
+0.85, while two such discs joined by a neck 2 pixels high pass at ratios
+down to about 0.1.
+
+The test is per pair, not over the whole cut set at once (a controller
+ruling of 2026-12-11). The first draft took 2 × the median of `d` over the
+cut pixels as the neck width; along a cut the median of the object's
+distance transform measures about half the cut's length, so overlapping
+discs could never fail at the default 0.85 and the spike's intent, the
+object narrower at the cut than its narrowest piece, was lost.
 
 ### 6.5 Why it is exact at any tile size
 

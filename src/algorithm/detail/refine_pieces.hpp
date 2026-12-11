@@ -24,13 +24,13 @@ int32_t absorbSmallPieces(int32_t* pieces, int64_t width, int64_t height, int64_
 /// The neck test of segment.refine_objects over one object's pieces. @p pieces
 /// is as absorbSmallPieces() leaves it; @p distance holds, at the same
 /// positions, the exact Euclidean distance transform of the object's own mask.
-/// The cut pixels are the pixels of a piece 4-adjacent to a pixel of another
-/// piece. Passes when 2 x the median of the distance over the cut pixels (the
-/// mean of the two middle values for an even count) is at most
-/// @p maximumNeckRatio x the minimum over pieces of 2 x the piece's largest
-/// distance. Passes with fewer than two pieces, with no cut pixel (no two
-/// pieces touch) and when @p maximumNeckRatio is 1 or more. Allocates one
-/// float per cut pixel.
+/// A piece's width is 2 x its largest distance. For every pair of 4-adjacent
+/// pieces, the cut length is the smaller of the two counts of pixels of one
+/// piece 4-adjacent to a pixel of the other. Passes when every adjacent pair's
+/// cut length is at most @p maximumNeckRatio x the narrower width of the two.
+/// Passes with fewer than two pieces, when no two pieces touch and when
+/// @p maximumNeckRatio is 1 or more (every split accepted). Allocates at most
+/// four (piece, piece) entries per pixel of a piece, and two counts per pair.
 bool neckTestPasses(const int32_t* pieces, const float* distance, int64_t width, int64_t height,
                     double maximumNeckRatio);
 

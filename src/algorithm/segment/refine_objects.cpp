@@ -116,9 +116,11 @@ constexpr int64_t kBytesPerTile = 16384;
 // (at most two per pixel) a pair while they are counted (16) and two neighbour
 // entries (64, 128 with growth): 24 + 24 + 96 + 16 + 128 = 288 when every
 // pixel is a piece of its own. The neck test holds the padded Byte mask (1),
-// the distance (4), the distance transform's column distances (2) and the cut
-// pixels' distances (8 with growth): 15, beneath the absorption's figure even
-// with the mask's border at the smallest block.
+// the distance (4), the distance transform's column distances (2), per piece
+// its width (4), and per pixel at most four (piece, touching piece) entries
+// (32, 64 with growth) beside their per-pair counts (at most four, 16 each:
+// 64, 128 with growth): 203, beneath the absorption's figure even with the
+// mask's border at the smallest block.
 constexpr int64_t kPiecesBytesPerPixel = 288;
 constexpr int64_t kBlockBytesPerPixel = kMaximumPlanes * kWidestSampleBytes + 4 + 4 + kPiecesBytesPerPixel;
 

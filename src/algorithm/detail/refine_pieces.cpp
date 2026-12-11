@@ -190,9 +190,11 @@ bool neckTestPasses(const int32_t* pieces, const float* distance, int64_t width,
     if (count < 2) {
         return true;
     }
-    // Each piece's largest distance, index 0 unused; the cut pixels' distances.
+    // Each piece's largest distance, index 0 unused.
     std::vector<float> largest(static_cast<size_t>(count) + 1, 0.0f);
-    std::vector<float> cut;
+    // One (piece, other piece) entry per pixel of a piece and per other piece
+    // 4-adjacent to it.
+    std::vector<std::pair<int32_t, int32_t>> touching;
     const auto pieceAt = [&](int64_t x, int64_t y) {
         return x < 0 || y < 0 || x >= width || y >= height ? 0 : pieces[y * width + x];
     };
@@ -202,32 +204,47 @@ bool neckTestPasses(const int32_t* pieces, const float* distance, int64_t width,
             if (piece == 0) {
                 continue;
             }
-            const float d = distance[y * width + x];
             float& top = largest[static_cast<size_t>(piece)];
-            top = std::max(top, d);
-            for (const int32_t other : {pieceAt(x - 1, y), pieceAt(x + 1, y), pieceAt(x, y - 1), pieceAt(x, y + 1)}) {
-                if (other != 0 && other != piece) {
-                    cut.push_back(d);
-                    break;
+            top = std::max(top, distance[y * width + x]);
+            const int32_t around[4] = {pieceAt(x - 1, y), pieceAt(x + 1, y), pieceAt(x, y - 1), pieceAt(x, y + 1)};
+            for (int32_t k = 0; k < 4; ++k) {
+                const int32_t other = around[k];
+                if (other != 0 && other != piece && std::find(around, around + k, other) == around + k) {
+                    touching.emplace_back(piece, other);
                 }
             }
         }
     }
-    if (cut.empty()) {
-        return true; // no two pieces touch
+    // Per ordered pair (i, j), how many pixels of piece i touch piece j.
+    std::sort(touching.begin(), touching.end());
+    std::vector<std::tuple<int32_t, int32_t, int64_t>> sides;
+    for (size_t i = 0; i < touching.size();) {
+        size_t j = i;
+        while (j < touching.size() && touching[j] == touching[i]) {
+            ++j;
+        }
+        sides.emplace_back(touching[i].first, touching[i].second, static_cast<int64_t>(j - i));
+        i = j;
     }
-    float narrowest = largest[1];
-    for (int32_t p = 2; p <= count; ++p) {
-        narrowest = std::min(narrowest, largest[static_cast<size_t>(p)]);
+    std::vector<std::pair<int32_t, int32_t>>().swap(touching);
+    const auto sideOf = [&sides](int32_t a, int32_t b) {
+        const auto at = std::lower_bound(sides.begin(), sides.end(), std::make_tuple(a, b, int64_t{0}));
+        return at != sides.end() && std::get<0>(*at) == a && std::get<1>(*at) == b ? std::get<2>(*at) : int64_t{0};
+    };
+    for (const auto& side : sides) {
+        const int32_t a = std::get<0>(side);
+        const int32_t b = std::get<1>(side);
+        if (a > b) {
+            continue; // each unordered pair once
+        }
+        const auto length = static_cast<double>(std::min(std::get<2>(side), sideOf(b, a)));
+        const double narrower =
+            2.0 * static_cast<double>(std::min(largest[static_cast<size_t>(a)], largest[static_cast<size_t>(b)]));
+        if (length > maximumNeckRatio * narrower) {
+            return false;
+        }
     }
-    const size_t middle = cut.size() / 2;
-    const auto at = cut.begin() + static_cast<std::ptrdiff_t>(middle);
-    std::nth_element(cut.begin(), at, cut.end());
-    double median = *at;
-    if (cut.size() % 2 == 0) {
-        median = (median + static_cast<double>(*std::max_element(cut.begin(), at))) / 2.0;
-    }
-    return 2.0 * median <= maximumNeckRatio * (2.0 * static_cast<double>(narrowest));
+    return true;
 }
 
 } // namespace slideio::processor::detail
