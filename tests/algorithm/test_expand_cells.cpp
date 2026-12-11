@@ -1,7 +1,9 @@
 // Requirements: UR-SEG-12, UR-QA-2
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
+#include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -13,7 +15,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <set>
@@ -201,6 +205,33 @@ void expectCells(const Layout& layout, const std::vector<int32_t>& reference, co
     EXPECT_EQ(cells.objects.size(), expected) << label;
     EXPECT_EQ(cells.provenance.size(), cells.objects.size()) << label;
 }
+
+// A Float32 raster: value(x, y) at each level pixel, as AnchorSource fills its
+// integer ones.
+class FloatSource : public TileRasterSource {
+public:
+    explicit FloatSource(std::function<float(int64_t, int64_t)> value) : value_(std::move(value)) {}
+
+    void fillTile(BlockView& out) override {
+        const Rect64 rect = out.slideRect();
+        const double pixelW = static_cast<double>(rect.width) / static_cast<double>(out.width());
+        const double pixelH = static_cast<double>(rect.height) / static_cast<double>(out.height());
+        const int64_t originX = std::llround(static_cast<double>(rect.x) / pixelW);
+        const int64_t originY = std::llround(static_cast<double>(rect.y) / pixelH);
+        for (int64_t y = 0; y < out.height(); ++y) {
+            auto* row = static_cast<uint8_t*>(out.planeData(0)) + y * out.planeRowStrideBytes(0);
+            for (int64_t x = 0; x < out.width(); ++x) {
+                const float v = value_(originX + x, originY + y);
+                std::memcpy(row + x * static_cast<int64_t>(sizeof v), &v, sizeof v);
+            }
+        }
+    }
+    DataType planeType() const override { return DataType::Float32; }
+    int32_t planeCount() const override { return 1; }
+
+private:
+    std::function<float(int64_t, int64_t)> value_;
+};
 
 // The tile sizes every growth test runs at: the whole 160 x 100 level in one
 // tile, and tiles smaller than the halo (100 at radius 10 and size 40).
@@ -443,6 +474,48 @@ TEST(ExpandCells, OversizeCompetitorCutByTheHaloIsJudgedTheSame) {
         const Cells cells = run(layout, cellParameters(2, 10), {{"nuclei", &raw}}, tileSize);
         ASSERT_EQ(cells.objects.size(), 1u) << label;
         EXPECT_EQ(cells.counts.oversize, 1) << label;
+        expectCells(layout, reference, cells, label);
+    }
+}
+
+TEST(ExpandCells, NaNInTheLimitBlocksLikeZero) {
+    // As LimitRasterStopsGrowthAndKeepsTheNucleusPiece, the limit a Float32
+    // raster holding NaN where the other holds 0.
+    const Layout layout(160, 100, {disc(60, 50, 10)});
+    ts::AnchorSource raw = layout.raw();
+    const auto blocked = [](int64_t x, int64_t) { return (x >= 74 && x <= 76) || (x >= 58 && x <= 60); };
+    FloatSource nanLimit([blocked](int64_t x, int64_t y) {
+        return blocked(x, y) ? std::numeric_limits<float>::quiet_NaN() : 0.5f;
+    });
+    ts::AnchorSource zeroLimit([blocked](int64_t x, int64_t y) -> int64_t { return blocked(x, y) ? 0 : 1; },
+                               DataType::UInt16);
+    const std::vector<int32_t> reference = referenceCells(layout, 10, 40, blocked);
+    for (const int32_t tileSize : kTileSizes) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const ExpandCellsParameters parameters = cellParameters(10, 40).limit("tissue");
+        const Cells withNaN = run(layout, parameters, {{"nuclei", &raw}, {"tissue", &nanLimit}}, tileSize);
+        ASSERT_EQ(withNaN.objects.size(), 1u) << label;
+        expectCells(layout, reference, withNaN, label);
+        const Cells withZero = run(layout, parameters, {{"nuclei", &raw}, {"tissue", &zeroLimit}}, tileSize);
+        ts::expectSameObjects(withZero.objects, withNaN.objects, label + ": NaN against 0");
+    }
+}
+
+TEST(ExpandCells, RadiusOneGrowsOnePixelRing) {
+    // Two discs one free column apart, which ties and goes to the left disc, and
+    // a rectangle alone; radius 1 and size 10, so a halo of 22 and 16-px tiles
+    // smaller than it.
+    const Layout layout(96, 64, {disc(20, 30, 3), disc(28, 30, 3), rect(50, 20, 6, 4)});
+    ASSERT_FALSE(layout.shapesTouch());
+    ts::AnchorSource raw = layout.raw();
+    const std::vector<int32_t> reference = referenceCells(layout, 1, 10, kNothingBlocked);
+    EXPECT_EQ(reference[static_cast<size_t>(30 * layout.width() + 24)], 0) << "the tied column";
+    // The rectangle's cell: its pixels and the four sides one pixel out, not the corners.
+    EXPECT_EQ(std::count(reference.begin(), reference.end(), 2), 6 * 4 + 2 * 6 + 2 * 4);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = run(layout, cellParameters(1, 10), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 3u) << label;
         expectCells(layout, reference, cells, label);
     }
 }

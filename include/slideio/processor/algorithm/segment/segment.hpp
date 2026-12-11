@@ -1577,7 +1577,9 @@ private:
  * - **Seeds.** A nucleus whose bounding box within the halo rect is at most
  *   `maximumNucleusSizePx` wide and high is a seed. A wider or higher one is
  *   oversize: it grows no cell, and its pixels are blocked, so no neighbour's
- *   cell grows into it.
+ *   cell grows into it. Each nucleus is assumed connected, as this library's
+ *   segmenters emit them: pieces sharing one anchor are judged on one box
+ *   across them all, which can differ by tile when a piece leaves the halo.
  * - **Growth.** Every pixel that is not blocked belongs to the seed pixel
  *   nearest to it, by the Euclidean distance between pixel centres, when that
  *   distance is at most `radiusPx`; ties go to the seed pixel with the smaller
@@ -1628,10 +1630,12 @@ private:
  * @param parameters The parameters; not moved-from.
  * @return The operation, never null.
  * @throws InvalidArgumentError When @p parameters is moved-from, `nuclei` is
- * empty ("parameter 'nuclei' must not be empty"), `radiusPx` or
- * `maximumNucleusSizePx` is outside 1 to 4096 ("parameter 'radiusPx' must be
- * from 1 to 4096"), or `limit` equals `nuclei` ("parameter 'limit' must differ
- * from 'nuclei'"); prefixed "segment.expand_cells: ".
+ * empty ("parameter 'nuclei' must not be empty"), `radiusPx` is outside 1 to
+ * 4096 ("parameter 'radiusPx' must be from 1 to 4096"),
+ * `maximumNucleusSizePx` is outside 1 to 4096 ("parameter
+ * 'maximumNucleusSizePx' must be from 1 to 4096"), or `limit` equals `nuclei`
+ * ("parameter 'limit' must differ from 'nuclei'"); prefixed
+ * "segment.expand_cells: ".
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety
  * Safe to call concurrently. The operation's apply() and finishObject() may
