@@ -416,14 +416,14 @@ public:
             const CompartmentSums& nucleus = sums[first];
             const CompartmentSums& cytoplasm = sums[first + 1];
             MeasurementSet& set = record.measurements();
-            Measurement area;
-            if (!set.find("area", area) || !(area.value() > 0.0)) {
-                internal("a cell has no area");
-            }
             const double nucleusArea = static_cast<double>(nucleus.pixels) * pixelArea;
+            const double cytoplasmArea = static_cast<double>(cytoplasm.pixels) * pixelArea;
             set.set("nucleus.area", nucleusArea, MeasurementUnit::SquarePixels);
-            set.set("cytoplasm.area", static_cast<double>(cytoplasm.pixels) * pixelArea, MeasurementUnit::SquarePixels);
-            set.set("nucleus.fraction", nucleusArea / area.value(), MeasurementUnit::Dimensionless);
+            set.set("cytoplasm.area", cytoplasmArea, MeasurementUnit::SquarePixels);
+            // Over the compartments' sum, not the polygon's `area`, so exact
+            // at any level scale and never above 1; a cell holds its nucleus's
+            // anchor pixel, so the sum is positive.
+            set.set("nucleus.fraction", nucleusArea / (nucleusArea + cytoplasmArea), MeasurementUnit::Dimensionless);
             for (int32_t p = 0; p < planes; ++p) {
                 setPlaneMean(set, "nucleus", p, nucleus.sum[p], nucleus.samples[p]);
                 setPlaneMean(set, "cytoplasm", p, cytoplasm.sum[p], cytoplasm.samples[p]);

@@ -1605,14 +1605,20 @@ private:
  *   gives its nucleus's anchor, and its cytoplasm, the rest. `nucleus.area`
  *   and `cytoplasm.area` are their pixel counts times the level scale squared,
  *   in MeasurementUnit::SquarePixels (level-0 pixels; `area` stays the
- *   cell's); `nucleus.fraction` is `nucleus.area / area`,
- *   MeasurementUnit::Dimensionless. For each input plane i of the chain (not
- *   the scene channels), `nucleus.plane.<i>.mean`, `cytoplasm.plane.<i>.mean`
+ *   cell's). `nucleus.fraction` is `nucleus.area / (nucleus.area +
+ *   cytoplasm.area)`, MeasurementUnit::Dimensionless, exact at any level
+ *   scale and at most 1; `area`, the polygon's area, can differ from that sum
+ *   by O(perimeter) level-0 pixels at a non-integer level scale, where the
+ *   polygon's level-0 vertices are rounded. For each input plane i of the
+ *   chain (not the scene channels), `nucleus.plane.<i>.mean`,
+ *   `cytoplasm.plane.<i>.mean`
  *   and `cell.plane.<i>.mean` are the plane's mean over the compartment, in
  *   MeasurementUnit::Intensity: summed in double in row-major order over the
  *   halo rect, NaN samples skipped and infinite ones counted, the cell's sum
- *   that of its nucleus plus that of its cytoplasm. A mean over no sample is
- *   not set, so with `cytoplasm.area` 0 no `cytoplasm.*` mean is.
+ *   that of its nucleus plus that of its cytoplasm. A mean is absent when its
+ *   compartment has no sample that is not NaN: with `cytoplasm.area` 0 no
+ *   `cytoplasm.*` mean is set, and a plane NaN on every nucleus pixel sets no
+ *   `nucleus.plane.<i>.mean`.
  *
  * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
  * the tile owning it, and each nucleus competing for it has a pixel within
