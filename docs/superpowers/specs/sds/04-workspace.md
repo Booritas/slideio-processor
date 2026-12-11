@@ -1076,7 +1076,7 @@ for (int32_t i = 0; i < def.readRasterCount(); ++i)              // stored
     p.auxiliaryRaster(def.readRasterBindingAt(i),                // rasters
                       stored[i].get());                          // (3.8)
 p.validate();                                      // a refusal: nothing changed
-checkProvenanceLayers(p, def);                     // the layer kinds, below
+checkProvenanceLayers(prepared);                   // the layer kinds, below
 
 // ---- the run: re-run preparation (below), then the writers ----
 auto sink  = ws_.store()->objects().writerForStage(id_);
@@ -1145,8 +1145,11 @@ pixel layer to an object of an undropped primitive layer (`03-storage.md` 3.6).
 The edges are asserted at the end of the run, so a stage storage would refuse
 late is refused at the gate instead, in `prepare()` after `validate()` and
 before anything is written: the runner maps the binding to its layer through
-the definition and throws `InvalidArgumentError`, naming the operation, the
-binding, the provenance layer and the layers the stage writes, unless the
+the definition and throws `InvalidArgumentError`, naming the stage, the
+operation and the binding, when the binding is not one of the stage's layer
+rasters (`validate()` checks that only with an edge sink bound, and the runner
+binds its `EdgeWriter` after the gate), and otherwise, naming the operation,
+the binding, the provenance layer and the layers the stage writes, unless the
 provenance layer is primitive and not dropped and every layer the stage writes
 is semantic and not the pixel layer. The check lives here and not in
 `Pipeline::validate()` because the pipeline module has no layer kinds (a

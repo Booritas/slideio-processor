@@ -224,8 +224,9 @@ public:
     // than the pixel layer to an object of an undropped primitive layer. The edges are
     // asserted at the end of the run, so a stage whose layers storage would refuse is
     // refused here instead, before anything is written. An operation tags objects when it
-    // names a provenance binding and its derivedFromEdges parameter is not false. After
-    // validate(), such a binding is bound to a layer raster.
+    // names a provenance binding and its derivedFromEdges parameter is not false. The
+    // binding must be one of the stage's layer rasters: validate() checks that only when
+    // an edge sink is bound, and the run binds the stage's EdgeWriter after this gate.
     void checkProvenanceLayers(const Prepared& prepared) const {
         const StageDefinition& definition = *prepared.definition;
         const Pipeline& pipeline = *prepared.pipeline;
@@ -244,6 +245,13 @@ public:
             }
             ErrorContext context = contextOf(nullptr);
             context.operationName = operation->name();
+            if (!provenance.isValid()) {
+                throw InvalidArgumentError((std::string("stage \"") + name + "\": operation \"" + operation->name() +
+                                            "\" tags objects with binding \"" + binding +
+                                            "\", which is not a layer raster")
+                                               .c_str(),
+                                           context);
+            }
             std::string written;
             for (int32_t w = 0; w < definition.writtenLayerCount(); ++w) {
                 written += (w == 0 ? "\"" : ", \"") + std::string(layers.name(definition.writtenLayerAt(w))) + "\"";

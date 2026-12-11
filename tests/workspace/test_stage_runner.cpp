@@ -1636,6 +1636,24 @@ TEST(StageRunner, TaggedStageWithSemanticProvenanceLayerIsRefusedBeforeAnyWrite)
     expectLayerKindRefusal(f, tag, "tissue", "nuclei");
 }
 
+TEST(StageRunner, TaggedStageWhoseBindingIsNoLayerRasterIsRefusedBeforeAnyWrite) {
+    testing_support::registerAuxProbe();
+    Fixture f;
+    // test.tagging names the binding "raw", which the stage does not bind.
+    StageDefinition def("tag");
+    def.writesLayer(f.nuclei).pipeline(taggingChain(0, 1));
+    const StageId tag = f.stages().declare(def);
+    StageRunner runner(*f.workspace, tag);
+    std::string stageName;
+    const std::string message = messageOf(runner, &stageName);
+    EXPECT_EQ(stageName, "tag");
+    EXPECT_NE(message.find("stage \"tag\""), std::string::npos) << message;
+    EXPECT_NE(message.find("binding \"raw\", which is not a layer raster"), std::string::npos) << message;
+    EXPECT_EQ(f.stages().status(tag), StageStatus::Pending) << "refused at the gate, never Running";
+    EXPECT_EQ(f.objectsOf(f.nuclei), 0);
+    EXPECT_EQ(f.workspace->store()->edges().derivedFromEdgeCount(), 0);
+}
+
 TEST(StageRunner, TaggedStageWritingAPrimitiveLayerIsRefused) {
     testing_support::registerAuxProbe();
     Fixture f;
