@@ -451,7 +451,7 @@ Each was settled as below, none changing what the user asked for.
 
 1. **Who owns a cell.** The tile filter admits by the geometry anchor, which for a
    cell can lie a radius above its nucleus, so the draft's ownership rule could not
-   run. Settled by admission at the tag (4.3): `Contains` and `NoEdge` emits are
+   run. Settled by admission at the tag (4.3): the tagged objects of a `Contains` or `NoEdge` producer are
    judged at the nucleus's anchor pixel. The alternative, owning by the cell's own
    anchor, would have widened the halo to size plus three radii and let a mask or
    ROI edge admit a cell while rejecting its nucleus.
