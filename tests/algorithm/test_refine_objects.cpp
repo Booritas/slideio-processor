@@ -251,12 +251,14 @@ using Rasters = std::vector<std::pair<std::string, TileRasterSource*>>;
 struct Tagged {
     std::vector<ObjectRecord> objects;
     std::vector<int64_t> provenance;
+    std::vector<int64_t> joinKeys; // 0 for an object that left whole
 };
 
 Tagged run(const Layout& layout, const RefineObjectsParameters& parameters, const Rasters& rasters,
            int32_t tileSize = 256) {
     Tagged result;
-    result.objects = ts::runWithRasters(layout.scene(), specOf(parameters), tileSize, rasters, 4, &result.provenance);
+    result.objects = ts::runWithRasters(layout.scene(), specOf(parameters), tileSize, rasters, 4, &result.provenance,
+                                        &result.joinKeys);
     return result;
 }
 
@@ -1108,6 +1110,13 @@ TEST(RefineObjects, OversizeKeptLeavesAsOneObject) {
         EXPECT_EQ(kept.provenance[static_cast<size_t>(i)], anchor) << label;
         EXPECT_EQ(measurement(kept.objects[static_cast<size_t>(i)], "area"), 90.0 * 6.0) << label;
         EXPECT_EQ(kept.objects[static_cast<size_t>(i)].geometry().ringCount(), 1) << label;
+        // Merged across the 64 and 100 seams under its raw anchor with bit 62
+        // set, a key no other object's (a first pixel's corner) reaches.
+        if (tile == 64 || tile == 100) {
+            const int64_t key = kept.joinKeys[static_cast<size_t>(i)];
+            EXPECT_EQ(key, anchor | (int64_t(1) << 62)) << label;
+            EXPECT_EQ(std::count(kept.joinKeys.begin(), kept.joinKeys.end(), key), 1) << label;
+        }
         // Dropped: nothing of it.
         const Tagged dropped = run(layout, seamParameters(OversizeObjects::Drop), rasters.all(), tile);
         EXPECT_EQ(countTagged(dropped, anchor), 0) << label;

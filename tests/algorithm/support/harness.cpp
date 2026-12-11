@@ -370,9 +370,9 @@ private:
 
 class CollectingSink : public ObjectSink {
 public:
-    void emit(const ObjectRecord& record) override { keep(record, -1); }
-    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t) override {
-        keep(record, provenance);
+    void emit(const ObjectRecord& record) override { keep(record, -1, 0); }
+    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override {
+        keep(record, provenance, joinKey);
         return true;
     }
     void flush() override {}
@@ -389,17 +389,24 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return std::move(provenance_);
     }
+    // Each taken record's join key, 0 for a whole object; parallel to take().
+    std::vector<int64_t> takeJoinKeys() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return std::move(joinKeys_);
+    }
 
 private:
-    void keep(const ObjectRecord& record, int64_t provenance) {
+    void keep(const ObjectRecord& record, int64_t provenance, int64_t joinKey) {
         std::lock_guard<std::mutex> lock(mutex_);
         records_.push_back(record);
         provenance_.push_back(provenance);
+        joinKeys_.push_back(joinKey);
     }
 
     mutable std::mutex mutex_;
     std::vector<ObjectRecord> records_;
     std::vector<int64_t> provenance_;
+    std::vector<int64_t> joinKeys_;
 };
 
 } // namespace
@@ -432,7 +439,8 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
                                      int32_t tileSize, int32_t workers, TileRasterSource* anchors,
                                      AssemblingRasterSink* raster, int64_t* droppedPixels = nullptr,
                                      int64_t* truncatedObjects = nullptr, const NamedRasters* rasters = nullptr,
-                                     std::vector<int64_t>* provenance = nullptr) {
+                                     std::vector<int64_t>* provenance = nullptr,
+                                     std::vector<int64_t>* joinKeys = nullptr) {
     const Configuration config =
         ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(workers).build();
     Pipeline pipeline(scene, config, spec);
@@ -458,6 +466,7 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
     }
     std::vector<ObjectRecord> records = sink.take();
     const std::vector<int64_t> tags = sink.takeProvenance();
+    const std::vector<int64_t> keys = sink.takeJoinKeys();
     std::vector<size_t> order(records.size());
     for (size_t i = 0; i < order.size(); ++i) {
         order[i] = i;
@@ -468,10 +477,16 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
     if (provenance != nullptr) {
         provenance->clear();
     }
+    if (joinKeys != nullptr) {
+        joinKeys->clear();
+    }
     for (const size_t i : order) {
         sorted.push_back(std::move(records[i]));
         if (provenance != nullptr) {
             provenance->push_back(tags[i]);
+        }
+        if (joinKeys != nullptr) {
+            joinKeys->push_back(keys[i]);
         }
     }
     return sorted;
@@ -567,8 +582,10 @@ LayerId rasterLayer() { return LayerId(2); }
 std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                          int32_t tileSize,
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
-                                         int32_t workers, std::vector<int64_t>* provenance) {
-    return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, nullptr, nullptr, &rasters, provenance);
+                                         int32_t workers, std::vector<int64_t>* provenance,
+                                         std::vector<int64_t>* joinKeys) {
+    return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, nullptr, nullptr, &rasters, provenance,
+                      joinKeys);
 }
 
 std::string objectsDifference(const std::vector<ObjectRecord>& reference, const std::vector<ObjectRecord>& objects) {

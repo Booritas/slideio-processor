@@ -180,9 +180,11 @@ int64_t loadInt64(const BlockView& view, int64_t x, int64_t y) {
 
 int64_t packedAnchor(Point64 point) { return (point.y << 31) | point.x; }
 
-// Set in the join key of an oversize object kept: a packed level-0 point,
-// (y << 31) | x with x and y below 2^31, never reaches bit 62, so these keys
-// meet no pixel corner's.
+// Set in the join key of an oversize object kept. A pixel-corner key is a
+// packed level-0 point, (y << 31) | x; ObjectId packs y up to 2^32, but the
+// level-0 rows of real slides stay below 2^31, so pixel-corner keys never reach
+// bit 62 and oversize keys are disjoint from them. A raw anchor already
+// carrying bit 62 is refused (oversizeKey()).
 constexpr int64_t kOversizeKeyBit = int64_t(1) << 62;
 
 // One action as the operation applies it.
@@ -595,7 +597,7 @@ public:
                 if (oversize_ == OversizeObjects::Keep) {
                     // No tile need hold it whole: keyed by its raw anchor, in
                     // a key range no pixel corner reaches.
-                    emitUnchanged(index, object, object.anchor | kOversizeKeyBit);
+                    emitUnchanged(index, object, oversizeKey(object.anchor));
                 }
                 continue;
             }
@@ -695,6 +697,18 @@ private:
             }
             objectOfPart[static_cast<size_t>(entry.second)] = static_cast<int32_t>(objects.size()) - 1;
         }
+    }
+
+    // The join key of an oversize object kept: its raw anchor with bit 62 set.
+    // InternalError for an anchor that already has it, whose key could meet a
+    // pixel corner's.
+    static int64_t oversizeKey(int64_t anchor) {
+        if ((anchor & kOversizeKeyBit) != 0) {
+            internal("the raw anchor " + std::to_string(anchor) + " (level-0 pixel (" +
+                     std::to_string(anchor & ((int64_t(1) << 31) - 1)) + ", " + std::to_string(anchor >> 31) +
+                     ")) already has bit 62 set, which marks an oversize object's join key");
+        }
+        return anchor | kOversizeKeyBit;
     }
 
     [[noreturn]] void failOversize(int64_t anchor, int64_t boxWidth, int64_t boxHeight) const {
