@@ -1291,8 +1291,8 @@ private:
  *   maximumObjectSizePx (S): its bounding box spans at least W x H level
  *   pixels".
  * - **Select.** The first action whose selection raster holds the object's
- *   anchor at its anchor pixel applies; with none, the object is emitted
- *   unchanged.
+ *   anchor at any of the object's pixels applies; with none, the object is
+ *   emitted unchanged.
  * - **Block.** The object's bounding box grown by the action chain's halo,
  *   holding the input planes under the object's pixels and zero elsewhere, is
  *   evaluated by the chain (BlockChain) as its own level.
@@ -1305,8 +1305,10 @@ private:
  *   pixels, mapped to level 0 and measured over its own pixels in input
  *   planes 0 to 2 (the scene channels behind them, through
  *   OperationContext::sourceInput()); one touching the tile's edge goes to
- *   the seam merger. A piece's join key is the packed level-0 corner of its
- *   first pixel in row-major order, an unchanged object's its raw anchor. With
+ *   the seam merger. The join key of a piece, or of an unchanged object that
+ *   is not oversize, is the packed level-0 corner of its first pixel in
+ *   row-major order at the run's level; an oversize object's is its raw
+ *   anchor with bit 62 set. With
  *   `derivedFromEdges`, each is tagged with its raw object's anchor
  *   (OperationContext::emitObject()), and provenanceBinding() names
  *   `auxiliaryName`, so the run asserts a derived-from edge per stored object.

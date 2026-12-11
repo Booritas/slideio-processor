@@ -318,8 +318,9 @@ coarse level separates them; §6.3 says how the parts are emitted.
 
 Each **selection** is another `ObjectAnchor` raster of the same layer, bound
 through a query (§5.1). A raw object is in a selection when the selection
-raster holds its anchor at the object's anchor pixel (the anchor is a pixel
-of the object, so the two rasters agree there).
+raster holds its anchor at any of the object's pixels: when the raw layer was
+segmented at a finer level than the run's, the pixel its anchor maps to can be
+another object's.
 
 ### 6.1 Parameters
 
@@ -381,8 +382,8 @@ For each raw object with at least one pixel in the tile rect:
    An object touching the level's edge is bounded by the level, as its
    rasterisation is, so every tile agrees.
 2. **Select.** The first action, in order, whose selection raster holds the
-   object's anchor at its anchor pixel. No action: the object is emitted
-   unchanged (step 6).
+   object's anchor at any of the object's pixels. No action: the object is
+   emitted unchanged (step 6).
 3. **Block.** The object's bounding box grown by the action chain's halo,
    clipped to nothing (the halo'd context holds it, §6.5). The block's planes
    are the operation's input planes under the object's pixels and the type's
@@ -400,16 +401,19 @@ For each raw object with at least one pixel in the tile rect:
 6. **Emit.** Each piece (or the whole object) is traced by the shared tracer
    into rings, mapped to level 0, measured over planes 1 to 3 by this
    operation, and emitted: whole when it does not touch the tile rect's edge,
-   else as seam fragments. The join key of a **piece** is the packed level-0
-   corner of its first pixel in row-major order of the level ((y << 31) |
-   x), which every tile computes alike and which differs between pieces and
-   between objects (pixel sets of different raw objects are disjoint). The
-   join key of an object emitted **unchanged** (no action, oversize kept,
-   neck test failed) is its raw anchor, as the watershed keys anchor-seeded
-   basins: an oversize object reaches beyond the context, so no tile can
-   compute a first pixel for it, and the anchor is in the raster under every
-   tile. The two schemes never collide: a raw object is emitted either as
-   pieces or unchanged, never both. The provenance tag is the raw anchor
+   else as seam fragments. The join key of a **piece**, and of an object
+   emitted **unchanged** that is not oversize (no action, neck test failed,
+   absorbed into one piece), is the packed level-0 corner of its first pixel
+   in row-major order of the run's level ((y << 31) | x), which every tile
+   computes alike (the object is whole in the context) and which differs
+   between all of them (pixel sets of different raw objects are disjoint in
+   the anchor raster). Not the raw anchor: when the raw layer was segmented at
+   a finer level, a raw anchor can be the corner of a pixel the raster gives
+   to a neighbour, whose piece would share the key and join it across a seam
+   at some tile sizes only. An **oversize** object kept reaches beyond the
+   context, so no tile can compute a first pixel for it: its key is its raw
+   anchor with bit 62 set, which every tile reads alike and no pixel corner
+   reaches (a packed level-0 point stays below bit 62). The provenance tag is the raw anchor
    when `derivedFromEdges` is true. Only pixels of the tile rect are traced;
    the context beyond it serves the decision alone.
 
@@ -668,8 +672,9 @@ From the first check (the fixed-ladder draft), still standing:
 - The tag is unpacked with the (y << 31) | x rule of `ObjectId`; the
   provenance layer is resolved once at validation from the binding and
   cached by the finishing sink. Reviewer's reading, adopted. (The earlier
-  high-bit join key is gone: a piece keys on its own first pixel and an
-  unchanged object on its raw anchor, §6.3.)
+  high-bit join key is gone: a piece and an unchanged object key on their
+  own first pixel, an oversize object kept on its raw anchor with bit 62 set,
+  §6.3; final review, 2026-12-11.)
 
 From the rework of 2026-12-10 (query selection, per-object chains), mine:
 

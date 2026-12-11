@@ -21,7 +21,6 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -180,6 +179,11 @@ int64_t loadInt64(const BlockView& view, int64_t x, int64_t y) {
 }
 
 int64_t packedAnchor(Point64 point) { return (point.y << 31) | point.x; }
+
+// Set in the join key of an oversize object kept: a packed level-0 point,
+// (y << 31) | x with x and y below 2^31, never reaches bit 62, so these keys
+// meet no pixel corner's.
+constexpr int64_t kOversizeKeyBit = int64_t(1) << 62;
 
 // One action as the operation applies it.
 struct Action {
@@ -558,8 +562,19 @@ public:
                 }
             }
         };
-        const auto emitUnchanged = [&](int32_t index, const RawObject& object) {
-            emitted.push_back(Emitted{object.anchor, object.anchor});
+        // The join key of an object the context holds whole: the packed level-0
+        // corner of its first pixel in row-major order at this level, which
+        // every tile computes alike and no other object's pixel shares.
+        const auto firstPixelKey = [&](int32_t index, const RawObject& object) -> int64_t {
+            for (int64_t x = object.minX; x <= object.maxX; ++x) {
+                if (objectAt(x, object.minY) == index) {
+                    return packedAnchor(context.toLevel0(Point64{halo.x + x, halo.y + object.minY}));
+                }
+            }
+            internal("an object has no pixel in its top row");
+        };
+        const auto emitUnchanged = [&](int32_t index, const RawObject& object, int64_t key) {
+            emitted.push_back(Emitted{key, object.anchor});
             const auto entry = static_cast<int32_t>(emitted.size());
             mark(object.minX, object.minY, object.maxX, object.maxY,
                  [&](int64_t x, int64_t y) { return objectAt(x, y) == index ? entry : 0; });
@@ -578,20 +593,22 @@ public:
                     failOversize(object.anchor, boxWidth, boxHeight);
                 }
                 if (oversize_ == OversizeObjects::Keep) {
-                    emitUnchanged(index, object);
+                    // No tile need hold it whole: keyed by its raw anchor, in
+                    // a key range no pixel corner reaches.
+                    emitUnchanged(index, object, object.anchor | kOversizeKeyBit);
                 }
                 continue;
             }
-            const Action* action = actionOf(context, object, halo, selections);
+            const Action* action = actionOf(index, object, objectAt, selections);
             if (action == nullptr) {
-                emitUnchanged(index, object);
+                emitUnchanged(index, object, firstPixelKey(index, object));
                 continue;
             }
             if (action->chain.empty()) {
                 continue; // removed
             }
             if (refine(context, *action, index, object, objectAt, mark, emitted)) {
-                emitUnchanged(index, object);
+                emitUnchanged(index, object, firstPixelKey(index, object));
             }
         }
         // The parts are no longer needed: free them before tracing.
@@ -689,19 +706,18 @@ private:
              " level pixels");
     }
 
-    // The first action whose selection holds the object's anchor at its anchor
-    // pixel; null for none.
-    const Action* actionOf(const OperationContext& context, const RawObject& object, const Rect64& halo,
+    // The first action whose selection holds the object's anchor at any of
+    // its pixels; null for none. The object is whole in the context.
+    template <typename ObjectAt>
+    const Action* actionOf(int32_t index, const RawObject& object, const ObjectAt& objectAt,
                            const std::vector<const BlockView*>& selections) const {
-        const double scale = context.levelScale();
-        const int64_t x = std::llround(static_cast<double>(object.anchor & ((int64_t(1) << 31) - 1)) / scale) - halo.x;
-        const int64_t y = std::llround(static_cast<double>(object.anchor >> 31) / scale) - halo.y;
-        if (x < 0 || y < 0 || x >= halo.width || y >= halo.height) {
-            return nullptr;
-        }
         for (size_t k = 0; k < actions_.size(); ++k) {
-            if (loadInt64(*selections[k], x, y) == object.anchor) {
-                return &actions_[k];
+            for (int64_t y = object.minY; y <= object.maxY; ++y) {
+                for (int64_t x = object.minX; x <= object.maxX; ++x) {
+                    if (objectAt(x, y) == index && loadInt64(*selections[k], x, y) == object.anchor) {
+                        return &actions_[k];
+                    }
+                }
             }
         }
         return nullptr;

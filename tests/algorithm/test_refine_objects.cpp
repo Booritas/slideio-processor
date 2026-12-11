@@ -1100,7 +1100,7 @@ TEST(RefineObjects, OversizeKeptLeavesAsOneObject) {
     const int64_t anchor = layout.anchor(scene.bar);
     for (const int32_t tile : {64, 100, 257, kWholeLevel}) {
         const std::string label = std::to_string(tile) + "-pixel tiles";
-        // Kept: one object, the bar's pixels, keyed and tagged by its raw anchor.
+        // Kept: one object, the bar's pixels, tagged by its raw anchor.
         const Tagged kept = run(layout, seamParameters(OversizeObjects::Keep), rasters.all(), tile);
         const int32_t i = objectAnchoredAt(kept.objects, anchor);
         ASSERT_GE(i, 0) << label;
@@ -1175,6 +1175,140 @@ TEST(RefineObjects, RestrictionKeepsPiecesAnchoredInsideTheRoi) {
                 EXPECT_EQ(objectAnchoredAt(restricted, packed(98, 28)) >= 0, !holdsLeft) << label;
                 EXPECT_EQ(std::count(provenance.begin(), provenance.end(), layout.anchor(kClump)), 1) << label;
             }
+        }
+    }
+}
+
+namespace {
+
+// A raw layer segmented at level 0 and refined at level 1 (level-0 pixels per
+// level-1 pixel: 2). Each pair is a clump A, selected for splitting, and a
+// neighbour B whose first level-0 pixel is the top-left level-0 pixel of A's
+// first level-1 pixel: B's level-0 anchor is the level-0 corner of a level-1
+// pixel the raster gives to A. B reaches that pixel through a one-pixel spur
+// that the level-1 raster, sampling each level-1 pixel at its level-0 pixel
+// (2x + 1, 2y + 1), shows as a line along A's top row; B touches A at level 1
+// across the seam before column cx.
+struct FinerPair {
+    // A's left disc centre at level 1.
+    int64_t cx;
+    int64_t cy;
+    // The shapes' indices in the level-0 layout.
+    int32_t a = -1;
+    int32_t b = -1;
+};
+
+enum class Neighbour { Unchanged, Junk, Oversize };
+
+// The level-0 shapes of a pair at level-1 centre (cx, cy): A is across(cx, cy)
+// at level 1; B a disc of radius 10 centred (cx - 23, cy) or, oversize, an 80 x 7
+// bar ending at column cx - 13, either joined to its spur at (2cx, 2cy - 24).
+void addFinerPair(std::vector<Shape>& shapes, FinerPair& pair, Neighbour neighbour) {
+    const int64_t cx = pair.cx;
+    const int64_t cy = pair.cy;
+    Shape a;
+    a.discs = {{2 * cx + 1, 2 * cy + 1, 24}, {2 * cx + 37, 2 * cy + 1, 24}};
+    pair.a = static_cast<int32_t>(shapes.size());
+    shapes.push_back(a);
+    Shape b;
+    const int64_t column = neighbour == Neighbour::Oversize ? 2 * (cx - 20) + 1 : 2 * (cx - 23) + 1;
+    const int64_t bodyTop = neighbour == Neighbour::Oversize ? 2 * (cy - 3) : 2 * cy - 19;
+    if (neighbour == Neighbour::Oversize) {
+        b.rects.push_back(Rect64{2 * (cx - 92), 2 * (cy - 3), 160, 14});
+    } else {
+        b.discs.push_back(Disc{2 * (cx - 23) + 1, 2 * cy + 1, 20});
+    }
+    // The spur, a line along A's top row and a line down to the body.
+    b.rects.push_back(Rect64{2 * cx, 2 * cy - 24, 1, 2});
+    b.rects.push_back(Rect64{column, 2 * cy - 23, 2 * cx - column, 1});
+    b.rects.push_back(Rect64{column, 2 * cy - 23, 1, bodyTop - (2 * cy - 23)});
+    pair.b = static_cast<int32_t>(shapes.size());
+    shapes.push_back(b);
+}
+
+// The level-1 view of a level-0 layout: pixel (x, y) is level-0 pixel (2x + 1, 2y + 1).
+int64_t finerAnchorAt(const Layout& layout, int64_t x, int64_t y) { return layout.anchorAt(2 * x + 1, 2 * y + 1); }
+
+Tagged runFiner(const Layout& layout, const RefineObjectsParameters& parameters, const Rasters& rasters,
+                int32_t tileSize) {
+    const Layout copy = layout;
+    const auto scene =
+        ts::makeSyntheticScene({{2 * kSeamSide, 2 * kSeamSide, 0, 0}, {kSeamSide, kSeamSide, 0, 0}},
+                               {slideio::DataType::DT_Float32},
+                               [copy](int, int64_t x, int64_t y) { return copy.pixel(2 * x + 1, 2 * y + 1); });
+    PipelineSpec spec = specOf(parameters);
+    spec.analysisLevel(1);
+    Tagged result;
+    result.objects = ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance);
+    return result;
+}
+
+} // namespace
+
+TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
+    // Unchanged neighbours at the 64, 100 and 257 seams; a neighbour selected
+    // as junk at the 100 seam (400) and an oversize kept one at the 64 seam (320).
+    std::vector<FinerPair> pairs = {{64, 150}, {100, 400}, {257, 560}, {400, 250}, {320, 650}};
+    const Neighbour kinds[] = {Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Junk,
+                               Neighbour::Oversize};
+    std::vector<Shape> shapes;
+    for (size_t k = 0; k < pairs.size(); ++k) {
+        addFinerPair(shapes, pairs[k], kinds[k]);
+    }
+    const Layout layout(2 * kSeamSide, 2 * kSeamSide, std::move(shapes));
+    std::set<int32_t> clumps;
+    std::set<int32_t> junk;
+    for (size_t k = 0; k < pairs.size(); ++k) {
+        clumps.insert(pairs[k].a);
+        if (kinds[k] == Neighbour::Junk) {
+            junk.insert(pairs[k].b);
+        }
+    }
+    // Each B is anchored at the level-0 corner of A's first level-1 pixel,
+    // which the level-1 raster gives to A.
+    for (const FinerPair& pair : pairs) {
+        ASSERT_EQ(layout.anchor(pair.b), packed(2 * pair.cx, 2 * pair.cy - 24)) << pair.cx;
+        ASSERT_EQ(finerAnchorAt(layout, pair.cx, pair.cy - 12), layout.anchor(pair.a)) << pair.cx;
+        ASSERT_EQ(finerAnchorAt(layout, pair.cx - 1, pair.cy - 12), layout.anchor(pair.b)) << pair.cx;
+    }
+    ts::AnchorSource raw([layout](int64_t x, int64_t y) { return finerAnchorAt(layout, x, y); });
+    const auto selection = [&layout](std::set<int32_t> selected) {
+        return ts::AnchorSource([layout, selected](int64_t x, int64_t y) -> int64_t {
+            const int32_t shape = layout.shapeAt(2 * x + 1, 2 * y + 1);
+            return shape >= 0 && selected.count(shape) != 0 ? layout.anchor(shape) : -1;
+        });
+    };
+    ts::AnchorSource junkRaster = selection(junk);
+    ts::AnchorSource clumpsRaster = selection(clumps);
+    const Rasters rasters{{"raw", &raw}, {"junk", &junkRaster}, {"clumps", &clumpsRaster}};
+    const RefineObjectsParameters parameters = seamParameters(OversizeObjects::Keep);
+
+    Tagged reference;
+    const std::string failure = failureOf([&] { reference = runFiner(layout, parameters, rasters, kWholeLevel); });
+    ASSERT_TRUE(failure.empty()) << "single tile: " << failure;
+    // Each A in two, each unchanged and oversize B whole, the junk B removed:
+    // an object selected when any of its pixels, not its anchor's, holds it.
+    for (size_t k = 0; k < pairs.size(); ++k) {
+        EXPECT_EQ(countTagged(reference, layout.anchor(pairs[k].a)), 2) << pairs[k].cx;
+        EXPECT_EQ(countTagged(reference, layout.anchor(pairs[k].b)), kinds[k] == Neighbour::Junk ? 0 : 1)
+            << pairs[k].cx;
+    }
+    EXPECT_EQ(reference.objects.size(), 2 * pairs.size() + pairs.size() - 1);
+    for (const int32_t tile : kTileSizes) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        Tagged tiled;
+        const std::string message = failureOf([&] { tiled = runFiner(layout, parameters, rasters, tile); });
+        EXPECT_TRUE(message.empty()) << label << ": " << message;
+        if (!message.empty()) {
+            continue;
+        }
+        ts::expectSameObjects(reference.objects, tiled.objects, label);
+        // The tags are the level-0 raw anchors.
+        EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+        for (size_t k = 0; k < pairs.size(); ++k) {
+            EXPECT_EQ(countTagged(tiled, layout.anchor(pairs[k].a)), 2) << label << ", " << pairs[k].cx;
+            EXPECT_EQ(countTagged(tiled, layout.anchor(pairs[k].b)), kinds[k] == Neighbour::Junk ? 0 : 1)
+                << label << ", " << pairs[k].cx;
         }
     }
 }

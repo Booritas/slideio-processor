@@ -2227,9 +2227,10 @@ construction except where the rasterisation at a coarse level separates them
 (below). A **selection** is another `ObjectAnchor` raster of the same layer,
 bound through a query (`04-workspace.md` 4.2), so that which objects it holds
 is the store's answer; a raw object is in a selection when the selection raster
-holds its anchor at the object's anchor pixel (the anchor is a pixel of the
-object, so the two rasters agree there). The operation itself knows nothing of
-measurements or layers.
+holds its anchor at any of the object's pixels. Not only at the pixel its
+anchor maps to: when the raw layer was segmented at a finer level than the
+run's, that pixel can be another object's. The operation itself knows nothing
+of measurements or layers.
 
 **What one tile does.** For each raw object with at least one pixel in the tile
 rect:
@@ -2242,8 +2243,8 @@ rect:
    operation, the anchor and the size. An object touching the level's edge is
    bounded by the level, as its rasterisation is, so every tile agrees.
 2. *Select.* The first action, in order, whose selection raster holds the
-   object's anchor at its anchor pixel applies. With none, the object is
-   emitted unchanged.
+   object's anchor at any of the object's pixels applies. With none, the
+   object is emitted unchanged.
 3. *Block.* The object's bounding box grown by the action chain's halo. The
    block's planes are the input planes under the object's own pixels and the
    type's zero (background) everywhere else, so a neighbour never influences an
@@ -2275,16 +2276,20 @@ rect:
    finisher's plan removes hole rings unless `Holes` is selected, as for every
    segmenter.
 
-**Join keys and provenance.** The join key of a **piece** is the packed level-0
-corner of its first pixel in row-major order of the level, `(y << 31) | x`,
-which every tile computes alike and which differs between pieces and between
-objects (the pixel sets of different raw objects are disjoint). The join key of
-an object emitted **unchanged** (no action, an oversize object kept, a split
-that failed the neck test or was absorbed into one piece) is its raw anchor, as
-the watershed keys anchor-seeded basins: an oversize object reaches beyond the
-context, so no tile can compute a first pixel for it, and the anchor is in the
-raster under every tile. The two schemes never collide, a raw object being
-emitted either as pieces or unchanged, never both. With `derivedFromEdges` (the
+**Join keys and provenance.** The join key of a **piece**, and of an object
+emitted **unchanged** that is not oversize (no action, a split that failed the
+neck test or was absorbed into one piece), is the packed level-0 corner of its
+first pixel in row-major order of the run's level, `(y << 31) | x`. Every tile
+computes it alike, the object being whole in the context, and it differs
+between all of them, since the pixel sets of different raw objects are
+disjoint in the anchor raster. The raw anchor will not do: when the raw layer
+was segmented at a finer level than the run's, a raw anchor can be the corner
+of a pixel the raster gives to a neighbour, whose piece would then share the
+key and join it across a seam at some tile sizes and not others. An
+**oversize** object kept reaches beyond the context, so no tile can compute a
+first pixel for it; its join key is its raw anchor with bit 62 set, which every
+tile reads from the raster alike and which no pixel corner reaches (a packed
+level-0 point stays below bit 62). With `derivedFromEdges` (the
 default) every emitted object carries its raw object's anchor as its
 provenance (`OperationContext::emitObject`, the six-argument
 `emitSeamFragment`, `05-pipeline.md` 5.1) and `provenanceBinding()` names
@@ -2393,7 +2398,7 @@ Verified by `tests/algorithm/test_refine_objects.cpp`: by-name and typed creatio
 `RefinePieces.IsolatedSmallPieceStays`, `RefinePieces.NeckTestAcceptsThinNeckRejectsWideCut`,
 `RefineObjects.NeckTestKeepsASingleDiscWhole`, `RefineObjects.MinimumPieceAreaAbsorbsSlivers`),
 and the tiling (`RefineObjects.TilingInvariantAtThreeSizes`, `RefineObjects.OversizeKeptLeavesAsOneObject`,
-`RefineObjects.RestrictionKeepsPiecesAnchoredInsideTheRoi`); by
+`RefineObjects.TilingInvariantWhenRawLayerIsFiner`, `RefineObjects.RestrictionKeepsPiecesAnchoredInsideTheRoi`); by
 `tests/workspace/test_refine_stage.cpp` through a workspace
 (`WorkspaceRefine.TwoStageLayoutRefinesAndLinks`,
 `WorkspaceRefine.DroppingTheRawLayerKeepsRefinedObjectsAndEdges`,
@@ -2676,7 +2681,7 @@ The operations that exist state their reference through
 | `segment.tissue_detect` | Analytic: pink ellipses with one-pixel holes on grey-noise glass with dust | Detected area within 1% of the ellipses' analytic area at level 0, the holes closed; a 2-pixel gap bridged at radius 2 and left open at 0; at analysis level 2 areas in level-0 pixels (16 per level-2 pixel) within the staircase bound 16 · 4 · (a + b + 1) of the analytic area; calibrated area and perimeter exact; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 and closing radii 0, 2 and 5, across bars and gaps on seams at every phase; `UInt16` samples (the `Byte` slide × 257) giving the same objects as `Byte`; fluorescence: two blobs bright in different channels over 0 to 4 glass noise and an exact-zero band give the blobs' area within 1% with a fixed and a triangle cut-off, the triangle equal to OpenCV's on `Byte` (random and shaped histograms), identical objects at tile sizes 64, 100 and 257 and 1 or 4 workers, only admitted pixels counted, the empty histogram finding nothing, `UInt16` with just two values (0 and 1000) found as `Byte` with 0 and 200 is and as `"Fixed"` at 500, a single counted value under a polygon restriction giving exactly the restricted rectangle in `Byte` and `UInt16`, `Float32` accepted with `"Fixed"` and refused with `"Triangle"` by validation, before any tile runs |
 | `segment.multiresolution` | Baatz and Schäpe, *Angewandte Geographische Informationsverarbeitung XII*, 2000:12–23; the published fusion factor applied to a supplied partition (the 10-pixel lattice cells of a 120 × 80 four-block mosaic with an off-lattice 20 × 20 patch), against the test's own region growing, which rebuilds every region's aggregates from the image's pixels at every iteration | Exact: region count and the sorted per-region areas equal to the reference at scales 30 and 300, both merging and the larger more; the fusion factor by hand and a brute-force growth over random cells (`RegionGraph`); on a 240 × 200 four-block mosaic at seed scale 10, four objects of exactly 12000 pixels, each block's mean colour within 10⁻⁹, no background pixel; objects identical, exactly, at tile sizes 64, 100 and 257 on a mosaic whose blocks split off the tile grid, on a textured staircase (and at 1 worker) and with a supplied partition, and at 1, 4 and 8 workers; region count non-increasing over scales 2, 8, 30, 120 and 1000; each rejection with its own error; a one-pixel edge tile accepting a partition at the declared density; a derived seed scale validating when given explicitly and the next finer one refused |
 | `pixel.distance_weight` | Published definition: the exact Euclidean distance (Felzenszwalb and Huttenlocher, as `pixel.distance_transform`) times the sample; brute force over all background pixels | Equal to the brute force, clamped at the maximum (8), within a relative 10⁻⁵ on random `Byte` and `Float32` planes with a block of foreground that reaches the clamp; a NaN sample gives 0 and a negative sample keeps its sign, the level's edge counting as background; tiled output bitwise equal to one tile at tile sizes 64, 100 and 257 on `Byte` and `Float32` with a solid block across the seams |
-| `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it |
+| `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, also with the raw layer segmented at a finer level than the run's and a raw anchor on a neighbour's pixel corner, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
 Exact agreement is asserted wherever the computation is defined in a fixed
