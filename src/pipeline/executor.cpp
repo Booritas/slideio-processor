@@ -513,11 +513,13 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
     detail::FinishingSink finishing(sink, std::move(producers), pixelSizeMicrons, plan.level,
                                     plan.levelScale, &state.counters.droppedByFilter);
     // With an edge sink, the tagged objects of producers naming a provenance
-    // binding are buffered for Pipeline::runInto() to turn into derived-from edges.
+    // binding are buffered for Pipeline::runInto() to turn into the edges their
+    // provenanceEdge() names; a producer asserting no edge is not traced, its
+    // tags still reaching the finishing step and the sink.
     if (state.edgeSink != nullptr) {
         std::vector<LayerId> traced;
         for (size_t k = 0; k < operations.size(); ++k) {
-            if (plan.provenanceLayers[k].isValid()) {
+            if (plan.provenanceLayers[k].isValid() && plan.provenanceEdges[k] != EmitEdge::NoEdge) {
                 traced.push_back(plan.targetLayers[k]);
             }
         }

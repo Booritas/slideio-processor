@@ -62,6 +62,17 @@ LayerId provenanceLayerOf(const detail::RunPlan& plan, LayerId layer) {
     return LayerId();
 }
 
+// The edge the provenance tags of objects stored in `layer` assert: the
+// provenance edge of the operation producing `layer`, or EmitEdge::DerivedFrom.
+EmitEdge provenanceEdgeOf(const detail::RunPlan& plan, LayerId layer) {
+    for (size_t k = 0; k < plan.targetLayers.size(); ++k) {
+        if (plan.targetLayers[k] == layer) {
+            return plan.provenanceEdges[k];
+        }
+    }
+    return EmitEdge::DerivedFrom;
+}
+
 // The anchor packed as (y << 31) | x (ObjectId::anchorPacked()).
 Point64 unpackAnchor(int64_t packed) {
     constexpr int64_t kXMask = (int64_t{1} << 31) - 1;
@@ -234,17 +245,30 @@ void Pipeline::runInto(ObjectSink& sink, ProgressObserver* progress, const Cance
         pool.shutdown();
     }
 
-    // On success only, in this order. The derived-from edges of tagged objects
-    // follow the object flush, so each names an object already flushed.
+    // On success only, in this order. The edges of tagged objects follow the
+    // object flush, so each names an object already flushed: a derived-from
+    // edge from the stored object to the tagged one, or a parent edge with the
+    // tagged object as child. Only derived-from edges are counted here.
     sink.flush();
     if (impl.edgeSink != nullptr) {
         std::vector<std::pair<ObjectId, int64_t>> tagged;
         tagged.swap(impl.provenanceBuffer);
         for (const std::pair<ObjectId, int64_t>& entry : tagged) {
-            const LayerId primitiveLayer = provenanceLayerOf(*impl.plan, entry.first.layer());
-            impl.edgeSink->assertDerivedFrom(entry.first,
-                                             ObjectId::fromAnchor(primitiveLayer, unpackAnchor(entry.second)));
-            ++impl.provenanceEdges;
+            const LayerId layer = entry.first.layer();
+            const ObjectId taggedObject =
+                ObjectId::fromAnchor(provenanceLayerOf(*impl.plan, layer), unpackAnchor(entry.second));
+            switch (provenanceEdgeOf(*impl.plan, layer)) {
+            case EmitEdge::DerivedFrom:
+                impl.edgeSink->assertDerivedFrom(entry.first, taggedObject);
+                ++impl.provenanceEdges;
+                break;
+            case EmitEdge::Contains:
+                impl.edgeSink->assertParent(taggedObject, entry.first);
+                break;
+            case EmitEdge::NoEdge:
+                // Not traced (TileExecutor::run()), so never buffered.
+                break;
+            }
         }
         impl.edgeSink->flush();
     }

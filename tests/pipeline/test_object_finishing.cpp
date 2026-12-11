@@ -616,21 +616,25 @@ private:
     std::atomic<bool>& flushed_;
 };
 
-// An edge sink keeping every derived-from pair and whether the object sink had
-// been flushed when each arrived.
+// An edge sink keeping every derived-from and parent pair, and whether the
+// object sink had been flushed when each derived-from pair arrived.
 class CountingEdgeSink : public EdgeSink {
 public:
     explicit CountingEdgeSink(const std::atomic<bool>* objectsFlushed = nullptr) : objectsFlushed_(objectsFlushed) {}
-    void assertParent(ObjectId, ObjectId) override {}
+    void assertParent(ObjectId child, ObjectId parent) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        parents.emplace_back(child, parent);
+    }
     void assertDerivedFrom(ObjectId derived, ObjectId primitive) override {
         std::lock_guard<std::mutex> lock(mutex_);
         derivedFrom.emplace_back(derived, primitive);
         afterObjectFlush.push_back(objectsFlushed_ != nullptr && objectsFlushed_->load());
     }
     void flush() override { flushed = true; }
-    int64_t assertedCount() const override { return static_cast<int64_t>(derivedFrom.size()); }
+    int64_t assertedCount() const override { return static_cast<int64_t>(derivedFrom.size() + parents.size()); }
 
     std::vector<std::pair<ObjectId, ObjectId>> derivedFrom;
+    std::vector<std::pair<ObjectId, ObjectId>> parents;  ///< (child, parent).
     std::vector<bool> afterObjectFlush;
     bool flushed = false;
 
@@ -651,11 +655,14 @@ std::shared_ptr<slideio::Scene> runScene() {
     return ts::makeSyntheticScene({{200, 100, 0, 0}}, {slideio::DataType::DT_Byte}, fourRuns);
 }
 
-PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false) {
+PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false, const char* edge = nullptr) {
     OperationParameters parameters;
     parameters.setInt("provenance", provenance);
     parameters.setInt("tagged", tagged);
     parameters.setBool("untraced", untraced);
+    if (edge != nullptr) {
+        parameters.setString("edge", edge);
+    }
     PipelineSpec spec;
     spec.operation("test.tagging", parameters);
     return spec;
@@ -722,6 +729,60 @@ TEST(Provenance, ProducerWithoutABindingAssertsNoEdge) {
     EXPECT_EQ(sink.emittedCount(), 4);
     EXPECT_TRUE(edges.derivedFrom.empty());
     EXPECT_EQ(p.provenanceEdgeCount(), 0);
+}
+
+TEST(Provenance, ContainsTagAssertsAParentEdgeFromTheTaggedObject) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    CountingEdgeSink edges;
+    // Only the first run is tagged: packed(10, 10) on the bound layer.
+    const int64_t packed = (int64_t{10} << 31) | 10;
+    Pipeline p(scene, config(256), taggingSpec(packed, 1, false, "Contains"));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+
+    ASSERT_EQ(sink.emittedCount(), 4);
+    ASSERT_EQ(edges.parents.size(), 1u);
+    // The tagged object is the child, the stored object its parent.
+    EXPECT_TRUE(edges.parents[0].first == ObjectId::fromAnchor(kRawLayer, Point64{10, 10}));
+    EXPECT_TRUE(edges.parents[0].second == ObjectId::fromAnchor(kLayer, Point64{10, 10}));
+    EXPECT_TRUE(edges.derivedFrom.empty());
+    EXPECT_EQ(edges.assertedCount(), 1);
+    // provenanceEdgeCount() counts derived-from edges only.
+    EXPECT_EQ(p.provenanceEdgeCount(), 0);
+    EXPECT_TRUE(edges.flushed);
+}
+
+TEST(Provenance, NoEdgeTagAssertsNothing) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(256), taggingSpec(5, -1, false, "NoEdge"));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+    EXPECT_EQ(sink.emittedCount(), 4);
+    EXPECT_TRUE(edges.parents.empty());
+    EXPECT_TRUE(edges.derivedFrom.empty());
+    EXPECT_EQ(p.provenanceEdgeCount(), 0);
+}
+
+TEST(Provenance, DerivedFromIsTheDefaultEdgeAndUnknownSpellingsAreRefused) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(256), taggingSpec(5, -1, false, "DerivedFrom"));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+    EXPECT_EQ(edges.derivedFrom.size(), 4u);
+    EXPECT_TRUE(edges.parents.empty());
+    EXPECT_EQ(p.provenanceEdgeCount(), 4);
+
+    OperationParameters parameters;
+    parameters.setString("edge", "Parent");
+    EXPECT_THROW(ts::makeTaggingFactory()->create(parameters), InvalidArgumentError);
 }
 
 TEST(Provenance, EdgesAreAssertedAfterTheObjectFlush) {

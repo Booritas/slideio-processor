@@ -584,6 +584,16 @@ TaggingOperation::TaggingOperation(const OperationParameters& parameters) : para
     parameters_.getInt("provenance", provenance_);
     parameters_.getInt("tagged", tagged_);
     parameters_.getBool("untraced", untraced_);
+    const std::string edge = parameters_.getString("edge", "DerivedFrom");
+    if (edge == "DerivedFrom") {
+        edge_ = EmitEdge::DerivedFrom;
+    } else if (edge == "Contains") {
+        edge_ = EmitEdge::Contains;
+    } else if (edge == "NoEdge") {
+        edge_ = EmitEdge::NoEdge;
+    } else {
+        throw InvalidArgumentError("test.tagging: edge must be DerivedFrom, Contains or NoEdge");
+    }
 }
 
 const char* TaggingOperation::name() const { return "test.tagging"; }
@@ -596,6 +606,7 @@ const OperationParameters& TaggingOperation::parameters() const { return paramet
 bool TaggingOperation::producesObjects() const { return true; }
 bool TaggingOperation::finishesObjects() const { return false; }
 const char* TaggingOperation::provenanceBinding() const { return untraced_ ? nullptr : "raw"; }
+EmitEdge TaggingOperation::provenanceEdge() const { return edge_; }
 
 void TaggingOperation::apply(OperationContext& context) {
     const BlockView& in = context.input();

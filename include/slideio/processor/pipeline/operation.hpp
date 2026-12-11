@@ -56,6 +56,28 @@ enum class TileRequirement : int32_t {
 };
 
 /**
+ * @brief The edge a producer's provenance tags assert (Operation::provenanceEdge()).
+ *
+ * A tagged object's tag is the packed anchor of an object on the layer bound
+ * with the producer's provenance binding (Operation::provenanceBinding()).
+ * @par Thread-safety
+ * Immutable.
+ * @par Requirements
+ * UR-SEG-11
+ */
+enum class EmitEdge : int32_t {
+    /// A derived-from edge from the stored object to the tagged one
+    /// (EdgeSink::assertDerivedFrom()).
+    DerivedFrom,
+    /// A parent edge with the tagged object as child and the stored object as
+    /// parent (EdgeSink::assertParent()).
+    Contains,
+    /// No edge: the tag still binds the stored object to the tagged one for
+    /// admission, but nothing is asserted.
+    NoEdge
+};
+
+/**
  * @brief The border context, in level pixels, an operation needs on each side
  * of a tile.
  *
@@ -1167,6 +1189,28 @@ public:
      * UR-SEG-11
      */
     virtual const char* provenanceBinding() const;
+    /**
+     * @brief Names the edge the operation's provenance tags assert.
+     *
+     * With an edge sink and a provenance binding (provenanceBinding()), the
+     * run asserts this edge for each tagged object it stores, after the
+     * object flush: EmitEdge::DerivedFrom asserts
+     * EdgeSink::assertDerivedFrom(stored, tagged), EmitEdge::Contains asserts
+     * EdgeSink::assertParent(tagged, stored) (the tagged object is the child,
+     * the stored one its parent), and EmitEdge::NoEdge asserts nothing but
+     * still binds the tag for admission: it reaches the finishing step and
+     * the object sink as any tag does.
+     * Pipeline::provenanceEdgeCount() counts derived-from edges only. Read
+     * only for operations that produce objects. Constant for the life of the
+     * operation.
+     * @return EmitEdge::DerivedFrom by default.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Must be reentrant: may be called concurrently.
+     * @par Requirements
+     * UR-SEG-11
+     */
+    virtual EmitEdge provenanceEdge() const;
 };
 /** @brief Shared ownership of an operation, as the catalog and pipeline hold it. */
 using OperationPtr = std::shared_ptr<Operation>;

@@ -246,6 +246,29 @@ std::vector<LayerId> resolveProvenanceLayers(const std::vector<OperationPtr>& op
     return layers;
 }
 
+// The edge each operation's provenance tags assert: its provenanceEdge() when it
+// produces objects, EmitEdge::DerivedFrom otherwise.
+std::vector<EmitEdge> resolveProvenanceEdges(const std::vector<OperationPtr>& operations) {
+    std::vector<EmitEdge> edges;
+    edges.reserve(operations.size());
+    for (const OperationPtr& op : operations) {
+        edges.push_back(op->producesObjects() ? op->provenanceEdge() : EmitEdge::DerivedFrom);
+    }
+    return edges;
+}
+
+// Whether some producer naming a provenance binding asserts no derived-from
+// edge with its tags, so they bind its objects for admission instead.
+bool resolveAdmitAtTag(const std::vector<OperationPtr>& operations, const std::vector<EmitEdge>& edges) {
+    for (size_t k = 0; k < operations.size(); ++k) {
+        if (operations[k]->producesObjects() && operations[k]->provenanceBinding() != nullptr &&
+            edges[k] != EmitEdge::DerivedFrom) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // An operation producing objects finds its seams on its own tile rect, which a
 // later operation's halo would grow: no operation with a halo may follow it.
 void checkNothingGrowsObjectTiles(const std::vector<OperationPtr>& operations) {
@@ -348,6 +371,8 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     std::vector<std::pair<std::string, LayerId>> auxiliaryLayers =
         inputs.auxiliaryLayers != nullptr ? *inputs.auxiliaryLayers : std::vector<std::pair<std::string, LayerId>>();
     std::vector<LayerId> provenanceLayers = resolveProvenanceLayers(operations, auxiliaryLayers, inputs.hasEdgeSink);
+    std::vector<EmitEdge> provenanceEdges = resolveProvenanceEdges(operations);
+    const bool admitAtTag = resolveAdmitAtTag(operations, provenanceEdges);
 
     // Bound auxiliary rasters: each declares at least one plane of a type with a size.
     for (const auto& auxiliary : *inputs.auxiliaries) {
@@ -651,6 +676,8 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                    levelRect,
                    region,
                    std::move(provenanceLayers),
+                   std::move(provenanceEdges),
+                   admitAtTag,
                    std::move(auxiliaryLayers)};
 }
 

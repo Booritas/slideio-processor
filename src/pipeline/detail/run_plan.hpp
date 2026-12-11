@@ -64,6 +64,13 @@ struct RunPlan {
     /// Per operation: the layer bound with the auxiliary raster its
     /// provenanceBinding() names; invalid when it produces no objects or names none.
     std::vector<LayerId> provenanceLayers;
+    /// Per operation: the edge its provenance tags assert, its provenanceEdge();
+    /// EmitEdge::DerivedFrom when it produces no objects.
+    std::vector<EmitEdge> provenanceEdges;
+    /// Whether a producer's tags bind its objects for admission without a
+    /// derived-from edge: true iff some producer names a provenance binding
+    /// and its provenanceEdge() is not EmitEdge::DerivedFrom.
+    bool admitAtTag;
     /// The layers bound with auxiliary rasters, by binding name: only the
     /// bindings made with a valid layer, names unique. What
     /// OperationContext::auxiliaryLayer() reads.

@@ -175,8 +175,9 @@ public:
      *
      * Operations read the layer through OperationContext::auxiliaryLayer(), and
      * a producer whose Operation::provenanceBinding() names @p name tags its
-     * objects with anchors on that layer, so the run asserts derived-from edges
-     * to objects of @p layer. The two-argument form binds without a layer.
+     * objects with anchors on that layer, so the run asserts the edges its
+     * Operation::provenanceEdge() names to objects of @p layer. The
+     * two-argument form binds without a layer.
      * @param name UTF-8 binding name, non-null and non-empty; copied.
      * @param source The source, or null to remove the binding of @p name, its
      * layer included.
@@ -378,10 +379,13 @@ public:
      *
      * With an edge sink bound, every object the object sink keeps that its
      * producer tagged (provenance not -1), when the producer names a
-     * provenance binding (Operation::provenanceBinding()), gets one
-     * derived-from edge: from the stored object to
+     * provenance binding (Operation::provenanceBinding()), gets the edge the
+     * producer's Operation::provenanceEdge() names, to the tagged object
      * ObjectId::fromAnchor(binding's layer, the tag unpacked from
-     * (y << 31) | x). The pairs are buffered during the run, outside the
+     * (y << 31) | x): EmitEdge::DerivedFrom, a derived-from edge from the
+     * stored object to the tagged one; EmitEdge::Contains, a parent edge with
+     * the tagged object as child and the stored object as parent;
+     * EmitEdge::NoEdge, none. The pairs are buffered during the run, outside the
      * memory budget (two 64-bit values each), and asserted on the calling
      * thread after @p sink is flushed and before the edge sink is, so an
      * edge never names an object the object sink has not flushed.
@@ -526,7 +530,9 @@ public:
     /**
      * @brief The derived-from edges the last run asserted for tagged objects.
      *
-     * One per tagged object the object sink kept, as runInto() describes.
+     * One per tagged object the object sink kept whose producer's
+     * Operation::provenanceEdge() is EmitEdge::DerivedFrom, as runInto()
+     * describes; parent edges are not counted.
      * Valid after runInto() or run(); 0 before the first run. Each run starts
      * from 0, and a run that failed leaves what it had asserted.
      * @return The count of asserted derived-from edges.

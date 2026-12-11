@@ -81,4 +81,8 @@ const char* Operation::provenanceBinding() const {
     return nullptr;
 }
 
+EmitEdge Operation::provenanceEdge() const {
+    return EmitEdge::DerivedFrom;
+}
+
 } // namespace slideio::processor

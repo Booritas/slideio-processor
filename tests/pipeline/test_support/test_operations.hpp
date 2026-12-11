@@ -304,6 +304,8 @@ private:
 /// i is below int parameter "tagged" (default: every run), and -1 after; a
 /// "provenance" of -1 (the default) tags none. provenanceBinding() is "raw",
 /// or null when bool parameter "untraced" is true (default false).
+/// provenanceEdge() is string parameter "edge": "DerivedFrom" (the default),
+/// "Contains" or "NoEdge"; any other spelling is an InvalidArgumentError.
 class TaggingOperation : public Operation {
 public:
     explicit TaggingOperation(const OperationParameters& parameters);
@@ -318,12 +320,14 @@ public:
     bool producesObjects() const override;
     bool finishesObjects() const override;
     const char* provenanceBinding() const override;
+    EmitEdge provenanceEdge() const override;
 
 private:
     OperationParameters parameters_;
     int64_t provenance_ = -1;
     int64_t tagged_ = -1;
     bool untraced_ = false;
+    EmitEdge edge_ = EmitEdge::DerivedFrom;
 };
 
 /// A factory whose declarations are read from a prototype operation built from
