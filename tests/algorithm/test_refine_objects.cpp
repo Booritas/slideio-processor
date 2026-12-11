@@ -12,6 +12,7 @@
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
 #include <algorithm/support/harness.hpp>
+#include <detail/refine_pieces.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
 #include <slideio/slideio/scene.hpp>
@@ -236,6 +237,52 @@ int32_t objectAnchoredAt(const std::vector<ObjectRecord>& objects, int64_t ancho
         }
     }
     return -1;
+}
+
+
+// A grid of piece labels spelt row by row, one digit per pixel.
+struct Grid {
+    int64_t width = 0;
+    int64_t height = 0;
+    std::vector<int32_t> labels;
+};
+
+Grid gridOf(const std::vector<std::string>& rows) {
+    Grid grid;
+    grid.height = static_cast<int64_t>(rows.size());
+    grid.width = static_cast<int64_t>(rows.front().size());
+    for (const std::string& row : rows) {
+        for (const char c : row) {
+            grid.labels.push_back(c - '0');
+        }
+    }
+    return grid;
+}
+
+// The exact distance from each pixel of @p mask (true for the object) to the
+// centre of the nearest pixel outside it, by brute force; everything beyond
+// the grid is outside.
+std::vector<float> bruteDistance(const std::vector<bool>& mask, int64_t width, int64_t height) {
+    std::vector<float> distance(mask.size(), 0.0f);
+    for (int64_t y = 0; y < height; ++y) {
+        for (int64_t x = 0; x < width; ++x) {
+            if (!mask[static_cast<size_t>(y * width + x)]) {
+                continue;
+            }
+            int64_t best = std::numeric_limits<int64_t>::max();
+            for (int64_t by = -1; by <= height; ++by) {
+                for (int64_t bx = -1; bx <= width; ++bx) {
+                    const bool inside = bx >= 0 && by >= 0 && bx < width && by < height &&
+                                        mask[static_cast<size_t>(by * width + bx)];
+                    if (!inside) {
+                        best = std::min(best, (bx - x) * (bx - x) + (by - y) * (by - y));
+                    }
+                }
+            }
+            distance[static_cast<size_t>(y * width + x)] = static_cast<float>(std::sqrt(static_cast<double>(best)));
+        }
+    }
+    return distance;
 }
 
 } // namespace
@@ -614,4 +661,181 @@ TEST(RefineObjects, ProvenanceTagIsTheRawAnchor) {
     for (const int64_t provenance : untagged.provenance) {
         EXPECT_EQ(provenance, -1);
     }
+}
+
+TEST(RefinePieces, SmallPieceJoinsTheLongestBoundaryNeighbour) {
+    // Piece 3 shares 5 pixel edges with piece 1 and 3 with piece 2.
+    Grid grid = gridOf({"111222", "113322", "113322", "111122"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 5), 2);
+    EXPECT_EQ(grid.labels, gridOf({"111222", "111122", "111122", "111122"}).labels);
+
+    // Piece 3 shares 2 edges with each: it joins piece 2, whose first pixel is
+    // earlier, though its label is higher; the pieces are then numbered in the
+    // order their first pixel is met.
+    grid = gridOf({"22311", "22311"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 3), 2);
+    EXPECT_EQ(grid.labels, gridOf({"11122", "11122"}).labels);
+
+    // Nothing below the minimum: only renumbered.
+    grid = gridOf({"22311", "22311"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 2), 3);
+    EXPECT_EQ(grid.labels, gridOf({"11233", "11233"}).labels);
+
+    // The smallest goes first: piece 4 (one pixel) joins piece 3, which then
+    // has 3 pixels and is no longer below the minimum of 3.
+    grid = gridOf({"111134", "111133", "222222"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 3), 3);
+    EXPECT_EQ(grid.labels, gridOf({"111122", "111122", "333333"}).labels);
+}
+
+TEST(RefinePieces, IsolatedSmallPieceStays) {
+    // Piece 2 touches no other piece: it stays, however small.
+    Grid grid = gridOf({"11100", "11102"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 5), 2);
+    EXPECT_EQ(grid.labels, gridOf({"11100", "11102"}).labels);
+
+    // Two small pieces touching only each other join, and the result stays.
+    grid = gridOf({"120", "000"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 5), 1);
+    EXPECT_EQ(grid.labels, gridOf({"110", "000"}).labels);
+
+    // No piece at all.
+    grid = gridOf({"000"});
+    EXPECT_EQ(detail::absorbSmallPieces(grid.labels.data(), grid.width, grid.height, 5), 0);
+}
+
+TEST(RefinePieces, NeckTestAcceptsThinNeckRejectsWideCut) {
+    // Two discs of radius 9 joined by a neck 2 pixels high, cut in the neck.
+    {
+        const int64_t width = 50;
+        const int64_t height = 21;
+        std::vector<bool> mask(static_cast<size_t>(width * height), false);
+        std::vector<int32_t> pieces(mask.size(), 0);
+        for (int64_t y = 0; y < height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                const bool inside = Disc{10, 10, 9}.contains(x, y) || Disc{39, 10, 9}.contains(x, y) ||
+                                    (y >= 10 && y <= 11 && x >= 19 && x <= 30);
+                mask[static_cast<size_t>(y * width + x)] = inside;
+                pieces[static_cast<size_t>(y * width + x)] = inside ? (x <= 24 ? 1 : 2) : 0;
+            }
+        }
+        const std::vector<float> distance = bruteDistance(mask, width, height);
+        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.85));
+        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.2));
+    }
+    // One disc of radius 9 cut through its centre: 2 x the median distance
+    // over the cut is 10, the narrower half 2 x 8.06, a ratio of 0.62.
+    {
+        const int64_t width = 21;
+        const int64_t height = 21;
+        std::vector<bool> mask(static_cast<size_t>(width * height), false);
+        std::vector<int32_t> pieces(mask.size(), 0);
+        std::vector<int32_t> whole(mask.size(), 0);
+        for (int64_t y = 0; y < height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                const bool inside = Disc{10, 10, 9}.contains(x, y);
+                mask[static_cast<size_t>(y * width + x)] = inside;
+                pieces[static_cast<size_t>(y * width + x)] = inside ? (x <= 10 ? 1 : 2) : 0;
+                whole[static_cast<size_t>(y * width + x)] = inside ? 1 : 0;
+            }
+        }
+        const std::vector<float> distance = bruteDistance(mask, width, height);
+        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.5));
+        EXPECT_FALSE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.6));
+        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 0.65));
+        EXPECT_TRUE(detail::neckTestPasses(pieces.data(), distance.data(), width, height, 1.0));
+        // One piece always passes.
+        EXPECT_TRUE(detail::neckTestPasses(whole.data(), distance.data(), width, height, 0.0));
+    }
+    // Two pieces that do not touch: no cut, which passes.
+    {
+        const Grid grid = gridOf({"11022"});
+        const std::vector<float> distance(5, 0.5f);
+        EXPECT_TRUE(detail::neckTestPasses(grid.labels.data(), distance.data(), grid.width, grid.height, 0.0));
+    }
+}
+
+TEST(RefineObjects, NeckTestKeepsASingleDiscWhole) {
+    // A disc with two bright centres 3 pixels apart, its samples falling from
+    // each centre without a plateau (radius 7): a watershed of its
+    // intensity gives two basins, cut across the middle.
+    std::vector<Shape> shapes(1);
+    shapes[0].discs = {{30, 30, 7}, {33, 30, 7}};
+    const Layout layout(70, 60, std::move(shapes));
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource discs = layout.selection({0});
+    const Rasters rasters{{"raw", &raw}, {"discs", &discs}};
+    const auto basins = [](double ratio) {
+        return RefineAction()
+            .select("discs")
+            .addOperation("segment.watershed", OperationParameters().setInt("minimumMarkerDistancePx", 2))
+            .maximumNeckRatio(ratio);
+    };
+    int64_t area = 0;
+    for (int64_t y = 0; y < 60; ++y) {
+        for (int64_t x = 0; x < 70; ++x) {
+            area += layout.shapeAt(x, y) == 0 ? 1 : 0;
+        }
+    }
+
+    // Every split accepted: two pieces.
+    const Tagged split = run(layout, defaults().addAction(basins(1.0)), rasters);
+    ASSERT_EQ(split.objects.size(), 2u);
+
+    // The cut is as wide as the halves: the disc is kept whole, as unrefined.
+    const Tagged kept = run(layout, defaults().addAction(basins(0.5)), rasters);
+    ASSERT_EQ(kept.objects.size(), 1u);
+    EXPECT_EQ(objectAnchoredAt(kept.objects, layout.anchor(0)), 0);
+    EXPECT_EQ(kept.provenance[0], layout.anchor(0));
+    EXPECT_EQ(measurement(kept.objects[0], "area"), static_cast<double>(area));
+    ts::expectSameObjects(run(layout, defaults(), rasters).objects, kept.objects, "kept whole");
+    ts::expectSameObjects(kept.objects, run(layout, defaults().addAction(basins(0.5)), rasters, 32).objects,
+                          "32-pixel tiles");
+}
+
+TEST(RefineObjects, MinimumPieceAreaAbsorbsSlivers) {
+    // The clump with a 3 x 3 knob on its right disc: the distance transform
+    // has a peak of its own there, which the watershed makes a third basin.
+    std::vector<Shape> shapes(1);
+    shapes[0].discs = {{80, 40, 12}, {98, 40, 12}};
+    shapes[0].rects = {{111, 39, 3, 3}};
+    const Layout layout(160, 100, std::move(shapes));
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource clumps = layout.selection({0});
+    const Rasters rasters{{"raw", &raw}, {"clumps", &clumps}};
+    int64_t area = 0;
+    for (int64_t y = 0; y < 100; ++y) {
+        for (int64_t x = 0; x < 160; ++x) {
+            area += layout.shapeAt(x, y) == 0 ? 1 : 0;
+        }
+    }
+    const auto areas = [](const Tagged& refined) {
+        std::vector<double> result;
+        for (const ObjectRecord& object : refined.objects) {
+            result.push_back(measurement(object, "area"));
+        }
+        std::sort(result.begin(), result.end());
+        return result;
+    };
+
+    const Tagged slivered = run(layout, defaults().addAction(splitAction("clumps")), rasters);
+    ASSERT_EQ(slivered.objects.size(), 3u);
+    const std::vector<double> before = areas(slivered);
+    EXPECT_LT(before[0], 30.0);
+
+    const RefineObjectsParameters absorbing = defaults().addAction(splitAction("clumps").minimumPieceAreaPx(30));
+    const Tagged absorbed = run(layout, absorbing, rasters);
+    ASSERT_EQ(absorbed.objects.size(), 2u);
+    const std::vector<double> after = areas(absorbed);
+    EXPECT_EQ(after[0] + after[1], static_cast<double>(area));
+    // The sliver joined one disc's piece; the other is as it was.
+    std::vector<double> intoFirst{before[2], before[0] + before[1]};
+    std::vector<double> intoSecond{before[1], before[0] + before[2]};
+    std::sort(intoFirst.begin(), intoFirst.end());
+    std::sort(intoSecond.begin(), intoSecond.end());
+    EXPECT_TRUE(after == intoFirst || after == intoSecond) << after[0] << ", " << after[1];
+    for (const int64_t provenance : absorbed.provenance) {
+        EXPECT_EQ(provenance, layout.anchor(0));
+    }
+    ts::expectSameObjects(absorbed.objects, run(layout, absorbing, rasters, 64).objects, "64-pixel tiles");
 }

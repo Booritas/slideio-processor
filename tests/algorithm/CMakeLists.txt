@@ -62,6 +62,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/histogram_threshold.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/measurement_finish.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/refine_pieces.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/ring_simplify.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/segment/detail/region_graph.cpp

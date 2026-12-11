@@ -10,6 +10,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/region_trace.cpp
     detail/ring_simplify.cpp
     detail/exact_distance.cpp
+    detail/refine_pieces.cpp
     detail/rgb_input.cpp
     detail/sample_codec.cpp
     detail/separable.cpp

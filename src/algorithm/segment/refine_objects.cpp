@@ -9,7 +9,9 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/exact_distance.hpp"
 #include "detail/measurement_finish.hpp"
+#include "detail/refine_pieces.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
 #include "detail/region_trace.hpp"
@@ -106,8 +108,19 @@ constexpr int64_t kPlaneMeanBytesPerPixel = 96;
 // the finishing sink's copy, as for segment.connected_components.
 constexpr int64_t kBytesPerTile = 16384;
 // Per pixel of one block: the input planes at the widest type, the chain's
-// label plane (4) and the pieces' labels (4).
-constexpr int64_t kBlockBytesPerPixel = kMaximumPlanes * kWidestSampleBytes + 4 + 4;
+// label plane (4) and the pieces' labels (4), and the larger of what the
+// absorption of small pieces and the neck test add, each freed before the
+// other runs. The absorption holds per piece its area, first pixel, parent and
+// number (24), its neighbour list's header (24) and at most two queue entries
+// (48, 96 with the queue's growth); per pair of 4-adjacent pixels of two pieces
+// (at most two per pixel) a pair while they are counted (16) and two neighbour
+// entries (64, 128 with growth): 24 + 24 + 96 + 16 + 128 = 288 when every
+// pixel is a piece of its own. The neck test holds the padded Byte mask (1),
+// the distance (4), the distance transform's column distances (2) and the cut
+// pixels' distances (8 with growth): 15, beneath the absorption's figure even
+// with the mask's border at the smallest block.
+constexpr int64_t kPiecesBytesPerPixel = 288;
+constexpr int64_t kBlockBytesPerPixel = kMaximumPlanes * kWidestSampleBytes + 4 + 4 + kPiecesBytesPerPixel;
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
@@ -552,7 +565,9 @@ public:
             if (action->chain.empty()) {
                 continue; // removed
             }
-            refine(context, *action, index, object, objectAt, mark, emitted);
+            if (refine(context, *action, index, object, objectAt, mark, emitted)) {
+                emitUnchanged(index, object);
+            }
         }
         // The parts are no longer needed: free them before tracing.
         std::vector<int32_t>().swap(parts);
@@ -668,8 +683,11 @@ private:
     }
 
     // Evaluates @p action's chain on the object's block and marks its pieces.
+    // Returns true, marking nothing, when the object is to be emitted
+    // unchanged instead: its pieces were absorbed into one, or the split
+    // failed the neck test.
     template <typename ObjectAt, typename Mark>
-    void refine(const OperationContext& context, const Action& action, int32_t index, const RawObject& object,
+    bool refine(const OperationContext& context, const Action& action, int32_t index, const RawObject& object,
                 const ObjectAt& objectAt, const Mark& mark, std::vector<Emitted>& emitted) const {
         const BlockView& in = context.input();
         const Rect64 halo = context.haloRectAtLevel();
@@ -736,8 +754,24 @@ private:
             pieces.data(), blockWidth, blockWidth, blockHeight, false, blockWidth * blockHeight, kName,
             [&](int64_t bx, int64_t by) { return chainLabel(bx, by) > 0 && inObject(bx, by); },
             [&](int64_t bx, int64_t by, int64_t nx, int64_t ny) { return chainLabel(bx, by) == chainLabel(nx, ny); });
-        // Absorption of small pieces and the neck test (action.minimumPieceAreaPx,
-        // action.maximumNeckRatio) apply here, between the pieces and their emission.
+        std::vector<int32_t>().swap(chainLabels);
+
+        // Small pieces are absorbed; a split absorbed into one piece, or
+        // failing the neck test, leaves the object as it was.
+        const int32_t found = pieces.empty() ? 0 : *std::max_element(pieces.begin(), pieces.end());
+        const int32_t pieceCount =
+            detail::absorbSmallPieces(pieces.data(), blockWidth, blockHeight, action.minimumPieceAreaPx);
+        if (found >= 2 && pieceCount == 1) {
+            return true;
+        }
+        if (pieceCount >= 2 && action.maximumNeckRatio < 1.0) {
+            const std::vector<float> distance = objectDistance(blockWidth, blockHeight, slideRect, context.level(),
+                                                               in.planeSourceChannel(0), inObject);
+            if (!detail::neckTestPasses(pieces.data(), distance.data(), blockWidth, blockHeight,
+                                        action.maximumNeckRatio)) {
+                return true;
+            }
+        }
 
         // Each piece's key: the packed level-0 corner of its first pixel; the
         // labels are numbered in the order their first pixel is met.
@@ -755,6 +789,31 @@ private:
             const int32_t piece = pieces[static_cast<size_t>((y - originY) * blockWidth + (x - originX))];
             return piece > 0 ? base + piece : 0;
         });
+        return false;
+    }
+
+    // The exact Euclidean distance transform of an object's own mask over its
+    // block of @p width x @p height pixels, inObject(bx, by) telling the
+    // object's pixels: per block pixel, the distance to the nearest pixel
+    // outside the object, at most maximumObjectSizePx. The mask is laid out
+    // with a background pixel around the block, so that the block's edge
+    // bounds the object as background does.
+    template <typename InObject>
+    std::vector<float> objectDistance(int64_t width, int64_t height, const Rect64& slideRect, int32_t level,
+                                      int32_t sourceChannel, const InObject& inObject) const {
+        const int64_t maskWidth = width + 2;
+        std::vector<uint8_t> mask(static_cast<size_t>(maskWidth * (height + 2)), 0);
+        for (int64_t by = 0; by < height; ++by) {
+            for (int64_t bx = 0; bx < width; ++bx) {
+                mask[static_cast<size_t>((by + 1) * maskWidth + bx + 1)] = inObject(bx, by) ? 1 : 0;
+            }
+        }
+        const BlockPlane plane{mask.data(), DataType::Byte, maskWidth, sourceChannel};
+        const BlockView view(maskWidth, height + 2, slideRect, level, &plane, 1);
+        std::vector<float> distance(static_cast<size_t>(width * height), 0.0f);
+        detail::exactDistance(view, 0, size_, 1, 1, width, height, reinterpret_cast<unsigned char*>(distance.data()),
+                              width * static_cast<int64_t>(sizeof(float)));
+        return distance;
     }
 
     std::string auxiliaryName_;
