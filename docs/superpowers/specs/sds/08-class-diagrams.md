@@ -1356,6 +1356,14 @@ classDiagram
         +finishObject(ObjectRecord, ObjectFinishContext) bool
         +finishesObjects() bool
         +provenanceBinding() cstr or null
+        +provenanceEdge() EmitEdge
+    }
+
+    class EmitEdge {
+        <<enumeration>>
+        DerivedFrom
+        Contains
+        NoEdge
     }
 
     class RunResolution {
@@ -1523,6 +1531,7 @@ classDiagram
     }
 
     Operation ..> OperationContext : apply
+    Operation ..> EmitEdge : provenanceEdge
     Operation *-- OperationParameters : parameters() lowers it back to a spec entry
     Operation ..> Halo
     Operation ..> ChannelArity
@@ -1861,8 +1870,12 @@ one `int64_t`, the packed anchor of the object an emitted object derives from.
 `ObjectRecord` has no such field, because it is stored and is part of the
 format. `Operation::provenanceBinding` names the auxiliary raster binding the
 tags refer to, `Pipeline::auxiliaryRaster` with a `LayerId` records the layer
-behind it, and `Pipeline::runInto` asserts the derived-from edges from a
-per-run buffer after the object flush (`05-pipeline.md` 5.1, 5.5, 5.7).
+behind it, and `Pipeline::runInto` asserts the edges from a
+per-run buffer after the object flush (`05-pipeline.md` 5.1, 5.5, 5.7). Which edge
+is the producer's `Operation::provenanceEdge`, an `EmitEdge`: a derived-from edge
+from the stored object to the tagged one (the default), a parent edge with the
+tagged object as child (`Contains`), or none (`NoEdge`); `OperationContext`
+is unchanged, the tag still being the `provenance` argument of `emitObject`.
 
 ### D.6.3 Block chains
 
@@ -2305,8 +2318,8 @@ library.
 `segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`,
 `PartitionSource`, `OversizeObjects`, `RefineAction` and the six parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
-`registerSegmentationOperations()` registers the six `segment.*` operations,
-and the catalog closes at twenty-nine (`06-algorithm.md` 6.10). There is no
+`registerSegmentationOperations()` registers the seven `segment.*` operations,
+and the catalog closes at thirty (`06-algorithm.md` 6.10). There is no
 measurement factory: the segmenters that see intensity take a
 `MeasurementSelection` and measure their own objects as each is finished, so
 `registerMeasurementOperations()` registers nothing (`06-algorithm.md` 6.8).

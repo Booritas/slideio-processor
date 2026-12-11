@@ -148,7 +148,7 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
   regions touching across a seam stay apart. The segmenters measure at most
   three channels besides the one they segment. The catalog closes at
   twenty-four operations (it grew by two in requirements 0.14: the distance
-  transform and hole filling; it has since grown to twenty-nine, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
+  transform and hole filling; it has since grown to thirty, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
   (`OperationContext::sourceInput()`), not planes earlier steps transformed.
   **Delivered** as PR #15 (merged 2026-11-19).
 - **Plan C review follow-up** — the PR #15 review findings deferred to one PR

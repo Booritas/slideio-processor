@@ -257,6 +257,19 @@ public:
     // provenance tags of the operation's objects refer to, or null when it
     // tags none (or ignores the tags). Constant for the life of the operation.
     virtual const char* provenanceBinding() const;                    // nullptr
+
+    // Object-producing operations only: the edge the tags assert (below);
+    // read when provenanceBinding() is not null. Constant for the life of
+    // the operation.
+    virtual EmitEdge provenanceEdge() const;                          // DerivedFrom
+};
+
+// The edge a producer's provenance tags assert. A tag is the packed anchor of
+// an object on the layer bound with provenanceBinding().
+enum class EmitEdge : int32_t {
+    DerivedFrom,  // a derived-from edge from the stored object to the tagged one
+    Contains,     // a parent edge with the tagged object as child, the stored one its parent
+    NoEdge        // nothing asserted; the tag still binds the stored object for admission
 };
 using OperationPtr = std::shared_ptr<Operation>;
 ```
@@ -541,7 +554,8 @@ neighbourhood operation unmasked exactly where seam correctness matters.
 object-producing operation may tag each object or fragment it emits with the
 packed anchor (`ObjectId::anchorPacked()`) of the primitive object it derives
 from, or -1 for none, and the run carries the tag to the stored object and
-asserts the derived-from edge (5.5, *Derived-from edges*). `emitObject(record,
+asserts the edge the producer names, a derived-from edge unless it says
+otherwise (5.5, *Derived-from edges*, *Parent edges and admission at the tag*). `emitObject(record,
 provenance)` emits a whole object with a tag, beside the sink; the six-argument
 `emitSeamFragment` tags a fragment, and the five-argument form passes -1. The
 tag is not a field of `ObjectRecord`, which is stored and part of the format:
@@ -553,11 +567,15 @@ join key, since the operation that produced them is wrong (5.7).
 
 The operation names the binding its tags refer to through
 `provenanceBinding()`, null by default (`segment.refine_objects` returns its
-`auxiliaryName`, and null when its `derivedFromEdges` is false). The run resolves it to
+`auxiliaryName`, and null when its `derivedFromEdges` is false;
+`segment.expand_cells` always returns its `nuclei`). The edge the tags assert is
+`provenanceEdge()`, `EmitEdge::DerivedFrom` by default
+(`segment.refine_objects`); `segment.expand_cells` returns `Contains` with its
+`containsEdges` parameter (the default) and `NoEdge` without. The run resolves it to
 a layer once, at validation, through `Pipeline::auxiliaryRaster`'s recorded
 layer, and `OperationContext::auxiliaryLayer(name)` returns the same layer to
-an operation that needs it. The `Operation` vtable grew by this one appended
-virtual; there are no published binaries.
+an operation that needs it. The `Operation` vtable grew by these two appended
+virtuals; there are no published binaries.
 
 **Edges and annotations are not filtered.** The framework's ownership and
 restriction filters (5.5) apply to `objectSink()` only; what an operation hands
@@ -1067,7 +1085,9 @@ public:
     int64_t keptWholeObjectCount() const noexcept;
     int64_t oversizeObjectCount() const noexcept;
     /// The derived-from edges the last run asserted for tagged objects, one per
-    /// tagged object the object sink kept; 0 before the first run, reset by each.
+    /// tagged object the object sink kept whose producer's provenanceEdge() is
+    /// DerivedFrom; 0 before the first run, reset by each. Parent edges are not
+    /// counted here (the store counts them, `EdgeStore::parentEdgeCount()`).
     int64_t provenanceEdgeCount() const noexcept;
 
     int32_t levelCount() const;
@@ -1712,8 +1732,10 @@ tagged objects (below) the edges they imply are asserted between the object
 flush and the edge flush.
 
 **Derived-from edges.** For every object the run stores whose tag is not -1
-and whose producer names a provenance binding, the finishing sink records the
-pair (stored id, tag) in a per-run buffer, and `runInto` asserts, after the
+and whose producer names a provenance binding and does not declare
+`EmitEdge::NoEdge`, the finishing sink records the
+pair (stored id, tag) in a per-run buffer, and `runInto` asserts, for a producer
+of the default `EmitEdge::DerivedFrom` (the others follow below), after the
 object sink's flush and before the edge sink's,
 `edgeSink()->assertDerivedFrom(stored id, ObjectId::fromAnchor(provenance layer,
 tag))`, the tag unpacked as `(y << 31) | x`. Exactly the objects the run stores
@@ -1728,6 +1750,38 @@ it. With no edge sink (a `Pipeline` built directly) nothing is recorded.
 storage-side validity of an edge (a semantic target layer other than the pixel
 layer, an undropped primitive source) is `StageRunner`'s gate (4.4), and a
 direct caller with an edge sink gets storage's own refusal at the flush.
+
+**Parent edges and admission at the tag.** The two kinds of edge above are the
+default, `EmitEdge::DerivedFrom`. A producer's `provenanceEdge()` can name
+another, and `runInto` branches on it per layer when it empties the buffer:
+
+| `provenanceEdge()` | What the run asserts for a stored tagged object | Counted by |
+|---|---|---|
+| `DerivedFrom` | `assertDerivedFrom(stored, tagged)` | `provenanceEdgeCount()` |
+| `Contains` | `assertParent(tagged, stored)`: the tagged object is the child, the stored one its parent | the store's `parentEdgeCount()` |
+| `NoEdge` | nothing; the producer's objects are not buffered at all | nothing |
+
+A `NoEdge` tag still reaches the finishing step and the object sink and still
+binds the object for admission (below); the producer asserts no edge for a cell
+layer that is not a proper ancestor of the tagged layer, which the gate (4.4)
+would refuse for `Contains`. `segment.expand_cells` is the first producer to
+name `Contains`: its tag is the nucleus's anchor and its stored object the
+cell, so the nucleus becomes a child of its cell.
+
+**Admission at the tag.** The ownership and restriction filters judge an
+object by its own anchor (`TileObjectFilter::admits`). A cell's own anchor is
+not its nucleus's, and a restriction must admit a cell exactly when it admits
+its nucleus, so the plan decides once, in `RunPlan::admitAtTag`, whether the
+run judges tagged objects by their tags: true when some object-producing
+operation names a provenance binding and its `provenanceEdge()` is not
+`DerivedFrom`. The decision is plan-wide, not per operation, and it applies to
+every tagged object of the run: with it, `TileObjectFilter` admits an object
+whose tag is not -1 by the tag's anchor (the tile rect must hold it, then the
+ROI, the polygon and the mask test it), and an untagged object by its own. A
+run with only derived-from producers keeps the rule above unchanged. An object
+the filter dropped is never buffered, so each stored cell gets one parent edge,
+from the nucleus whose anchor the owning tile holds, and a restriction that
+admits the nucleus admits the cell and its edge together.
 
 **Seam merging inside a run.** When any operation of the chain produces
 objects, the executor's run owns a `SeamMerger` (5.7) for that run and routes

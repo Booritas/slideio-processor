@@ -1172,8 +1172,9 @@ public:
      * six-argument emitSeamFragment()) tags each with the packed anchor of an
      * object on the layer bound with this auxiliary raster
      * (Pipeline::auxiliaryRaster() with a layer). A run with an edge sink
-     * (Pipeline::edgeSink()) asserts one derived-from edge per tagged object
-     * it stores, from the stored object to the tagged one, and its validate()
+     * (Pipeline::edgeSink()) asserts the edge provenanceEdge() names per
+     * tagged object it stores (by default a derived-from edge from the stored
+     * object to the tagged one), and its validate()
      * refuses a producer naming a binding the run has not bound with a layer.
      * Without an edge sink nothing is asserted or checked: the binding may be
      * unbound or bound without a layer, and the tags are ignored. When null, the

@@ -211,8 +211,9 @@ nearest seed pixel. Cell growth needs which seed. The detail function
 `labelledDistance(operationName, seeds, maximum, origin, size, outDistance, outLabel)`
 runs the same two-pass envelope algorithm carrying, per output pixel, the seed pixel
 that realised the minimum, and reads its label from the seed raster. Ties between
-seeds at equal distance go to the lower packed anchor, which is what makes the
-assignment independent of the order seeds are visited (A1). Working set is the
+seeds at equal distance go to the seed pixel with the smaller column, then the smaller
+row, which is what the envelope walk gives and what makes the assignment independent
+of the order seeds are visited (A1). Working set is the
 distance transform's plus one `int64` per pixel of the row envelope.
 
 ### 4.5 Compartment measurement names: `algorithm/measure/measure.hpp`
@@ -223,7 +224,7 @@ Three new measurement names per plane and compartment, the compartments being
 | Name | Unit | Meaning |
 |---|---|---|
 | `nucleus.area`, `cytoplasm.area` | SquarePixels | level-0 pixels of the compartment; `area` stays the cell's |
-| `nucleus.fraction` | Dimensionless | `nucleus.area / area` |
+| `nucleus.fraction` | Dimensionless | `nucleus.area / (nucleus.area + cytoplasm.area)`, a ratio of pixel counts: at a non-integer level scale the polygon's `area` drifts from the compartments' pixel sum by O(perimeter) and `nucleus.area / area` could exceed 1 |
 | `nucleus.plane.<i>.mean`, `cytoplasm.plane.<i>.mean`, `cell.plane.<i>.mean` | Intensity | mean of input plane `i` over the compartment |
 
 A `cytoplasm.*` mean is absent, not zero, when `cytoplasm.area` is 0 (A3). `<i>` is
@@ -252,8 +253,9 @@ pixels at that level, like every other operation's (`maximumDistancePx`,
 `maximumObjectSizePx`); a caller converts from micrometres with the scene's pixel
 size and the level scale, as the bindings' examples do, so the `Operation` contract
 and the run plan, which sum halos before the run is resolved, stay as they are.
-Halo: `maximumNucleusSizePx + 2 * radiusPx`, declared through the existing halo
-mechanism.
+Halo: `2 * maximumNucleusSizePx + 2 * radiusPx`, declared through the existing halo
+mechanism (twice the size, so an oversize competitor cut by the halo edge is judged
+as at every other tile size, 5.3).
 
 ### 5.2 What one tile does
 
@@ -291,17 +293,28 @@ A pixel's owner depends only on seeds with a pixel within `radius` of it. Every
 pixel of a cell owned by this tile is within `radius` of its nucleus, whose box lies
 within `maximumNucleusSize` of an anchor in the tile rect, so the pixel is within
 `maximumNucleusSize + radius` of the rect, and any competing seed pixel within
-`maximumNucleusSize + 2 * radius`. That is the halo, so every competition a tile
-decides for a cell it owns sees the same seeds whatever the tile size. A competing
-nucleus cut by the halo edge contributes only pixels beyond that bound, which cannot
-win. The limit raster is read over the same rect. Ties are broken by anchor (4.4).
+`maximumNucleusSize + 2 * radius`. The halo is `2 * maximumNucleusSize + 2 * radius`,
+so every competition a tile decides for a cell it owns sees the same seeds whatever
+the tile size. A competing nucleus cut by the halo edge contributes only pixels beyond
+the seed bound, which cannot win, but its bounding box is judged too: a competitor cut
+by a halo of only `maximumNucleusSize + 2 * radius` could look eligible in one tiling
+and oversize in another, whereas with twice the size in the halo a nucleus that can
+influence a tile's pixels is seen whole in that tile's halo or already shows a side
+over the cap, so it is judged the same at every tile size. The limit raster is read
+over the same rect. Ties are broken by the seed pixel's position, the smaller column
+then the smaller row (4.4).
 
 ### 5.4 Memory and validation
 
-Declared working set per halo pixel: the seed raster (8 B), two distance planes
-(4 B each), the label plane (8 B), the limit plane (1 B) and the component scratch
-(4 B), 29 B, plus the per-cell sums (three compartments by the plane count, 16 B
-each). `validate()` refuses a radius or size below 1, an empty `nuclei` name, and a
+Declared working set: 509 B per halo pixel (`kBytesPerPixel`): the nuclei's hash
+map (96), tracing and emission as `segment.watershed` declares them (288), per
+region its chosen flag, tag and cell index (13) and the two compartments' sums per
+cell (2 x 56); the growth's arrays are freed before tracing. The meter measures up
+to 456.3 B per halo pixel in the worst case (every pixel its own nucleus). The
+declaration bounds tile concurrency and the memory budget: at radius 10 and size 120
+with 256-px tiles the halo'd side is 776 px, about 306 MB declared per tile, a figure
+dominated by numerous tiny cells. A cell is at most `maximumNucleusSizePx + 2 *
+radiusPx` across. `validate()` refuses a radius or size below 1, an empty `nuclei` name, and a
 `limit` name equal to `nuclei`; the gate refuses `containsEdges` when the target
 layer is not a proper ancestor of the nuclei layer (4.3). Binding faults (no raster under `nuclei`, a
 content other than `ObjectAnchor`) surface on the run's first tile, as the

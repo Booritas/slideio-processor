@@ -1142,25 +1142,49 @@ to.
 
 When a stage's operation names a provenance binding
 (`Operation::provenanceBinding()`, `05-pipeline.md` 5.1) and tags its objects,
-the run asserts one derived-from edge per stored tagged object, and storage
-accepts such an edge only from an object of a semantic layer other than the
-pixel layer to an object of an undropped primitive layer (`03-storage.md` 3.6).
+the run asserts, per stored tagged object, the edge the operation's
+`provenanceEdge()` names (`05-pipeline.md` 5.5): by default a derived-from edge,
+which storage accepts only from an object of a semantic layer other than the
+pixel layer to an object of an undropped primitive layer (`03-storage.md` 3.6);
+for `EmitEdge::Contains`, a parent edge with the tagged object as child, which
+storage accepts only between two semantic layers where the parent's is a proper
+ancestor of the child's; for `EmitEdge::NoEdge`, none.
 The edges are asserted at the end of the run, so a stage storage would refuse
 late is refused at the gate instead, in `prepare()` after `validate()` and
 before anything is written: the runner maps the binding to its layer through
 the definition and throws `InvalidArgumentError`, naming the stage, the
 operation and the binding, when the binding is not one of the stage's layer
 rasters (`validate()` checks that only with an edge sink bound, and the runner
-binds its `EdgeWriter` after the gate), and otherwise, naming the operation,
+binds its `EdgeWriter` after the gate; the text is `stage "<stage>": operation
+"<operation>" tags objects with binding "<binding>", which is not a layer
+raster`, whatever the edge), and otherwise judges the edge kind, naming the operation,
 the binding, the provenance layer and the operation's target layer (the run
-plan's, which `validate()` resolved), unless the provenance layer is primitive
-and not dropped and that target layer is semantic and not the pixel layer. What
-the stage's other producers write is not judged: a primitive layer another
+plan's, which `validate()` resolved):
+
+- **`DerivedFrom`:** the provenance layer must be primitive and not dropped
+  ("the provenance layer is not an undropped primitive layer, so its
+  derived-from edges cannot be stored"), and the target layer semantic and not
+  the pixel layer ("is not a semantic layer, so its derived-from edges cannot
+  be stored").
+- **`Contains`:** the provenance layer must be semantic, not the pixel layer
+  and not dropped ("the tagged layer is not an undropped semantic layer, so its
+  parent edges cannot be stored"), the target layer semantic and not the pixel
+  layer ("is not a semantic layer, so its parent edges cannot be stored"), and
+  the target layer a proper ancestor of the provenance layer ("is not a proper
+  ancestor of layer ..., so its parent edges cannot be stored"), the checks
+  `EdgeWriter::assertParent` makes. A cell layer is therefore declared above
+  the nucleus layer.
+- **`NoEdge`:** nothing beyond the binding being a layer raster; no edge is
+  stored.
+
+What the stage's other producers write is not judged: a primitive layer another
 operation writes stores no derived-from edges. The check lives here and not in
 `Pipeline::validate()` because the pipeline module has no layer kinds (a
 `LayerId` carries none) and the runner holds the `LayerRegistry`. An operation
 that switches tagging off through its `derivedFromEdges` parameter (false) is
-not checked and may refine a semantic layer without lineage; with no edge sink
+not checked and may refine a semantic layer without lineage (`segment.expand_cells`
+with `containsEdges` false still names its binding and is checked as `NoEdge`);
+with no edge sink
 (a `Pipeline` built directly) nothing is recorded and nothing checked, and one
 with an edge sink keeps storage's refusal at the flush.
 
@@ -1177,7 +1201,8 @@ dangerous one.
 `EdgeWriter`, read after the flushes, so they count what was committed. Both
 are 0 before `run()` and after a failed run. `derivedEdges()` is the
 pipeline's `provenanceEdgeCount()` (`05-pipeline.md` 5.5), the derived-from
-edges asserted for tagged objects, a part of `edgesAsserted()`; it is 0 before
+edges asserted for tagged objects, a part of `edgesAsserted()` (the parent
+edges of `Contains` tags count in `edgesAsserted()` only); it is 0 before
 `run()` and after a failed run, and each run reports its own. `truncatedObjects()` is the
 pipeline's `truncatedObjectCount()` (SDS 05, 5.5), the objects operations dropped
 as truncated, read after the run; it is 0 before `run()` and after a failed run,
