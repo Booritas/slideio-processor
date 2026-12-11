@@ -43,7 +43,9 @@ struct IntensityPartial {                  // POD, exempt from pimpl per C-2
     double  sumOfSquares;
     double  minimum;
     double  maximum;
-    int32_t channel;
+    int32_t channel;                       // a scene channel; a negative value
+                                           // -(i + 1) names input plane i
+                                           // (MeasurementKind::PlaneMean, 6.8)
 };
 
 /// What the framework tells an operation about the run when it finishes one
@@ -52,6 +54,9 @@ struct ObjectFinishContext {               // POD, exempt from pimpl per C-2
     double  pixelSizeMicrons;              // level-0 pixel size; 0 when unknown
     int32_t level;                         // the run's analysis level
     double  levelScale = 1.0;              // the analysis level's scale, level-0 pixels per level pixel
+    int64_t provenance = -1;               // packed anchor of the object this one derives
+                                           // from, as the operation tagged it; -1 untagged
+    int64_t joinKey = 0;                   // the key its seam fragments joined under; 0 whole
 };
 
 class OperationContext {
@@ -156,6 +161,23 @@ public:
     void emitSeamFragment(const Polygon& fragment, LayerId layer,
                           const IntensityPartial* partials, int32_t partialCount,
                           int64_t joinKey);
+    /// As above, tagged with the object the region derives from: its packed
+    /// anchor (`ObjectId::anchorPacked()`), or -1 for none, which is what the
+    /// other forms pass. Every fragment of one object must carry the same tag.
+    void emitSeamFragment(const Polygon& fragment, LayerId layer,
+                          const IntensityPartial* partials, int32_t partialCount,
+                          int64_t joinKey, int64_t provenance);
+
+    /// Emits a whole object with its provenance, as `objectSink()->emit(record)`
+    /// would, the tag travelling beside the record (`ObjectSink::emitTagged`,
+    /// 1.9) with join key 0. Filtered as any emitted object is. Throws
+    /// `InternalError` when the run has no object sink.
+    void emitObject(const ObjectRecord& record, int64_t provenance);
+
+    /// The layer the raster bound under `name` draws (`Pipeline::auxiliaryRaster`
+    /// with a layer, 5.5), or an invalid id when nothing was bound under that
+    /// name or it was bound without a layer.
+    LayerId auxiliaryLayer(const char* name) const noexcept;
 };
 
 /// What validate() has laid out when it gives an operation its one chance to
@@ -221,6 +243,11 @@ public:
     // Whether finishObject may change or discard an object; when false the
     // run passes the operation's objects on without calling it.
     virtual bool finishesObjects() const;                             // true
+
+    // Object-producing operations only: the auxiliary raster binding the
+    // provenance tags of the operation's objects refer to, or null when it
+    // tags none (or ignores the tags). Constant for the life of the operation.
+    virtual const char* provenanceBinding() const;                    // nullptr
 };
 using OperationPtr = std::shared_ptr<Operation>;
 ```
@@ -229,7 +256,8 @@ using OperationPtr = std::shared_ptr<Operation>;
 called concurrently on different tiles, and `finishObject` concurrently from
 the threads evaluating tiles and merging fragments. `OperationContext` is
 ThreadConfined, one per tile. **Requirements:** UR-EXT-1 to UR-EXT-4,
-UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-2, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-10.
+UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-2, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-10,
+UR-SEG-11.
 
 This is the public extension interface, and built-in operations use it with no
 privileged access to internals (UR-EXT-2). Its acceptance criterion is that at
@@ -397,7 +425,11 @@ false discards the object, counted in the run's `droppedByFilter` counter.
 `ObjectFinishContext` carries what the operation cannot know from the record
 alone: the level-0 pixel size, the analysis level and that level's scale
 (`levelScale`, level-0 pixels per level pixel; 1.0 by default, so an aggregate
-initialiser written before the field existed means level 0). The default returns
+initialiser written before the field existed means level 0), and, appended
+after it, the object's `provenance` (the tag its producer gave it, -1 when
+untagged) and `joinKey` (the key its seam fragments were merged under, 0 for an
+object emitted whole), so a finishing step can see both. The struct is built by
+the framework only. The default returns
 true and changes nothing, so an operation that emits finished measurements itself is
 unaffected. An operation whose `finishesObjects()` returns false declares that
 it has no finishing step: the framework reads it once per producer, when it
@@ -495,6 +527,28 @@ It covers the **halo** rect rather than the tile rect, because that is the
 region `input()` spans. A mask stopping at the tile edge would leave a
 neighbourhood operation unmasked exactly where seam correctness matters.
 
+**Provenance: an object that derives from another (UR-SEG-11).** An
+object-producing operation may tag each object or fragment it emits with the
+packed anchor (`ObjectId::anchorPacked()`) of the primitive object it derives
+from, or -1 for none, and the run carries the tag to the stored object and
+asserts the derived-from edge (5.5, *Derived-from edges*). `emitObject(record,
+provenance)` emits a whole object with a tag, beside the sink; the six-argument
+`emitSeamFragment` tags a fragment, and the five-argument form passes -1. The
+tag is not a field of `ObjectRecord`, which is stored and part of the format:
+it travels beside the record through the tile filter and the finishing step
+(`ObjectSink::emitTagged`, `01-core.md` 1.9) and is handed to `finishObject()`
+in the `ObjectFinishContext`. The merger carries it with each fragment; fragments
+of one object must agree, and a disagreement is an `InternalError` naming the
+join key, since the operation that produced them is wrong (5.7).
+
+The operation names the binding its tags refer to through
+`provenanceBinding()`, null by default (`segment.refine_objects` returns its
+`auxiliaryName`, and null when its `derivedFromEdges` is false). The run resolves it to
+a layer once, at validation, through `Pipeline::auxiliaryRaster`'s recorded
+layer, and `OperationContext::auxiliaryLayer(name)` returns the same layer to
+an operation that needs it. The `Operation` vtable grew by this one appended
+virtual; there are no published binaries.
+
 **Edges and annotations are not filtered.** The framework's ownership and
 restriction filters (5.5) apply to `objectSink()` only; what an operation hands
 to `edgeSink()` or `annotationSink()` is passed on as made. An operation must
@@ -531,10 +585,14 @@ both are measured by one formula, and since `algorithm` compiles against
 public headers only, the formula is public. It sets `area` from
 `Polygon::area()` in `SquarePixels` and `perimeter` from
 `Polygon::perimeter()` in `Pixels`, both in level-0 pixels, and for each
-partial with a positive count, in `Intensity`: `intensity.<channel>.mean` =
-sum / count, `intensity.<channel>.stddev` =
+partial with a positive count and a channel of 0 or more, in `Intensity`:
+`intensity.<channel>.mean` = sum / count, `intensity.<channel>.stddev` =
 √max(0, sumOfSquares / count − mean²) (population), `intensity.<channel>.min`
-and `intensity.<channel>.max`. A partial with count 0 contributes nothing.
+and `intensity.<channel>.max`; for a partial with a positive count and a
+**negative** channel, which carries the operation's input plane −channel − 1
+rather than a scene channel (`MeasurementKind::PlaneMean`, `06-algorithm.md`
+6.8), only `plane.<−channel − 1>.mean` = sum / count, in `Intensity`. A partial
+with count 0 contributes nothing.
 Partials of one channel must already be combined — counts and sums added,
 minimum and maximum taken — and a repeated channel throws
 `InvalidArgumentError`, as do a negative count and null partials with a
@@ -940,6 +998,13 @@ public:
     /// a direct caller passes its own or none. Callable more than once with
     /// different names; the same name twice replaces.
     Pipeline& auxiliaryRaster(const char* name, TileRasterSource*);
+    /// As above, recording the layer whose objects the raster draws, so
+    /// operations can read it (`OperationContext::auxiliaryLayer`, 5.1) and a
+    /// producer whose `provenanceBinding()` names `name` tags its objects with
+    /// anchors on that layer. `StageRunner` passes `rasterLayerAt(i)` for every
+    /// `readsLayerAsRaster` (4.4). The two-argument form binds without a layer;
+    /// a null source removes the binding and its layer.
+    Pipeline& auxiliaryRaster(const char* name, TileRasterSource*, LayerId layer);
 
     /// The run's restriction to the objects of some region, resolved one
     /// tile at a time (`01-core.md` 1.9). Borrowed, may be null, must
@@ -985,6 +1050,9 @@ public:
     /// independent of the tile size;
     /// 0 before the first run.
     int64_t droppedPixelCount() const noexcept;
+    /// The derived-from edges the last run asserted for tagged objects, one per
+    /// tagged object the object sink kept; 0 before the first run, reset by each.
+    int64_t provenanceEdgeCount() const noexcept;
 
     int32_t levelCount() const;
     Rect64  rect(int32_t level) const;
@@ -1169,7 +1237,8 @@ mis-specified stage fails in seconds rather than hours. Each failure is an
    measures intensity throws `InvalidArgumentError` for more than three
    measured planes besides the one it segments, and tissue detection
    `ChannelArityError` for other than three (`06-algorithm.md` 6.7).
-8. Target layers (below), then the layout of objects (below).
+8. Target layers (below), then the layout of objects (below), then provenance
+   bindings (below).
 9. Every bound auxiliary raster declares at least one plane of a type with a
    size; otherwise the message names its binding. An auxiliary that would
    fail on its first tile is refused here instead.
@@ -1195,6 +1264,14 @@ the layer, or "no target layer" when none was named.
 operation author never resolves a layer name and the same operation object
 behaves identically whether a stage or a direct caller ran it. Operations that
 do not produce objects are not consulted.
+
+**Provenance bindings.** A producer whose `provenanceBinding()` (5.1) is not
+null needs that binding bound to an auxiliary raster **with a layer**
+(`auxiliaryRaster(name, source, layer)`), the layer its tags' anchors lie on;
+otherwise `validate()` throws `InvalidArgumentError` naming the operation and
+the binding. The layer is resolved once and kept for the run. The *kinds* of the
+layers are not checked here: a `LayerId` carries none, and the pipeline module
+does not depend on storage. `StageRunner` checks them (`04-workspace.md` 4.4).
 
 **One producer per layer.** Two operations producing objects that resolve to
 the same layer are refused, "the operation and operation X both target layer
@@ -1610,7 +1687,27 @@ concurrently from the run's worker threads, so every implementation bound to
 a run must be ThreadSafe; the internal sink of `run` counts atomically for the
 same reason. Edge and annotation emissions pass through no filter (5.1).
 `runInto` flushes the object, edge, annotation and raster sinks, once each and
-in that order, after every worker has stopped, and only on success (5.9).
+in that order, after every worker has stopped, and only on success (5.9). With
+tagged objects (below) the edges they imply are asserted between the object
+flush and the edge flush.
+
+**Derived-from edges.** For every object the run stores whose tag is not -1
+and whose producer names a provenance binding, the finishing sink records the
+pair (stored id, tag) in a per-run buffer, and `runInto` asserts, after the
+object sink's flush and before the edge sink's,
+`edgeSink()->assertDerivedFrom(stored id, ObjectId::fromAnchor(provenance layer,
+tag))`, the tag unpacked as `(y << 31) | x`. Exactly the objects the run stores
+get an edge: anchored in their tile, admitted by the restriction, kept by the
+finisher. The reason for a buffer is that `EdgeWriter` commits batches on its
+own and checks endpoints at commit, while `ObjectWriter` batches
+independently, so an edge asserted from a worker would find its derived object
+still pending and roll the batch back. The buffer holds 16 bytes per stored
+tagged object, outside the memory budget, and a cancelled or failed run discards
+it. With no edge sink (a `Pipeline` built directly) nothing is recorded.
+`provenanceEdgeCount()` reports how many edges the last run asserted; the
+storage-side validity of an edge (a semantic target layer other than the pixel
+layer, an undropped primitive source) is `StageRunner`'s gate (4.4), and a
+direct caller with an edge sink gets storage's own refusal at the flush.
 
 **Seam merging inside a run.** When any operation of the chain produces
 objects, the executor's run owns a `SeamMerger` (5.7) for that run and routes
@@ -1963,7 +2060,7 @@ public:
     /// Joins only fragments of its layer and join key (5.1).
     void addFragment(int64_t tileIndex, const Polygon&, LayerId,
                      const IntensityPartial* partials, int32_t partialCount,
-                     int64_t joinKey = 0);
+                     int64_t joinKey = 0, int64_t provenance = -1);
 
     /// Reports that a tile is finished. Components all of whose bordering
     /// tiles have completed are merged and emitted to `sink` immediately,
@@ -1985,7 +2082,7 @@ public:
 ```
 
 **Thread-safety:** ThreadSafe. **Requirements:** **UR-SEG-3**, UR-QA-2,
-UR-QA-3.
+UR-QA-3, UR-SEG-11.
 
 This is the component that decides whether the library is correct or merely
 plausible. UR-SEG-3 is identified in the requirements as the hardest
@@ -2055,6 +2152,14 @@ spill record (below) does not carry it.
 Joining is union-find; which fragment represents a component never reaches
 the output, because identity comes from the merged object's anchor
 (decision 8).
+
+**Provenance.** A fragment may carry the tag of the object it derives from
+(5.1), and the merged object is emitted with it through
+`ObjectSink::emitTagged()`; an object whose tag is -1 and whose key is 0 is
+emitted untagged, as before. Like the join key, the tag waits with its
+component and is not part of the spill record. Fragments that join with
+different tags are an `InternalError` naming the join key: the fragment is
+recorded, but the run cannot continue.
 
 ### When an object closes
 
@@ -2641,3 +2746,138 @@ imported library's RPATH suffices. *Changed 2026-11-26:* the tests used to get
 the directory on `PATH` through a `cmake -E env` `TEST_LAUNCHER` with discovery
 at test time (`PRE_TEST`), which ran every test through two cmake.exe
 processes; two runs at once made cmake.exe fail to start (0xc0000142).
+
+
+## 5.12 Block chains — `pipeline/block_chain.hpp`
+
+```cpp
+struct BlockInputs {                       // plain value; every pointer borrowed
+    const BlockView* input = nullptr;      // the planes at the level, over rectAtLevel
+    const BlockView* sourceInput = nullptr;// what operations measure; null reads as input
+    Rect64  rectAtLevel{0, 0, 0, 0};       // the block's rect in level coordinates
+    int32_t level = 0;                     // the pyramid level it was read at
+    double  levelScale = 1.0;              // level-0 pixels per level pixel
+    double  pixelSizeMicrons = 0.0;        // level-0 pixel size; 0 when unknown
+};
+
+class BlockChain {                         // pimpl; copies share the operations
+public:
+    static BlockChain fromJson(const char* operationsJson);   // a spec's "operations"
+    BlockChain();                                             // empty: evaluates to nothing
+    BlockChain& add(const char* name, const OperationParameters&);
+
+    void validate(DataType inputType, int32_t planeCount) const;
+
+    bool    empty() const noexcept;
+    int32_t size() const noexcept;
+    Halo    halo() const;                                     // the steps' halos, summed
+    DataType outputType(DataType inputType) const;
+    int32_t outputPlaneCount(int32_t planeCount) const;
+    bool    producesObjects() const noexcept;
+
+    int64_t workingSetBytesPerPixel(DataType inputType, int32_t planeCount) const;
+    int64_t workingSetBytesPerCall() const;
+
+    void evaluate(const BlockInputs&, BlockView& out,
+                  const CancellationToken&) const;
+    std::string toJson() const;
+};
+```
+
+**Thread-safety:** ThreadCompatible to build; once built, const members may be
+called concurrently as far as the operations allow, as the tile evaluator calls
+an operation's `apply` concurrently on different tiles. **Requirements:**
+UR-SEG-11, UR-EXT-3, UR-ALG-4.
+
+`BlockChain` holds an ordered list of catalog operations and evaluates them on
+an in-memory block as if the block were a whole level seen by one tile. It
+exists for `segment.refine_objects` (`06-algorithm.md` 6.7), which segments the
+inside of one stored object with a chain the caller declared (UR-SEG-11), and it
+is public engine API because an operation in `algorithm` must not reach
+`pipeline/detail`; it is also the natural home for any later per-object or
+per-region evaluation. It has no scene, no tiling and no budget: the caller owns
+the block and declares its size.
+
+**Construction.** `fromJson` reads the `operations` array of a `PipelineSpec`
+(5.4), `[{"name": ..., "parameters": {...}}, ...]`, in the spec's own spelling,
+and `add` appends one `(name, OperationParameters)` pair; each operation is
+created through `OperationCatalog::create`, so a name the catalog does not know
+or parameters its factory refuses are `InvalidArgumentError`, prefixed
+`BlockChain:` and, for an element of the array, naming its index. An empty
+array, a non-array and an element without a name or without an object of
+parameters are refused, and so is a member repeated within an element. The
+default constructor makes an empty chain, which is allowed and evaluates to
+nothing. `toJson()` writes the chain back in the spelling `fromJson` reads.
+
+**What `validate` refuses.** It applies the rules of `Pipeline::validate()`
+(5.5) that make sense without a scene, step by step, and each refusal is an
+`InvalidArgumentError` prefixed `BlockChain: step k (name):` with the step's
+index and operation (`ErrorContext::operationName` names it too):
+
+- an operation that `needsGlobalContext()`: its statistic would be per object,
+  which a block evaluated on its own does not give (a follow-up if wanted). This
+  excludes `segment.multiresolution`;
+- an operation whose factory is not deterministic
+  (`OperationCatalog::isDeterministic()`): a refinement must give the same
+  pieces at every tile size, and the chain is re-evaluated per tile;
+- an operation that produces objects anywhere but last, or one that does not
+  write the region label plane. The planes are `segment.connected_components`
+  and `segment.watershed`, a catalog check by name, extended when another
+  segmenter writes the plane; a chain that is not empty must end in one;
+- a type an operation does not accept (`OperationCatalog::supportedTypes()`),
+  the type contract between neighbours, a `Joint` operation declaring uniform
+  types receiving mixed ones, an output type without a size, and a negative halo
+  or a sum of halos that does not fit `int32`;
+- a plane count below one.
+
+No raster is bound inside a chain (the context has no auxiliaries), so a
+`segment.watershed` whose markers come from an auxiliary raster passes
+`validate` and fails when it is first evaluated, with the watershed's own
+refusal that its binding names no raster; it cannot be used in a chain. An
+empty chain passes.
+
+**What `evaluate` does.** It runs the steps in order on the calling thread, as
+the tile evaluator runs a chain over a tile that is the whole level: the block
+is the level and the tile, samples beyond it read as zero, and each step sees
+the halo the later steps need. `BlockInputs` carries the input planes at the
+level, the source planes operations measure (`OperationContext::sourceInput`),
+the block's rect at the level, the level, the level scale and the pixel size.
+Each step gets an `OperationContext` built the way the tile evaluator builds it
+(through the internal `OperationContextAccess`), a `PerChannel` operation one per
+plane, with no mask, no auxiliary raster, null edge and annotation sinks, a
+discarding object sink and a discarding seam-fragment callback: a segmenter
+emits a fragment for any region touching its buffer's edge, level boundary or
+not, and with a zero-halo chain every piece touches it, so what a caller
+consumes is the label plane and both the fragments and the records are
+discarded. `out` receives the last step's output; for a segmenter, its `Int32`
+label plane, each pixel's 1-based index among the regions it labelled, 0
+elsewhere, written by `apply()` before the operation's own finishing step runs.
+A region the segmenter's `minimumAreaPx` would discard is therefore still
+labelled; size rules belong to the caller. Cancellation is checked before each
+step. `evaluate` does not validate the chain; the caller has done so for the
+types it will use. It throws `InvalidArgumentError` for a null or empty input,
+a view whose size is not the block's, or an `out` that does not hold the last
+step's planes over the block, and an empty chain returns at once leaving `out`
+untouched.
+
+**Memory.** `workingSetBytesPerPixel(type, planes)` bounds the bytes
+`evaluate` holds per pixel of the block grown by `halo()`: the copy of the input
+grown by the halo, which lives through the chain as every step's source, plus
+the largest step's figure, its operation's `workingSetBytesPerLevelPixel()` (a
+negative declaration counts as 0) and the bytes per pixel of the planes it reads
+and writes; the last step's output is counted although it is the caller's `out`.
+`workingSetBytesPerCall()` is the largest `workingSetBytesPerTile()` of the
+steps, which run one after another, counted once per evaluation. Both saturate
+at the `int64` maximum. The caller owns the block it hands in and the output it
+receives, adds them, and multiplies the per-pixel figure by the block grown by
+`halo()`; `segment.refine_objects` does so for its per-tile scratch
+(`06-algorithm.md` 6.7).
+
+Verified by `tests/pipeline/test_block_chain.cpp`
+(`BlockChain.FromJsonAndToJsonRoundTrip`, `BlockChain.ValidationRefusals`,
+`BlockChain.WorkingSetFollowsTheSteps`, `BlockChain.PixelChainEqualsOneTilePipeline`,
+`BlockChain.SegmenterWritesLabelsForEveryRegionIncludingEdgeTouching`,
+`BlockChain.WatershedOnABlockLabelsTwoBasins`,
+`BlockChain.CancellationBetweenOperations`, `BlockChain.EmptyChainEvaluatesToNothing`,
+`BlockChain.EvaluateRefusesAMismatchedOutput`); the header is compiled on its own by
+`tests/pipeline/header_check/check_block_chain.cpp`.

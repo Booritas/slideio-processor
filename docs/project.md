@@ -148,7 +148,7 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
   regions touching across a seam stay apart. The segmenters measure at most
   three channels besides the one they segment. The catalog closes at
   twenty-four operations (it grew by two in requirements 0.14: the distance
-  transform and hole filling; it has since grown to twenty-seven, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
+  transform and hole filling; it has since grown to twenty-nine, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
   (`OperationContext::sourceInput()`), not planes earlier steps transformed.
   **Delivered** as PR #15 (merged 2026-11-19).
 - **Plan C review follow-up** — the PR #15 review findings deferred to one PR
@@ -553,6 +553,29 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
     configuration of the
     [analysis-resolution note](superpowers/specs/2026-10-13-analysis-resolution.md)
     §5; until then a derived seed scale is reported by the pipeline only.
+- [Object refinement](superpowers/specs/2026-12-10-object-refinement-design.md)
+  — revisiting the objects an earlier stage stored: a stage selects them by an
+  `ObjectQuery` (a measurement bound, a label, a region) and replaces each one
+  no larger than a declared size by what a chain of operations segments inside
+  it, none, one or several, each result linked to its source by the derived-from
+  relation (UR-SEG-11, requirements 0.23). **Decided** by the design, with
+  [its plan](superpowers/plans/2026-12-10-object-refinement.md). It ships as
+  `segment.refine_objects` and `pixel.distance_weight`, the catalog's
+  twenty-eighth and twenty-ninth operations, and extends the framework in four
+  places: a layer read as a raster through a query
+  (`StageDefinition::readsLayerAsRaster` with an `ObjectQuery`, recorded in the
+  stage record's `query` key, rasterised through `makeFilteredObjectSource`);
+  a provenance tag on emitted objects that becomes a derived-from edge, which
+  `StageRunner` checks against the layer kinds before writing; `BlockChain`, a
+  chain of catalog operations evaluated on an in-memory block; and the opt-in
+  measurement kind `PlaneMean`, `plane.<i>.mean` over a segmenter's input
+  planes. **Implemented** on `feat/object-refinement` (2026-12-11), not yet
+  merged.
+  - **Follow-up: bindings.** `reads_layers_as_raster` taking an `ObjectQuery`,
+    an action helper that spells the `actions` JSON, and a third stage in
+    `examples/nucleus_segmentation.py`, after the library merges.
+  - **Follow-up: merge action.** Joining two raw objects that are fragments of
+    one nucleus (SDS 06 §6.10).
 - [Label rasters as geometry](superpowers/specs/2026-10-11-label-raster-geometry.md)
   — whether objects should be stored as an id-filled raster in HDF5 instead of
   polygons. Yes as a persisted companion to the object table: the anchor raster

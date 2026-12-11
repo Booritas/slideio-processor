@@ -142,6 +142,7 @@ the operation and the parameter.
 | | `kernelSize` | int | 0 | odd, 1 to 1025, or 0 to derive it from `sigma` |
 | `pixel.median_blur` | `kernelSize` | int | 3 | odd, 3 to 255 |
 | `pixel.distance_transform` | `maximumDistancePx` | int | 32 | 1 to 4096 |
+| `pixel.distance_weight` | `maximumDistancePx` | int | 64 | 1 to 4096 |
 | `pixel.fill_holes` | `maximumHoleSizePx` | int | 32 | 1 to 4096 |
 | | `maximumHoleAreaPx` | int | absent (no area limit) | at least 1 when given |
 | `pixel.remove_large_objects` | `maximumObjectSizePx` | int | 32 | 1 to 4096 |
@@ -164,7 +165,7 @@ the operation and the parameter.
 | | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels |
 | | `maximumAreaPx` | int | 0 (unbounded) | at least 0; when not 0, at least `minimumAreaPx` |
 | | `extractHoles` | bool | true | |
-| | `measurements` | string | every `MeasurementKind` | `MeasurementKind` spellings separated by commas, without spaces (`"Area,Perimeter"`); empty selects none |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` | `MeasurementKind` spellings separated by commas, without spaces (`"Area,Perimeter"`); empty selects none |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.contours` | `includeHoles` | bool | true | |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
@@ -173,7 +174,7 @@ the operation and the parameter.
 | | `minimumMarkerDistancePx` | int | 5 | 1 to `maximumMarkerSpacingPx` |
 | | `maximumMarkerSpacingPx` | int | 32 | 1 to 1073741823, so the halo 2 · spacing + 1 fits an `int32_t`; with `unreachedForeground` `"Drop"`, 1 to 536870911, so the halo 4 · spacing + 1 does |
 | | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels |
-| | `measurements` | string | every `MeasurementKind` | as `segment.connected_components` |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | | `minimumMarkerValue` | double | absent: every local maximum is a marker | finite; only with `"LocalMaxima"`; absent rather than a default so that existing recorded configurations are unchanged |
 | | `unreachedForeground` | string | absent: `"Fail"` | a `WatershedUnreached` spelling, `"Fail"` or `"Drop"`; recorded only when `"Drop"`, so a Fail operation's bag is what it was before the parameter existed |
@@ -196,8 +197,25 @@ the operation and the parameter.
 | | `seedScalePx` | int | 0: derived when the run is validated | 0 (`"InternalWatershed"` only) or 1 to `maximumMarkerSpacingPx` |
 | | `maximumMarkerSpacingPx` | int | 64 | 1 to 536870911, the bound `segment.watershed` sets with `"Drop"` |
 | | `minimumRegionSizePx` | int | 0: no check | at least 0; when above 0, at least the resolved `seedScalePx` |
-| | `measurements` | string | every `MeasurementKind` | as `segment.connected_components` |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
+| `segment.refine_objects` | `auxiliaryName` | string | `""` | not empty: the binding of the raw layer's unfiltered `ObjectAnchor` raster |
+| | `maximumObjectSizePx` | int | 64 | 1 to 4096: the declared size; an object whose bounding box is wider or higher is oversize; the halo is this plus the largest action chain's |
+| | `oversizeObjects` | string | `"Keep"` | an `OversizeObjects` spelling, `"Keep"`, `"Drop"` or `"Fail"`: pass an oversize object through unchanged, leave it out, or fail the run naming the operation, the anchor and the size |
+| | `actions` | string | `"[]"` | a JSON array of actions, applied in order, the first whose selection names an object being the one applied; empty passes every object through; spelt below |
+| | `derivedFromEdges` | bool | true | tag emitted objects with their raw object's anchor, so the run asserts a derived-from edge for each; false emits untagged objects, for a raw layer that is semantic |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components`; the pieces are measured by this operation, never by a chain's segmenter |
+| | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels, applied by the finisher to every emitted object |
+| | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
+
+An action of `segment.refine_objects` is one element of the `actions` array:
+
+| Action key | Type | Default | Range and meaning |
+|---|---|---|---|
+| `select` | string | required | not empty: a selection binding, an `ObjectAnchor` raster of the raw layer bound through a query (`04-workspace.md` 4.2) |
+| `operations` | array | `[]` | a `BlockChain` (`05-pipeline.md` 5.12) in the pipeline spec's spelling; empty removes the object |
+| `minimumPieceAreaPx` | int | 0 | at least 0, level pixels: a smaller piece is absorbed into the neighbour it shares the longest 4-boundary with |
+| `maximumNeckRatio` | double | 1 | 0 to 1: with two or more pieces, the object is kept whole unless every cut passes the neck test (6.7); 1 switches the test off |
 
 The range of the histogram thresholds (`pixel.threshold_otsu` and the two like it) is the one exception to completeness: the three
 range keys are present only when the operation was created with a range, since
@@ -254,16 +272,18 @@ beside it saying which buffers it counts:
 | `pixel.gaussian_blur`, `pixel.sobel`, `pixel.scharr`, `pixel.laplacian` | the tile's values as doubles (and one more pass's for a derivative that sums two) and the separable filter's row of samples and ring of row sums, one pass at a time | the allocator's overhead on those buffers |
 | `pixel.median_blur` | one sort key per pixel on the module's own path; the backend's destination and bordered copy on the `Byte` path | the larger of the window's copy (grows with the kernel's area) and the backend's per-column histograms on the `Byte` path |
 | `pixel.distance_transform` | the module's own two passes, all metered: the column distances of the tile's rows as `uint16`, at most 2 bytes per pixel of the halo'd rect, and two rows of the rect's width (the running column distances, `uint16`, and the envelope's columns, `int64`), at most 10 / (2 · `maximumDistancePx` + 1) bytes per pixel; no backend buffer | the three vectors' allocator blocks |
+| `pixel.distance_weight` | the distance transform's figure (the row above) plus one `float` per pixel (4) as headroom, the distance being written into the output plane and weighed in place; so 2 + ⌈10 / (2 · `maximumDistancePx` + 1)⌉ + 4 | the three vectors' allocator blocks |
 | `pixel.fill_holes` | the module's own labelling, all metered: per pixel of the halo'd rect the `Byte` state mask (1) and the queue of one component's pixel indices as `int32` (4), 5 bytes; no backend buffer | the two vectors' allocator blocks |
 | `pixel.remove_large_objects` | the module's own labelling, all metered: per pixel of the halo'd rect the `Byte` state mask (1) and the queue of one component's pixel indices as `int32` (4), 5 bytes; no backend buffer | the two vectors' allocator blocks |
 | `pixel.bilateral_filter` | the plane as doubles and the tile's values | the allocator's overhead on those buffers |
 | `pixel.canny` | the edge and suppression maps, the derivatives of every row, the one stack of edge pixels and the backend's magnitude and Sobel rows, all from the backend's single stripe of rows | the kernel-sized parts of the magnitude rows and of Sobel's filter, the kernels and bookkeeping, whatever the tile |
 | `pixel.morph_erode`, `pixel.morph_dilate`, `pixel.morph_open`, `pixel.morph_close` | the larger of the float path's two copies of the plane and the integer path's ring buffer, rows and the backend's destination | the larger of the float path's element offsets and the integer path's filter engine (grows with the element's size) |
-| `segment.connected_components` | 192: the union-find parents, the traced rings, the region table and the objects emitted inside the call (the tile filter's and the finisher's copies included), one intensity partial per object and measured plane for at most three measured planes | 16384: one object's record and its finished copy with every measurement, and the small arrays of a tile with few objects |
+| `segment.connected_components` | 192: the union-find parents, the traced rings, the region table and the objects emitted inside the call (the tile filter's and the finisher's copies included), one intensity partial per object and measured plane for at most three measured planes; with `PlaneMean` selected, 96 more, one more partial (48) per object and input plane, up to four, at most N / 2 objects | 16384: one object's record and its finished copy with every measurement, and the small arrays of a tile with few objects |
 | `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096 |
-| `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail) | 16384 |
+| `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail). With `PlaneMean` selected, 192 more: one more partial (48) per basin and input plane, up to four, every tile pixel its own basin at worst | 16384 |
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
-| `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
+| `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells. With `PlaneMean` selected, 192 more, as for `segment.watershed` | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
+| `segment.refine_objects` | 328 per pixel of the halo'd tile (`maximumObjectSizePx` plus the largest action chain's halo on every side): the tracer, flood and emission as `segment.watershed` declares them (288), the emitted entries (32 with the vector's slack) and their provenance tags (8), the grouping of the raw objects' parts being freed before tracing. With `PlaneMean` selected, 192 more, as for `segment.watershed`. The meter measures at most 285 per halo'd pixel (298 per tile pixel, MSVC) on adversarial inputs at `maximumObjectSizePx` 3, every pixel its own object with three measured planes, and at most 422 with `"Area,PlaneMean"` | 16384, plus, when an action has a chain, one block at a time: (*S* + 2*h*)² pixels × 320 bytes (the input planes at the widest type, the chain's label plane and the pieces' labels, and the larger of the absorption's and the neck test's scratch), plus (*S* + 4*h*)² pixels × the chain's per-pixel figure, plus the chain's `workingSetBytesPerCall()` once, for *S* = `maximumObjectSizePx` and *h* the largest action chain's halo (below) |
 
 The catalog's parameter-free figures for `segment.tissue_detect` (`accumulatedStateBytes`, `workingSetBytesPerTile`, the supported types and the plane count) describe the default, brightfield operation; a run uses the figures of its own instance. Those of `segment.multiresolution` describe the default bag, whose seed scale of 0 is not yet derived: the factory evaluates `accumulatedStateBytesOver()` at a seed scale of 1, the most seeds a level can hold.
 
@@ -514,7 +534,7 @@ OperationPtr makeClose(const StructuringElement&, int32_t iterations);
 ```
 
 **Requirements:** UR-PIX-3, UR-PIX-4, UR-EXT-3, UR-QA-2, UR-IMG-11, UR-ALG-6,
-UR-ALG-8.
+UR-ALG-8, UR-SEG-11.
 
 Every one of these is a neighbourhood operation whose halo derives from its
 parameters, and the framework supplies exactly the declared border context so
@@ -744,6 +764,33 @@ the breakpoints in `float`, which picks the wrong parabola for long distances in
 contexts thousands of pixels wide (an error of one to three in the squared
 distance, depending on the context column, so on the tiling, from a maximum of
 about 1024 up), and the module took the computation over.
+
+### Distance weight
+
+`pixel.distance_weight` multiplies a plane by how deep inside its own
+foreground each pixel lies: `out = in · min(edt(foreground(in)), maximum)`,
+where `edt` is the exact Euclidean distance transform of `pixel.distance_transform`
+(a pixel is foreground when its sample is neither 0 nor NaN, the distance is to
+the centre of the nearest background pixel, and everything beyond the level is
+background) and `maximum` is `maximumDistancePx`, 1 to 4096, default 64. A
+background pixel gives 0, and so does a NaN sample, since NaN times a background
+pixel's 0 would not be 0; a negative sample keeps its sign. It is PerChannel,
+accepts every input type and writes `Float32`. It is the surface the spike
+behind `segment.refine_objects` flooded, a density combined with depth, and
+it serves a watershed in an action's chain on any plane; outside an action it is
+an ordinary chain operation (6.7).
+
+**Why it is exact at any tile size.** As for the distance transform: the halo
+is the clamp, `Halo::uniform(maximumDistancePx)`, so every tile sees the same
+`min(d, maximum)`, and the product is taken per pixel from the same sample.
+Tiled output is bitwise equal to one tile. The working set is the distance
+transform's plus one `float` per pixel (6.2).
+
+Verified by `tests/algorithm/test_distance_weight.cpp`
+(`DistanceWeight.EqualsPlaneTimesBruteForceDistance`,
+`DistanceWeight.NaNGivesZeroAndNegativeKeepsItsSign`,
+`DistanceWeight.TiledEqualsSingleTile`, `DistanceWeight.ParametersAndRefusals`) and,
+for the declared working set, `WorkingSetFilter.DistanceWeightDeclarationBoundsTheMeasuredPeak`.
 
 ### Hole filling
 
@@ -1150,6 +1197,40 @@ public:
     MultiresolutionParameters& targetLayer(const char*);
 };
 OperationPtr makeMultiresolutionSegmentation(const MultiresolutionParameters&);
+
+enum class OversizeObjects : int32_t {
+    Keep,   // an object wider or higher than maximumObjectSizePx is emitted unchanged
+    Drop,   // it is left out
+    Fail    // it fails the run, naming the operation, the anchor and the size
+};
+
+/// One action of segment.refine_objects: a selection and what to do with an
+/// object it selects. Spelt in the operation's `actions` JSON (6.2).
+class RefineAction {
+public:
+    RefineAction();
+    RefineAction& select(const char* binding);                        // required
+    RefineAction& addOperation(const char* name, const OperationParameters&);
+    RefineAction& minimumPieceAreaPx(int64_t);                        // 0
+    RefineAction& maximumNeckRatio(double);                           // 1
+};
+
+/// segment.refine_objects — Joint over one to three planes of one type, every
+/// input type, halo maximumObjectSizePx plus the largest action chain's halo,
+/// one Int32 plane, writes objects tagged with the raw object each derives from.
+class RefineObjectsParameters {
+public:
+    RefineObjectsParameters();
+    RefineObjectsParameters& auxiliaryName(const char*);              // required
+    RefineObjectsParameters& maximumObjectSizePx(int32_t);            // 64
+    RefineObjectsParameters& oversizeObjects(OversizeObjects);        // Keep
+    RefineObjectsParameters& addAction(const RefineAction&);          // none
+    RefineObjectsParameters& derivedFromEdges(bool);                  // true
+    RefineObjectsParameters& minimumAreaPx(int64_t);                  // 0
+    RefineObjectsParameters& measurements(const MeasurementSelection&); // standard()
+    RefineObjectsParameters& targetLayer(const char*);
+};
+OperationPtr makeRefineObjects(const RefineObjectsParameters&);
 ```
 
 Each parameters class is pimpl'd with the full copy and move set; a
@@ -1157,7 +1238,7 @@ moved-from object may only be assigned to or destroyed, and a setter or
 factory given one throws `InvalidArgumentError`.
 
 **Requirements:** UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6,
-UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-STG-4, UR-STG-10.
+UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-STG-4, UR-STG-10.
 
 **The target layer is named, never passed as a `LayerId`.** An earlier draft
 took `LayerId target` as a constructor argument on each of these factories,
@@ -1296,7 +1377,7 @@ to the tile, not an object's identity. `segment.tissue_detect` writes one
 its own tile rect, so a run in which an operation with a halo follows one of
 these is refused (`05-pipeline.md` 5.5).
 
-### The five operations
+### The six operations
 
 **`segment.connected_components`** labels the foreground of plane 0 under
 `connectivity`, `EightConnected` by default because nuclei touch at corners
@@ -1318,6 +1399,10 @@ subsection describes it.
 **`segment.multiresolution`** partitions tissue into homogeneous regions at a
 chosen scale (UR-SEG-9); its own subsection, after the watershed's, describes
 it.
+
+**`segment.refine_objects`** replaces objects an earlier stage stored, selected
+by what is known about them, by what a chain of operations segments inside each
+(UR-SEG-11); its own subsection, after the multiresolution's, describes it.
 
 **`segment.tissue_detect`** marks a pixel as tissue when its HSV saturation,
 (max − min) / max over its three samples in any order, exceeds
@@ -2108,6 +2193,234 @@ boundaries, and the seed scale is the declared bound on the precision the
 output can reach. It adds no multi-pass stage: the iteration lives inside
 `finalizeAccumulation()`.
 
+### `segment.refine_objects`
+
+The operation behind UR-SEG-11. An earlier stage stored a layer of **raw**
+objects, say the basins of a watershed, with measurements. Some of them are
+wrong in a way those measurements show: pale blobs that are not nuclei, clumps
+that are two nuclei. A refinement stage revisits the selected ones with the
+pixels under them and replaces each by what a caller-declared chain segments
+inside it: nothing, one object or several. It is Joint over one to three input
+planes of one type, accepts every type, writes one `Int32` plane (each tile
+pixel's 1-based index among the tile's emitted objects, 0 elsewhere, as the
+other segmenters write it) and produces objects. Its input planes are what the
+stage's chain prepared (for H&E, blurred hematoxylin and eosin density from
+`pixel.stain_deconvolution` and `pixel.gaussian_blur`; for fluorescence, a
+blurred nuclear channel), and an action's chain receives all of them. The scene
+channels behind input planes 0 to 2 are measured for the intensity kinds, at
+most three, as `segment.connected_components` measures its planes 1 to 3, except that
+here plane 0 is an ordinary input: the plane-cap refusal ("takes one to three
+planes ... the input has N") is `Pipeline::validate()`'s and names the actual
+count. Nothing with a halo may follow it in the chain, the rule
+`Pipeline::validate()` already applies to every producer.
+
+**Raw objects and selections.** The raw objects come from the raster bound under
+`auxiliaryName`, which must be `LayerRasterContent::ObjectAnchor` of the raw
+layer (`Int64`, -1 where no object covers) read through the unfiltered binding.
+A raw object in a tile's context is the set of context pixels inside the level
+that hold one anchor value, whatever `mask()` says of them: as for every
+operation a restriction never alters pixels, only emission (`05-pipeline.md`
+5.5), so an object straddling an ROI edge is refined on its whole pixel set and
+its pieces are then kept or dropped by their anchors, which is also what the
+whole-image reference of the tests computes. Its pixels are 4-connected by
+construction except where the rasterisation at a coarse level separates them
+(below). A **selection** is another `ObjectAnchor` raster of the same layer,
+bound through a query (`04-workspace.md` 4.2), so that which objects it holds
+is the store's answer; a raw object is in a selection when the selection raster
+holds its anchor at the object's anchor pixel (the anchor is a pixel of the
+object, so the two rasters agree there). The operation itself knows nothing of
+measurements or layers.
+
+**What one tile does.** For each raw object with at least one pixel in the tile
+rect:
+
+1. *Extent.* The object is **oversize** when any of its pixels lies on a side of
+   the context that is inside the level, or its bounding box in the context
+   exceeds `maximumObjectSizePx` in width or height. By `oversizeObjects`:
+   `"Keep"` emits it unchanged (step 6, the whole object as the one piece),
+   `"Drop"` emits nothing, `"Fail"` throws `InvalidArgumentError` naming the
+   operation, the anchor and the size. An object touching the level's edge is
+   bounded by the level, as its rasterisation is, so every tile agrees.
+2. *Select.* The first action, in order, whose selection raster holds the
+   object's anchor at its anchor pixel applies. With none, the object is
+   emitted unchanged.
+3. *Block.* The object's bounding box grown by the action chain's halo. The
+   block's planes are the input planes under the object's own pixels and the
+   type's zero (background) everywhere else, so a neighbour never influences an
+   outcome. The chain is evaluated on the block, as its own level, by
+   `BlockChain` (`05-pipeline.md` 5.12).
+4. *Pieces.* An empty chain gives no pieces. Otherwise the pieces are the
+   4-connected parts of (the chain's label plane ∩ the object's pixels): each
+   part is a piece of its own, even where the segmenter gave two parts one
+   label, and two labels meeting are two pieces; pixels the segmenter left at 0
+   belong to no piece. A piece below `minimumPieceAreaPx` is absorbed into the
+   neighbouring piece sharing the longest 4-boundary with it (the smallest
+   piece first, ties to the piece whose first pixel is earlier in row-major
+   order, and to the neighbour whose first pixel is earlier), until none
+   remains; a piece with no neighbour is kept. When two or more pieces were
+   found and absorption leaves one, the object is kept whole, emitted
+   unchanged. With two or more pieces left and `maximumNeckRatio` below 1 the
+   neck test (below) runs, and failing it keeps the object whole.
+5. *Outcome.* No pieces: the object is removed and nothing is emitted. One or
+   more: each piece is emitted in step 6. A chain that labels only part of the
+   object leaves the rest unassigned; the pieces are what it labelled, which is
+   the replace case.
+6. *Emit.* Each piece, or the whole object, is traced by the shared tracer into
+   rings, mapped to level 0, measured and emitted: whole when it does not touch
+   the tile rect's edge, otherwise as seam fragments. Only pixels of the tile
+   rect are traced; the context beyond it serves the decision alone. The
+   pieces are measured by this operation over their own pixels, never by a
+   chain's segmenter, whose `measurements` is ignored (one measurement plan per
+   stored layer). Holes are the rasterisation's: the pieces keep them and the
+   finisher's plan removes hole rings unless `Holes` is selected, as for every
+   segmenter.
+
+**Join keys and provenance.** The join key of a **piece** is the packed level-0
+corner of its first pixel in row-major order of the level, `(y << 31) | x`,
+which every tile computes alike and which differs between pieces and between
+objects (the pixel sets of different raw objects are disjoint). The join key of
+an object emitted **unchanged** (no action, an oversize object kept, a split
+that failed the neck test or was absorbed into one piece) is its raw anchor, as
+the watershed keys anchor-seeded basins: an oversize object reaches beyond the
+context, so no tile can compute a first pixel for it, and the anchor is in the
+raster under every tile. The two schemes never collide, a raw object being
+emitted either as pieces or unchanged, never both. With `derivedFromEdges` (the
+default) every emitted object carries its raw object's anchor as its
+provenance (`OperationContext::emitObject`, the six-argument
+`emitSeamFragment`, `05-pipeline.md` 5.1) and `provenanceBinding()` names
+`auxiliaryName`, so the run asserts one derived-from edge from each stored
+object to its raw object (`05-pipeline.md` 5.5). A raw object rasterised at a
+coarse level into several 4-connected parts is emitted part by part, each traced
+on its own: under the raw anchor key when unchanged (the parts never touch, and
+the merger joins only fragments with overlapping contact on a seam line, so
+they stay separate objects with one provenance in the tiled run and in the
+whole-image reference alike) and under the piece rule when refined (the block
+holds every part and the chain labels them as it labels anything else). The
+operation reports no counter of its own for removed, kept-whole or oversize
+objects in this version; a raw object with no derived object was removed.
+
+**The neck test.** Let *d* be the exact Euclidean distance transform of the
+object's own mask (every pixel outside the object background), after small
+pieces are absorbed. A piece's **width** *W* is 2 × the maximum of *d* within the
+piece. For two 4-adjacent pieces *i* and *j* the **cut length** *L* is the smaller
+of two counts: the pixels of *i* 4-adjacent to a pixel of *j*, and the pixels of
+*j* 4-adjacent to a pixel of *i*. The split is accepted when, for every pair of
+adjacent pieces, *L* ≤ `maximumNeckRatio` × min(*W*<sub>i</sub>, *W*<sub>j</sub>), the narrower
+of the two widths. One piece, or pieces of which no two touch, pass; a ratio of 1
+switches the test off and accepts every split. For example, a disc of radius 9
+cut through its centre has a cut of 17 against a narrower half about 16 wide
+and is kept whole at 0.85, while two such discs joined by a neck 2 pixels high
+pass at ratios down to about 0.1. The test is per pair, not over the whole cut
+set at once. A first draft took 2 × the median of *d* over the cut pixels as the
+neck width; along a cut the median of the object's distance transform measures
+about half the cut's length, so overlapping discs could never fail at the
+default 0.85 and the intent, an object narrower at the cut than its narrowest
+piece, was lost. The distance is computed over the block with a background pixel
+around it, clamped at `maximumObjectSizePx`.
+
+**Why it is exact at any tile size.** The halo is *S* + *h*, with *S* =
+`maximumObjectSizePx` and *h* the largest action chain's halo. For a tile pixel
+in a raw object of bounding box at most *S*, every pixel of the object lies
+within Chebyshev distance *S* − 1 of it and the object's block within *S* + *h* − 1,
+so the block lies inside the context clear of its border: every tile holding any
+of the object's pixels sees the same pixel set, the same selection rasters
+under it and the same plane values (the chain ahead has its own halo), and
+steps 2 to 5 are functions of those alone, with every tie broken by level
+coordinates and the block chain deterministic by the catalog's contract
+(`BlockChain` refuses a nondeterministic operation). An object of larger extent
+either shows its full bounding box, exceeding *S*, or touches the context's
+border; either way every tile calls it oversize. The pieces are then regions with
+tile-independent join keys, and the seam merger assembles them as it assembles
+watershed basins. The remaining hazard is the one UR-SEG-8 records for the
+watershed, ties at the meeting of basins, which the flood's fixed order settles;
+the tiling-invariance test is the evidence: a 700 × 700 layer of clumps, singles,
+pale blobs and one oversize bar, with two selections and two actions, refined
+at tile sizes 64, 100 and 257, yields objects, measurements, join results and
+derived-from edges identical to a whole-image reference computed by the same
+rules in one block.
+
+**Memory.** Per pixel of the halo'd context the operation declares 328 bytes
+(`workingSetBytesPerLevelPixel()`): the 288 of the tracer, the flood and the
+emission as `segment.watershed` declares them, the emitted entries (32) and the
+provenance tags (8); with `PlaneMean` selected 192 more. Per tile it declares
+16384, plus, when an action has a chain, one block at a time: the block is
+(*S* + 2*h*)² pixels at 320 bytes (the input planes at the widest type, 3 × 8,
+the chain's label plane and the pieces' labels, 4 + 4, and 288 for the larger of
+the absorption's and the neck test's scratch, each freed before the other
+runs), and the chain evaluated on it holds (*S* + 4*h*)² pixels at the largest
+`BlockChain::workingSetBytesPerPixel()` over the types and plane counts the chain
+accepts, plus `BlockChain::workingSetBytesPerCall()` once. The auxiliary rasters'
+buffers are the framework's. The factory computes these from the parameters, so
+the instance is authoritative. The meter measures at most 285 bytes per halo'd
+pixel on the adversarial inputs and, on two-disc clumps split by a
+distance-transform watershed chain at the default size of 64, a whole `apply()`
+at most 8.6 MB against a declared 65.8 MB per tile.
+
+**Validation, and when it happens.** Construction refuses, naming the operation
+and for an action its index: an `auxiliaryName` or a `select` that is empty, a
+`maximumObjectSizePx` outside 1 to 4096, an `oversizeObjects` that is not an
+enumerator, a negative `minimumAreaPx` or `minimumPieceAreaPx`, a neck ratio
+outside 0 to 1, an action chain that names an unknown operation, whose halo is
+not the same on every side, or that `BlockChain::validate` refuses for every
+input type and one to three planes, and a halo that does not fit `int32`.
+`Pipeline::validate()` refuses, with `derivedFromEdges`, an `auxiliaryName`
+that is not bound with a layer (the provenance binding, `05-pipeline.md` 5.5),
+and an input of more than three planes. The checks that need the run's bindings
+and input, which an operation sees only in `apply()`, run on **a run's first
+tile, before anything is emitted**, and fail the run there with
+`InvalidArgumentError` naming the operation, the action's index and the binding,
+not at `Pipeline::validate()`: that `auxiliaryName` and every action's selection
+are bound to one `Int64` plane, that a selection's layer is `auxiliaryName`'s when
+both were bound with a layer, and that each action's chain accepts the
+operation's input type and plane count. The layer kinds of the derived-from
+edges are `StageRunner`'s gate (`04-workspace.md` 4.4).
+
+**What an action's chain cannot hold.** The chain is a `BlockChain`, so it
+cannot contain `segment.multiresolution` (it needs global context), nor any
+operation that is not deterministic, nor an object-producing operation that is
+not last or does not write the region label plane, so its segmenter is
+`segment.connected_components` or `segment.watershed`. A watershed whose markers
+come from an auxiliary raster cannot be used either: no raster is bound inside
+a chain, so it fails when first evaluated.
+
+Verified by `tests/algorithm/test_refine_objects.cpp`: by-name and typed creation
+(`RefineObjects.ParametersRoundTripByNameAndTyped`), the validation refusals
+(`RefineObjects.ValidationRefusals`), the actions (`RefineObjects.ObjectInNoSelectionPassesThroughUnchanged`,
+`RefineObjects.EmptyChainRemovesSelectedObject`, `RefineObjects.ChainSplitsATwoDiscClump`,
+`RefineObjects.ChainLabellingNothingRemoves`, `RefineObjects.ChainLabellingPartReplaces`,
+`RefineObjects.FirstMatchingActionWins`, `RefineObjects.OversizePolicies`,
+`RefineObjects.ProvenanceTagIsTheRawAnchor`), the pieces (`RefinePieces.SmallPieceJoinsTheLongestBoundaryNeighbour`,
+`RefinePieces.IsolatedSmallPieceStays`, `RefinePieces.NeckTestAcceptsThinNeckRejectsWideCut`,
+`RefineObjects.NeckTestKeepsASingleDiscWhole`, `RefineObjects.MinimumPieceAreaAbsorbsSlivers`),
+and the tiling (`RefineObjects.TilingInvariantAtThreeSizes`, `RefineObjects.OversizeKeptLeavesAsOneObject`,
+`RefineObjects.RestrictionKeepsPiecesAnchoredInsideTheRoi`); by
+`tests/workspace/test_refine_stage.cpp` through a workspace
+(`WorkspaceRefine.TwoStageLayoutRefinesAndLinks`,
+`WorkspaceRefine.DroppingTheRawLayerKeepsRefinedObjectsAndEdges`,
+`WorkspaceRefine.RerunningTheRawStageMarksRefinedStale`,
+`WorkspaceRefine.UnknownMeasurementSelectsNothing`,
+`WorkspaceRefine.RecordRoundTripsTheRefinedStage`); and for the declared working
+set by `WorkingSetSegment.RefineObjectsBoundedOnClumps`,
+`WorkingSetSegment.RefineObjectsBoundedOnAdversarialInputs`,
+`WorkingSetSegment.RefineObjectsPlaneMeanBoundedOnAdversarialInputs` and
+`WorkingSetSegment.CatalogMirrorsRefineObjects`.
+
+**The stage, as a caller declares it.** Two layers and two stages: a primitive
+layer `nuclei_raw`, written by a stage whose `segment.watershed` selects
+`PlaneMean` in its `measurements` so that `plane.0.mean`, the blurred hematoxylin
+density, is recorded; and a semantic layer `nuclei`, written by a refinement
+stage that reads `nuclei_raw` through three bindings (`"all"`, unfiltered;
+`"junk"`, `measurementAtMost("plane.0.mean", 0.40)`; `"clumps"`, bounds on measurements such as
+`compactness` and `area`), restricts to `nuclei_raw`, and runs
+`pixel.stain_deconvolution`, `pixel.gaussian_blur` and `segment.refine_objects`
+with the actions `[{select: "junk"}, {select: "clumps", operations:
+[pixel.distance_weight, segment.watershed], minimumPieceAreaPx, maximumNeckRatio:
+0.85}]`. Re-running the raw stage marks the refined stage stale through the
+layer-read path (`04-workspace.md` 4.5); dropping `nuclei_raw` afterwards leaves
+`nuclei` and its derived-from edges intact (UR-STG-12). Changing the two queries
+and the chain refines another layer with the same operation. A merge action is a
+follow-up (6.10).
+
 ### Coarse-to-fine, as a supported pattern
 
 `WatershedMarkers::AuxiliaryRaster` is the fine half of a two-stage
@@ -2180,17 +2493,18 @@ it.
 enum class MeasurementKind : int32_t {
     Area, Perimeter, Centroid, BoundingBox,
     IntensityMean, IntensityStdDev, IntensityMin, IntensityMax,
-    Shape
+    Shape,
+    PlaneMean       // opt-in: in no standard selection
 };
 
 class MeasurementSelection {                     // pimpl'd; empty until a kind is added
 public:
     MeasurementSelection();                      // empty; does not allocate
-    static MeasurementSelection standard();      // all of the above
+    static MeasurementSelection standard();      // all of the above but PlaneMean
     static MeasurementSelection geometryOnly();  // Area, Perimeter, Centroid, BoundingBox, Shape
 
     MeasurementSelection& add(MeasurementKind);
-    MeasurementSelection& addAll();
+    MeasurementSelection& addAll();              // every kind, PlaneMean included
     bool    contains(MeasurementKind) const noexcept;
     int32_t count() const noexcept;
 };
@@ -2201,7 +2515,7 @@ bool sceneIsCalibrated(std::shared_ptr<slideio::Scene>) noexcept;
 double scenePixelSizeMicrons(std::shared_ptr<slideio::Scene>) noexcept;  // 0 if unavailable
 ```
 
-**Requirements:** UR-SEG-5, UR-SEG-6, UR-IMG-2.
+**Requirements:** UR-SEG-5, UR-SEG-6, UR-IMG-2, UR-SEG-11.
 
 Measurements live in `algorithm` rather than in their own module: they are
 computed per object during extraction, share the catalog's declaration
@@ -2209,8 +2523,8 @@ machinery, and have no consumer that does not also use the catalog.
 
 **The segmenters measure; there is no measurement operation.** A selection is
 a parameter of the operations that produce objects with intensity —
-`segment.connected_components` and `segment.watershed`, bag key
-`measurements` (6.2), `standard()` by default — and their objects are measured
+`segment.connected_components`, `segment.watershed`, `segment.multiresolution`
+and `segment.refine_objects`, bag key `measurements` (6.2), `standard()` by default — and their objects are measured
 as they are finished (6.7). An earlier draft had a separate
 `measure.object_measurements` operation over the run's intensity channels. It
 could not have worked as a chain step: the objects it would measure are
@@ -2238,6 +2552,26 @@ whatever the analysis level:
 | `BoundingBox` | `boundingBox.x`, `.y`, `.width`, `.height` | `Pixels` |
 | `IntensityMean`, `IntensityStdDev`, `IntensityMin`, `IntensityMax` | `intensity.<c>.mean`, `.stddev` (population), `.min`, `.max`, for each measured channel c | `Intensity` |
 | `Shape` | `compactness` (perimeter / √area), `smoothness` (perimeter / the box's perimeter) | `Dimensionless` |
+| `PlaneMean` | `plane.<i>.mean`, for each input plane i of the segmenter | `Intensity` |
+
+`PlaneMean` is the one kind that does not describe the scene. The intensity
+kinds measure the scene's channels, as read, whatever earlier steps of the chain
+did to the planes, so a condition such as "mean hematoxylin density under the
+object", the plane `pixel.stain_deconvolution` and `pixel.gaussian_blur`
+produced, could not be stored. `PlaneMean` records `plane.<i>.mean` for each of
+the segmenter's input planes at the analysis level (NaN samples skipped,
+accumulated in `double`), by every segmenter that takes a measurements
+selection, through the shared finish step. A partial of it travels as an
+`IntensityPartial` with the negative channel −(i + 1) (`05-pipeline.md` 5.1) and
+crosses seams as the intensity means do (`05-pipeline.md` 5.7), so the value of an
+object merged across a seam equals that of one finished inside a tile. It is not in
+`standard()` or `geometryOnly()` and never in a default, so no existing output
+changes; only `addAll()` and an explicit `"PlaneMean"` select it. It raises the
+declared working set of `segment.connected_components` by 96 bytes per level
+pixel and of `segment.watershed`, `segment.multiresolution` and
+`segment.refine_objects` by 192 (6.2). `segment.refine_objects`' stage selects it
+on the raw stage's watershed so that a junk selection can bound `plane.0.mean`
+(6.7).
 
 `Shape` has no `.um` variant: both figures are ratios of lengths. Neither is set
 on an object whose area or bounding box is 0, and a stale value is removed: a
@@ -2311,6 +2645,8 @@ that the result is right.
 | Tissue detect | Labelled test corpus, area within documented tolerance; in v1 analytic on synthetic tissue and glass (below) |
 | Watershed | Synthetic touching discs of known centres and radii; recovered count, area and centroid within tolerance |
 | Multiresolution segmentation | Published fusion-factor definition applied to a supplied partition, on a synthetic mosaic of known regions; region count and per-region area exact |
+| Distance weight | Published definition (exact Euclidean distance) times the sample; brute force over the background pixels |
+| Refine objects | Synthetic raw objects of known pieces and selections; the rule applied in one block (whole-image reference); the neck test and absorption on hand-built piece grids |
 
 The operations that exist state their reference through
 `OperationCatalog::correctnessReference` and are tested to these tolerances:
@@ -2339,6 +2675,8 @@ The operations that exist state their reference through
 | `segment.watershed` | Analytic: two touching discs of radius 10, centres 16 apart, whose distance transform is flooded | Two objects, each with an area within 5% of the disc less half the shared lens and a centroid within 1 pixel of the analytic one, their areas summing exactly to the union; plateau markers at their topmost-leftmost pixel; anchor-raster markers; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 over thirty pairs of touching discs; a region beyond the spacing fails with the reach error at every tile size, never a partial segmentation. With `unreachedForeground` `"Drop"`: a strip longer than the spacing keeps the part within reach and drops the rest, an unmarked object is dropped whole, the dropped count equals the analytic one, Drop equals Fail on every input Fail runs at every tile size, and the random-input harness of 6.7 finds tiled Drop identical to single-tile Drop and to a whole-image model |
 | `segment.tissue_detect` | Analytic: pink ellipses with one-pixel holes on grey-noise glass with dust | Detected area within 1% of the ellipses' analytic area at level 0, the holes closed; a 2-pixel gap bridged at radius 2 and left open at 0; at analysis level 2 areas in level-0 pixels (16 per level-2 pixel) within the staircase bound 16 · 4 · (a + b + 1) of the analytic area; calibrated area and perimeter exact; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 and closing radii 0, 2 and 5, across bars and gaps on seams at every phase; `UInt16` samples (the `Byte` slide × 257) giving the same objects as `Byte`; fluorescence: two blobs bright in different channels over 0 to 4 glass noise and an exact-zero band give the blobs' area within 1% with a fixed and a triangle cut-off, the triangle equal to OpenCV's on `Byte` (random and shaped histograms), identical objects at tile sizes 64, 100 and 257 and 1 or 4 workers, only admitted pixels counted, the empty histogram finding nothing, `UInt16` with just two values (0 and 1000) found as `Byte` with 0 and 200 is and as `"Fixed"` at 500, a single counted value under a polygon restriction giving exactly the restricted rectangle in `Byte` and `UInt16`, `Float32` accepted with `"Fixed"` and refused with `"Triangle"` by validation, before any tile runs |
 | `segment.multiresolution` | Baatz and Schäpe, *Angewandte Geographische Informationsverarbeitung XII*, 2000:12–23; the published fusion factor applied to a supplied partition (the 10-pixel lattice cells of a 120 × 80 four-block mosaic with an off-lattice 20 × 20 patch), against the test's own region growing, which rebuilds every region's aggregates from the image's pixels at every iteration | Exact: region count and the sorted per-region areas equal to the reference at scales 30 and 300, both merging and the larger more; the fusion factor by hand and a brute-force growth over random cells (`RegionGraph`); on a 240 × 200 four-block mosaic at seed scale 10, four objects of exactly 12000 pixels, each block's mean colour within 10⁻⁹, no background pixel; objects identical, exactly, at tile sizes 64, 100 and 257 on a mosaic whose blocks split off the tile grid, on a textured staircase (and at 1 worker) and with a supplied partition, and at 1, 4 and 8 workers; region count non-increasing over scales 2, 8, 30, 120 and 1000; each rejection with its own error; a one-pixel edge tile accepting a partition at the declared density; a derived seed scale validating when given explicitly and the next finer one refused |
+| `pixel.distance_weight` | Published definition: the exact Euclidean distance (Felzenszwalb and Huttenlocher, as `pixel.distance_transform`) times the sample; brute force over all background pixels | Equal to the brute force, clamped at the maximum (8), within a relative 10⁻⁵ on random `Byte` and `Float32` planes with a block of foreground that reaches the clamp; a NaN sample gives 0 and a negative sample keeps its sign, the level's edge counting as background; tiled output bitwise equal to one tile at tile sizes 64, 100 and 257 on `Byte` and `Float32` with a solid block across the seams |
+| `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
 Exact agreement is asserted wherever the computation is defined in a fixed
@@ -2358,7 +2696,7 @@ open item; until it is done UR-SEG-1 is covered only analytically.
 
 ## 6.10 Scope of v1 — the catalog, closed
 
-**The v1 catalog is twenty-seven operations.** This resolves open question 7 in
+**The v1 catalog is twenty-nine operations.** This resolves open question 7 in
 `requirements.md`, which the requirements call the choice that decides the size
 of v1 more than any other. It was closed at twenty-two; the twenty-second,
 `measure.object_measurements`, left it when the segmentation operations took
@@ -2366,7 +2704,7 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 `pixel.distance_transform` (UR-PIX-7), for the watershed's input, and
 `pixel.fill_holes` (UR-PIX-8), for cleaning masks, which makes it twenty-three.
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
-stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven.
+stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine.
 
 | Name | Section | Arity | Halo |
 |---|---|---|---|
@@ -2384,6 +2722,7 @@ stained areas too large to be nuclei, which makes it twenty-four. Requirements 0
 | `pixel.morph_open` | 6.4 | PerChannel | twice `pixel.morph_erode`'s |
 | `pixel.morph_close` | 6.4 | PerChannel | twice `pixel.morph_erode`'s |
 | `pixel.distance_transform` | 6.4 | PerChannel | `maximumDistancePx` |
+| `pixel.distance_weight` | 6.4 | PerChannel | `maximumDistancePx` |
 | `pixel.fill_holes` | 6.4 | PerChannel | `maximumHoleSizePx` |
 | `pixel.remove_large_objects` | 6.4 | PerChannel | `maximumObjectSizePx` |
 | `pixel.threshold_fixed` | 6.5 | PerChannel | none |
@@ -2397,6 +2736,7 @@ stained areas too large to be nuclei, which makes it twenty-four. Requirements 0
 | `segment.watershed` | 6.7 | Joint: plane 0 flooded, up to three planes measured | 2 · `maximumMarkerSpacingPx` + 1; 4 · `maximumMarkerSpacingPx` + 1 with `unreachedForeground` `"Drop"` |
 | `segment.contours` | 6.7 | PerChannel | 1 |
 | `segment.multiresolution` | 6.7 | Joint, uniform types, one to four planes, global context | 2 · `maximumMarkerSpacingPx` + 2; 1 with `AuxiliaryRaster` |
+| `segment.refine_objects` | 6.7 | Joint, uniform types, one to three planes; the raw objects and each selection are auxiliary rasters | `maximumObjectSizePx` + the largest action chain's halo |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per
 object as it was emitted, the objects an earlier operation produced. A chain
@@ -2443,6 +2783,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-7 filtering during extraction | `minimumAreaPx` / `maximumAreaPx` on 6.7 |
 | UR-SEG-8 separation of touching objects | `segment.watershed` |
 | UR-SEG-9 scale-controlled region segmentation | `segment.multiresolution` |
+| UR-SEG-11 refinement of stored objects | `segment.refine_objects`, with `pixel.distance_weight` as the surface an action's watershed floods; the selection by query and the derived-from relation are framework mechanisms (`04-workspace.md` 4.2, `05-pipeline.md` 5.5) |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already
@@ -2461,6 +2802,16 @@ so the growth touches no pixel, and the graph is declared through
 ceiling when the caller gives none (`05-pipeline.md` 5.1, 5.5). The mapping is
 a derivation again: every Must and Should here has an entry or a framework
 mechanism.
+
+**UR-SEG-11 maps the same way.** Refining objects an earlier stage stored
+asks for three things, and each has one owner: choosing which objects, which is
+a query on the store and so a stage declaration (`readsLayerAsRaster` with an
+`ObjectQuery`, `04-workspace.md` 4.2); segmenting inside an object with a chain
+the caller declared, which is `segment.refine_objects` evaluating a `BlockChain`
+(`05-pipeline.md` 5.12), `pixel.distance_weight` being the one new pixel
+operation the usual action needs; and linking each result to its source, which
+is the derived-from relation the run asserts for tagged objects
+(`05-pipeline.md` 5.5). The catalog grew by the two operations and no other.
 
 **One of those fifteen exists because this table was built.** An earlier draft
 of it had `segment.watershed` in the right-hand column with nothing on the
@@ -2493,6 +2844,19 @@ separating feature is gone at every level coarse enough for the slide to fit in
 memory, *and* which exceeds any practical halo. A confluent sheet treated as a
 single region is the honest example. It is rare enough to defer and specific
 enough to document.
+
+### Not in v1: merging objects
+
+Joining two raw objects that are fragments of one nucleus (a thin gap from a
+threshold) into one is not an action of `segment.refine_objects` in v1. It works
+on pairs within the halo and needs its own criterion (the gap's width against
+the pieces' widths, the surface's continuity across the gap) and a join key for
+the union, none of which the single-object block the refinement evaluates
+provides. It is an action kind of the same operation, decided when it is wanted.
+Likewise left out: operations that need global context inside an action's chain
+(a per-object Otsu threshold, say, as an accumulation over the block, which
+`BlockChain` refuses), and refining objects larger than `maximumObjectSizePx`,
+which the exactness argument of 6.7 cannot cover.
 
 ### Not in v1: superpixels
 

@@ -329,6 +329,18 @@ public:
     StageDefinition& readsLayerAsRaster(const char* bindingName, LayerId,
                                         LayerRasterContent);
 
+    /// The same, for the objects of one layer that an `ObjectQuery` selects:
+    /// the binding's raster draws exactly those objects. The query must name
+    /// the layer (which `readsLayer` is implied for) and may carry any filter
+    /// but a limit and `StageVisibility::IncludeInFlight`, both of which are
+    /// `InvalidArgumentError` naming the binding. So is a non-finite
+    /// measurement bound. The three-argument overload is this one with
+    /// `ObjectQuery().layer(layer)`. Two bindings of a name are the same when
+    /// their queries select by the same filters, bounds compared as an
+    /// unordered set.
+    StageDefinition& readsLayerAsRaster(const char* bindingName,
+                                        const ObjectQuery&, LayerRasterContent);
+
     /// Restricts processing to the objects of an earlier stage's layer, so a
     /// cells stage can be confined to regions a background stage found.
     /// Implies `readsLayer` for that layer.
@@ -351,7 +363,8 @@ public:
 
     int32_t rasterLayerCount() const noexcept;
     const char* rasterBindingAt(int32_t index) const;
-    LayerId     rasterLayerAt(int32_t index) const;
+    LayerId     rasterLayerAt(int32_t index) const;   // == rasterQueryAt(i).layer()
+    const ObjectQuery& rasterQueryAt(int32_t index) const;  // layer only: unfiltered
     LayerRasterContent rasterContentAt(int32_t index) const;
     int32_t explicitDependencyCount() const noexcept;
     const char* explicitDependencyAt(int32_t index) const;
@@ -361,7 +374,7 @@ public:
 ```
 
 **Thread-safety:** ThreadConfined. **Requirements:** UR-STG-2, UR-STG-3,
-UR-STG-4, UR-STG-10, UR-IMG-5.
+UR-STG-4, UR-STG-10, UR-IMG-5, UR-SEG-11.
 
 **A stage is a `PipelineSpec` plus the things only a workspace can supply.**
 An earlier draft gave `StageDefinition` its own builder — `operation`,
@@ -402,6 +415,28 @@ there. Both imply `readsLayer`, so a coarse-to-fine pair is an ordinary
 dependency with ordinary staleness: re-running the coarse stage marks the fine
 one stale by `LayerRead` (4.5), which is correct, because a refinement is only
 as current as the thing it refined.
+
+**A layer is read as a raster through a query, so a stage can revisit some of
+an earlier stage's objects (UR-SEG-11).** `segment.refine_objects`
+(`06-algorithm.md` 6.7) takes the raw layer's objects as one raster of their
+anchors and each *selection* of them (the pale ones, the large irregular ones)
+as another of the same layer, and which objects a selection holds is the
+store's to say: the stage declares the criterion as an `ObjectQuery` with a
+layer and any of its filters, a measurement bound among them
+(`measurementAtMost("plane.0.mean", 0.40)`), and the runner rasterises exactly
+the objects the query selects (4.4). A limit is refused because a limit per
+tile would drop objects at random, and `IncludeInFlight` because an in-flight
+stage's objects may be retracted. A measurement name no stage has recorded yet
+is accepted at declaration: the query selects nothing until a stage records it,
+which is not an error, and the stage completes. Every other filter applies as
+the query states it, under the store's rules (a bound on a measurement an
+object lacks excludes it, a label matches if any stage asserted it). The
+stage dependency and the staleness path are the layer's, unchanged: a `stage`
+filter names a stage that writes the layer or the query selects nothing, and a
+bound's measurement is recorded by such a stage, so re-running it marks the
+reader stale by `LayerRead` (4.5). `rasterQueryAt(i)` reads a binding's query
+back; for a binding declared with a layer alone it is the query that selects
+the layer's objects unfiltered, and `rasterLayerAt(i)` equals its `layer()`.
 
 **`annotatesLayer` is a read declaration, not a write one**, and the
 distinction carries weight rather than tidiness. A stage that annotates
@@ -486,7 +521,11 @@ workspace-level fields around it:
   "annotatesLayers": [],
   "restrictToLayer": "tissue",
   "readsLayersAsRaster": [ { "binding": "coarse", "layer": "nests_coarse",
-                             "content": "ObjectAnchor" } ],
+                             "content": "ObjectAnchor" },
+                           { "binding": "pale", "layer": "nuclei_raw",
+                             "content": "ObjectAnchor",
+                             "query": { "atMost": [ { "name": "plane.0.mean",
+                                                      "value": 0.4 } ] } } ],
   "writesRaster": null,
   "readsRasters": [ { "binding": "prob", "raster": "probability" } ],
   "dependsOn": [],
@@ -503,6 +542,27 @@ stage when their names, pipelines (`PipelineSpec::equals`) and every declaration
 list and optional are equal, each list compared without regard to order; that
 comparison, not the record's text, is what decides whether a redeclaration is a
 reconfiguration, so formatting and ordering never mark a stage stale.
+
+**The `query` key.** A `readsLayersAsRaster` entry written for a binding
+declared with a query carries `"query"`, an object holding only the filters
+that are set, by name: `stage` and `label` (the stage's and the label's names
+in the store, as every other name in the record), `labelFilter`
+(`"LabelledOnly"` or `"UnlabelledOnly"`), `attachment` (`"AttachedOnly"` or
+`"UnattachedOnly"`), `intersecting` (`[x, y, width, height]` at level 0),
+`within` (`{"predicate": "ContainedBy"|"Intersects", "rings": [ {"hole":
+bool, "points": [[x, y], ...]}, ... ]}`), and `atLeast` and `atMost`, each an
+array of `{"name", "value"}` in the order the bounds were declared. The key is
+written only when the query has a filter beyond its layer, so every record
+written before it, and every record of a binding declared with a layer alone,
+stays byte-identical and `stageRecordVersion` stays 1; loading a record with
+the key rebuilds the query through the store's stage and label registries, and
+a name the store does not hold, a bound that is not a number or a malformed
+ring is an `InvalidArgumentError`. A bound that is not finite is refused when
+the record is written, so a record never holds a value JSON cannot spell.
+`sameDeclaration` compares the query by value, the bounds as an unordered set,
+and an entry whose `query` is `{}` equals the plain binding. Because the key is
+part of the declaration, changing a bound re-declares the stage and marks it
+stale (UR-STG-8).
 
 **Nondeterministic operations.** When `declare` builds the record, it adds
 `"nondeterministicOperations": [names]` after `pipeline`, listing in pipeline
@@ -956,6 +1016,7 @@ public:
     bool    isRerun() const noexcept;
     int64_t objectsWritten() const noexcept;
     int64_t edgesAsserted() const noexcept;
+    int64_t derivedEdges() const noexcept;   // the derived-from share of the above
     int64_t truncatedObjects() const noexcept;
     int64_t droppedPixels() const noexcept;
 };
@@ -963,7 +1024,7 @@ public:
 
 **Thread-safety:** ThreadConfined; one runner at a time per workspace.
 **Requirements:** UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1,
-UR-EXE-4, UR-EXE-5.
+UR-EXE-4, UR-EXE-5, UR-SEG-11.
 
 `run()` binds the definition's layer restriction to a mask source, constructs
 a `Pipeline` from the definition's `PipelineSpec`, binds the stage's declared
@@ -984,11 +1045,19 @@ if (def.hasLayerRestriction()) {                   // the one thing a spec
     mask = makeLayerMaskSource(ws_.store()->objects(), src, halfStep);
 }
 
+std::vector<std::shared_ptr<ObjectSource>> filtered;   // one per binding
 std::vector<TileRasterSourcePtr> aux;              // coarse-to-fine inputs
-for (int32_t i = 0; i < def.rasterLayerCount(); ++i)
-    aux.push_back(makeLayerRasterSource(ws_.store()->objects(),
-                                        def.rasterLayerAt(i),
+for (int32_t i = 0; i < def.rasterLayerCount(); ++i) {
+    ObjectSource* from = &ws_.store()->objects();
+    if (filtersBeyondItsLayer(def.rasterQueryAt(i))) {   // a query-bound binding
+        filtered.push_back(makeFilteredObjectSource(*from, def.rasterQueryAt(i)));
+        from = filtered.back().get();              // (1.9)
+    } else {
+        filtered.push_back(nullptr);
+    }
+    aux.push_back(makeLayerRasterSource(*from, def.rasterLayerAt(i),
                                         def.rasterContentAt(i)));
+}
 
 std::vector<TileRasterSourcePtr> stored;           // persisted rasters (3.8)
 for (int32_t i = 0; i < def.readRasterCount(); ++i)
@@ -1001,11 +1070,13 @@ p.memoryBudget(ws_.memoryBudget())                           // the workspace
 for (int32_t i = 0; i < def.writtenLayerCount(); ++i)
     p.bindLayer(layers.name(def.writtenLayerAt(i)), def.writtenLayerAt(i));
 for (int32_t i = 0; i < def.rasterLayerCount(); ++i)             // coarse-to-
-    p.auxiliaryRaster(def.rasterBindingAt(i), aux[i].get());     // fine (5.5)
+    p.auxiliaryRaster(def.rasterBindingAt(i), aux[i].get(),      // fine (5.5),
+                      def.rasterLayerAt(i));                     // with its layer
 for (int32_t i = 0; i < def.readRasterCount(); ++i)              // stored
     p.auxiliaryRaster(def.readRasterBindingAt(i),                // rasters
                       stored[i].get());                          // (3.8)
 p.validate();                                      // a refusal: nothing changed
+checkProvenanceLayers(p, def);                     // the layer kinds, below
 
 // ---- the run: re-run preparation (below), then the writers ----
 auto sink  = ws_.store()->objects().writerForStage(id_);
@@ -1056,6 +1127,35 @@ at a finer level does not improve the recorded figure (`03-storage.md` 3.3).
 Erring coarse is the safe side: a consumer that dilates by the recorded level
 over-includes rather than missing objects.
 
+**Filtered sources, and the layer kinds of a derived-from edge.** A binding
+declared with a query (4.2) gets its raster from `makeFilteredObjectSource`
+(`01-core.md` 1.9) over the store's objects, owned by the prepared run beside
+the raster that borrows it; a binding declared with a layer alone, or with a
+query that filters nothing beyond it, is built exactly as before, so no existing
+stage changes. The runner also passes `rasterLayerAt(i)` to
+`Pipeline::auxiliaryRaster`, so the pipeline knows which layer each binding
+draws (`05-pipeline.md` 5.5), which is what a producer's provenance tags refer
+to.
+
+When a stage's operation names a provenance binding
+(`Operation::provenanceBinding()`, `05-pipeline.md` 5.1) and tags its objects,
+the run asserts one derived-from edge per stored tagged object, and storage
+accepts such an edge only from an object of a semantic layer other than the
+pixel layer to an object of an undropped primitive layer (`03-storage.md` 3.6).
+The edges are asserted at the end of the run, so a stage storage would refuse
+late is refused at the gate instead, in `prepare()` after `validate()` and
+before anything is written: the runner maps the binding to its layer through
+the definition and throws `InvalidArgumentError`, naming the operation, the
+binding, the provenance layer and the layers the stage writes, unless the
+provenance layer is primitive and not dropped and every layer the stage writes
+is semantic and not the pixel layer. The check lives here and not in
+`Pipeline::validate()` because the pipeline module has no layer kinds (a
+`LayerId` carries none) and the runner holds the `LayerRegistry`. An operation
+that switches tagging off through its `derivedFromEdges` parameter (false) is
+not checked and may refine a semantic layer without lineage; with no edge sink
+(a `Pipeline` built directly) nothing is recorded and nothing checked, and one
+with an edge sink keeps storage's refusal at the flush.
+
 **What success records, in this order, after the flushes:** the analysis level
 of each written layer, then `setStatus(Complete)`, then
 `StageRegistry::clearStale(id)`. The level goes first because a stage is
@@ -1067,7 +1167,10 @@ dangerous one.
 **The counters.** `objectsWritten()` and `edgesAsserted()` are the
 `emittedCount()` of the run's `ObjectWriter` and the `assertedCount()` of its
 `EdgeWriter`, read after the flushes, so they count what was committed. Both
-are 0 before `run()` and after a failed run. `truncatedObjects()` is the
+are 0 before `run()` and after a failed run. `derivedEdges()` is the
+pipeline's `provenanceEdgeCount()` (`05-pipeline.md` 5.5), the derived-from
+edges asserted for tagged objects, a part of `edgesAsserted()`; it is 0 before
+`run()` and after a failed run, and each run reports its own. `truncatedObjects()` is the
 pipeline's `truncatedObjectCount()` (SDS 05, 5.5), the objects operations dropped
 as truncated, read after the run; it is 0 before `run()` and after a failed run,
 and each run reports its own count. It counts dropped tile views, not distinct

@@ -368,6 +368,7 @@ classDiagram
         +emit(ObjectRecord) void
         +emitKept(ObjectRecord) bool
         +emitOwned(ObjectRecord) bool
+        +emitTagged(ObjectRecord, int64_t provenance, int64_t joinKey) bool
         +flush() void
         +emittedCount() int64_t
     }
@@ -577,6 +578,7 @@ classDiagram
         +dilateMask(RasterMask, int32_t radius) void
         +makeLayerMaskSource(ObjectSource, LayerId, double) TileMaskSourcePtr
         +makeLayerRasterSource(ObjectSource, LayerId, LayerRasterContent) TileRasterSourcePtr
+        +makeFilteredObjectSource(ObjectSource, ObjectQuery) shared_ptr~ObjectSource~
     }
 
     class RasterMask {
@@ -1109,6 +1111,7 @@ classDiagram
         +writesLayer(LayerId) StageDefinition
         +annotatesLayer(LayerId) StageDefinition
         +readsLayerAsRaster(cstr, LayerId, LayerRasterContent) StageDefinition
+        +readsLayerAsRaster(cstr, ObjectQuery, LayerRasterContent) StageDefinition
         +writesRaster(RasterId) StageDefinition
         +readsRaster(cstr, RasterId) StageDefinition
         +dependsOn(cstr stageName) StageDefinition
@@ -1130,6 +1133,7 @@ classDiagram
         +rasterLayerCount() int32_t
         +rasterBindingAt(int32_t) cstr
         +rasterLayerAt(int32_t) LayerId
+        +rasterQueryAt(int32_t) ObjectQuery
         +rasterContentAt(int32_t) LayerRasterContent
         +explicitDependencyCount() int32_t
         +explicitDependencyAt(int32_t) cstr
@@ -1172,6 +1176,7 @@ classDiagram
         +isRerun() bool
         +objectsWritten() int64_t
         +edgesAsserted() int64_t
+        +derivedEdges() int64_t
     }
 
     class StalenessGraph {
@@ -1350,6 +1355,7 @@ classDiagram
         +objectsAreEightConnected() bool
         +finishObject(ObjectRecord, ObjectFinishContext) bool
         +finishesObjects() bool
+        +provenanceBinding() cstr or null
     }
 
     class RunResolution {
@@ -1368,6 +1374,9 @@ classDiagram
         <<POD>>
         +double pixelSizeMicrons
         +int32_t level
+        +double levelScale
+        +int64_t provenance
+        +int64_t joinKey
     }
 
     class OperationContext {
@@ -1393,6 +1402,9 @@ classDiagram
         +mask() RasterMask* or null
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n) void
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey) void
+        +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey, int64_t provenance) void
+        +emitObject(ObjectRecord, int64_t provenance) void
+        +auxiliaryLayer(cstr name) LayerId
     }
 
     class RasterMask {
@@ -1626,6 +1638,7 @@ classDiagram
         +edgeSink(EdgeSink*) Pipeline
         +annotationSink(AnnotationSink*) Pipeline
         +auxiliaryRaster(cstr, TileRasterSource*) Pipeline
+        +auxiliaryRaster(cstr, TileRasterSource*, LayerId) Pipeline
         +rasterSink(RasterSink*) Pipeline
         +maskSource(TileMaskSource*) Pipeline
         +bindLayer(cstr name, LayerId) Pipeline
@@ -1635,6 +1648,7 @@ classDiagram
         +asScene() shared_ptr~Scene~
         +runInto(ObjectSink, ProgressObserver*, CancellationToken) void
         +run(ProgressObserver*, CancellationToken) void
+        +provenanceEdgeCount() int64_t
         +levelCount() int32_t
         +rect(int32_t level) Rect64
         +readBlock(int32_t level, Rect64, BlockView& out) void
@@ -1667,7 +1681,7 @@ classDiagram
     class SeamMerger {
         <<ThreadSafe>>
         +SeamMerger(TileGrid, MemoryBudgetPtr, cstr scratchDirectory)
-        +addFragment(int64_t tile, Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey) void
+        +addFragment(int64_t tile, Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey, int64_t provenance) void
         +notifyTileComplete(int64_t tile, ObjectSink) void
         +resolve(ObjectSink, ProgressObserver*, CancellationToken) void
         +fragmentCount() int64_t
@@ -1839,6 +1853,80 @@ UR-EXE-1. It is implementable only through the SlideIO addition specified in
 found no route to it from the public reader API alone. It is built on that
 addition (`ISceneSource`, `SceneMetadata`, `makeScene`), as drawn above.
 
+**Provenance runs beside the record, not in it.** `ObjectFinishContext`,
+`OperationContext::emitObject`, the six-argument `emitSeamFragment`,
+`SeamMerger::addFragment`'s `provenance` and `ObjectSink::emitTagged` all carry
+one `int64_t`, the packed anchor of the object an emitted object derives from.
+`ObjectRecord` has no such field, because it is stored and is part of the
+format. `Operation::provenanceBinding` names the auxiliary raster binding the
+tags refer to, `Pipeline::auxiliaryRaster` with a `LayerId` records the layer
+behind it, and `Pipeline::runInto` asserts the derived-from edges from a
+per-run buffer after the object flush (`05-pipeline.md` 5.1, 5.5, 5.7).
+
+### D.6.3 Block chains
+
+```mermaid
+classDiagram
+    direction TB
+
+    class BlockInputs {
+        <<POD>>
+        +BlockView* input
+        +BlockView* sourceInput
+        +Rect64 rectAtLevel
+        +int32_t level
+        +double levelScale
+        +double pixelSizeMicrons
+    }
+
+    class BlockChain {
+        <<ThreadCompatible to build>>
+        +fromJson(cstr operationsJson) BlockChain
+        +BlockChain()
+        +add(cstr name, OperationParameters) BlockChain
+        +validate(DataType, int32_t planeCount) void
+        +empty() bool
+        +size() int32_t
+        +halo() Halo
+        +outputType(DataType) DataType
+        +outputPlaneCount(int32_t) int32_t
+        +producesObjects() bool
+        +workingSetBytesPerPixel(DataType, int32_t planeCount) int64_t
+        +workingSetBytesPerCall() int64_t
+        +evaluate(BlockInputs, BlockView& out, CancellationToken) void
+        +toJson() string
+    }
+
+    class OperationCatalog {
+        <<pipeline module>>
+    }
+    class Operation {
+        <<interface>>
+    }
+    class OperationContext {
+        <<ThreadConfined>>
+    }
+    class BlockView {
+        <<core module>>
+    }
+    class PipelineSpec {
+        <<pipeline module>>
+    }
+
+    BlockChain ..> OperationCatalog : every step is created through it
+    BlockChain o-- Operation : ordered steps, shared by copies
+    BlockChain ..> BlockInputs : evaluate
+    BlockChain ..> BlockView : input planes and the last step's output
+    BlockChain ..> OperationContext : builds one per step, discarding sinks
+    BlockChain ..> PipelineSpec : reads its operations array
+```
+
+`BlockChain` is public engine API for the reason `05-pipeline.md` 5.12 gives: an
+operation in `algorithm` must not reach `pipeline/detail`, and
+`segment.refine_objects` evaluates one chain per selected object. The classes
+that build the per-step contexts, `OperationContextAccess` and the chain step,
+are `detail::` and not drawn.
+
 ---
 
 ## D.7 `algorithm`
@@ -1902,6 +1990,7 @@ classDiagram
         +makeLaplacian(int32_t kernel) OperationPtr
         +makeCanny(double low, double high, int32_t aperture) OperationPtr
         +makeBilateralFilter(int32_t d, double sc, double ss) OperationPtr
+        +makeDistanceWeight(int32_t maximumDistancePx) OperationPtr
         +makeErode(StructuringElement, int32_t n) OperationPtr
         +makeDilate(StructuringElement, int32_t n) OperationPtr
         +makeOpen(StructuringElement, int32_t n) OperationPtr
@@ -2005,6 +2094,7 @@ classDiagram
         +makeWatershed(WatershedParameters) OperationPtr
         +makeTissueDetect(TissueDetectParameters) OperationPtr
         +makeMultiresolutionSegmentation(MultiresolutionParameters) OperationPtr
+        +makeRefineObjects(RefineObjectsParameters) OperationPtr
     }
 
     class Connectivity {
@@ -2098,6 +2188,33 @@ classDiagram
         +targetLayer(cstr) MultiresolutionParameters
     }
 
+    class OversizeObjects {
+        <<enumeration>>
+        Keep
+        Drop
+        Fail
+    }
+
+    class RefineAction {
+        <<ThreadCompatible>>
+        +select(cstr binding) RefineAction
+        +addOperation(cstr name, OperationParameters) RefineAction
+        +minimumPieceAreaPx(int64_t) RefineAction
+        +maximumNeckRatio(double) RefineAction
+    }
+
+    class RefineObjectsParameters {
+        <<ThreadCompatible>>
+        +auxiliaryName(cstr) RefineObjectsParameters
+        +maximumObjectSizePx(int32_t) RefineObjectsParameters
+        +oversizeObjects(OversizeObjects) RefineObjectsParameters
+        +addAction(RefineAction) RefineObjectsParameters
+        +derivedFromEdges(bool) RefineObjectsParameters
+        +minimumAreaPx(int64_t) RefineObjectsParameters
+        +measurements(MeasurementSelection) RefineObjectsParameters
+        +targetLayer(cstr) RefineObjectsParameters
+    }
+
     class calibration {
         <<free functions>>
         +sceneIsCalibrated(shared_ptr~Scene~) bool
@@ -2115,6 +2232,7 @@ classDiagram
         IntensityMin
         IntensityMax
         Shape
+        PlaneMean
     }
 
     class MeasurementSelection {
@@ -2153,7 +2271,12 @@ classDiagram
     segmentFactories ..> WatershedParameters
     segmentFactories ..> TissueDetectParameters
     segmentFactories ..> MultiresolutionParameters
+    segmentFactories ..> RefineObjectsParameters
     MultiresolutionParameters ..> PartitionSource
+    RefineObjectsParameters ..> RefineAction : addAction
+    RefineObjectsParameters ..> OversizeObjects
+    RefineObjectsParameters ..> MeasurementSelection : measured per object
+    RefineAction ..> OperationParameters : each chain step is a name and a bag
     MultiresolutionParameters ..> MeasurementSelection : measured per object
     ConnectedComponentsParameters ..> Connectivity
     WatershedParameters ..> WatershedMarkers
@@ -2177,12 +2300,12 @@ library.
 `AdaptiveMethod`, and `convertFactories` with `RoundingMode` and
 `OverflowMode` are built, in `registry.hpp`, `pixel/colour.hpp`,
 `pixel/filter.hpp`, `pixel/threshold.hpp` and `pixel/convert.hpp`;
-`registerPixelOperations()` registers their twenty-two operations. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
+`registerPixelOperations()` registers their twenty-three operations. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
 `segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`,
-`PartitionSource` and the five parameters classes, in `segment/segment.hpp`, and `MeasurementSelection`,
+`PartitionSource`, `OversizeObjects`, `RefineAction` and the six parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
-`registerSegmentationOperations()` registers the five `segment.*` operations,
-and the catalog closes at twenty-seven (`06-algorithm.md` 6.10). There is no
+`registerSegmentationOperations()` registers the six `segment.*` operations,
+and the catalog closes at twenty-nine (`06-algorithm.md` 6.10). There is no
 measurement factory: the segmenters that see intensity take a
 `MeasurementSelection` and measure their own objects as each is finished, so
 `registerMeasurementOperations()` registers nothing (`06-algorithm.md` 6.8).
@@ -2482,6 +2605,9 @@ classDiagram
     class layerRasterImpl {
         <<core, internal — returned by makeLayerRasterSource>>
     }
+    class filteredSourceImpl {
+        <<core, internal — returned by makeFilteredObjectSource>>
+    }
 
     class Operation {
         <<algorithm, via pipeline>>
@@ -2502,8 +2628,10 @@ classDiagram
     MemoryBudget <|.. budgetImpl
     TileMaskSource <|.. layerMaskImpl
     TileRasterSource <|.. layerRasterImpl
+    ObjectSource <|.. filteredSourceImpl
     layerMaskImpl ..> ObjectSource : queries per tile
     layerRasterImpl ..> ObjectSource : queries per tile
+    filteredSourceImpl ..> ObjectSource : merges its filter into every query
 
     Operation ..> ObjectSink : emits through
     Operation ..> EdgeSink : asserts through
@@ -2534,6 +2662,14 @@ Two abstractions are implemented in `core` itself, and only one of them is
 interesting. `makeMemoryBudget` returns a budget that is counters and a
 ceiling, needing nothing any other module owns — there was never anywhere else
 for it to go.
+
+`makeFilteredObjectSource` is the third `core` implementation of an
+`ObjectSource`-shaped idea, and it is a decorator rather than a producer: it
+wraps any `ObjectSource` and merges one fixed `ObjectQuery` into every query
+made of it, so `makeLayerRasterSource` over it rasterises only the selected
+objects. `StageRunner` binds a layer read through a query with it, and
+reporting's label mask delegates its merge to it (`01-core.md` 1.9,
+`07-reporting.md` 7.6).
 
 `TileMaskSource` and `TileRasterSource` are the ones where the placement had
 to be argued,

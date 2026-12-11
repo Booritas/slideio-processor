@@ -716,6 +716,11 @@ public:
     /// As emitKept(), for a record the caller gives up: the sink may move from
     /// it or finish it in place. Default: return emitKept(record).
     virtual bool emitOwned(ObjectRecord&& record);
+    /// As emitKept(), with the object's provenance (the packed anchor of the
+    /// object it derives from, -1 for none) and join key (0 for an object
+    /// emitted whole) beside the record, which does not carry them. Default:
+    /// return emitKept(record).
+    virtual bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey);
 };
 
 class EdgeSink {
@@ -840,13 +845,39 @@ using TileRasterSourcePtr = std::shared_ptr<TileRasterSource>;
 TileRasterSourcePtr makeLayerRasterSource(ObjectSource& source,
                                           LayerId layer,
                                           LayerRasterContent content);
+
+/// An `ObjectSource` that applies a fixed filter to every query made of it.
+/// `query(tile)` and `count(tile)` forward to `inner` the filter's layer,
+/// stage, polygon (with its predicate), label, label filter, attachment,
+/// measurement bounds and visibility, with the tile query's rectangle
+/// intersected with the filter's (a tile query without a rectangle keeps the
+/// filter's); the tile query's own layer and visibility are ignored, the
+/// filter's win. When the two rectangles do not overlap no object can match,
+/// so `query()` yields an empty cursor and `count()` returns 0 without
+/// touching `inner`. `get()` forwards unchanged. The filter's `limit()` is not
+/// applied: a limit per tile would drop objects at random.
+///
+/// `inner` is borrowed and must outlive the returned object (C-8). The result
+/// is ThreadSafe when `inner` is. Throws InvalidArgumentError when `filter`
+/// has no layer.
+std::shared_ptr<ObjectSource> makeFilteredObjectSource(ObjectSource& inner,
+                                                       const ObjectQuery& filter);
 ```
 
 **Thread-safety:** `Cursor` is ThreadConfined. `ObjectSink`, `EdgeSink`,
 `AnnotationSink` and `ObjectSource` implementations declare their own;
 `storage`'s are ThreadSafe. `TileMaskSource` and `TileRasterSource`
 implementations must be ThreadSafe — the framework calls them from workers.
-**Requirements:** UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4, decision 7.
+`makeFilteredObjectSource`'s result is as safe as the source it wraps.
+**Requirements:** UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4, UR-SEG-11, decision 7.
+
+Verified by `tests/core/test_filtered_object_source.cpp`
+(`FilteredObjectSource.CopiesEveryFilterAndIntersectsTheRectangle`,
+`FilteredObjectSource.DisjointRectanglesYieldNothing`,
+`FilteredObjectSource.TileWithoutRectangleKeepsTheFilterRectangle`,
+`FilteredObjectSource.IgnoresLimitAndRefusesMissingLayer`,
+`FilteredObjectSource.GetForwardsToInner`) and, for the reporting delegation,
+`tests/reporting/test_label_mask.cpp`.
 
 `RasterSink` is the fourth sink and the only one that takes pixels. The other
 three carry objects and claims about them; this one carries the chain's final
@@ -871,6 +902,19 @@ the rasteriser of 1.17, all of which are `core`. The alternative placement,
 `reporting::makeLabelMaskSource` (`07-reporting.md` 7.6), is unreachable from the
 module that needs it: `workspace` does not depend on `reporting` and must not
 start to, so the export-side rasteriser stays an export-side concern.
+
+**`makeFilteredObjectSource` is how a raster reads only the objects a query
+selects.** `makeLayerRasterSource(filtered, layer, content)` over a filtered
+source rasterises exactly the selected objects and draws nothing for the rest,
+so `StageRunner` (`04-workspace.md` 4.4) binds a layer read through an
+`ObjectQuery` (`readsLayerAsRaster` with a query, UR-SEG-11) as a raster of the
+objects the store selects. Every filter is a stored per-object fact, so every
+tile agrees on who is selected and the raster is tile-invariant. The merge is
+the one reporting's label mask performed privately (`07-reporting.md` 7.6);
+`QueryObjects` there now delegates to this factory, so the two cannot drift. A
+filter added to `ObjectQuery` must be copied in `src/core/filtered_object_source.cpp`,
+which rebuilds the caller's query filter by filter, or it is silently dropped
+from every filtered source; the comment in `object_query.hpp` says so.
 
 **`ObjectAnchor` is how a refinement learns *which* object it is standing in**,
 and it is the content a coarse-to-fine pair almost always wants. `Label` is
@@ -980,6 +1024,17 @@ pass on that one record instead of copying it at each step; a sink that
 overrides neither still receives the record through `emit()`, once copied
 at most. Each of the three names has one signature, so a sink may override
 any of them alone without hiding the others.
+
+`emitTagged()` is the fourth, for the object an operation derived from another
+(`segment.refine_objects`, UR-SEG-11). A record is stored as it is and its
+format has no field for where it came from, so the tag travels beside it: the
+packed anchor (`ObjectId::anchorPacked()`) of the primitive object it refines,
+or -1, and the join key its seam fragments were merged under, or 0. The chain
+the framework builds in front of the run's own sink (`05-pipeline.md` 5.1,
+5.5) keeps the tag through its filters and finishing step; the sink at the end
+of it records the pair for the derived-from edge. A sink with no use for the
+tag does not override it and receives the record through `emitKept()`, as
+before.
 
 `EdgeSink` is the same arrangement for containment. UR-RES-5 and UR-STG-3
 require a stage to assert parent edges — a `cells` stage attaching
