@@ -466,6 +466,14 @@ TEST(StageRecord, SameDeclarationSeesTheQuery) {
     ObjectQuery otherLayer;
     otherLayer.layer(f.cells).measurementAtMost("compactness", 0.7).measurementAtLeast("area", 40.0);
     EXPECT_FALSE(detail::sameDeclaration(define(base), define(otherLayer)));
+    // -0.0 and 0.0 are the same bound, in the canonical text and in the record.
+    ObjectQuery negativeZero;
+    negativeZero.layer(f.nuclei).measurementAtLeast("area", -0.0);
+    ObjectQuery zero;
+    zero.layer(f.nuclei).measurementAtLeast("area", 0.0);
+    EXPECT_EQ(detail::canonicalQueryText(negativeZero), detail::canonicalQueryText(zero));
+    EXPECT_TRUE(detail::sameDeclaration(define(negativeZero), define(zero)));
+    EXPECT_EQ(detail::stageRecordJson(define(negativeZero), *f.store), detail::stageRecordJson(define(zero), *f.store));
 }
 
 TEST(StageRecord, QueryRoundTripsEveryFilter) {

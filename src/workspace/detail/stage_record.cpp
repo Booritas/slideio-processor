@@ -133,7 +133,7 @@ void writeBounds(Writer& w, const std::string& stage, const ObjectQuery& query, 
         w.Key("name");
         w.String(b.name);
         w.Key("value");
-        w.Double(b.value);
+        w.Double(b.value == 0.0 ? 0.0 : b.value); // -0.0 is written as 0.0
         w.EndObject();
     }
     w.EndArray();
@@ -447,7 +447,8 @@ std::string canonicalQueryText(const ObjectQuery& query) {
     std::vector<Bound> bounds;
     for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
         const MeasurementBound b = query.measurementBoundAt(i);
-        bounds.push_back(Bound{b.name, b.isLowerBound, b.value});
+        // -0.0 is the bound 0.0: normalised, or it would print as "-0".
+        bounds.push_back(Bound{b.name, b.isLowerBound, b.value == 0.0 ? 0.0 : b.value});
     }
     std::sort(bounds.begin(), bounds.end(), [](const Bound& a, const Bound& b) {
         return std::tie(a.name, a.lower, a.value) < std::tie(b.name, b.lower, b.value);
