@@ -84,6 +84,9 @@ struct RunPlanInputs {
     int64_t ceilingBytes;                          ///< The budget's ceilingBytes().
     /// The layers bound with auxiliary rasters, by name; null reads as none.
     const std::vector<std::pair<std::string, LayerId>>* auxiliaryLayers = nullptr;
+    /// Whether the run has an edge sink: only then must a provenance binding
+    /// have a layer, the run asserting edges to it.
+    bool hasEdgeSink = false;
 };
 
 /// Runs the checks in the order SDS 05 5.5 lists them, and returns the

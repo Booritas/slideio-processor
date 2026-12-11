@@ -1265,11 +1265,15 @@ operation author never resolves a layer name and the same operation object
 behaves identically whether a stage or a direct caller ran it. Operations that
 do not produce objects are not consulted.
 
-**Provenance bindings.** A producer whose `provenanceBinding()` (5.1) is not
-null needs that binding bound to an auxiliary raster **with a layer**
-(`auxiliaryRaster(name, source, layer)`), the layer its tags' anchors lie on;
-otherwise `validate()` throws `InvalidArgumentError` naming the operation and
-the binding. The layer is resolved once and kept for the run. The *kinds* of the
+**Provenance bindings.** When the run has an edge sink (`edgeSink()`), a
+producer whose `provenanceBinding()` (5.1) is not null needs that binding bound
+to an auxiliary raster **with a layer** (`auxiliaryRaster(name, source,
+layer)`), the layer its tags' anchors lie on; otherwise `validate()` throws
+`InvalidArgumentError` naming the operation and the binding. Without an edge
+sink nothing is asserted, so nothing is checked: an unbound binding, or one
+bound without a layer, resolves to no layer and the tags are ignored.
+`edgeSink()`, like every binding call, drops the plan, so the next
+`validate()` sees the sink. The layer is resolved once and kept for the run. The *kinds* of the
 layers are not checked here: a `LayerId` carries none, and the pipeline module
 does not depend on storage. `StageRunner` checks them (`04-workspace.md` 4.4).
 

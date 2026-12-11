@@ -654,8 +654,10 @@ TEST(Provenance, UnboundProvenanceBindingIsRefusedAtValidate) {
     ZeroSource raw;
     for (const bool boundWithoutLayer : {false, true}) {
         SCOPED_TRACE(boundWithoutLayer ? "bound without a layer" : "not bound");
+        // With an edge sink the run would assert edges to the binding's layer: refused.
+        CountingEdgeSink edges;
         Pipeline p(scene, config(256), taggingSpec(5, -1));
-        p.bindLayer("objects", kLayer);
+        p.bindLayer("objects", kLayer).edgeSink(&edges);
         if (boundWithoutLayer) {
             p.auxiliaryRaster("raw", &raw);
         }
@@ -667,6 +669,20 @@ TEST(Provenance, UnboundProvenanceBindingIsRefusedAtValidate) {
             EXPECT_NE(message.find("test.tagging"), std::string::npos) << message;
             EXPECT_NE(message.find("\"raw\""), std::string::npos) << message;
         }
+        // Without one nothing is asserted or checked: the tags are ignored.
+        Pipeline unchecked(scene, config(256), taggingSpec(5, -1));
+        unchecked.bindLayer("objects", kLayer);
+        if (boundWithoutLayer) {
+            unchecked.auxiliaryRaster("raw", &raw);
+        }
+        EXPECT_NO_THROW(unchecked.validate());
+        ts::CollectingObjectSink sink;
+        unchecked.runInto(sink, nullptr, CancellationToken());
+        EXPECT_EQ(sink.emittedCount(), 4);
+        EXPECT_EQ(unchecked.provenanceEdgeCount(), 0);
+        // Binding a sink afterwards makes the next validate() refuse.
+        unchecked.edgeSink(&edges);
+        EXPECT_THROW(unchecked.validate(), InvalidArgumentError);
     }
     // A producer naming no binding needs none.
     Pipeline untraced(scene, config(256), taggingSpec(5, -1, true));

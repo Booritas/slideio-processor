@@ -2368,9 +2368,9 @@ enumerator, a negative `minimumAreaPx` or `minimumPieceAreaPx`, a neck ratio
 outside 0 to 1, an action chain that names an unknown operation, whose halo is
 not the same on every side, or that `BlockChain::validate` refuses for every
 input type and one to three planes, and a halo that does not fit `int32`.
-`Pipeline::validate()` refuses, with `derivedFromEdges`, an `auxiliaryName`
-that is not bound with a layer (the provenance binding, `05-pipeline.md` 5.5),
-and an input of more than three planes. The checks that need the run's bindings
+`Pipeline::validate()` refuses, with `derivedFromEdges` and an edge sink bound,
+an `auxiliaryName` that is not bound with a layer (the provenance binding,
+`05-pipeline.md` 5.5), and an input of more than three planes. The checks that need the run's bindings
 and input, which an operation sees only in `apply()`, run on **a run's first
 tile, before anything is emitted**, and fail the run there with
 `InvalidArgumentError` naming the operation, the action's index and the binding,

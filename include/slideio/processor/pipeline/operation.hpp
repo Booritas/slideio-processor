@@ -1072,10 +1072,12 @@ public:
      * A producer tagging its objects (OperationContext::emitObject() or the
      * six-argument emitSeamFragment()) tags each with the packed anchor of an
      * object on the layer bound with this auxiliary raster
-     * (Pipeline::auxiliaryRaster() with a layer). validate() refuses a
-     * producer naming a binding the run has not bound with a layer, and a run
-     * with an edge sink asserts one derived-from edge per tagged object it
-     * stores, from the stored object to the tagged one. When null, the
+     * (Pipeline::auxiliaryRaster() with a layer). A run with an edge sink
+     * (Pipeline::edgeSink()) asserts one derived-from edge per tagged object
+     * it stores, from the stored object to the tagged one, and its validate()
+     * refuses a producer naming a binding the run has not bound with a layer.
+     * Without an edge sink nothing is asserted or checked: the binding may be
+     * unbound or bound without a layer, and the tags are ignored. When null, the
      * operation's tags are ignored: they still reach the finishing step and
      * the object sink, but no edge is asserted. Read only for operations that
      * produce objects. Constant for the life of the operation.

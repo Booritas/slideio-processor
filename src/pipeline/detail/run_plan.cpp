@@ -215,10 +215,13 @@ std::vector<LayerId> resolveTargetLayers(const std::vector<OperationPtr>& operat
     return targets;
 }
 
-// The layer behind each producer's provenance binding: a producer naming a
-// binding needs it bound with a layer, which its tags' anchors lie on.
+// The layer behind each producer's provenance binding: with an edge sink, a
+// producer naming a binding needs it bound with a layer, which its tags'
+// anchors lie on. Without one no edge is asserted, so an unbound binding
+// resolves to no layer and the tags are ignored.
 std::vector<LayerId> resolveProvenanceLayers(const std::vector<OperationPtr>& operations,
-                                             const std::vector<std::pair<std::string, LayerId>>& auxiliaryLayers) {
+                                             const std::vector<std::pair<std::string, LayerId>>& auxiliaryLayers,
+                                             bool hasEdgeSink) {
     std::vector<LayerId> layers;
     for (const OperationPtr& op : operations) {
         const char* binding = op->producesObjects() ? op->provenanceBinding() : nullptr;
@@ -231,6 +234,10 @@ std::vector<LayerId> resolveProvenanceLayers(const std::vector<OperationPtr>& op
                                             return a.first == binding;
                                         });
         if (found == auxiliaryLayers.end()) {
+            if (!hasEdgeSink) {
+                layers.emplace_back();
+                continue;
+            }
             invalid(op->name(), std::string("the operation's provenance binding \"") + binding +
                                     "\" is not bound to an auxiliary raster with a layer");
         }
@@ -340,7 +347,7 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     checkPerChannelProducersGetOnePlane(operations, planeTypes);
     std::vector<std::pair<std::string, LayerId>> auxiliaryLayers =
         inputs.auxiliaryLayers != nullptr ? *inputs.auxiliaryLayers : std::vector<std::pair<std::string, LayerId>>();
-    std::vector<LayerId> provenanceLayers = resolveProvenanceLayers(operations, auxiliaryLayers);
+    std::vector<LayerId> provenanceLayers = resolveProvenanceLayers(operations, auxiliaryLayers, inputs.hasEdgeSink);
 
     // Bound auxiliary rasters: each declares at least one plane of a type with a size.
     for (const auto& auxiliary : *inputs.auxiliaries) {

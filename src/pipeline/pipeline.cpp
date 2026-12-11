@@ -303,7 +303,8 @@ void Pipeline::validate() const {
     detail::RunPlanInputs inputs{&impl.spec,          &impl.config,  &channelTypes,
                                  impl.selector.get(), &impl.levels,  &impl.layers,
                                  &impl.auxiliaries,   impl.maskSource != nullptr,
-                                 impl.budget->ceilingBytes(), &impl.auxiliaryLayers};
+                                 impl.budget->ceilingBytes(), &impl.auxiliaryLayers,
+                                 impl.edgeSink != nullptr};
     // A new plan is swapped in; a plan a run or a snapshot still holds is never touched.
     impl.plan = std::make_shared<const detail::RunPlan>(detail::buildRunPlan(inputs));
 }
