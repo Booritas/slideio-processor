@@ -212,7 +212,11 @@ cmake -S . -B "$build_dir" \
       -DSLIDEIO_PROCESSOR_WARNINGS_AS_ERRORS="$warnings_as_errors"
 
 step "Building ($build_type)"
-cmake --build "$build_dir" --config "$build_type" --parallel
+# A plain --parallel passes `make -j` with no limit on Makefile generators: the
+# Debian runner launched 50+ compilers at once and lost its agent (CI runs of
+# 2026-12-10/11). Bound it to the cores; CMAKE_BUILD_PARALLEL_LEVEL overrides.
+jobs="${CMAKE_BUILD_PARALLEL_LEVEL:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
+cmake --build "$build_dir" --config "$build_type" --parallel "$jobs"
 
 if [[ "$test_seams" == OFF ]]; then
     step "Done: $build_dir ($build_type), no test seams. Check it with scripts/check-no-test-seams.sh $build_dir"
