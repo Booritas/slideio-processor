@@ -112,11 +112,20 @@ fraction 1, and no cell is empty.
 
 **One piece per cell.** The pixels assigned to one nucleus can fall apart where
 the limit cuts them. The cell is the 4-connected set that holds the nucleus's
-anchor pixel (the level pixel of its level-0 anchor); other pieces are dropped.
+anchor pixel; other pieces are dropped. The anchor pixel is the level pixel
+holding the level-0 anchor by the exact inverse of the level-to-level-0 mapping:
+per coordinate, the largest level ordinate whose `llround(v · scale)` is at or
+below the anchor's. It is the pixel the run's tile filter and its mask judge the
+anchor by, and, for an anchor stored as this library's segmenters store it (the
+level-0 corner of the nucleus's first pixel), that first pixel itself at any
+level scale of at least 1. Dividing by the scale and rounding down would not be: where
+`llround` rounds down it lands one pixel before the nucleus, losing the cell
+when that pixel is a touching neighbour's or lies across a tile seam.
 Nuclei are assumed connected, as this library's segmenters emit them. A nucleus
-whose anchor pixel in the raster does not hold its own anchor is skipped
-silently, as `segment.refine_objects` skips such an object; pieces sharing one
-anchor are judged on one bounding box across them all.
+whose anchor pixel the growth gave to another nucleus or to none is skipped
+silently; with anchors stored as above that happens only to a raster whose
+anchors are not its objects' first-pixel corners. Pieces sharing one anchor are
+judged on one bounding box across them all.
 
 ## 5. The tie rule
 
@@ -293,6 +302,7 @@ run to admit fewer tiles at once, or should choose smaller tiles.
 | `nuclei` bound to one `Int64` plane; a raster bound under `limit` when set | on the first tile of a run, before anything is emitted |
 | Parent edges: the cell layer a proper ancestor of the nucleus layer, both semantic | the stage runner's gate, before anything is written |
 | Identical objects, measurements and parent edges at tile sizes 64, 100 and 257 | `ExpandCells.TilingInvariantAtThreeSizes` |
+| Every cell kept at level scale 1.25: nuclei on tile seams and beside a touching neighbour, at the whole level and tile sizes 257 and 65 | `ExpandCells.NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize` |
 | Working set within its declaration on adversarial inputs | `WorkingSetSegment.ExpandCellsBoundedOnAdversarialInputs` |
 
 ## References

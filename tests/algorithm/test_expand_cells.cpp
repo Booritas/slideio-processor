@@ -845,6 +845,61 @@ TEST(ExpandCells, TilingInvariantAtThreeSizes) {
     }
 }
 
+TEST(ExpandCells, NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) {
+    // Run at level 1 of a 400 x 120 scene whose level 1 is 320 x 96: 1.25
+    // level-0 pixels per level pixel. Each nucleus is anchored, as a segmenter
+    // stores it, at the level-0 corner of its first level pixel, llround(1.25 v).
+    // At a level ordinate 4k + 1 that rounds down, so dividing the anchor by
+    // the scale and rounding down gives the pixel before the nucleus's first.
+    // - Nucleus 0's first pixel is (257, 41), on the column seam of 257-pixel
+    //   tiles; its anchor is (321, 51).
+    // - Nuclei 1 and 2 touch: 1 covers columns 103-108 from row 20, 2 starts
+    //   at (109, 21), anchored at (136, 26); the pixel (108, 20) before it is
+    //   nucleus 1's.
+    // - Nucleus 3's first pixel is (65, 65), on both seams of 65-pixel tiles.
+    const Layout layout(320, 96, {rect(257, 41, 8, 8), rect(103, 20, 6, 6), rect(109, 21, 6, 6), rect(65, 65, 8, 8)});
+    ASSERT_EQ(layout.anchor(0), ts::packedPixel(257, 41));
+    ASSERT_EQ(layout.anchor(2), ts::packedPixel(109, 21));
+    ASSERT_EQ(layout.anchor(3), ts::packedPixel(65, 65));
+    const auto level0 = [](int64_t v) { return static_cast<int64_t>(std::llround(1.25 * static_cast<double>(v))); };
+    std::vector<int64_t> anchors0;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        const int64_t anchor = layout.anchor(s);
+        anchors0.push_back(ts::packedPixel(level0(anchor & ((int64_t(1) << 31) - 1)), level0(anchor >> 31)));
+    }
+    ASSERT_EQ(anchors0[0], ts::packedPixel(321, 51));
+    ASSERT_EQ(anchors0[2], ts::packedPixel(136, 26));
+    ts::AnchorSource raw([layout, anchors0](int64_t x, int64_t y) -> int64_t {
+        const int32_t s = layout.shapeAt(x, y);
+        return s < 0 ? -1 : anchors0[static_cast<size_t>(s)];
+    });
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene({{400, 120, 0, 0}, {320, 96, 0, 0}}, {slideio::DataType::DT_Float32},
+                                              [copy](int, int64_t x, int64_t y) { return copy.pixel(x, y); });
+    const auto runAt = [&](int32_t tileSize) {
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(6, 40)));
+        spec.analysisLevel(1);
+        Cells result;
+        result.objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}}, 4, &result.provenance,
+                                            nullptr, &result.counts);
+        return result;
+    };
+    std::vector<int64_t> expected = anchors0;
+    std::sort(expected.begin(), expected.end());
+
+    const Cells reference = runAt(512);
+    std::vector<int64_t> tags = reference.provenance;
+    std::sort(tags.begin(), tags.end());
+    EXPECT_EQ(tags, expected) << "the whole level";
+    for (const int32_t tile : {257, 65}) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Cells tiled = runAt(tile);
+        ts::expectSameObjects(reference.objects, tiled.objects, label);
+        EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+    }
+}
+
 TEST(ExpandCells, RestrictionAdmitsACellWhereItsNucleusIs) {
     // Disc 0's nucleus is anchored at (60, 40), its cell reaching up to row 30;
     // disc 1's at (120, 60).

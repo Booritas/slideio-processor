@@ -605,8 +605,12 @@ public:
             return levelPixel.x >= tile.x && levelPixel.x < tile.x + tile.width && levelPixel.y >= tile.y &&
                    levelPixel.y < tile.y + tile.height && (admitted == nullptr || admitted->test(levelPixel));
         };
-        const double scale = context.levelScale();
-        const auto anchorLevelPixel = [scale](int64_t anchor) { return detail::anchorLevelPixel(anchor, scale); };
+        // Counted by no tile where the anchor has no level pixel (only at a
+        // scale so small that its level ordinate would pass 2^62).
+        const auto countsAtAnchor = [&](int64_t anchor) {
+            Point64 pixel{0, 0};
+            return detail::anchorLevelPixel(anchor, context, pixel) && countsHere(pixel);
+        };
         int64_t removed = 0;
         int64_t keptWhole = 0;
         int64_t oversize = 0;
@@ -629,7 +633,7 @@ public:
                 if (oversize_ == OversizeObjects::Fail) {
                     failOversize(object.anchor, boxWidth, boxHeight);
                 }
-                oversize += countsHere(anchorLevelPixel(object.anchor)) ? 1 : 0;
+                oversize += countsAtAnchor(object.anchor) ? 1 : 0;
                 if (oversize_ == OversizeObjects::Keep) {
                     // No tile need hold it whole: keyed by its raw anchor, in
                     // a key range no pixel corner reaches.

@@ -2497,9 +2497,11 @@ producer.
    its pixels are blocked, so no neighbour's cell grows into it. Nuclei are
    assumed connected, as this library's segmenters emit them: pieces sharing one
    anchor are judged on one box across them all, which can differ by tile when a
-   piece leaves the halo. A nucleus whose anchor pixel in the raster does not
-   hold its own anchor is skipped silently, as `segment.refine_objects` skips
-   such an object. Pixels beyond the level are blocked.
+   piece leaves the halo. A nucleus whose anchor pixel the growth gave to
+   another nucleus or to none is skipped silently; with anchors stored as this
+   library's segmenters store them that happens only to a raster whose anchors
+   are not its objects' first-pixel corners. Pixels beyond the level are
+   blocked.
 2. **Growth.** `detail::labelledDistance`
    (`algorithm/detail/labelled_distance.hpp`) is the exact distance transform of
    6.4 carrying the label of the nearest seed pixel: the two-pass
@@ -2515,9 +2517,18 @@ producer.
    walk gives, and it depends on nothing but the seeds' positions, so it is as
    tile-independent as an anchor rule would be.
 4. **One piece per cell.** The cell is the 4-connected set of its nucleus's
-   pixels that holds the nucleus's anchor pixel (the level pixel of its level-0
-   anchor, shared with `segment.refine_objects`); pieces the limit or a
-   neighbour cut off are dropped.
+   pixels that holds the nucleus's anchor pixel; pieces the limit or a
+   neighbour cut off are dropped. `detail::anchorLevelPixel`
+   (`algorithm/detail/anchor_pixel.hpp`, shared with `segment.refine_objects`'
+   oversize count) maps the level-0 anchor by the exact inverse of the
+   level-to-level-0 mapping: per coordinate the largest level ordinate whose
+   `llround(v · scale)` is at or below the anchor's, decided through
+   `OperationContext::toLevel0()`. It is the pixel the run's tile filter and
+   `RasterMask::testLevel0()` judge the anchor by and, for an anchor stored as
+   the segmenters store it, the nucleus's first pixel at any scale of at least
+   1. Dividing and rounding down would land one pixel before the nucleus where
+   `llround` rounds down, losing the cell at a seam or beside a touching
+   neighbour.
 5. **Emit.** Each cell is traced and mapped to level 0 as every region is
    (6.7, *One tracer, one finisher*), measured, and emitted whole, never as a
    seam fragment, by the tile whose rect holds its nucleus's anchor pixel.
@@ -2609,6 +2620,7 @@ Verified by `tests/algorithm/test_expand_cells.cpp`: by-name and typed creation
 `ExpandCells.MeasurementsAreInLevel0Units`,
 `ExpandCells.NaNSamplesAreSkippedPerCompartment`) and the tiling
 (`ExpandCells.TilingInvariantAtThreeSizes`,
+`ExpandCells.NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize`,
 `ExpandCells.RestrictionAdmitsACellWhereItsNucleusIs`); the labelled distance by
 `tests/algorithm/test_labelled_distance.cpp`
 (`LabelledDistance.MatchesBruteForceOnRandomSeeds`,

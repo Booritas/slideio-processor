@@ -1587,8 +1587,13 @@ private:
  *   in that raster is 0 or NaN is blocked. A nucleus's own pixels are its
  *   cell's whatever the limit says, so no cell is empty.
  * - **One piece per cell.** The cell is the 4-connected set of its nucleus's
- *   pixels that holds the nucleus's anchor pixel (the level pixel of its
- *   level-0 anchor); pieces the limit or a neighbour cut off are dropped.
+ *   pixels that holds the nucleus's anchor pixel; pieces the limit or a
+ *   neighbour cut off are dropped. The anchor pixel is the level pixel the
+ *   run's tile filter and RasterMask::testLevel0() judge the level-0 anchor by:
+ *   per coordinate the largest level ordinate v with llround(v * scale) at or
+ *   below the anchor's, so for an anchor stored as this library's segmenters
+ *   store it, the nucleus's first pixel. A nucleus whose anchor pixel the
+ *   growth gave to another nucleus or to none grows no cell.
  * - **Ownership.** A cell is emitted by the tile whose rect holds its
  *   nucleus's anchor pixel, whole, never as a seam fragment. The run admits it
  *   by that anchor too (Operation::provenanceEdge() is not DerivedFrom), so a

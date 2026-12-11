@@ -268,14 +268,20 @@ public:
         // does not depend on the tile size.
         const RasterMask* admitted = context.mask();
         const double scale = context.levelScale();
-        const auto anchorLevelPixel = [scale](int64_t anchor) { return detail::anchorLevelPixel(anchor, scale); };
+        // A nucleus's anchor pixel, the level pixel the run's filter and mask
+        // judge its anchor by; false where none is (only at a scale so small
+        // that its level ordinate would pass 2^62), and so held by no tile.
+        const auto anchorLevelPixel = [&context](int64_t anchor, Point64& pixel) {
+            return detail::anchorLevelPixel(anchor, context, pixel);
+        };
         int64_t oversize = 0;
         for (auto& entry : boxes) {
             NucleusBox& box = entry.second;
             box.oversize = static_cast<int64_t>(box.maxX) - box.minX + 1 > size_ ||
                            static_cast<int64_t>(box.maxY) - box.minY + 1 > size_;
-            const Point64 pixel = anchorLevelPixel(entry.first);
-            if (box.oversize && tile.contains(pixel) && (admitted == nullptr || admitted->test(pixel))) {
+            Point64 pixel{0, 0};
+            if (box.oversize && anchorLevelPixel(entry.first, pixel) && tile.contains(pixel) &&
+                (admitted == nullptr || admitted->test(pixel))) {
                 ++oversize;
             }
         }
@@ -354,8 +360,8 @@ public:
             if (entry.second.oversize) {
                 continue;
             }
-            const Point64 pixel = anchorLevelPixel(entry.first);
-            if (!tile.contains(pixel)) {
+            Point64 pixel{0, 0};
+            if (!anchorLevelPixel(entry.first, pixel) || !tile.contains(pixel)) {
                 continue;
             }
             const size_t i = static_cast<size_t>((pixel.y - halo.y) * width + (pixel.x - halo.x));
