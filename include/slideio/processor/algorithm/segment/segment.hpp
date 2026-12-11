@@ -1325,7 +1325,11 @@ private:
  * is `auxiliaryName`'s when both were bound with a layer, and that each
  * action's chain accepts the operation's input type and plane count
  * (BlockChain::validate()); a refusal is InvalidArgumentError naming the
- * operation, the action's index and the binding.
+ * operation, the action's index and the binding. These checks need the run's
+ * bindings and input, which Operation sees only in apply(): they fire on the
+ * first tile of a run, failing the run there, not at Pipeline::validate().
+ * Pipeline::validate() itself refuses, with `derivedFromEdges`, an
+ * `auxiliaryName` not bound with a layer (provenanceBinding()).
  *
  * By name, an unknown key, a value of the wrong type or out of range, or
  * malformed `actions` throws InvalidArgumentError naming the key and, for an
