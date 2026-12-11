@@ -167,3 +167,74 @@ TEST(LabelledDistance, SeedsKeepTheirOwnLabel) {
         }
     }
 }
+
+TEST(LabelledDistance, UniqueLabelsMatchBruteForce) {
+    // A label per seed pixel, so the choice between equally near seeds shows.
+    const int64_t width = 64;
+    const int64_t height = 48;
+    std::mt19937 random(98765u);
+    std::uniform_int_distribution<int64_t> column(0, width - 1);
+    std::uniform_int_distribution<int64_t> row(0, height - 1);
+    std::vector<int64_t> seeds(static_cast<size_t>(width * height), -1);
+    for (int i = 0; i < 120; ++i) {
+        const int64_t y = row(random);
+        const int64_t x = column(random);
+        seeds[static_cast<size_t>(y * width + x)] = y * width + x;
+    }
+    for (int32_t maximum : {1, 2, 3, 5, 12, 40}) {
+        const Result actual = run(seeds, width, height, maximum);
+        const Result expected = bruteForce(seeds, width, height, maximum);
+        for (size_t i = 0; i < seeds.size(); ++i) {
+            ASSERT_NEAR(actual.distance[i], expected.distance[i], 1e-5) << "maximum " << maximum << " pixel " << i;
+            ASSERT_EQ(actual.label[i], expected.label[i]) << "maximum " << maximum << " pixel " << i;
+        }
+    }
+}
+
+TEST(LabelledDistance, ThreeTiedColumnsGoToTheSmallest) {
+    // Pixel (5,5) is 3 from (2,5), (5,2), (5,8) and (8,5). On row 5 the columns
+    // 2, 5 and 8 meet at x = 5, so column 5 leaves the envelope on equality and
+    // column 2 takes the pixel.
+    const int64_t width = 11;
+    const int64_t height = 11;
+    std::vector<int64_t> seeds(static_cast<size_t>(width * height), -1);
+    seeds[static_cast<size_t>(5 * width + 2)] = 1;
+    seeds[static_cast<size_t>(2 * width + 5)] = 2;
+    seeds[static_cast<size_t>(8 * width + 5)] = 3;
+    seeds[static_cast<size_t>(5 * width + 8)] = 4;
+    const Result actual = run(seeds, width, height, 20);
+    EXPECT_EQ(actual.label[static_cast<size_t>(5 * width + 5)], 1);
+    EXPECT_EQ(actual.distance[static_cast<size_t>(5 * width + 5)], 3.0f);
+    const Result expected = bruteForce(seeds, width, height, 20);
+    EXPECT_EQ(actual.label, expected.label);
+}
+
+TEST(LabelledDistance, PaddedStrideMatchesDense) {
+    const int64_t width = 23;
+    const int64_t height = 17;
+    const int64_t stride = width + 9;
+    const int32_t maximum = 6;
+    std::mt19937 random(4242u);
+    std::uniform_int_distribution<int64_t> column(0, width - 1);
+    std::uniform_int_distribution<int64_t> row(0, height - 1);
+    std::vector<int64_t> dense(static_cast<size_t>(width * height), -1);
+    for (int i = 0; i < 15; ++i) {
+        const int64_t y = row(random);
+        const int64_t x = column(random);
+        dense[static_cast<size_t>(y * width + x)] = y * width + x;
+    }
+    // The padding holds seeds of its own, which must not be read.
+    std::vector<int64_t> padded(static_cast<size_t>(stride * height), 777);
+    for (int64_t y = 0; y < height; ++y) {
+        for (int64_t x = 0; x < width; ++x) {
+            padded[static_cast<size_t>(y * stride + x)] = dense[static_cast<size_t>(y * width + x)];
+        }
+    }
+    const Result expected = run(dense, width, height, maximum);
+    const size_t count = static_cast<size_t>(width * height);
+    std::vector<float> distance(count, -1.0f);
+    std::vector<int64_t> label(count, -2);
+    labelledDistance(kName, padded.data(), stride, width, height, maximum, distance.data(), label.data());
+    EXPECT_EQ(distance, expected.distance);
+    EXPECT_EQ(label, expected.label);
+}
