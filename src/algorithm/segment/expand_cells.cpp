@@ -67,7 +67,8 @@ constexpr int64_t kMaximumSizePx = 4096;
 constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 
 // What one apply() call allocates beyond the input and output blocks, per
-// pixel of the halo rect. In bytes per pixel:
+// pixel of the halo rect (the tile grown by 2 * maximumNucleusSizePx +
+// 2 * radiusPx on every side). In bytes per pixel:
 // the seed copy (8), the blocked flags (1), the distance transform's vertical
 // distances (2) and nearest rows (4), the distances (4), the labels (8) and the
 // component labels (4); the per-component sums are amortised over the cells'
@@ -129,8 +130,11 @@ public:
     bool requiresUniformTypes() const override { return true; }
     DataTypeSet supportedTypes() const override { return DataTypeSet::all(); }
     // A pixel of a cell this tile owns lies within size - 1 + radius of the
-    // tile rect, and every seed pixel competing for it within radius more.
-    Halo halo() const override { return Halo::uniform(size_ + 2 * radius_); }
+    // tile rect, and every seed pixel competing for it within radius more, so
+    // within size - 1 + 2 * radius; size + 1 beyond that, a competitor that
+    // leaves the halo shows a side longer than size, so every tile judges it
+    // oversize alike.
+    Halo halo() const override { return Halo::uniform(2 * size_ + 2 * radius_); }
     DataType outputType(DataType) const override { return DataType::Int32; }
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
         if (inputPlaneCount < 1 || inputPlaneCount > kMaximumPlanes) {

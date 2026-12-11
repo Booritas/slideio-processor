@@ -1568,8 +1568,8 @@ private:
 
 /**
  * @brief Creates `segment.expand_cells`: Joint over one to three planes of one
- * type, every input type, halo `maximumNucleusSizePx + 2 * radiusPx` on every
- * side, one `Int32` output plane, producing objects: one cell per nucleus.
+ * type, every input type, halo `2 * maximumNucleusSizePx + 2 * radiusPx` on
+ * every side, one `Int32` output plane, producing objects: one cell per nucleus.
  *
  * The nuclei are read from the `Int64` anchor raster bound under `nuclei`: each
  * pixel holds the packed level-0 anchor of the nucleus covering it, or -1;
@@ -1600,8 +1600,11 @@ private:
  *   asserts the nucleus a child of its cell, and EmitEdge::NoEdge without.
  *
  * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
- * the tile owning it, and each seed competing for it within `radiusPx` more,
- * so the halo holds every competition the tile decides.
+ * the tile owning it, and each nucleus competing for it has a pixel within
+ * `radiusPx` more; a competitor that leaves the halo therefore shows a side of
+ * at least `maximumNucleusSizePx + 1` inside it, so every tile judges it
+ * oversize alike, and one that does not is judged on its whole box, which
+ * makes the cells the same at every tile size.
  *
  * The run counts the oversize nuclei (OperationContext::countOversizeObjects()),
  * each by the tile whose rect holds its anchor pixel and only where the run's

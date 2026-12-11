@@ -203,7 +203,7 @@ void expectCells(const Layout& layout, const std::vector<int32_t>& reference, co
 }
 
 // The tile sizes every growth test runs at: the whole 160 x 100 level in one
-// tile, and tiles smaller than the halo.
+// tile, and tiles smaller than the halo (100 at radius 10 and size 40).
 constexpr int32_t kTileSizes[] = {256, 48, 32};
 
 const auto kNothingBlocked = [](int64_t, int64_t) { return false; };
@@ -241,10 +241,10 @@ TEST(ExpandCells, ParametersRoundTripByNameAndTyped) {
     EXPECT_TRUE(contains(planes, kName) && contains(planes, "one to three planes") && contains(planes, "has 4"))
         << planes;
     EXPECT_THROW(plain->outputPlaneCount(0), InvalidArgumentError);
-    EXPECT_EQ(plain->halo().left, 16 + 2 * 4);
-    EXPECT_EQ(plain->halo().top, 16 + 2 * 4);
-    EXPECT_EQ(plain->halo().right, 16 + 2 * 4);
-    EXPECT_EQ(plain->halo().bottom, 16 + 2 * 4);
+    EXPECT_EQ(plain->halo().left, 2 * 16 + 2 * 4);
+    EXPECT_EQ(plain->halo().top, 2 * 16 + 2 * 4);
+    EXPECT_EQ(plain->halo().right, 2 * 16 + 2 * 4);
+    EXPECT_EQ(plain->halo().bottom, 2 * 16 + 2 * 4);
     EXPECT_STREQ(plain->provenanceBinding(), "nuclei");
     EXPECT_EQ(plain->provenanceEdge(), EmitEdge::Contains);
     EXPECT_EQ(plain->workingSetBytesPerLevelPixel(), 48);
@@ -271,7 +271,7 @@ TEST(ExpandCells, ParametersRoundTripByNameAndTyped) {
     EXPECT_STREQ(op->parameters().getString("targetLayer", nullptr), "cells");
     EXPECT_STREQ(op->provenanceBinding(), "nuclei");
     EXPECT_EQ(op->provenanceEdge(), EmitEdge::NoEdge);
-    EXPECT_EQ(op->halo().left, 30 + 2 * 12);
+    EXPECT_EQ(op->halo().left, 2 * 30 + 2 * 12);
     const OperationPtr again = catalog.create(kName, op->parameters());
     EXPECT_EQ(jsonOf(again->parameters()), jsonOf(op->parameters()));
     EXPECT_EQ(again->halo().left, op->halo().left);
@@ -423,5 +423,26 @@ TEST(ExpandCells, OversizeNucleusGetsNoCellAndBlocksNeighbours) {
             EXPECT_NE(layout.shapeAt(pixel % layout.width(), pixel / layout.width()), 1)
                 << label << ": a bar pixel in the disc's cell";
         }
+    }
+}
+
+TEST(ExpandCells, OversizeCompetitorCutByTheHaloIsJudgedTheSame) {
+    // A 10 x 4 nucleus anchored at column 31, whose cell reaches column 42, and
+    // an oversize 100 x 4 bar from column 43, which would win column 42 as a
+    // seed. A halo of size + 2 * radius shows the first tile only three of the
+    // bar's columns, so it would grow the bar there and nowhere else; with
+    // 2 * size + 2 * radius every tile sees a side longer than the size.
+    const Layout layout(200, 40, {rect(31, 10, 10, 4), rect(43, 10, 100, 4)});
+    ASSERT_FALSE(layout.shapesTouch());
+    ts::AnchorSource raw = layout.raw();
+    const std::vector<int32_t> reference = referenceCells(layout, 2, 10, kNothingBlocked);
+    EXPECT_EQ(reference[static_cast<size_t>(10 * layout.width() + 42)], 0)
+        << "the bar blocks, so column 42 is the nucleus's";
+    for (const int32_t tileSize : {256, 32, 16, 8}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = run(layout, cellParameters(2, 10), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        EXPECT_EQ(cells.counts.oversize, 1) << label;
+        expectCells(layout, reference, cells, label);
     }
 }
