@@ -49,6 +49,7 @@ add_executable(slideio_processor_algorithm_tests
     test_tissue_simplify_real.cpp
     test_label_image.cpp
     test_region_graph.cpp
+    test_labelled_distance.cpp
     support/harness.cpp
     support/flood_model.cpp
     support/polygon_validity.cpp
@@ -60,6 +61,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/sample_codec.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/cv_plane.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/histogram_threshold.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/labelled_distance.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/measurement_finish.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/refine_pieces.cpp
