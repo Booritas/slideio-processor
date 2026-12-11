@@ -4,6 +4,8 @@
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/measurement.hpp>
+#include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/core/raster_mask.hpp>
 
 #include "detail/anchor_pixel.hpp"
@@ -19,7 +21,9 @@
 #include "detail/sample_codec.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -71,8 +75,8 @@ constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 // 2 * radiusPx on every side). In bytes per pixel:
 // the seed copy (8), the blocked flags (1), the distance transform's vertical
 // distances (2) and nearest rows (4), the distances (4), the labels (8) and the
-// component labels (4); the per-component sums are amortised over the cells'
-// pixels.
+// component labels (4); the per-component sums and each cell's compartment
+// sums are amortised over the cells' pixels.
 constexpr int64_t kBytesPerPixel = 48;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy, as for segment.connected_components.
@@ -104,6 +108,25 @@ struct NucleusBox {
     int32_t maxY = -1;
     bool oversize = false;
 };
+
+// One compartment of one cell, its nucleus or its cytoplasm: its pixels and,
+// per input plane, the sum and the number of its samples, accumulated in
+// double in row-major order over the halo rect as the standard measurements
+// are: NaN samples skipped, infinite ones counted.
+struct CompartmentSums {
+    int64_t pixels = 0;
+    double sum[kMaximumPlanes] = {};
+    int64_t samples[kMaximumPlanes] = {};
+};
+
+// Sets `<compartment>.plane.<plane>.mean` from @p sum over @p samples samples;
+// nothing when there is no sample.
+void setPlaneMean(MeasurementSet& set, const char* compartment, int32_t plane, double sum, int64_t samples) {
+    if (samples > 0) {
+        set.set((std::string(compartment) + ".plane." + std::to_string(plane) + ".mean").c_str(),
+                sum / static_cast<double>(samples), MeasurementUnit::Intensity);
+    }
+}
 
 class ExpandCellsOperation : public Operation {
 public:
@@ -339,8 +362,14 @@ public:
             }
         }
 
-        // One pass over the cells' pixels; 8. writes the output plane: a tile
-        // pixel of a cell holds its index, any other 0.
+        // One pass over the cells' pixels sums each cell's compartments:
+        // sums[2 * (entry - 1)] its nucleus, the pixels the nuclei raster gives
+        // its nucleus's anchor, and the next its cytoplasm, the rest; over
+        // input plane p at (x, y) of the halo rect, in row-major order.
+        const int32_t planes = in.planeCount();
+        std::vector<CompartmentSums> sums(2 * static_cast<size_t>(emitted));
+        // 8. The same pass writes the output plane: a tile pixel of a cell
+        // holds its index, any other 0.
         auto* outBase = static_cast<uint8_t*>(out.planeData(0));
         const int64_t outStride = out.planeRowStrideBytes(0);
         for (int64_t y = 0; y < tile.height; ++y) {
@@ -358,6 +387,18 @@ public:
                 if (region < 0 || chosen[static_cast<size_t>(region)] == 0) {
                     continue;
                 }
+                const bool inNucleus = loadInt64(nuclei, x, y) == tags[static_cast<size_t>(region)];
+                CompartmentSums& own =
+                    sums[2 * static_cast<size_t>(entries[static_cast<size_t>(region)] - 1) + (inNucleus ? 0 : 1)];
+                ++own.pixels;
+                for (int32_t p = 0; p < planes; ++p) {
+                    const auto* row = static_cast<const uint8_t*>(in.planeData(p)) + y * in.planeRowStrideBytes(p);
+                    const double v = detail::sampleAsDouble(detail::readSample(row, x, in.planeType(p)));
+                    if (!std::isnan(v)) {
+                        own.sum[p] += v;
+                        ++own.samples[p];
+                    }
+                }
                 const int64_t tx = x - offsetX;
                 const int64_t ty = y - offsetY;
                 if (tx >= 0 && ty >= 0 && tx < tile.width && ty < tile.height) {
@@ -366,9 +407,32 @@ public:
             }
         }
 
-        // 7. The cells, whole, each tagged with its nucleus's anchor.
+        // 7. The cells, whole, each tagged with its nucleus's anchor and
+        // measured by compartment: areas in level-0 square pixels, the whole
+        // cell's sums those of its nucleus plus those of its cytoplasm.
+        const double pixelArea = scale * scale;
+        const std::function<void(int32_t, ObjectRecord&)> decorate = [&](int32_t region, ObjectRecord& record) {
+            const size_t first = 2 * static_cast<size_t>(entries[static_cast<size_t>(region)] - 1);
+            const CompartmentSums& nucleus = sums[first];
+            const CompartmentSums& cytoplasm = sums[first + 1];
+            MeasurementSet& set = record.measurements();
+            Measurement area;
+            if (!set.find("area", area) || !(area.value() > 0.0)) {
+                internal("a cell has no area");
+            }
+            const double nucleusArea = static_cast<double>(nucleus.pixels) * pixelArea;
+            set.set("nucleus.area", nucleusArea, MeasurementUnit::SquarePixels);
+            set.set("cytoplasm.area", static_cast<double>(cytoplasm.pixels) * pixelArea, MeasurementUnit::SquarePixels);
+            set.set("nucleus.fraction", nucleusArea / area.value(), MeasurementUnit::Dimensionless);
+            for (int32_t p = 0; p < planes; ++p) {
+                setPlaneMean(set, "nucleus", p, nucleus.sum[p], nucleus.samples[p]);
+                setPlaneMean(set, "cytoplasm", p, cytoplasm.sum[p], cytoplasm.samples[p]);
+                setPlaneMean(set, "cell", p, nucleus.sum[p] + cytoplasm.sum[p],
+                             nucleus.samples[p] + cytoplasm.samples[p]);
+            }
+        };
         detail::emitWholeRegions(context, components.data(), width, halo, traced, chosen.data(),
-                                 detail::measuredPlanes(context, 0, kName), 0, tags.data(), nullptr);
+                                 detail::measuredPlanes(context, 0, kName), 0, tags.data(), &decorate);
     }
 
 private:

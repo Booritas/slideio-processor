@@ -1600,6 +1600,19 @@ private:
  *   (OperationContext::emitObject()); provenanceBinding() names `nuclei`, and
  *   provenanceEdge() is EmitEdge::Contains with `containsEdges`, so the run
  *   asserts the nucleus a child of its cell, and EmitEdge::NoEdge without.
+ * - **Measurements.** Each cell also carries its compartments, whatever the
+ *   measurement selection: its nucleus, the cell's pixels the `nuclei` raster
+ *   gives its nucleus's anchor, and its cytoplasm, the rest. `nucleus.area`
+ *   and `cytoplasm.area` are their pixel counts times the level scale squared,
+ *   in MeasurementUnit::SquarePixels (level-0 pixels; `area` stays the
+ *   cell's); `nucleus.fraction` is `nucleus.area / area`,
+ *   MeasurementUnit::Dimensionless. For each input plane i of the chain (not
+ *   the scene channels), `nucleus.plane.<i>.mean`, `cytoplasm.plane.<i>.mean`
+ *   and `cell.plane.<i>.mean` are the plane's mean over the compartment, in
+ *   MeasurementUnit::Intensity: summed in double in row-major order over the
+ *   halo rect, NaN samples skipped and infinite ones counted, the cell's sum
+ *   that of its nucleus plus that of its cytoplasm. A mean over no sample is
+ *   not set, so with `cytoplasm.area` 0 no `cytoplasm.*` mean is.
  *
  * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
  * the tile owning it, and each nucleus competing for it has a pixel within

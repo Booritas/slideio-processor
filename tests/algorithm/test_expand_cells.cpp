@@ -519,3 +519,141 @@ TEST(ExpandCells, RadiusOneGrowsOnePixelRing) {
         expectCells(layout, reference, cells, label);
     }
 }
+
+namespace {
+
+MeasurementUnit unitOf(const ObjectRecord& record, const char* name) {
+    Measurement m;
+    EXPECT_TRUE(record.measurements().find(name, m)) << name;
+    return m.unit();
+}
+
+bool has(const ObjectRecord& record, const std::string& name) {
+    Measurement m;
+    return record.measurements().find(name.c_str(), m);
+}
+
+std::string planeMean(const char* compartment, int32_t plane) {
+    return std::string(compartment) + ".plane." + std::to_string(plane) + ".mean";
+}
+
+} // namespace
+
+TEST(ExpandCells, CompartmentMeasurementsMatchHandSums) {
+    // One disc of radius 6 grown by 4, on a two-plane input: plane 0 holds the
+    // column, plane 1 the row, both integers.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const auto scene = ts::makeSyntheticScene(
+        {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32, slideio::DataType::DT_Float32},
+        [](int channel, int64_t x, int64_t y) { return static_cast<double>(channel == 0 ? x : y); });
+    int64_t discPixels = 0;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            discPixels += layout.shapeAt(x, y) == 0 ? 1 : 0;
+        }
+    }
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(4, 20)));
+        const std::vector<ObjectRecord> objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}});
+        ASSERT_EQ(objects.size(), 1u) << label;
+        const ObjectRecord& cell = objects[0];
+        // The hand sums over the cell's pixels in row-major order: [0] the
+        // nucleus, [1] the cytoplasm; per plane.
+        int64_t counts[2] = {0, 0};
+        double sums[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+        for (const int64_t pixel : pixelsOf(cell, layout.width())) {
+            const int64_t x = pixel % layout.width();
+            const int64_t y = pixel / layout.width();
+            const int c = layout.shapeAt(x, y) == 0 ? 0 : 1;
+            ++counts[c];
+            sums[c][0] += static_cast<double>(x);
+            sums[c][1] += static_cast<double>(y);
+        }
+        ASSERT_EQ(counts[0], discPixels) << label;
+        ASSERT_GT(counts[1], 0) << label;
+        const double area = measurement(cell, "area");
+        EXPECT_EQ(area, static_cast<double>(counts[0] + counts[1])) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.area"), static_cast<double>(discPixels)) << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.area"), area - static_cast<double>(discPixels)) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.fraction"), static_cast<double>(discPixels) / area) << label;
+        EXPECT_EQ(unitOf(cell, "nucleus.area"), MeasurementUnit::SquarePixels) << label;
+        EXPECT_EQ(unitOf(cell, "cytoplasm.area"), MeasurementUnit::SquarePixels) << label;
+        EXPECT_EQ(unitOf(cell, "nucleus.fraction"), MeasurementUnit::Dimensionless) << label;
+        for (int32_t p = 0; p < 2; ++p) {
+            const double nucleus = sums[0][p] / static_cast<double>(counts[0]);
+            const double cytoplasm = sums[1][p] / static_cast<double>(counts[1]);
+            const double whole = (sums[0][p] + sums[1][p]) / static_cast<double>(counts[0] + counts[1]);
+            EXPECT_NEAR(measurement(cell, planeMean("nucleus", p).c_str()), nucleus, 1e-9) << label << ", " << p;
+            EXPECT_NEAR(measurement(cell, planeMean("cytoplasm", p).c_str()), cytoplasm, 1e-9) << label << ", " << p;
+            EXPECT_NEAR(measurement(cell, planeMean("cell", p).c_str()), whole, 1e-9) << label << ", " << p;
+            EXPECT_EQ(unitOf(cell, planeMean("cell", p).c_str()), MeasurementUnit::Intensity) << label;
+        }
+        EXPECT_FALSE(has(cell, planeMean("cell", 2))) << label << ": a plane the input does not have";
+    }
+}
+
+TEST(ExpandCells, NucleusOutsideTheLimitKeepsItsPixels) {
+    // The limit is 0 everywhere: the cell is the nucleus, with no cytoplasm.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource limit([](int64_t, int64_t) -> int64_t { return 0; }, DataType::UInt16);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells =
+            run(layout, cellParameters(4, 20).limit("tissue"), {{"nuclei", &raw}, {"tissue", &limit}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const ObjectRecord& cell = cells.objects[0];
+        EXPECT_EQ(measurement(cell, "nucleus.area"), measurement(cell, "area")) << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.area"), 0.0) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.fraction"), 1.0) << label;
+        EXPECT_FALSE(has(cell, planeMean("cytoplasm", 0))) << label;
+        EXPECT_TRUE(has(cell, planeMean("nucleus", 0))) << label;
+        EXPECT_EQ(measurement(cell, planeMean("cell", 0).c_str()), measurement(cell, planeMean("nucleus", 0).c_str()))
+            << label;
+    }
+}
+
+TEST(ExpandCells, MeasurementsAreInLevel0Units) {
+    // Run at level 1 of a two-level scene, 2 level-0 pixels per level-1 pixel:
+    // the layout is at level 1, each nucleus anchored at the level-0 corner of
+    // its first level-1 pixel.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    const int64_t anchor = layout.anchor(0);
+    const int64_t anchor0 = ts::packedPixel(2 * (anchor & ((int64_t(1) << 31) - 1)), 2 * (anchor >> 31));
+    ts::AnchorSource raw([layout, anchor0](int64_t x, int64_t y) -> int64_t {
+        return layout.shapeAt(x, y) == 0 ? anchor0 : -1;
+    });
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene(
+        {{2 * layout.width(), 2 * layout.height(), 0, 0}, {layout.width(), layout.height(), 0, 0}},
+        {slideio::DataType::DT_Float32}, [copy](int, int64_t x, int64_t y) { return copy.pixel(x, y); });
+    const std::vector<int32_t> reference = referenceCells(layout, 4, 20, kNothingBlocked);
+    const int64_t cellPixels = std::count(reference.begin(), reference.end(), 0);
+    int64_t discPixels = 0;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            discPixels += layout.shapeAt(x, y) == 0 ? 1 : 0;
+        }
+    }
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(4, 20)));
+        spec.analysisLevel(1);
+        std::vector<int64_t> provenance;
+        const std::vector<ObjectRecord> objects =
+            ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}}, 4, &provenance);
+        ASSERT_EQ(objects.size(), 1u) << label;
+        EXPECT_EQ(provenance, std::vector<int64_t>{anchor0}) << label;
+        const ObjectRecord& cell = objects[0];
+        EXPECT_EQ(measurement(cell, "area"), 4.0 * static_cast<double>(cellPixels)) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.area"), 4.0 * static_cast<double>(discPixels)) << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.area"), 4.0 * static_cast<double>(cellPixels - discPixels)) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.fraction"),
+                  4.0 * static_cast<double>(discPixels) / (4.0 * static_cast<double>(cellPixels)))
+            << label;
+    }
+}
