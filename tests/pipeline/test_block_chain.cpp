@@ -126,6 +126,15 @@ OperationParameters intParameter(const char* key, int64_t value) {
     return p;
 }
 
+// The chain's JSON, through the length query and a buffer of that size.
+std::string jsonOf(const BlockChain& chain) {
+    const int32_t length = chain.toJson(nullptr, 0);
+    std::string text(static_cast<size_t>(length) + 1, '\0');
+    EXPECT_EQ(chain.toJson(&text[0], length + 1), length);
+    text.resize(static_cast<size_t>(length));
+    return text;
+}
+
 // What validate() throws, or "" when it passes.
 std::string refusal(const BlockChain& chain, DataType type, int32_t planes) {
     try {
@@ -172,22 +181,26 @@ TEST(BlockChain, FromJsonAndToJsonRoundTrip) {
     EXPECT_EQ(chain.size(), 2);
     EXPECT_FALSE(chain.empty());
     EXPECT_TRUE(chain.producesObjects());
-    EXPECT_EQ(chain.toJson(), json);
-    EXPECT_EQ(BlockChain::fromJson(chain.toJson().c_str()).toJson(), json);
+    EXPECT_EQ(jsonOf(chain), json);
+    EXPECT_EQ(jsonOf(BlockChain::fromJson(jsonOf(chain).c_str())), json);
+    // A shorter buffer receives a truncated, terminated text; the length is the whole text's.
+    char shortBuffer[5] = {'x', 'x', 'x', 'x', 'x'};
+    EXPECT_EQ(chain.toJson(shortBuffer, 5), static_cast<int32_t>(json.size()));
+    EXPECT_STREQ(shortBuffer, json.substr(0, 4).c_str());
 
     // The same chain built step by step writes the same JSON.
     BlockChain built;
     EXPECT_TRUE(built.empty());
-    EXPECT_EQ(built.toJson(), "[]");
+    EXPECT_EQ(jsonOf(built), "[]");
     OperationParameters components;
     components.setInt("minimumAreaPx", 10);
     components.setString("connectivity", "FourConnected");
     built.add("pixel.gaussian_blur", doubleParameter("sigma", 1.5)).add("segment.connected_components", components);
-    EXPECT_EQ(built.toJson(), json);
+    EXPECT_EQ(jsonOf(built), json);
 
     // Copies share the steps; a moved-from chain is empty.
     BlockChain copy(built);
-    EXPECT_EQ(copy.toJson(), json);
+    EXPECT_EQ(jsonOf(copy), json);
     BlockChain moved(std::move(copy));
     EXPECT_EQ(moved.size(), 2);
     EXPECT_TRUE(copy.empty());  // NOLINT(bugprone-use-after-move)

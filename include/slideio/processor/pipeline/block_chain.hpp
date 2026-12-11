@@ -17,7 +17,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <string>
 
 namespace slideio::processor {
 
@@ -336,15 +335,23 @@ public:
     void evaluate(const BlockInputs& in, BlockView& out, const CancellationToken& token) const;
 
     /**
-     * @brief Writes the chain in the spelling fromJson() reads.
-     * @return `[{"name":"...","parameters":{...}},...]`; `[]` for an empty chain.
-     * @throws std::bad_alloc When memory is exhausted.
+     * @brief Writes the chain in the spelling fromJson() reads:
+     * `[{"name":"...","parameters":{...}},...]`, each step's parameters as
+     * OperationParameters::toJson() writes them; `[]` for an empty chain.
+     *
+     * UTF-8, no insignificant whitespace.
+     * @param buffer Receives the text and a terminator; null queries the length.
+     * @param capacity The buffer capacity in bytes, terminator included. A
+     * shorter buffer receives a truncated, terminated text.
+     * @return The text length in bytes excluding the terminator.
+     * @throws InternalError When serialisation fails.
+     * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
      * @par Requirements
      * UR-SEG-11
      */
-    std::string toJson() const;
+    int32_t toJson(char* buffer, int32_t capacity) const;
 
 private:
     class Impl;

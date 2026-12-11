@@ -2780,7 +2780,7 @@ public:
 
     void evaluate(const BlockInputs&, BlockView& out,
                   const CancellationToken&) const;
-    std::string toJson() const;
+    int32_t toJson(char* buffer, int32_t capacity) const;
 };
 ```
 
@@ -2807,7 +2807,9 @@ or parameters its factory refuses are `InvalidArgumentError`, prefixed
 array, a non-array and an element without a name or without an object of
 parameters are refused, and so is a member repeated within an element. The
 default constructor makes an empty chain, which is allowed and evaluates to
-nothing. `toJson()` writes the chain back in the spelling `fromJson` reads.
+nothing. `toJson(buffer, capacity)` writes the chain back in the spelling `fromJson` reads,
+with `OperationParameters::toJson`'s contract: it returns the text's length, a null buffer
+queries it, and a shorter buffer receives a truncated, terminated text.
 
 **What `validate` refuses.** It applies the rules of `Pipeline::validate()`
 (5.5) that make sense without a scene, step by step, and each refusal is an

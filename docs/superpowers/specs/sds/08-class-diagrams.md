@@ -1894,7 +1894,7 @@ classDiagram
         +workingSetBytesPerPixel(DataType, int32_t planeCount) int64_t
         +workingSetBytesPerCall() int64_t
         +evaluate(BlockInputs, BlockView& out, CancellationToken) void
-        +toJson() string
+        +toJson(char* buffer, int32_t capacity) int32_t
     }
 
     class OperationCatalog {

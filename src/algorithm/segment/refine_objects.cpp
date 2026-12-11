@@ -274,7 +274,7 @@ std::vector<Action> parseActions(const char* text) {
 }
 
 // The `actions` parameter spelling of @p actions: every key, in a fixed order,
-// each chain as BlockChain::toJson() writes it.
+// each chain as BlockChain::toJson(buffer, capacity) writes it.
 std::string writeActions(const std::vector<Action>& actions) {
     rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
@@ -284,7 +284,8 @@ std::string writeActions(const std::vector<Action>& actions) {
         writer.Key("select");
         writer.String(action.select.c_str(), static_cast<rapidjson::SizeType>(action.select.size()));
         writer.Key("operations");
-        const std::string chain = action.chain.toJson();
+        std::string chain(static_cast<size_t>(action.chain.toJson(nullptr, 0)) + 1, ' ');
+        chain.resize(static_cast<size_t>(action.chain.toJson(&chain[0], static_cast<int32_t>(chain.size()))));
         writer.RawValue(chain.c_str(), chain.size(), rapidjson::kArrayType);
         writer.Key("minimumPieceAreaPx");
         writer.Int64(action.minimumPieceAreaPx);

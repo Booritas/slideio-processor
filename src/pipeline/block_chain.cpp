@@ -530,9 +530,9 @@ void BlockChain::evaluate(const BlockInputs& in, BlockView& out, const Cancellat
     }
 }
 
-std::string BlockChain::toJson() const {
-    rapidjson::StringBuffer buffer;
-    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+int32_t BlockChain::toJson(char* buffer, int32_t capacity) const {
+    rapidjson::StringBuffer text;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(text);
     writer.StartArray();
     if (impl_) {
         for (const Impl::Step& step : impl_->steps) {
@@ -545,7 +545,17 @@ std::string BlockChain::toJson() const {
         }
     }
     writer.EndArray();
-    return std::string(buffer.GetString(), buffer.GetSize());
+    if (text.GetSize() > static_cast<size_t>(std::numeric_limits<int32_t>::max())) {
+        throw InternalError("BlockChain::toJson: the text does not fit int32");
+    }
+    // As OperationParameters::toJson: the length, and a terminated, possibly truncated copy.
+    const auto length = static_cast<int32_t>(text.GetSize());
+    if (buffer != nullptr && capacity > 0) {
+        const int32_t n = length < capacity - 1 ? length : capacity - 1;
+        std::memcpy(buffer, text.GetString(), static_cast<size_t>(n));
+        buffer[n] = '\0';
+    }
+    return length;
 }
 
 } // namespace slideio::processor
