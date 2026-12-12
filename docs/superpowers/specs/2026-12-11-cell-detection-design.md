@@ -201,14 +201,16 @@ rule below.
 **Admission at the tag.** The tile filter admits an emitted object by its geometry
 anchor, the polygon's top-left vertex (`TileObjectFilter::admits`). A cell's top
 vertex lies up to `radius` above its nucleus, so a cell whose top crosses a seam
-would be admitted by no tile under that rule. The plan therefore decides once for
-the run (`RunPlan::admitAtTag`): true when an object-producing operation names a
-provenance binding and its `provenanceEdge()` is not `DerivedFrom`. The decision is
-plan-wide, and then the filter and the mask judge the tag's anchor pixel, the
-nucleus's, for every tagged object, not the record's own anchor: a cell is owned by
-the tile that owns its nucleus, and a cell is admitted by a mask or ROI exactly when
-its nucleus is. A run with only derived-from producers keeps the rule it has today,
-so `segment.refine_objects` is unchanged. This agrees with SDS 05 5.5.
+would be admitted by no tile under that rule. The plan therefore decides per
+producer (`RunPlan::admitAtTag`, one flag per operation): true for an
+object-producing operation that names a provenance binding and whose
+`provenanceEdge()` is not `DerivedFrom`. The decision is that producer's own, and
+then the filter and the mask judge the tag's anchor, the nucleus's, for each of its
+tagged objects, not the record's own anchor, whether the object is emitted whole or
+through the seam merger: a cell is owned by the tile that owns its nucleus, and a
+cell is admitted by a mask or ROI exactly when its nucleus is. Every other producer
+of the run, a derived-from one included, keeps the rule it has today, so
+`segment.refine_objects` is unchanged. This agrees with SDS 05 5.5.
 
 ### 4.4 Labelled exact distance: `algorithm/detail/labelled_distance.hpp`
 
