@@ -4,10 +4,8 @@
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
-#include <slideio/processor/core/raster_mask.hpp>
 #include <slideio/processor/pipeline/block_chain.hpp>
 
-#include "detail/anchor_pixel.hpp"
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
@@ -596,20 +594,14 @@ public:
             return packedAnchor(context.toLevel0(firstPixel(index, object)));
         };
         // The counts (countRemovedObjects() and the two beside it): an object
-        // is counted by the tile holding its first pixel (an oversize one,
-        // which no tile holds whole, by the tile holding the level pixel of
-        // its raw anchor), and only where the restriction admits that pixel,
-        // so the totals do not depend on the tile size.
-        const RasterMask* admitted = context.mask();
-        const auto countsHere = [&](Point64 levelPixel) {
-            return levelPixel.x >= tile.x && levelPixel.x < tile.x + tile.width && levelPixel.y >= tile.y &&
-                   levelPixel.y < tile.y + tile.height && (admitted == nullptr || admitted->test(levelPixel));
-        };
-        // Counted by no tile where the anchor has no level pixel (only at a
-        // scale so small that its level ordinate would pass 2^62).
+        // is counted by the tile that would keep an object anchored at the
+        // level-0 corner of its first pixel (an oversize one, which no tile
+        // holds whole, at its raw anchor): admitsAnchor(), the tile, then the
+        // ROI exactly, then the mask, so the totals do not depend on the tile
+        // size and agree with what the run keeps.
+        const auto countsHere = [&](Point64 levelPixel) { return context.admitsAnchor(context.toLevel0(levelPixel)); };
         const auto countsAtAnchor = [&](int64_t anchor) {
-            Point64 pixel{0, 0};
-            return detail::anchorLevelPixel(anchor, context, pixel) && countsHere(pixel);
+            return context.admitsAnchor(Point64{anchor & ((int64_t(1) << 31) - 1), anchor >> 31});
         };
         int64_t removed = 0;
         int64_t keptWhole = 0;

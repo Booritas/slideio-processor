@@ -59,10 +59,11 @@ struct RunCounters {
 /// emitOwned(), else in a copy, and either way handed on with the target's
 /// emitOwned(), which a FinishingSink target finishes in place; so a tile
 /// object is copied at most once on its way to the run's sink. Flushing is the
-/// run's business, so flush() does nothing. One filter serves one tile, but an
-/// operation may emit from threads of its own, so the count is atomic.
+/// run's business, so flush() does nothing. One filter serves one producer of
+/// one tile, but an operation may emit from threads of its own, so the count is
+/// atomic.
 ///
-/// With admission at the tag (RunPlan::admitAtTag), emitTagged() and
+/// With admission at the tag (RunPlan::admitAtTag for that producer), emitTagged() and
 /// emitTaggedOwned() judge a tagged object (provenance not -1) by its tag's
 /// level-0 anchor, unpackAnchor(provenance), rather than its own, through the
 /// same tile, ROI and mask tests; so the tile holding the tagged object owns it.

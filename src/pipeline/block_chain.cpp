@@ -495,7 +495,7 @@ void BlockChain::evaluate(const BlockInputs& in, BlockView& out, const Cancellat
 
     DiscardingObjectSink objects;
     const detail::SeamFragmentCallback dropFragment = [](const Polygon&, LayerId, const IntensityPartial*, int32_t,
-                                                         int64_t, int64_t, int64_t) {};
+                                                         int64_t, int64_t, int64_t, bool) {};
 
     for (size_t k = 0; k < steps.size(); ++k) {
         token.throwIfCancelled();

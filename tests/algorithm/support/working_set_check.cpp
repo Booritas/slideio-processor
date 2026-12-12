@@ -129,7 +129,7 @@ int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& type
     detail::FinishingSink finishing(store, {{LayerId(1), &op}}, 0.5, 0, 1.0, &counters.droppedByFilter);
     detail::TileObjectFilter objects(&finishing, tileRect, nullptr, nullptr, counters);
     detail::SeamFragmentCallback fragments = [](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t,
-                                                int64_t, int64_t) {};
+                                                int64_t, int64_t, bool) {};
     int64_t peak = 0;
     const auto once = [&](size_t firstIn, size_t inCount, size_t firstOut, size_t outCount) {
         std::vector<BlockPlane> inPlanes;

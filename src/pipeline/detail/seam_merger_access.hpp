@@ -39,6 +39,9 @@ struct SeamFragment {
     /// to the scratch file: its component keeps it in memory, as it keeps the
     /// layer, and a fragment read back takes it from there.
     int64_t provenance = -1;
+    /// Whether its object is admitted at its tag's anchor (SeamMerger::addFragment);
+    /// kept beside the provenance, in memory.
+    bool admitAtTag = false;
 };
 
 /// Where one fragment is while its object is open. Its id is its index.
@@ -56,6 +59,7 @@ struct SeamComponent {
     LayerId layer;                         ///< The layer every member belongs to.
     int64_t joinKey = 0;                   ///< The join key every member carries.
     int64_t provenance = -1;               ///< The provenance every member carries.
+    bool admitAtTag = false;               ///< Whether the object is admitted at its tag (every member agrees).
     std::vector<int64_t> members;          ///< Fragment ids.
     std::unordered_set<int64_t> openTiles; ///< Tiles held or expected that have not completed.
     int64_t first = 0;                     ///< The smallest member id: when it opened.
@@ -184,6 +188,7 @@ struct ClosedComponent {
     LayerId layer;
     int64_t joinKey = 0;     ///< The join key every member carries.
     int64_t provenance = -1; ///< The provenance every member carries.
+    bool admitAtTag = false; ///< Whether the object is admitted at its tag's anchor.
     std::vector<std::unique_ptr<SeamFragment>> fragments;
     std::vector<SpilledFragment> spilled;
     BudgetHold reserved;
@@ -192,7 +197,8 @@ struct ClosedComponent {
 /// The engine's way into a SeamMerger (the executor and tests use it), so no
 /// public signature grows.
 struct SeamMergerAccess {
-    /// Sets the restriction test applied to each merged object's anchor; an
+    /// Sets the restriction test applied to each merged object's anchor, or
+    /// to its tag's anchor when it is admitted at the tag (addFragment); an
     /// empty function admits everything. Called before the first fragment
     /// arrives; the filter is called from the threads that close objects, so
     /// it must be thread-safe.

@@ -12,10 +12,13 @@ namespace slideio::processor::detail {
 /// The level ordinate of a level-0 ordinate @p level0 under @p context's
 /// mapping: the largest L with toLevel0(L) <= level0. A division seeds it;
 /// OperationContext::toLevel0(), the library's one mapping, decides it, so it
-/// is the inverse the run's tile filter and RasterMask::testLevel0() compute.
-/// False (@p out unchanged) where the seed passes +-2^62, as that inverse
-/// refuses; a packed anchor's ordinates, below 2^31, reach it only at a scale
-/// below 2^-31.
+/// is the inverse the run's tile filter and RasterMask::testLevel0() compute
+/// (the engine's levelOrdinateAtOrBelow(), in a detail header this module
+/// cannot include). The guard below is this function's own: a seed at or
+/// beyond +-2^62 is refused (false, @p out unchanged) so that the cast to
+/// int64 stays defined, which is where that inverse draws its line too;
+/// toLevel0() itself refuses nothing. A packed anchor's ordinates, below
+/// 2^31, reach the guard only at a scale below 2^-31.
 inline bool levelOrdinateOf(int64_t level0, const OperationContext& context, int64_t& out) noexcept {
     const auto mapped = [&context](int64_t level) { return context.toLevel0(Point64{level, 0}).x; };
     const double estimate = std::floor((static_cast<double>(level0) + 0.5) / context.levelScale());

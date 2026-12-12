@@ -5,6 +5,7 @@
 
 #include <core/detail/level_mapping.hpp>
 #include <pipeline/detail/operation_context_state.hpp>
+#include <pipeline/detail/restriction.hpp>
 
 #include <cstring>
 #include <vector>
@@ -153,6 +154,18 @@ const RasterMask* OperationContext::mask() const noexcept {
     return impl_->state.mask;
 }
 
+bool OperationContext::admitsAnchor(Point64 anchorLevel0) const noexcept {
+    const detail::OperationContextState& state = impl_->state;
+    const Rect64& tile = state.tileRect;
+    if (anchorLevel0.x < tile.x || anchorLevel0.y < tile.y || anchorLevel0.x - tile.x >= tile.width ||
+        anchorLevel0.y - tile.y >= tile.height) {
+        return false;
+    }
+    // The ROI exactly in level 0, then the mask, as TileObjectFilter tests an anchor.
+    return (state.restriction == nullptr || state.restriction->inRoi(anchorLevel0)) &&
+           (state.mask == nullptr || state.mask->testLevel0(anchorLevel0));
+}
+
 void OperationContext::countTruncatedObjects(int64_t count) {
     if (count < 0) {
         throw InvalidArgumentError("countTruncatedObjects: the count must not be negative");
@@ -221,7 +234,8 @@ void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer, 
     if (!impl_->state.seamFragment) {
         throw InternalError("emitSeamFragment: this run has no seam merger");
     }
-    impl_->state.seamFragment(fragment, layer, partials, partialCount, joinKey, impl_->state.tileIndex, provenance);
+    impl_->state.seamFragment(fragment, layer, partials, partialCount, joinKey, impl_->state.tileIndex, provenance,
+                              impl_->state.admitAtTag);
 }
 
 void OperationContext::emitObject(const ObjectRecord& record, int64_t provenance) {

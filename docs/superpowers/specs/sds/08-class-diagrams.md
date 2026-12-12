@@ -1408,6 +1408,7 @@ classDiagram
         +channels() ChannelSelection
         +cancellation() CancellationToken
         +mask() RasterMask* or null
+        +admitsAnchor(Point64 anchorLevel0) bool
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n) void
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey) void
         +emitSeamFragment(Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey, int64_t provenance) void
@@ -1691,7 +1692,7 @@ classDiagram
     class SeamMerger {
         <<ThreadSafe>>
         +SeamMerger(TileGrid, MemoryBudgetPtr, cstr scratchDirectory)
-        +addFragment(int64_t tile, Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey, int64_t provenance) void
+        +addFragment(int64_t tile, Polygon, LayerId, const IntensityPartial* p, int32_t n, int64_t joinKey, int64_t provenance, bool admitAtTag) void
         +notifyTileComplete(int64_t tile, ObjectSink) void
         +resolve(ObjectSink, ProgressObserver*, CancellationToken) void
         +fragmentCount() int64_t

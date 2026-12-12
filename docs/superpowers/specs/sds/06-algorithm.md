@@ -2340,9 +2340,9 @@ objects it found oversize, kept or left out, with `countOversizeObjects()`
 (`05-pipeline.md` 5.5). Every tile whose context reaches a raw object decides
 it alike, so an object is counted once, by the tile whose rect holds its first
 pixel in row-major order at the run's level, an oversize object by the tile
-whose rect holds the level pixel of its raw anchor, and only where the run's
-restriction (`mask()`) admits that pixel: the counts do not depend on the tile
-size. A policy that fails the run counts nothing. They reach the caller as
+whose rect holds the level pixel of its raw anchor, and only where the run
+would keep an object anchored there (`OperationContext::admitsAnchor()`: the
+ROI exactly, then `mask()`): the counts do not depend on the tile size. A policy that fails the run counts nothing. They reach the caller as
 `Pipeline::removedObjectCount()`, `keptWholeObjectCount()` and
 `oversizeObjectCount()`, `StageRunner::removedObjects()`, `keptWholeObjects()`
 and `oversizeObjects()`, and `SlideRunResult::stageRemovedObjects()`,
@@ -2555,9 +2555,10 @@ pins this. The limit raster is read over the same rect. A cell is at most
 default) and `EmitEdge::NoEdge` without, so the run either asserts the nucleus a
 child of its cell, `assertParent(nucleus, cell)`, or asserts nothing
 (`05-pipeline.md` 5.5, *Parent edges and admission at the tag*). In both cases the
-run admits the cell by its tag (`RunPlan::admitAtTag`): the tile owning a cell
-is the one whose rect holds its nucleus's anchor, and a restriction admits a
-cell exactly when it admits its nucleus. The stage runner's gate
+run admits the cell by its tag (`RunPlan::admitAtTag`, this operation's own
+entry, which leaves other producers of the run judged by their own anchors):
+the tile owning a cell is the one whose rect holds its nucleus's anchor, and a
+restriction admits a cell exactly when it admits its nucleus. The stage runner's gate
 (`04-workspace.md` 4.4) refuses `Contains` unless the cell layer is a proper
 ancestor of the nucleus layer, so a caller declares the cell layer above the
 nucleus layer.
@@ -2584,14 +2585,17 @@ plane that is NaN on every nucleus pixel sets no `nucleus.plane.<i>.mean`.
 
 **Counts.** The operation counts the oversize nuclei with
 `OperationContext::countOversizeObjects()`, each by the tile whose rect holds
-its anchor pixel and only where the run's restriction (`mask()`) admits that
-pixel, so the count does not depend on the tile size. It reaches the caller as
+its anchor and only where the run would keep an object anchored there
+(`OperationContext::admitsAnchor()`: the ROI exactly, then `mask()`), so the
+count does not depend on the tile size and agrees with what the run keeps. It reaches the caller as
 `Pipeline::oversizeObjectCount()`, `StageRunner::oversizeObjects()` and
 `SlideRunResult::stageOversizeObjects()`. It uses no other counter.
 
 **Validation.** `makeExpandCells()` refuses an empty `nuclei`, a `radiusPx` or
 `maximumNucleusSizePx` outside 1 to 4096 and a `limit` equal to `nuclei`, each as
-`InvalidArgumentError` naming the key. The refusals that need the run's bindings
+`InvalidArgumentError` naming the key; by name, an absent `radiusPx` or
+`maximumNucleusSizePx` is refused as required ("parameter 'radiusPx' is
+required"), not as out of range. The refusals that need the run's bindings
 are made on the first tile of a run, before anything is emitted: that `nuclei` is
 bound to one `Int64` plane and, when set, that a raster is bound under `limit`.
 The plane-count refusal ("takes one to three planes ... the input has N") is

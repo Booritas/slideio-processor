@@ -323,14 +323,16 @@ TEST(OperationContext, SeamFragmentReachesCallback) {
         std::vector<IntensityPartial> partials;
         int64_t joinKey;
         int64_t tileIndex;
+        bool admitAtTag;
     };
     std::vector<Call> calls;
     detail::OperationContextState state;
     state.tileIndex = 17;
+    state.admitAtTag = true;
     state.seamFragment = [&calls](const Polygon& p, LayerId layer, const IntensityPartial* partials,
-                                  int32_t count, int64_t joinKey, int64_t tileIndex, int64_t) {
-        calls.push_back(
-            {p.boundingBox(), layer, std::vector<IntensityPartial>(partials, partials + count), joinKey, tileIndex});
+                                  int32_t count, int64_t joinKey, int64_t tileIndex, int64_t, bool admitAtTag) {
+        calls.push_back({p.boundingBox(), layer, std::vector<IntensityPartial>(partials, partials + count), joinKey,
+                         tileIndex, admitAtTag});
     };
     const auto ctx = detail::makeOperationContext(std::move(state));
 
@@ -348,6 +350,7 @@ TEST(OperationContext, SeamFragmentReachesCallback) {
     EXPECT_EQ(calls[1].partials[1].channel, 1);
     EXPECT_EQ(calls[1].partials[1].sumOfSquares, 29.0);
     EXPECT_EQ(calls[0].tileIndex, 17) << "the emitting tile reaches the callback";
+    EXPECT_TRUE(calls[0].admitAtTag) << "whether the producer admits at the tag reaches the callback";
     EXPECT_EQ(calls[1].tileIndex, 17);
     EXPECT_EQ(calls[0].joinKey, 0) << "the overloads without a key mean key 0";
     EXPECT_EQ(calls[1].joinKey, 0);
@@ -411,7 +414,7 @@ TEST(OperationContextTest, SeamFragmentOverloadsPassProvenanceMinusOne) {
     std::vector<int64_t> provenances;
     detail::OperationContextState state;
     state.seamFragment = [&provenances](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t,
-                                        int64_t, int64_t provenance) { provenances.push_back(provenance); };
+                                        int64_t, int64_t provenance, bool) { provenances.push_back(provenance); };
     const auto ctx = detail::makeOperationContext(std::move(state));
 
     ctx->emitSeamFragment(square(1, 2, 3), LayerId(4));
@@ -579,7 +582,7 @@ TEST(TestSupport, ComponentsTwoPlaneFormMeasuresAFloatIntensityPlane) {
     state.objectSink = &sink;
     state.tileRectAtLevel = state.haloRectAtLevel = Rect64{0, 0, 4, 3};
     state.seamFragment = [&fragments](const Polygon&, LayerId, const IntensityPartial* partials, int32_t count,
-                                      int64_t, int64_t, int64_t) {
+                                      int64_t, int64_t, int64_t, bool) {
         ASSERT_EQ(count, 1);
         fragments.push_back(partials[0]);
     };
@@ -717,7 +720,7 @@ TEST(TestSupport, ComponentsSendsEdgeTouchingComponentsToSeamsWhenAsked) {
     state.objectSink = &sink;
     state.tileRectAtLevel = state.haloRectAtLevel = Rect64{0, 0, 5, 4};
     state.seamFragment = [&fragments](const Polygon& p, LayerId, const IntensityPartial* partials,
-                                      int32_t count, int64_t, int64_t, int64_t) {
+                                      int32_t count, int64_t, int64_t, int64_t, bool) {
         EXPECT_EQ(p.boundingBox(), (Rect64{0, 0, 1, 1}));
         ASSERT_EQ(count, 1);
         fragments.push_back(partials[0]);
@@ -763,7 +766,7 @@ TEST(TestSupport, ComponentsIgnoreTheHaloAndClipToTheTile) {
     state.haloRectAtLevel = Rect64{8, 19, 8, 5};
     state.tileRectAtLevel = Rect64{10, 20, 4, 3};
     state.seamFragment = [&fragments](const Polygon& p, LayerId, const IntensityPartial* partials, int32_t,
-                                      int64_t, int64_t, int64_t) {
+                                      int64_t, int64_t, int64_t, bool) {
         fragments.emplace_back(p.boundingBox(), partials[0].count);
     };
     ts::ComponentsOperation seams{OperationParameters().setBool("seams", true)};
@@ -901,7 +904,7 @@ TEST(OperationContext, EvaluatorPassesTheEmittingTileIndex) {
     detail::Bindings bindings;
     bindings.objectSink = &sink;
     bindings.seamFragment = [&fragments](const Polygon& polygon, LayerId, const IntensityPartial*, int32_t,
-                                         int64_t, int64_t tileIndex, int64_t) {
+                                         int64_t, int64_t tileIndex, int64_t, bool) {
         fragments.emplace_back(tileIndex, polygon.boundingBox());
     };
     bindings.spec = &impl.spec;

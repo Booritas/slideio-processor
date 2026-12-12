@@ -472,6 +472,42 @@ TEST(RefineObjects, ChainLabellingNothingRemoves) {
     expectCounts(refined, 1, 0, 1); // the layout's bar is oversize
 }
 
+TEST(RefineObjects, OversizeCountFollowsTheExactRoi) {
+    // Level 1 of a 400 x 120 scene is 320 x 96: 1.25 level-0 pixels per level
+    // pixel, so level row 41 spans level-0 rows 51 and 52. The bar (80 wide,
+    // the size 64) has its first pixel at (100, 41), its raw anchor at
+    // (125, 51). A ROI from row 52 maps outward to level row 41, so the tile's
+    // mask admits the anchor's pixel, but the ROI itself holds no object
+    // anchored on row 51: the run drops the bar and does not count it either.
+    // From row 51 it keeps and counts it.
+    Shape bar;
+    bar.rects = {{100, 41, 80, 6}};
+    const Layout layout(320, 96, {bar});
+    ASSERT_EQ(layout.anchor(0), ts::packedPixel(100, 41));
+    const int64_t anchor0 = ts::packedPixel(125, 51);
+    ts::AnchorSource raw([layout, anchor0](int64_t x, int64_t y) -> int64_t {
+        return layout.shapeAt(x, y) < 0 ? -1 : anchor0;
+    });
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene({{400, 120, 0, 0}, {320, 96, 0, 0}}, {slideio::DataType::DT_Float32},
+                                              [copy](int, int64_t x, int64_t y) { return copy.pixel(x, y); });
+    const auto runFrom = [&](int64_t roiTop) {
+        PipelineSpec spec = specOf(defaults());
+        spec.analysisLevel(1);
+        spec.restrictTo(Rect64{0, roiTop, 400, 120 - roiTop});
+        Tagged result;
+        result.objects = ts::runWithRasters(scene, spec, 512, {{"raw", &raw}}, 4, &result.provenance,
+                                            &result.joinKeys, &result.counts);
+        return result;
+    };
+    const Tagged inside = runFrom(51);
+    EXPECT_EQ(inside.objects.size(), 1u);
+    expectCounts(inside, 0, 0, 1, "ROI from row 51");
+    const Tagged outside = runFrom(52);
+    EXPECT_TRUE(outside.objects.empty());
+    expectCounts(outside, 0, 0, 0, "ROI from row 52");
+}
+
 TEST(RefineObjects, ChainLabellingPartReplaces) {
     const Layout layout = standardLayout();
     ts::AnchorSource raw = layout.raw();

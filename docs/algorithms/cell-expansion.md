@@ -142,9 +142,11 @@ A nucleus whose bounding box, within the halo rect, is wider or higher than
 `maximumNucleusSizePx` is **oversize**. It is not a seed, so it grows no cell.
 Its pixels are blocked, so no neighbour's cell grows into it: a clump the nucleus
 detector failed to split does not get a cell eaten out of it. It is counted
-(`OperationContext::countOversizeObjects()`) by the tile whose rect holds its
-anchor pixel, and only where the run's restriction admits that pixel, so the
-count is the same at every tile size.
+(`OperationContext::countOversizeObjects()`) by the tile that would keep an
+object anchored at its anchor (`OperationContext::admitsAnchor()`: the tile
+holds the anchor, the region of interest holds it exactly, and the tile's mask
+admits its pixel), so the count is the same at every tile size, and a nucleus
+is counted exactly where a cell anchored at it would be kept.
 
 The size is a declaration, as in the object refinement: a nucleus larger than
 it cannot be seen whole by every tile whose cells it can influence, so it is
@@ -251,8 +253,10 @@ holds its nucleus's anchor pixel, and is **tagged** with that anchor.
   admits each tagged object by its tag's anchor rather than its own: the tile
   that owns a cell, the region of interest, the polygon and the stage's
   restriction all judge the **nucleus's** anchor. A restriction therefore admits
-  a cell exactly when it admits its nucleus. (This decision is plan-wide: it is
-  made once for the run, and applies to every tagged object in it.)
+  a cell exactly when it admits its nucleus. The decision is this operation's
+  own: another producer in the same run keeps judging its objects by their own
+  anchors. It holds for objects handed to the seam merger too, though this
+  operation emits none.
 
 ## 10. Memory and complexity
 

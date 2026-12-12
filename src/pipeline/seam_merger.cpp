@@ -3,6 +3,7 @@
 
 #include <pipeline/detail/combine_partials.hpp>
 #include <pipeline/detail/fragment_merge.hpp>
+#include <pipeline/detail/packed_anchor.hpp>
 #include <pipeline/detail/seam_merger_access.hpp>
 
 #include "core/detail/diagnostics.hpp"
@@ -167,6 +168,7 @@ void SeamMerger::Impl::add(std::unique_ptr<detail::SeamFragment> fragment, Layer
     component.layer = layer;
     component.joinKey = joinKey;
     component.provenance = fragment->provenance;
+    component.admitAtTag = fragment->admitAtTag;
     component.members.push_back(id);
     component.first = id;
     component.residentCount = 1;
@@ -342,6 +344,7 @@ detail::ClosedComponent SeamMerger::Impl::takeComponent(int64_t root) {
     closed.layer = it->second.layer;
     closed.joinKey = it->second.joinKey;
     closed.provenance = it->second.provenance;
+    closed.admitAtTag = it->second.admitAtTag;
     int64_t resident = 0;
     for (int64_t member : it->second.members) {
         detail::FragmentSlot& slot = fragments_[static_cast<size_t>(member)];
@@ -501,6 +504,7 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
         auto fragment = std::make_unique<detail::SeamFragment>();
         fragment->tile = spilled.tile;
         fragment->provenance = component.provenance;
+        fragment->admitAtTag = component.admitAtTag;
         spill_->read(spilled.offset, fragment->polygon, fragment->partials);
         fragment->anchor = fragment->polygon.anchor();
         component.fragments.push_back(std::move(fragment));
@@ -553,8 +557,12 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
     component.reserved.reset();
     ++mergedObjectCount;
 
+    // Tested at the tag's anchor for a producer admitting at the tag, else at the object's own.
     const std::function<bool(Point64)> admits = currentFilter();
-    if (admits && !admits(merged.anchor())) {
+    const Point64 judged = component.admitAtTag && component.provenance != -1
+                               ? detail::unpackAnchor(component.provenance)
+                               : merged.anchor();
+    if (admits && !admits(judged)) {
         return;
     }
     // Handed over uncopied either way: the finishing step finishes it in place.
@@ -597,7 +605,7 @@ SeamMerger::~SeamMerger() = default;
 
 void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId layer,
                              const IntensityPartial* partials, int32_t partialCount, int64_t joinKey,
-                             int64_t provenance) {
+                             int64_t provenance, bool admitAtTag) {
     checkTile(impl_->grid, tileIndex, "addFragment");
     if (fragment.isEmpty()) {
         throw InvalidArgumentError("SeamMerger::addFragment: the fragment is empty");
@@ -616,6 +624,7 @@ void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId
     held->polygon = fragment;
     held->anchor = fragment.anchor();
     held->provenance = provenance;
+    held->admitAtTag = admitAtTag;
     held->partials.assign(partials, partials + partialCount);
     for (size_t i = 0; i < held->partials.size(); ++i) {
         for (size_t j = 0; j < i; ++j) {

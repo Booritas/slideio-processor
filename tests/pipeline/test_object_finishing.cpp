@@ -392,6 +392,45 @@ TEST(ObjectFinishing, TagAdmissionHonoursMaskAndRoi) {
     EXPECT_EQ(roiCounters.droppedOutsideTile.load(), 0);
 }
 
+// An operation asks its context whether the run keeps an object anchored at a
+// level-0 point emitted from its tile, and gets the filter's own answer: the
+// tile must hold the point, then the ROI, then the mask at its level pixel.
+TEST(ObjectFinishing, ContextAdmitsAnchorAsTheFilterDoes) {
+    RasterMask mask(Rect64{50, 50, 100, 100}, 0, 1.0);
+    for (int64_t y = 0; y < 100; ++y) {
+        std::memset(mask.row(y), 255, 100);
+    }
+    mask.row(10)[10] = 0;
+    const std::shared_ptr<slideio::Scene> scene = blobScene();
+    PipelineSpec spec;
+    spec.operation("test.components", componentParameters(false));
+    spec.restrictTo(Rect64{0, 0, 65, 65});
+    Pipeline p(scene, config(256), spec);
+    p.bindLayer("objects", kLayer);
+    p.validate();
+    auto& impl = detail::PipelineAccess::impl(p);
+    const detail::RestrictionFilter roi(detail::PipelineAccess::plan(p), impl.spec, *impl.selector, impl.maskSource);
+    ASSERT_TRUE(roi.restricted());
+
+    detail::OperationContextState state;
+    state.tileRectAtLevel = state.tileRect = Rect64{50, 50, 100, 100};
+    state.mask = &mask;
+    state.restriction = &roi;
+    const auto context = detail::OperationContextAccess::make(std::move(state));
+    EXPECT_TRUE(context->admitsAnchor(Point64{62, 62}));
+    EXPECT_FALSE(context->admitsAnchor(Point64{60, 60}));  // the mask is clear there
+    EXPECT_FALSE(context->admitsAnchor(Point64{70, 70}));  // outside the ROI, the mask set
+    EXPECT_FALSE(context->admitsAnchor(Point64{49, 62}));  // before the tile
+    EXPECT_FALSE(context->admitsAnchor(Point64{62, 150})); // past the tile's bottom edge
+
+    // Unrestricted and unmasked: the tile alone decides.
+    detail::OperationContextState open;
+    open.tileRectAtLevel = open.tileRect = Rect64{50, 50, 100, 100};
+    const auto unrestricted = detail::OperationContextAccess::make(std::move(open));
+    EXPECT_TRUE(unrestricted->admitsAnchor(Point64{149, 149}));
+    EXPECT_FALSE(unrestricted->admitsAnchor(Point64{150, 149}));
+}
+
 TEST(ObjectFinishing, OperationWithoutFinishingIsPassedThrough) {
     const std::shared_ptr<slideio::Scene> scene = blobScene();
     for (bool seams : {false, true}) {
@@ -730,8 +769,8 @@ std::shared_ptr<slideio::Scene> runScene() {
     return ts::makeSyntheticScene({{200, 100, 0, 0}}, {slideio::DataType::DT_Byte}, fourRuns);
 }
 
-PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false, const char* edge = nullptr,
-                         int64_t offsetY = 0) {
+OperationParameters taggingParameters(int64_t provenance, int64_t tagged, bool untraced = false,
+                                      const char* edge = nullptr, int64_t offsetY = 0, bool seams = false) {
     OperationParameters parameters;
     parameters.setInt("provenance", provenance);
     parameters.setInt("tagged", tagged);
@@ -742,8 +781,16 @@ PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = fal
     if (offsetY != 0) {
         parameters.setInt("offsetY", offsetY);
     }
+    if (seams) {
+        parameters.setBool("seams", true);
+    }
+    return parameters;
+}
+
+PipelineSpec taggingSpec(int64_t provenance, int64_t tagged, bool untraced = false, const char* edge = nullptr,
+                         int64_t offsetY = 0, bool seams = false) {
     PipelineSpec spec;
-    spec.operation("test.tagging", parameters);
+    spec.operation("test.tagging", taggingParameters(provenance, tagged, untraced, edge, offsetY, seams));
     return spec;
 }
 
@@ -917,6 +964,89 @@ TEST(Provenance, TagAdmissionMakesTheTaggingTileTheOwner) {
     derived.runInto(derivedSink, nullptr, CancellationToken());
     EXPECT_EQ(derivedSink.emittedCount(), 0);
     EXPECT_EQ(detail::PipelineAccess::impl(derived).counters.droppedOutsideTile.load(), 1);
+}
+
+// Admission at the tag is each producer's own. In one run, a Contains
+// producer's objects are judged by their tags, and a DerivedFrom producer's
+// by their own anchors, wherever its tags point: the second producer below
+// tags the run where it lies, in the lower tile, with an anchor in the upper
+// tile, and the lower tile keeps it.
+TEST(Provenance, TagAdmissionIsPerProducer) {
+    ts::registerTestOperations();
+    const std::shared_ptr<slideio::Scene> scene =
+        ts::makeSyntheticScene({{64, 128, 0, 0}}, {slideio::DataType::DT_Byte}, lowerRun);
+    ZeroSource raw;
+    const LayerId kDerivedLayer{6};
+    PipelineSpec spec;
+    OperationParameters cells = taggingParameters(detail::packAnchor(Point64{10, 80}), 1, false, "Contains", -70);
+    cells.setString("targetLayer", "cells");
+    spec.operation("test.tagging", cells);
+    OperationParameters derived = taggingParameters(detail::packAnchor(Point64{10, 10}), 1, false, "DerivedFrom");
+    derived.setString("targetLayer", "derived");
+    spec.operation("test.tagging", derived);
+
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(64), spec);
+    p.bindLayer("cells", kLayer).bindLayer("derived", kDerivedLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+    ASSERT_EQ(detail::PipelineAccess::plan(p).grid.tileCount(), 2);
+    EXPECT_EQ(detail::PipelineAccess::impl(p).counters.droppedOutsideTile.load(), 0);
+    ASSERT_EQ(sink.emittedCount(), 2);
+    const auto stored = [&sink](ObjectId id) {
+        for (const ObjectRecord& record : sink.records()) {
+            if (record.id() == id) {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_TRUE(stored(ObjectId::fromAnchor(kLayer, Point64{10, 10})));
+    EXPECT_TRUE(stored(ObjectId::fromAnchor(kDerivedLayer, Point64{10, 80})));
+    ASSERT_EQ(edges.parents.size(), 1u);
+    EXPECT_TRUE(edges.parents[0].first == ObjectId::fromAnchor(kRawLayer, Point64{10, 80}));
+    EXPECT_TRUE(edges.parents[0].second == ObjectId::fromAnchor(kLayer, Point64{10, 10}));
+    ASSERT_EQ(edges.derivedFrom.size(), 1u);
+    EXPECT_TRUE(edges.derivedFrom[0].first == ObjectId::fromAnchor(kDerivedLayer, Point64{10, 80}));
+    EXPECT_TRUE(edges.derivedFrom[0].second == ObjectId::fromAnchor(kRawLayer, Point64{10, 10}));
+}
+
+// A Contains producer's object that arrives through the seam merger is admitted
+// by its tag as a whole one is: the restriction holds the nucleus's anchor, not
+// the cell's own, and the cell is kept. A DerivedFrom producer's merged object
+// is still judged by its own anchor.
+TEST(Provenance, TagAdmissionCoversSeamMergedObjects) {
+    ts::registerTestOperations();
+    const std::shared_ptr<slideio::Scene> scene =
+        ts::makeSyntheticScene({{64, 128, 0, 0}}, {slideio::DataType::DT_Byte}, lowerRun);
+    ZeroSource raw;
+    const int64_t tag = detail::packAnchor(Point64{10, 80});
+    const Rect64 lowerHalf{0, 64, 64, 64};
+    for (const bool seams : {false, true}) {
+        SCOPED_TRACE(seams ? "through the merger" : "whole");
+        PipelineSpec spec = taggingSpec(tag, 1, false, "Contains", -70, seams);
+        spec.restrictTo(lowerHalf);
+        CountingEdgeSink edges;
+        Pipeline p(scene, config(64), spec);
+        p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+        ts::CollectingObjectSink sink;
+        p.runInto(sink, nullptr, CancellationToken());
+        ASSERT_EQ(sink.emittedCount(), 1);
+        EXPECT_TRUE(sink.records()[0].geometry().anchor() == (Point64{10, 10}));
+        EXPECT_EQ(detail::PipelineAccess::impl(p).counters.droppedByRestriction.load(), 0);
+        ASSERT_EQ(edges.parents.size(), 1u);
+        EXPECT_TRUE(edges.parents[0].first == ObjectId::fromAnchor(kRawLayer, Point64{10, 80}));
+        EXPECT_TRUE(edges.parents[0].second == ObjectId::fromAnchor(kLayer, Point64{10, 10}));
+    }
+
+    PipelineSpec spec = taggingSpec(tag, 1, false, "DerivedFrom", -70, true);
+    spec.restrictTo(lowerHalf);
+    Pipeline derived(scene, config(64), spec);
+    derived.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer);
+    ts::CollectingObjectSink derivedSink;
+    derived.runInto(derivedSink, nullptr, CancellationToken());
+    EXPECT_EQ(derivedSink.emittedCount(), 0);
+    EXPECT_EQ(detail::PipelineAccess::impl(derived).counters.droppedByRestriction.load(), 1);
 }
 
 TEST(Provenance, UnboundProvenanceBindingIsRefusedAtValidate) {

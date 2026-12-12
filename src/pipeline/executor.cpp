@@ -545,8 +545,9 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
         // and restriction filters; the merged object's anchor is tested instead.
         bindings.seamFragment = [target = merger.get()](const Polygon& fragment, LayerId layer,
                                                         const IntensityPartial* partials, int32_t count,
-                                                        int64_t joinKey, int64_t tileIndex, int64_t provenance) {
-            target->addFragment(tileIndex, fragment, layer, partials, count, joinKey, provenance);
+                                                        int64_t joinKey, int64_t tileIndex, int64_t provenance,
+                                                        bool admitAtTag) {
+            target->addFragment(tileIndex, fragment, layer, partials, count, joinKey, provenance, admitAtTag);
         };
     }
     const detail::TileEvaluator evaluator(plan, operations, *state.reader, std::move(bindings));

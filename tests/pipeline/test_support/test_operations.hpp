@@ -308,6 +308,9 @@ private:
 /// or null when bool parameter "untraced" is true (default false).
 /// provenanceEdge() is string parameter "edge": "DerivedFrom" (the default),
 /// "Contains" or "NoEdge"; any other spelling is an InvalidArgumentError.
+/// With bool parameter "seams" (default false) every object is handed to the
+/// seam merger instead, through the six-argument emitSeamFragment() with join
+/// key 0 and the same tag.
 class TaggingOperation : public Operation {
 public:
     explicit TaggingOperation(const OperationParameters& parameters);
@@ -330,6 +333,7 @@ private:
     int64_t tagged_ = -1;
     int64_t offsetY_ = 0;
     bool untraced_ = false;
+    bool seams_ = false;
     EmitEdge edge_ = EmitEdge::DerivedFrom;
 };
 

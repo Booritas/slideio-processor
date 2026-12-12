@@ -138,6 +138,11 @@ public:
     /// correct and merely wasteful; an operation that reads it skips work it
     /// would otherwise do and discard.
     const RasterMask* mask() const noexcept;
+    /// Whether the run keeps an object anchored at a level-0 point this call
+    /// emits: tileRect() holds it, then the ROI exactly, then mask() at its
+    /// level pixel, the tests objectSink() applies to an emitted object's own
+    /// anchor (5.5). For counting by the anchor what is not emitted.
+    bool admitsAnchor(Point64 anchorLevel0) const noexcept;
 
     /// Adds to the run's total the objects this call dropped as truncated in its
     /// view of the tile; a negative count throws InvalidArgumentError. ThreadSafe.
@@ -150,7 +155,7 @@ public:
     void countDroppedPixels(int64_t count);
     /// Add to the run's totals of raw objects a refinement removed, selected
     /// objects it left whole and raw objects it found oversize, each object
-    /// once, by the tile owning it where mask() admits it (5.5); a negative
+    /// once, by the tile where admitsAnchor() holds for its anchor (5.5); a negative
     /// count throws InvalidArgumentError. ThreadSafe.
     void countRemovedObjects(int64_t count);
     void countKeptWholeObjects(int64_t count);
@@ -1773,14 +1778,17 @@ cell, so the nucleus becomes a child of its cell.
 **Admission at the tag.** The ownership and restriction filters judge an
 object by its own anchor (`TileObjectFilter::admits`). A cell's own anchor is
 not its nucleus's, and a restriction must admit a cell exactly when it admits
-its nucleus, so the plan decides once, in `RunPlan::admitAtTag`, whether the
-run judges tagged objects by their tags: true when some object-producing
-operation names a provenance binding and its `provenanceEdge()` is not
-`DerivedFrom`. The decision is plan-wide, not per operation, and it applies to
-every tagged object of the run: with it, `TileObjectFilter` admits an object
-whose tag is not -1 by the tag's anchor (the tile rect must hold it, then the
-ROI, the polygon and the mask test it), and an untagged object by its own. A
-run with only derived-from producers keeps the rule above unchanged. An object
+its nucleus, so the plan decides per operation, in `RunPlan::admitAtTag`,
+whether the run judges that producer's tagged objects by their tags: true for
+an object-producing operation that names a provenance binding and whose
+`provenanceEdge()` is not `DerivedFrom`. The decision is the producer's own:
+the evaluator gives each producer of a tile its own `TileObjectFilter`, which
+admits an object whose tag is not -1 by the tag's anchor (the tile rect must
+hold it, then the ROI, the polygon and the mask test it) when the producer
+admits at the tag, and every other object, an untagged one or a derived-from
+producer's, by its own anchor; so a derived-from producer in the same run
+keeps the rule above unchanged, wherever its tags point. The merger admits a
+tagged object of such a producer at its tag too (below). An object
 the filter dropped is never buffered, so each stored cell gets one parent edge,
 from the nucleus whose anchor the owning tile holds, and a restriction that
 admits the nucleus admits the cell and its edge together.
@@ -1789,7 +1797,11 @@ admits the nucleus admits the cell and its edge together.
 objects, the executor's run owns a `SeamMerger` (5.7) for that run and routes
 every `emitSeamFragment` to it; fragments bypass the ownership and restriction
 filters, being partial by definition, and the merged object's anchor is tested
-instead, through `RestrictionFilter::admits` handed to the merger. Merged
+instead, through `RestrictionFilter::admits` handed to the merger; for a
+producer admitting at the tag (above), the tag's anchor is tested in its place,
+which `emitSeamFragment` hands on with each fragment
+(`OperationContextState::admitAtTag`, `SeamMerger::addFragment`'s last
+argument), so a merged cell is admitted as a whole one is. Merged
 objects reach the same `ObjectSink` as single-tile ones, during the pass, before
 any flush. The merger works in a scratch directory of the run's own,
 `pipeline-<32 random lowercase hex digits>` under
@@ -1861,7 +1873,9 @@ and the operation counts each once: a raw object is held whole by every tile
 whose context it reaches, so it is counted by the tile whose rect holds its
 first pixel in row-major order at the level (an oversize object, which no tile
 holds whole, by the tile whose rect holds the level pixel of its raw anchor),
-and only where `mask()` admits that pixel, so skipped tiles hold nothing to
+and only where the run would keep an object anchored at that pixel's level-0
+corner (the raw anchor), `OperationContext::admitsAnchor()`, the test the
+filter applies to an emitted object's anchor, so skipped tiles hold nothing to
 count and the totals do not depend on the tile size.
 `Pipeline::removedObjectCount()`, `keptWholeObjectCount()` and
 `oversizeObjectCount()` read them after `runInto` or `run`, 0 before the first
@@ -2160,7 +2174,8 @@ public:
     /// Joins only fragments of its layer and join key (5.1).
     void addFragment(int64_t tileIndex, const Polygon&, LayerId,
                      const IntensityPartial* partials, int32_t partialCount,
-                     int64_t joinKey = 0, int64_t provenance = -1);
+                     int64_t joinKey = 0, int64_t provenance = -1,
+                     bool admitAtTag = false);
 
     /// Reports that a tile is finished. Components all of whose bordering
     /// tiles have completed are merged and emitted to `sink` immediately,

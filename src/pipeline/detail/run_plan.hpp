@@ -67,10 +67,12 @@ struct RunPlan {
     /// Per operation: the edge its provenance tags assert, its provenanceEdge();
     /// EmitEdge::DerivedFrom when it produces no objects.
     std::vector<EmitEdge> provenanceEdges;
-    /// Whether a producer's tags bind its objects for admission without a
-    /// derived-from edge: true iff some producer names a provenance binding
-    /// and its provenanceEdge() is not EmitEdge::DerivedFrom.
-    bool admitAtTag;
+    /// Per operation: whether its tags bind its objects for admission, so the
+    /// run judges each of its tagged objects by the tag's anchor rather than
+    /// the object's own: true iff it produces objects, names a provenance
+    /// binding and its provenanceEdge() is not EmitEdge::DerivedFrom. Each
+    /// producer's own decision: no other producer of the run is affected.
+    std::vector<bool> admitAtTag;
     /// The layers bound with auxiliary rasters, by binding name: only the
     /// bindings made with a valid layer, names unique. What
     /// OperationContext::auxiliaryLayer() reads.

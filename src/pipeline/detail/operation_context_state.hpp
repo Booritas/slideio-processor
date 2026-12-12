@@ -13,13 +13,17 @@
 
 namespace slideio::processor::detail {
 
+class RestrictionFilter;
+
 /// The seam merger's entry point: a fragment, its layer, its intensity partials
 /// (`count` of them, null when none), its join key (fragments join only with
-/// fragments of an equal key), the index of the tile that emitted it and its
-/// provenance (the packed anchor of the object it derives from, -1 for none).
+/// fragments of an equal key), the index of the tile that emitted it, its
+/// provenance (the packed anchor of the object it derives from, -1 for none)
+/// and whether its producer admits at the tag (OperationContextState::admitAtTag),
+/// so the merged object is admitted at the tag's anchor rather than its own.
 using SeamFragmentCallback =
     std::function<void(const Polygon&, LayerId, const IntensityPartial*, int32_t count, int64_t joinKey,
-                       int64_t tileIndex, int64_t provenance)>;
+                       int64_t tileIndex, int64_t provenance, bool admitAtTag)>;
 
 /// Everything an OperationContext reports, as plain members. Every
 /// pointer is borrowed from the run and must outlive the context built from it.
@@ -50,6 +54,12 @@ struct OperationContextState {
     const ChannelSelection* channels = nullptr;
     const CancellationToken* cancellation = nullptr;
     const RasterMask* mask = nullptr;
+    /// The run's restriction, for the exact ROI test of OperationContext::admitsAnchor();
+    /// null reads as no ROI (an unrestricted run, or a context built outside one).
+    const RestrictionFilter* restriction = nullptr;
+    /// Whether the operation's tags bind its objects for admission
+    /// (RunPlan::admitAtTag for it); handed to seamFragment with each fragment.
+    bool admitAtTag = false;
     /// The index in the run's grid of the tile being evaluated; handed to seamFragment.
     int64_t tileIndex = -1;
     /// The seam merger's entry point; empty when the run has none.

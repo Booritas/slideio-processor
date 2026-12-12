@@ -513,6 +513,27 @@ public:
     /// @par Requirements
     /// UR-EXT-4
     const RasterMask* mask() const noexcept;
+    /**
+     * @brief Whether the run keeps an object anchored at a level-0 point that
+     * this call emits: the filter's own answer, for an operation that counts
+     * by its anchor an object it does not emit.
+     *
+     * True when tileRect() holds the point (half-open, so exactly one tile of
+     * the run does), the run's ROI holds it exactly, and mask() is set at its
+     * level pixel: the tests objectSink() applies to an emitted object's own
+     * anchor, in that order. An object counted only where this holds is
+     * therefore counted by one tile, and only inside the restriction, whatever
+     * the tile size. An unrestricted run answers from the tile alone, and so
+     * does a context built outside a run.
+     * @param anchorLevel0 The point, in level-0 coordinates.
+     * @return Whether the run keeps an object anchored there.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11
+     */
+    bool admitsAnchor(Point64 anchorLevel0) const noexcept;
 
     /**
      * @brief Reports objects this call dropped because they were truncated.
@@ -592,10 +613,10 @@ public:
      * (segment.refine_objects): a selected object its action removed, by an
      * empty chain or by a chain that labelled none of its pixels. The
      * operation counts an object once, in the tile that holds the object's
-     * first pixel in row-major order at the analysis level, and only when
-     * mask() admits that pixel, so the total does not depend on the tile
-     * size: it is the removed objects whose first pixel lies inside the
-     * run's restriction. The pass semantics are those of
+     * first pixel in row-major order at the analysis level, and only where
+     * admitsAnchor() holds for that pixel's level-0 corner, so the total does
+     * not depend on the tile size: it is the removed objects whose first
+     * pixel lies inside the run's restriction. The pass semantics are those of
      * countDroppedPixels(): only the final pass counts, an accumulation
      * pass validates and drops the call, a lazy read counts into a total
      * of its own. 0 means nothing was removed.
@@ -614,8 +635,8 @@ public:
      *
      * A selected object emitted as it was because its pieces absorbed into
      * one or its split failed the neck test (segment.refine_objects), counted
-     * once, in the tile holding its first pixel, where mask() admits it, as
-     * countRemovedObjects() counts. 0 means every selected object was
+     * once, in the tile holding its first pixel, where admitsAnchor() holds
+     * for it, as countRemovedObjects() counts. 0 means every selected object was
      * removed or split.
      * @param count Objects kept whole; not negative. Zero is allowed.
      * @throws InvalidArgumentError When @p count is negative.
@@ -633,8 +654,8 @@ public:
      * (segment.refine_objects, `maximumObjectSizePx`), kept unchanged or
      * left out as the operation's policy says; a policy that fails the run
      * counts nothing. No tile holds such an object whole, so the tile
-     * holding the level pixel of the object's raw anchor counts it, once,
-     * where mask() admits that pixel. 0 means no object was oversize.
+     * holding its raw anchor counts it, once, where admitsAnchor() holds for
+     * that anchor. 0 means no object was oversize.
      * @param count Oversize objects; not negative. Zero is allowed.
      * @throws InvalidArgumentError When @p count is negative.
      * @par Thread-safety
@@ -722,7 +743,9 @@ public:
      * (ObjectFinishContext::provenance) and its object sink
      * (ObjectSink::emitTaggedOwned()). Every fragment of one object must carry the
      * same tag: fragments that join with different tags are an InternalError
-     * of the run, naming the join key.
+     * of the run, naming the join key. A producer whose provenanceEdge() is
+     * not EmitEdge::DerivedFrom has the merged object admitted at the tag's
+     * anchor, as emitObject() admits its tagged objects.
      * @param fragment The fragment, in level-0 coordinates.
      * @param layer The layer the merged object belongs to.
      * @param partials One partial per channel, read during this call only;

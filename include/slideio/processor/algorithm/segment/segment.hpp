@@ -1649,8 +1649,9 @@ private:
  * need the run's bindings, which Operation sees only in apply(): they fire on
  * the first tile of a run, failing the run there, not at Pipeline::validate().
  *
- * By name, an unknown key or a value of the wrong type or out of range throws
- * InvalidArgumentError naming the key.
+ * By name, an unknown key, an absent `radiusPx` or `maximumNucleusSizePx`
+ * ("parameter 'radiusPx' is required"), or a value of the wrong type or out
+ * of range throws InvalidArgumentError naming the key.
  * @param parameters The parameters; not moved-from.
  * @return The operation, never null.
  * @throws InvalidArgumentError When @p parameters is moved-from, `nuclei` is

@@ -239,13 +239,10 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
         auxiliary.second->fillTile(whole);
     }
 
-    TileObjectFilter objects(bindings_.objectSink, grid.tileRect(tileIndex), tileMask,
-                             restriction_.restricted() ? &restriction_ : nullptr, *bindings_.counters,
-                             plan_.admitAtTag);
     // An accumulation pass writes no sink: what the operations before the
     // accumulating one emit is dropped, seam fragments included.
     const SeamFragmentCallback dropFragment = [](const Polygon&, LayerId, const IntensityPartial*, int32_t,
-                                                 int64_t, int64_t, int64_t) {};
+                                                 int64_t, int64_t, int64_t, bool) {};
 
     for (size_t k = 0; k < end; ++k) {
         token.throwIfCancelled();
@@ -273,9 +270,17 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
             auxiliaryViews.push_back(subView(buffers, sourceRect, currentRect, plan_.level, plan_.levelScale));
         }
 
+        // A producer's objects pass the tile's filter, which admits at the tag
+        // when that producer does (RunPlan::admitAtTag): one filter per producer.
+        std::optional<TileObjectFilter> objects;
+        if (finalPass && op.producesObjects() && bindings_.objectSink != nullptr) {
+            objects.emplace(bindings_.objectSink, grid.tileRect(tileIndex), tileMask,
+                            restriction_.restricted() ? &restriction_ : nullptr, *bindings_.counters,
+                            static_cast<bool>(plan_.admitAtTag[k]));
+        }
         OperationContextState state;
         if (finalPass) {
-            state.objectSink = op.producesObjects() && bindings_.objectSink != nullptr ? &objects : nullptr;
+            state.objectSink = objects ? &*objects : nullptr;
             state.edgeSink = bindings_.edgeSink;
             state.annotationSink = bindings_.annotationSink;
             state.seamFragment = bindings_.seamFragment;
@@ -304,6 +309,8 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
         state.channels = &bindings_.spec->channels();
         state.cancellation = &token;
         state.mask = tileMask;
+        state.restriction = restriction_.restricted() ? &restriction_ : nullptr;
+        state.admitAtTag = plan_.admitAtTag[k];
         state.tileIndex = tileIndex;
 
         // The operation's declarations decide the call shape; when it accumulates,

@@ -342,6 +342,13 @@ TEST(ExpandCells, ValidationRefusals) {
               "segment.expand_cells: parameter 'limit' must differ from 'nuclei'");
     EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters(required).setInt("radius", 4)); }),
               "segment.expand_cells: unknown parameter 'radius'");
+    // A required size that is absent is reported as such, not as out of range.
+    EXPECT_EQ(failureOf([&] {
+                  catalog.create(kName, OperationParameters().setString("nuclei", "nuclei").setInt("maximumNucleusSizePx", 16));
+              }),
+              "segment.expand_cells: parameter 'radiusPx' is required");
+    EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters().setString("nuclei", "nuclei").setInt("radiusPx", 4)); }),
+              "segment.expand_cells: parameter 'maximumNucleusSizePx' is required");
 }
 
 TEST(ExpandCells, TwoDistantDiscsGrowByTheRadius) {
@@ -898,6 +905,38 @@ TEST(ExpandCells, NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) {
         ts::expectSameObjects(reference.objects, tiled.objects, label);
         EXPECT_EQ(tiled.provenance, reference.provenance) << label;
     }
+}
+
+TEST(ExpandCells, OversizeCountFollowsTheExactRoi) {
+    // Level 1 of a 400 x 120 scene is 320 x 96: 1.25 level-0 pixels per level
+    // pixel, so level row 41 spans level-0 rows 51 and 52. The oversize nucleus
+    // (50 wide, the size 40) has its first pixel at (100, 41), its anchor at
+    // (125, 51). A ROI from row 52 maps outward to level row 41, so the tile's
+    // mask admits the anchor's pixel, but the ROI itself holds no object
+    // anchored on row 51: the run would drop a cell there, and the nucleus is
+    // not counted either. From row 51 it is.
+    const Layout layout(320, 96, {rect(100, 41, 50, 8)});
+    ASSERT_EQ(layout.anchor(0), ts::packedPixel(100, 41));
+    const int64_t anchor0 = ts::packedPixel(125, 51);
+    ts::AnchorSource raw([layout, anchor0](int64_t x, int64_t y) -> int64_t {
+        return layout.shapeAt(x, y) < 0 ? -1 : anchor0;
+    });
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene({{400, 120, 0, 0}, {320, 96, 0, 0}}, {slideio::DataType::DT_Float32},
+                                              [copy](int, int64_t x, int64_t y) { return copy.pixel(x, y); });
+    const auto oversizeFrom = [&](int64_t roiTop) {
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(6, 40)));
+        spec.analysisLevel(1);
+        spec.restrictTo(Rect64{0, roiTop, 400, 120 - roiTop});
+        Cells result;
+        result.objects = ts::runWithRasters(scene, spec, 512, {{"nuclei", &raw}}, 4, &result.provenance, nullptr,
+                                            &result.counts);
+        EXPECT_TRUE(result.objects.empty()) << "ROI from row " << roiTop;
+        return result.counts.oversize;
+    };
+    EXPECT_EQ(oversizeFrom(51), 1);
+    EXPECT_EQ(oversizeFrom(52), 0);
 }
 
 TEST(ExpandCells, RestrictionAdmitsACellWhereItsNucleusIs) {

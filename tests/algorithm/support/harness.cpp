@@ -420,7 +420,7 @@ DirectObjects applyDirectObjects(Operation& op, const std::vector<DataType>& inp
     ObjectPlumbing plumbing;
     plumbing.sink = &sink;
     plumbing.fragments = [&result](const Polygon& fragment, LayerId, const IntensityPartial*, int32_t,
-                                   int64_t joinKey, int64_t, int64_t provenance) {
+                                   int64_t joinKey, int64_t, int64_t provenance, bool) {
         result.fragments.push_back(fragment);
         result.fragmentKeys.push_back(joinKey);
         result.fragmentProvenance.push_back(provenance);

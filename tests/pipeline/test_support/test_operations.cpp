@@ -585,6 +585,7 @@ TaggingOperation::TaggingOperation(const OperationParameters& parameters) : para
     parameters_.getInt("tagged", tagged_);
     parameters_.getInt("offsetY", offsetY_);
     parameters_.getBool("untraced", untraced_);
+    parameters_.getBool("seams", seams_);
     const std::string edge = parameters_.getString("edge", "DerivedFrom");
     if (edge == "DerivedFrom") {
         edge_ = EmitEdge::DerivedFrom;
@@ -639,7 +640,13 @@ void TaggingOperation::apply(OperationContext& context) {
             record.setGeometry(polygon);
             record.setLayer(context.targetLayer());
             const bool tagged = provenance_ != -1 && (tagged_ < 0 || index < tagged_);
-            context.emitObject(record, tagged ? provenance_ + index : -1);
+            const int64_t tag = tagged ? provenance_ + index : -1;
+            // With "seams", every object goes through the seam merger instead.
+            if (seams_) {
+                context.emitSeamFragment(polygon, context.targetLayer(), nullptr, 0, 0, tag);
+            } else {
+                context.emitObject(record, tag);
+            }
             ++index;
         }
     }

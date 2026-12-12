@@ -6,7 +6,6 @@
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_record.hpp>
-#include <slideio/processor/core/raster_mask.hpp>
 
 #include "detail/anchor_pixel.hpp"
 #include "detail/bag.hpp"
@@ -263,11 +262,14 @@ public:
             }
         }
 
-        // 3. Oversize nuclei grow nothing; each is counted by the tile holding
-        // its anchor pixel, where the restriction admits it, so the total
-        // does not depend on the tile size.
-        const RasterMask* admitted = context.mask();
+        // 3. Oversize nuclei grow nothing; each is counted by the tile that
+        // would keep an object anchored at its anchor (admitsAnchor(): the
+        // tile holds it, then the ROI exactly, then the mask), so the total
+        // does not depend on the tile size and agrees with what the run keeps.
         const double scale = context.levelScale();
+        const auto anchorPoint = [](int64_t anchor) {
+            return Point64{anchor & ((int64_t(1) << 31) - 1), anchor >> 31};
+        };
         // A nucleus's anchor pixel, the level pixel the run's filter and mask
         // judge its anchor by; false where none is (only at a scale so small
         // that its level ordinate would pass 2^62), and so held by no tile.
@@ -279,9 +281,7 @@ public:
             NucleusBox& box = entry.second;
             box.oversize = static_cast<int64_t>(box.maxX) - box.minX + 1 > size_ ||
                            static_cast<int64_t>(box.maxY) - box.minY + 1 > size_;
-            Point64 pixel{0, 0};
-            if (box.oversize && anchorLevelPixel(entry.first, pixel) && tile.contains(pixel) &&
-                (admitted == nullptr || admitted->test(pixel))) {
+            if (box.oversize && context.admitsAnchor(anchorPoint(entry.first))) {
                 ++oversize;
             }
         }
@@ -521,9 +521,13 @@ OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
     return std::make_shared<ExpandCellsOperation>(p);
 }
 
-// A size key read from the bag; a value beyond int32 is refused as one out of
-// range.
+// A size key read from the bag: required, so an absent key is refused as such
+// rather than as a value out of range; a value beyond int32 is refused as one
+// out of range.
 int32_t readSize(detail::BagReader& bag, const char* key) {
+    if (!bag.contains(key)) {
+        bag.throwBadValue(key, "is required");
+    }
     const int64_t value = bag.getInt(key, 0);
     if (value < 1 || value > kMaximumSizePx) {
         bag.throwBadValue(key, "must be from 1 to 4096");

@@ -259,16 +259,16 @@ std::vector<EmitEdge> resolveProvenanceEdges(const std::vector<OperationPtr>& op
     return edges;
 }
 
-// Whether some producer naming a provenance binding asserts no derived-from
-// edge with its tags, so they bind its objects for admission instead.
-bool resolveAdmitAtTag(const std::vector<OperationPtr>& operations, const std::vector<EmitEdge>& edges) {
+// Per operation: whether it names a provenance binding and asserts no
+// derived-from edge with its tags, so they bind its objects for admission.
+std::vector<bool> resolveAdmitAtTag(const std::vector<OperationPtr>& operations, const std::vector<EmitEdge>& edges) {
+    std::vector<bool> admit;
+    admit.reserve(operations.size());
     for (size_t k = 0; k < operations.size(); ++k) {
-        if (operations[k]->producesObjects() && operations[k]->provenanceBinding() != nullptr &&
-            edges[k] != EmitEdge::DerivedFrom) {
-            return true;
-        }
+        admit.push_back(operations[k]->producesObjects() && operations[k]->provenanceBinding() != nullptr &&
+                        edges[k] != EmitEdge::DerivedFrom);
     }
-    return false;
+    return admit;
 }
 
 // An operation producing objects finds its seams on its own tile rect, which a
@@ -374,7 +374,7 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
         inputs.auxiliaryLayers != nullptr ? *inputs.auxiliaryLayers : std::vector<std::pair<std::string, LayerId>>();
     std::vector<LayerId> provenanceLayers = resolveProvenanceLayers(operations, auxiliaryLayers, inputs.hasEdgeSink);
     std::vector<EmitEdge> provenanceEdges = resolveProvenanceEdges(operations);
-    const bool admitAtTag = resolveAdmitAtTag(operations, provenanceEdges);
+    std::vector<bool> admitAtTag = resolveAdmitAtTag(operations, provenanceEdges);
 
     // Bound auxiliary rasters: each declares at least one plane of a type with a size.
     for (const auto& auxiliary : *inputs.auxiliaries) {
@@ -679,7 +679,7 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                    region,
                    std::move(provenanceLayers),
                    std::move(provenanceEdges),
-                   admitAtTag,
+                   std::move(admitAtTag),
                    std::move(auxiliaryLayers)};
 }
 

@@ -10,6 +10,7 @@
 #include <slideio/processor/pipeline/seam_merger.hpp>
 #include <slideio/processor/pipeline/tile_grid.hpp>
 
+#include <pipeline/detail/packed_anchor.hpp>
 #include <pipeline/detail/seam_merger_access.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 #include <pipeline/test_support/test_operations.hpp>
@@ -336,6 +337,36 @@ TEST(SeamMerger, FilterDropsByAnchor) {
     ASSERT_EQ(sink.emittedCount(), 1);
     EXPECT_EQ(sink.records().front().id(), ObjectId::fromAnchor(kLayer, Point64{3, 12}));
     ASSERT_EQ(asked.size(), 2u);
+    EXPECT_EQ(merger->mergedObjectCount(), 2);
+}
+
+// A fragment admitted at its tag (addFragment's last argument) has its merged
+// object tested at the tag's anchor, not its own; one admitted as before, at
+// its own anchor, even when tagged.
+TEST(SeamMerger, FilterTestsTheTagWhenAdmittingAtIt) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    auto merger = mergerFor(grid);
+    std::vector<Point64> asked;
+    detail::SeamMergerAccess::setFilter(*merger, [&asked](Point64 anchor) {
+        asked.push_back(anchor);
+        return anchor.x == 7 && anchor.y == 25;
+    });
+    ts::CollectingObjectSink sink;
+    const int64_t tag = detail::packAnchor(Point64{7, 25});
+    merger->addFragment(0, rectangle(5, 2, 5, 4), kLayer, nullptr, 0, 0, tag, true);
+    merger->addFragment(1, rectangle(10, 2, 5, 4), kLayer, nullptr, 0, 0, tag, true);
+    merger->addFragment(3, rectangle(3, 12, 7, 2), kLayer, nullptr, 0, 0, tag);
+    merger->addFragment(4, rectangle(10, 12, 2, 2), kLayer, nullptr, 0, 0, tag);
+    for (int64_t tile = 0; tile < grid.tileCount(); ++tile) {
+        merger->notifyTileComplete(tile, sink);
+    }
+    merger->resolve(sink, nullptr, CancellationToken());
+
+    ASSERT_EQ(sink.emittedCount(), 1);
+    EXPECT_EQ(sink.records().front().id(), ObjectId::fromAnchor(kLayer, Point64{5, 2}));
+    ASSERT_EQ(asked.size(), 2u);
+    EXPECT_TRUE(asked[0] == (Point64{7, 25}));
+    EXPECT_TRUE(asked[1] == (Point64{3, 12}));
     EXPECT_EQ(merger->mergedObjectCount(), 2);
 }
 

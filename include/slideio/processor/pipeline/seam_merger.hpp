@@ -139,7 +139,10 @@ public:
     /// object is emitted with (ObjectSink::emitTaggedOwned()); an object whose
     /// provenance is -1 and whose key is 0 is emitted untagged
     /// (ObjectSink::emitOwned()), as before. Either way the record is handed
-    /// over, not copied.
+    /// over, not copied. With @p admitAtTag the restriction test the run sets
+    /// is applied to the tag's anchor rather than the merged object's own, as
+    /// the run admits a whole tagged object of a producer admitting at the
+    /// tag; the fragments of one object agree on it, as on the provenance.
     /// @param tileIndex The index in the grid of the tile that emitted it.
     /// @param partials One partial per channel, read during this call only;
     /// may be null when @p partialCount is 0.
@@ -148,6 +151,9 @@ public:
     /// same in every tile; any value, 0 by default.
     /// @param provenance The packed anchor of the object the fragment derives
     /// from, or -1 (the default) for none.
+    /// @param admitAtTag Whether the merged object is admitted at its tag's
+    /// anchor (above); false by default, and read only when @p provenance is
+    /// not -1.
     /// @throws InvalidArgumentError When @p tileIndex is outside the grid,
     /// the fragment is empty, the layer is invalid, @p partialCount is
     /// negative, or @p partials is null while @p partialCount is positive;
@@ -165,7 +171,8 @@ public:
     /// @par Requirements
     /// UR-SEG-3, UR-EXE-2, UR-SEG-11
     void addFragment(int64_t tileIndex, const Polygon&, LayerId, const IntensityPartial* partials,
-                     int32_t partialCount, int64_t joinKey = 0, int64_t provenance = -1);
+                     int32_t partialCount, int64_t joinKey = 0, int64_t provenance = -1,
+                     bool admitAtTag = false);
 
     /// Reports that a tile is finished. Components all of whose bordering
     /// tiles have completed are merged and emitted to `sink` immediately,
