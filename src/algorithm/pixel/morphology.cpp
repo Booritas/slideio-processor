@@ -472,8 +472,8 @@ std::vector<ParameterDescriptor> morphologyParameters() {
                 .unit("px")
                 .description("Height of the structuring element; odd"),
             ParameterDescriptor::realArray("elementMask")
-                .description("The element as 0 and 1, row by row, given only with the shape Custom; absent: the shape "
-                             "draws the element"),
+                .description("Required with shape Custom and refused otherwise: elementWidth * elementHeight values of "
+                             "0 or 1, row by row, at least one 1; absent: the shape draws the element"),
             ParameterDescriptor::integer("iterations")
                 .defaultInt(1)
                 .minimum(1)

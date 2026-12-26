@@ -253,7 +253,7 @@ OperationFactoryPtr makeFillHolesFactory() {
                                 .description("Largest width and height of a hole that is filled"),
                             ParameterDescriptor::integer("maximumHoleAreaPx")
                                 .minimum(1)
-                                .unit("px")
+                                .unit("px^2")
                                 .description("Largest area of a hole that is filled; absent: no area limit")}},
         &fillHolesFromParameters,
         "Published definition: background components enclosed within the declared size; checked against a "

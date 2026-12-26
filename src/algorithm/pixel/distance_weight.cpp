@@ -147,13 +147,14 @@ namespace detail {
 
 OperationFactoryPtr makeDistanceWeightFactory() {
     return std::make_shared<BuiltinFactory>(
-        BuiltinDescription{"Multiplies each sample by its Euclidean distance to the nearest background pixel.",
-                           {ParameterDescriptor::integer("maximumDistancePx")
-                                .defaultInt(kDefaultMaximum)
-                                .minimum(kMinimumMaximum)
-                                .maximum(kMaximumMaximum)
-                                .unit("px")
-                                .description("Distance at which the result is clamped")}},
+        BuiltinDescription{
+            "Multiplies each sample by its Euclidean distance to the nearest background pixel.",
+            {ParameterDescriptor::integer("maximumDistancePx")
+                 .defaultInt(kDefaultMaximum)
+                 .minimum(kMinimumMaximum)
+                 .maximum(kMaximumMaximum)
+                 .unit("px")
+                 .description("Distance at which the distance is clamped before it multiplies the sample")}},
         &distanceWeightFromParameters,
         "Published definition: exact Euclidean distance (Felzenszwalb and Huttenlocher) times the sample; checked "
         "against brute force",

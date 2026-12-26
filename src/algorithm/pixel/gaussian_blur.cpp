@@ -151,7 +151,8 @@ OperationFactoryPtr makeGaussianBlurFactory() {
                                 .defaultReal(1.0)
                                 .minimum(kMinimumSigma)
                                 .unit("px")
-                                .description("Standard deviation of the Gaussian"),
+                                .description("Standard deviation of the Gaussian; with kernelSize 0 the derived "
+                                             "kernel, 2 * ceil(3 * sigma) + 1, must not exceed 1025"),
                             ParameterDescriptor::integer("kernelSize")
                                 .defaultInt(0)
                                 .minimum(0)

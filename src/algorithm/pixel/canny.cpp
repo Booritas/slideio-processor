@@ -251,11 +251,12 @@ OperationFactoryPtr makeCannyFactory() {
             {ParameterDescriptor::real("lowThreshold")
                  .defaultReal(50.0)
                  .minimum(0.0)
-                 .description("Gradient magnitude above which a weak edge is kept; not above highThreshold"),
+                 .description("Gradient magnitude above which a weak edge is kept when linked to a strong edge; not "
+                              "above highThreshold"),
              ParameterDescriptor::real("highThreshold")
                  .defaultReal(150.0)
                  .minimum(0.0)
-                 .description("Gradient magnitude above which an edge is strong"),
+                 .description("Gradient magnitude above which an edge is strong; not below lowThreshold"),
              ParameterDescriptor::integer("apertureSize")
                  .defaultInt(3)
                  .minimum(3)
