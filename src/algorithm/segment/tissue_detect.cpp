@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7, UR-SEG-10, UR-ALG-6, UR-ALG-8
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-7, UR-SEG-10, UR-ALG-6, UR-ALG-8, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -8,6 +8,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
@@ -843,6 +844,52 @@ namespace detail {
 
 OperationFactoryPtr makeTissueDetectFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Finds the tissue regions of a slide, by saturation in brightfield or by intensity in fluorescence.",
+            {ParameterDescriptor::enumeration("mode", kModeSpellings, kModeCount)
+                 .defaultText("Brightfield")
+                 .description("What tissue looks like: saturated colour in three planes, red, green and blue, or "
+                              "signal above a dark background; Brightfield refuses thresholdMethod, "
+                              "intensityThreshold and ignoreZeros, Fluorescence refuses saturationThreshold"),
+             ParameterDescriptor::real("saturationThreshold")
+                 .minimum(0.0)
+                 .maximum(1.0)
+                 .description("Saturation above which a pixel is tissue; given only with mode Brightfield; absent: "
+                              "0.07"),
+             ParameterDescriptor::enumeration("thresholdMethod", kMethodSpellings, kMethodCount)
+                 .description("How the intensity threshold is chosen: by the triangle method over the whole slide, "
+                              "or fixed at intensityThreshold; given only with mode Fluorescence; Fixed needs "
+                              "intensityThreshold and refuses ignoreZeros; absent: Triangle"),
+             ParameterDescriptor::real("intensityThreshold")
+                 .description("Intensity above which a pixel is tissue; required with thresholdMethod Fixed and "
+                              "refused otherwise; absent: the triangle method chooses it"),
+             ParameterDescriptor::boolean("ignoreZeros")
+                 .description("Whether the triangle method leaves pixels of exactly 0 out of its histogram; given "
+                              "only with mode Fluorescence and thresholdMethod Triangle; absent: true"),
+             ParameterDescriptor::integer("minimumRegionAreaPx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px^2")
+                 .description("Smallest area of a region that is kept, in level-0 pixels; 0: no lower bound"),
+             ParameterDescriptor::integer("closingRadiusPx")
+                 .defaultInt(2)
+                 .minimum(0)
+                 .maximum(kMaximumRadiusPx)
+                 .unit("px")
+                 .description("Radius of the disc the tissue mask is closed with; 0: no closing"),
+             ParameterDescriptor::real("simplifyTolerancePx")
+                 .minimum(0.0)
+                 .maximum(kMaximumSimplifyTolerancePx)
+                 .unit("px")
+                 .description("Largest distance of the simplified outline from the traced one; absent: 0, no "
+                              "simplification"),
+             ParameterDescriptor::integer("minimumHoleAreaPx")
+                 .minimum(0)
+                 .maximum(static_cast<double>(kMaximumExactAreaPx))
+                 .unit("px^2")
+                 .description("Smallest area of a hole that is kept, in level-0 pixels; a region below it is "
+                              "discarded too; absent: 0, every hole is kept"),
+             targetLayerParameter()}},
         &tissueDetectFromParameters,
         "Analytic: pink ellipses with one-pixel holes on grey-noise glass give the ellipses' area within 1% at "
         "level 0; a 2-pixel gap is closed at radius 2 and not at 0; at analysis level 2, areas are 16 level-0 "

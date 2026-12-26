@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-ALG-6, UR-ALG-8
+// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -7,6 +7,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
@@ -296,6 +297,12 @@ namespace detail {
 
 OperationFactoryPtr makeContoursFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Makes one object of each 4-connected region of equal label in each channel.",
+            {ParameterDescriptor::boolean("includeHoles")
+                 .defaultBool(true)
+                 .description("Whether an object keeps its holes; false fills them"),
+             targetLayerParameter()}},
         &contoursFromParameters,
         "Analytic: label rasters of touching regions, holes filled by other labels or by background, and "
         "Float32 labels one ulp apart give exact counts, shared rings, areas and perimeters; objects identical "

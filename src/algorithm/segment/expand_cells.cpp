@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-12
+// Requirements: UR-SEG-12, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -11,6 +11,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/exact_distance.hpp"
 #include "detail/labelled_distance.hpp"
 #include "detail/measurement_finish.hpp"
@@ -650,6 +651,33 @@ OperationFactoryPtr makeExpandCellsFactory() {
     // operation refuses; the declarations are those of the defaults with them
     // filled in.
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Grows one cell from each nucleus, up to a radius and to the neighbouring cells.",
+            {ParameterDescriptor::layerBinding("nuclei")
+                 .required()
+                 .description("The layer of the nuclei, bound as its anchor raster; not empty and "
+                              "different from limit"),
+             ParameterDescriptor::integer("radiusPx")
+                 .required()
+                 .minimum(1)
+                 .maximum(static_cast<double>(kMaximumSizePx))
+                 .unit("px")
+                 .description("Largest distance a cell grows from its nucleus"),
+             ParameterDescriptor::integer("maximumNucleusSizePx")
+                 .required()
+                 .minimum(1)
+                 .maximum(static_cast<double>(kMaximumSizePx))
+                 .unit("px")
+                 .description("Largest width and height of a nucleus that grows a cell"),
+             ParameterDescriptor::layerBinding("limit")
+                 .defaultText("")
+                 .description("The layer, bound as a raster, outside which no cell grows: where the raster is 0 or "
+                              "NaN; different from nuclei; empty: no limit"),
+             ParameterDescriptor::boolean("containsEdges")
+                 .defaultBool(true)
+                 .description("Whether each cell is linked to its nucleus as the parent"),
+             measurementsParameter(formatMeasurementSelection(MeasurementSelection::standard()).c_str()),
+             targetLayerParameter()}},
         &expandCellsFromParameters,
         makeExpandCells(ExpandCellsParameters().nuclei("nuclei").radiusPx(1).maximumNucleusSizePx(1)),
         "Analytic: every pixel within radiusPx of a nucleus's pixels belongs to the nearest one, ties to the "

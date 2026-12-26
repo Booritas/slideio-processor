@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-ALG-6, UR-ALG-8, UR-SEG-11
+// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-SEG-11
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -7,6 +7,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
@@ -349,6 +350,28 @@ namespace detail {
 
 OperationFactoryPtr makeConnectedComponentsFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Makes one object of each connected region of foreground in the first plane.",
+            {ParameterDescriptor::enumeration("connectivity", kConnectivitySpellings, 2)
+                 .defaultText("EightConnected")
+                 .description("Which neighbours of a pixel belong to its region"),
+             ParameterDescriptor::integer("minimumAreaPx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px^2")
+                 .description("Smallest area of an object that is kept, in level-0 pixels; 0: no lower bound; not "
+                              "above maximumAreaPx unless that is 0"),
+             ParameterDescriptor::integer("maximumAreaPx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px^2")
+                 .description("Largest area of an object that is kept, in level-0 pixels; 0: no upper bound, "
+                              "otherwise at least minimumAreaPx"),
+             ParameterDescriptor::boolean("extractHoles")
+                 .defaultBool(true)
+                 .description("Whether an object keeps its holes; false fills them"),
+             measurementsParameter(formatMeasurementSelection(MeasurementSelection::standard()).c_str()),
+             targetLayerParameter()}},
         &connectedComponentsFromParameters,
         "Analytic: known rectangles, rings with holes and diagonal chains give exact counts, rings, areas, "
         "perimeters, centroids and intensity statistics; objects identical to one tile at tile sizes 64, 100 "

@@ -25,17 +25,12 @@ struct BuiltinDescription {
 class BuiltinFactory : public OperationFactory {
 public:
     using Maker = OperationPtr (*)(const OperationParameters&);
-    BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), const char* correctnessReference,
-                   const char* complexityNote);
+    BuiltinFactory(BuiltinDescription description, OperationPtr (*maker)(const OperationParameters&),
+                   const char* correctnessReference, const char* complexityNote);
     /// As above, for an operation the empty bag cannot build (a parameter
     /// without a usable default, such as a binding name): the declarations are
     /// read from @p prototype, the operation created from the defaults with
     /// only those parameters filled in.
-    BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), OperationPtr prototype,
-                   const char* correctnessReference, const char* complexityNote);
-    /// The two constructors above with a description; those describe nothing.
-    BuiltinFactory(BuiltinDescription description, OperationPtr (*maker)(const OperationParameters&),
-                   const char* correctnessReference, const char* complexityNote);
     BuiltinFactory(BuiltinDescription description, OperationPtr (*maker)(const OperationParameters&),
                    OperationPtr prototype, const char* correctnessReference, const char* complexityNote);
 

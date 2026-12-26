@@ -7,14 +7,6 @@
 
 namespace slideio::processor::detail {
 
-BuiltinFactory::BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), const char* correctnessReference,
-                               const char* complexityNote)
-    : BuiltinFactory(BuiltinDescription{"", {}}, maker, correctnessReference, complexityNote) {}
-
-BuiltinFactory::BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), OperationPtr prototype,
-                               const char* correctnessReference, const char* complexityNote)
-    : BuiltinFactory(BuiltinDescription{"", {}}, maker, std::move(prototype), correctnessReference, complexityNote) {}
-
 BuiltinFactory::BuiltinFactory(BuiltinDescription description, OperationPtr (*maker)(const OperationParameters&),
                                const char* correctnessReference, const char* complexityNote)
     : BuiltinFactory(std::move(description), maker, maker != nullptr ? maker(OperationParameters()) : nullptr,

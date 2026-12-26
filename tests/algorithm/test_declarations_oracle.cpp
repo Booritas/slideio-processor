@@ -356,10 +356,6 @@ TEST(DeclarationsOracle, FilledDefaultsAreAccepted) {
     int32_t checked = 0;
     for (const std::string& name : ts::builtinNames()) {
         const Subject subject = builtinSubject(name);
-        // Nothing to fill in; EveryBuiltinDeclaresWhatItReads reports what is undeclared.
-        if (subject.parameters.empty()) {
-            continue;
-        }
         ++checked;
         OperationParameters bag = requiredOnly(subject);
         for (const ParameterDescriptor& parameter : subject.parameters) {

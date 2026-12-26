@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-11, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-ALG-6, UR-ALG-8
+// Requirements: UR-SEG-11, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-ALG-6, UR-ALG-8, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -9,6 +9,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/exact_distance.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/refine_pieces.hpp"
@@ -1141,6 +1142,38 @@ OperationFactoryPtr makeRefineObjectsFactory() {
     // The default bag names no raw binding, which the operation refuses; the
     // declarations are those of the defaults with one named.
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Splits, reshapes or removes the selected objects of a layer and passes the others on.",
+            {ParameterDescriptor::rasterBinding("auxiliaryName")
+                 .required()
+                 .description("The anchor raster of the objects to refine; not empty"),
+             ParameterDescriptor::integer("maximumObjectSizePx")
+                 .defaultInt(64)
+                 .minimum(1)
+                 .maximum(static_cast<double>(kMaximumObjectSizePx))
+                 .unit("px")
+                 .description("Largest width and height of an object that is refined; a larger one is oversize"),
+             ParameterDescriptor::enumeration("oversizeObjects", kOversizeSpellings, 3)
+                 .defaultText("Keep")
+                 .description("What happens to an object larger than maximumObjectSizePx: it is kept unchanged, is "
+                              "dropped or fails the run"),
+             ParameterDescriptor::text("actions")
+                 .defaultText("[]")
+                 .description("The actions, as the text of a JSON array of objects with the keys select (required: "
+                              "the binding of the selection raster), operations (array of {name, parameters}, "
+                              "default []: remove the object), minimumPieceAreaPx (integer of at least 0, default "
+                              "0, in level pixels) and maximumNeckRatio (0 to 1, default 1); the first action "
+                              "whose selection holds an object applies to it"),
+             ParameterDescriptor::boolean("derivedFromEdges")
+                 .defaultBool(true)
+                 .description("Whether each object is linked to the object it was derived from"),
+             measurementsParameter(formatMeasurementSelection(MeasurementSelection::standard()).c_str()),
+             ParameterDescriptor::integer("minimumAreaPx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px^2")
+                 .description("Smallest area of an object that is kept, in level-0 pixels; 0: no lower bound"),
+             targetLayerParameter()}},
         &refineObjectsFromParameters, makeRefineObjects(RefineObjectsParameters().auxiliaryName("raw")),
         "Analytic: an object in no selection leaves as the 4-connected component of the anchor mask, keyed by its "
         "anchor; a selected two-disc clump split by a distance-transform watershed chain gives two objects whose "

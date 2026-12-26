@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-SEG-8, UR-ALG-6, UR-ALG-8, UR-SEG-11
+// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-SEG-8, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-SEG-11
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -8,6 +8,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/flood.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
@@ -550,6 +551,45 @@ namespace detail {
 
 OperationFactoryPtr makeWatershedFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Splits the foreground of the first plane into one object per marker by a watershed.",
+            {ParameterDescriptor::enumeration("markers", kMarkerSpellings, 2)
+                 .defaultText("LocalMaxima")
+                 .description("Where the markers come from: the local maxima of the first plane, or the raster "
+                              "auxiliaryName names; AuxiliaryRaster needs auxiliaryName and refuses "
+                              "minimumMarkerValue"),
+             ParameterDescriptor::rasterBinding("auxiliaryName")
+                 .defaultText("")
+                 .description("The raster the markers are read from; required, not empty, with markers "
+                              "AuxiliaryRaster and unused otherwise"),
+             ParameterDescriptor::integer("minimumMarkerDistancePx")
+                 .defaultInt(5)
+                 .minimum(1)
+                 .unit("px")
+                 .description("Distance within which only the highest local maximum is a marker; not above "
+                              "maximumMarkerSpacingPx"),
+             ParameterDescriptor::integer("maximumMarkerSpacingPx")
+                 .defaultInt(32)
+                 .minimum(1)
+                 .maximum(static_cast<double>(kMaximumSpacingPx))
+                 .unit("px")
+                 .description("Largest distance of a foreground pixel from its marker; not below "
+                              "minimumMarkerDistancePx, and at most 536870911 with unreachedForeground Drop"),
+             ParameterDescriptor::integer("minimumAreaPx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px^2")
+                 .description("Smallest area of an object that is kept, in level-0 pixels; 0: no lower bound"),
+             measurementsParameter(formatMeasurementSelection(MeasurementSelection::standard()).c_str()),
+             ParameterDescriptor::real("minimumMarkerValue")
+                 .description("Least value of a local maximum that is a marker; given only with markers "
+                              "LocalMaxima; absent: every local maximum is a marker"),
+             ParameterDescriptor::enumeration("unreachedForeground", kUnreachedSpellings, 2)
+                 .defaultText("Fail")
+                 .description("What happens to a foreground pixel no marker reaches within "
+                              "maximumMarkerSpacingPx: it fails the run or is dropped; Drop limits "
+                              "maximumMarkerSpacingPx to 536870911"),
+             targetLayerParameter()}},
         &watershedFromParameters,
         "Analytic: touching discs whose distance transform is flooded give one basin each, with areas within 5% "
         "of the disc less half the shared lens and centroids within 1 pixel; plateau markers at their "

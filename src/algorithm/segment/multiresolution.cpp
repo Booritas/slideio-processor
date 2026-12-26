@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8, UR-SEG-11
+// Requirements: UR-SEG-9, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-EXE-2, UR-QA-3, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-SEG-11
 // InternalWatershed seeding is the "lattice flood" (assignFromSeeds()): every lattice point inside the level is a
 // seed, its marker nudged to the 3 x 3 gradient minimum when s >= 3; each seed computes on its own a minimax field
 // over its ball, the pixels within R = min(maximumMarkerSpacingPx, 2 * s) (Chebyshev) of its lattice point; each
@@ -25,6 +25,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
@@ -1103,6 +1104,55 @@ namespace detail {
 
 OperationFactoryPtr makeMultiresolutionFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Segments the image into regions grown by merging the neighbours that add least heterogeneity.",
+            {ParameterDescriptor::real("scale")
+                 .defaultReal(50.0)
+                 .minimum(0.0, true)
+                 .description("Two regions merge while their merge cost is below the square of the scale, so a "
+                              "larger scale gives larger regions"),
+             ParameterDescriptor::real("colourWeight")
+                 .defaultReal(0.9)
+                 .minimum(0.0)
+                 .maximum(1.0)
+                 .description("Weight of colour in the merge cost; shape takes the rest"),
+             ParameterDescriptor::real("compactnessWeight")
+                 .defaultReal(0.5)
+                 .minimum(0.0)
+                 .maximum(1.0)
+                 .description("Weight of compactness in the shape term; smoothness takes the rest"),
+             ParameterDescriptor::realArray("bandWeights")
+                 .description("Weight of each input plane in the colour term, one per plane, each at least 0 and "
+                              "their sum above 0; absent: equal weights"),
+             ParameterDescriptor::enumeration("partitionSource", kPartitionSpellings, 2)
+                 .defaultText("InternalWatershed")
+                 .description("Where the initial partition comes from: a watershed of the gradient, or the raster "
+                              "auxiliaryName names; AuxiliaryRaster needs auxiliaryName and a seedScalePx above 0"),
+             ParameterDescriptor::rasterBinding("auxiliaryName")
+                 .defaultText("")
+                 .description("The raster the initial partition is read from; required, not empty, with "
+                              "partitionSource AuxiliaryRaster and unused otherwise"),
+             ParameterDescriptor::integer("seedScalePx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px")
+                 .description("Size of one region of the initial partition, not above maximumMarkerSpacingPx nor "
+                              "above a minimumRegionSizePx other than 0; 0: derived from the memory ceiling, refused "
+                              "with partitionSource AuxiliaryRaster"),
+             ParameterDescriptor::integer("maximumMarkerSpacingPx")
+                 .defaultInt(64)
+                 .minimum(1)
+                 .maximum(static_cast<double>(kMaximumSpacingPx))
+                 .unit("px")
+                 .description("Largest reach of a seed of the initial partition; not below seedScalePx"),
+             ParameterDescriptor::integer("minimumRegionSizePx")
+                 .defaultInt(0)
+                 .minimum(0)
+                 .unit("px")
+                 .description("Finest region size to be resolved, checked and not enforced on the regions; 0: no "
+                              "check, otherwise at least seedScalePx, given or derived"),
+             measurementsParameter(formatMeasurementSelection(MeasurementSelection::standard()).c_str()),
+             targetLayerParameter()}},
         &multiresolutionFromParameters,
         "Baatz M, Schäpe A. Multiresolution segmentation: an optimization approach for high quality multi-scale "
         "image segmentation. Angewandte Geographische Informationsverarbeitung XII, 2000:12–23; the published "
