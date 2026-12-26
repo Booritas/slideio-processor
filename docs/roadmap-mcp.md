@@ -62,7 +62,7 @@ bindings are separate work.
 
 | # | Item | Why | Tiling | Size |
 |---|---|---|---|---|
-| 0.1 | *Done (library).* **Operation catalog as JSON Schema.** Each operation's parameters with types, defaults, ranges, units, inputs, outputs and measurement kinds it yields; emitted from the registry. | Tool descriptions are generated from it; an agent cannot use what it cannot read. | n/a | S–M |
+| 0.1 | *Done (library).* **Operation catalog as JSON Schema.** Each operation's metadata and its parameters as JSON Schema, with types, defaults, ranges, enumerations and units; measurement kinds appear only as the declaration of the `measurements` parameter. Emitted from the registry. | Tool descriptions are generated from it; an agent cannot use what it cannot read. | n/a | S–M |
 | 0.2 | *Done (library).* **Workspace summary.** Layers, stages and their state, object counts, measurement names, pixel size, rasters, provenance of each stage, as JSON. | The agent orients itself before asking questions. | n/a | S |
 | 0.3 | *Done (library).* **Cancellation of a running stage** with the stage left in a known state (open question 12). | MCP calls time out; an agent abandons runs. | n/a | M |
 | 0.4 | **Image math and rescale.** Add, subtract, multiply, divide, min, max, invert, log, clip between planes; rescale against whole-slide statistics via a reduction. Verify an operation can read a raster stored by an earlier stage as a second input. | CellProfiler ImageMath and RescaleIntensity; several later items compose two images. | Per pixel; statistics by reduction. | M |

@@ -1027,7 +1027,7 @@ public:
 
 **Thread-safety:** ThreadConfined; one runner at a time per workspace.
 **Requirements:** UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1,
-UR-EXE-4, UR-EXE-5, UR-SEG-11.
+UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-11.
 
 `run()` binds the definition's layer restriction to a mask source, constructs
 a `Pipeline` from the definition's `PipelineSpec`, binds the stage's declared
@@ -1189,7 +1189,7 @@ with no edge sink
 with an edge sink keeps storage's refusal at the flush.
 
 **What success records, in this order, after the flushes:** the analysis level
-of each written layer, then `setStatus(Complete)`, then
+of each written layer, then the counters, then `setStatus(Complete)`, then
 `StageRegistry::clearStale(id)`. The level goes first because a stage is
 `Complete` only once everything it claims is recorded, and the stale flag is
 cleared last because a stage that is `Complete` and still flagged is the
@@ -1372,7 +1372,7 @@ and a `StageError` that wraps another error carries the original's text
 unchanged in its `cause` (UR-STG-10).
 
 `isRerun()` is true when the stage's status at the start of the last `run()`
-was not `Pending`: `Complete`, `Failed`, or `Running`. It is read first thing in
+was not `Pending`: `Complete`, `Failed`, `Cancelled`, or `Running`. It is read first thing in
 `run()`, so a refused run updates it too, and again once the run slot is held;
 before any `run()` it answers for the status at construction. `Running` is what a process that
 died mid-run leaves behind, and because the workspace has a single writer lock
@@ -1423,7 +1423,8 @@ at `emit` time against the registry (`03-storage.md` 3.3). The second is the
 invariant — it holds for GeoJSON import and any future writer — and the first
 exists to make the failure arrive before the work does.
 
-**On failure or cancellation** the stage is recorded `Failed`, its objects,
+**On failure or cancellation** the stage is recorded `Failed`, or `Cancelled`
+for a `CancelledError`, its objects,
 edges, annotations and raster are discarded, and a `StageDiscarded` event is
 appended by each discard. The workspace is left in its prior consistent state
 and no partial objects are visible to later stages (UR-STG-5). An observer that
@@ -1458,7 +1459,8 @@ Before any of these leaves `run()` the runner records the failure, best effort:
 it abandons the raster writer (dropping it, which abandons its unflushed tiles;
 the writers of objects, edges and annotations are already gone by then, and
 flush what they hold as they are destroyed, which is why the discards come
-after), runs the four discards, and sets the stage `Failed`. Each step is tried
+after), runs the four discards, sets the counters to `{}`, and sets the stage
+`Failed` or `Cancelled` with its outcome. Each step is tried
 whatever the one before did. A step that itself throws is logged at `Error`,
 naming the stage, and the original exception is the one that propagates: a
 failure while recording a failure never replaces the failure being reported.
@@ -1491,7 +1493,7 @@ a re-run of them fixes; a crash after step 2 or during step 3 leaves the stage
 `Running`, which the next run treats as a re-run. No point leaves the stage
 `Complete` with part of its output gone, or its dependents looking current.
 `isRerun()` is decided before step 1. All three steps sit inside the run's guarded
-region, so a failure in any of them is recorded `Failed` as above.
+region, so a failure in any of them is recorded as above.
 
 **A stage may read the raster it writes** (`readsRaster` and `writesRaster`
 naming one raster); the declaration is legal. The gate opened that raster's
@@ -1530,6 +1532,30 @@ skip completed units. No schema is added for it now.
 
 Cancellation takes effect promptly, at the next tile boundary, and leaves the
 workspace in the state UR-STG-5 requires.
+
+### Outcome and counters (UR-EXE-10)
+
+The store keeps, beside each stage's status, how its last run ended
+(`StageStateReader::outcome()`) and what it counted
+(`StageStateReader::counters()`, `03-storage.md` 3.10 and 3.10a).
+
+| Status | Outcome | Counters |
+|---|---|---|
+| `Running` | "" | "": cleared, in one transaction with the status |
+| `Complete` | "" | the run's counters |
+| `Cancelled` | `cancelled` | `{}` |
+| `Failed` | the error's `cause()`, else its `what()`, cut to at most 4096 bytes on a character boundary | `{}` |
+
+The counters of a `Complete` stage are one JSON object of integers with the keys
+`objectsWritten`, `edgesAsserted`, `derivedEdges`, `truncatedObjects`,
+`droppedPixels`, `removedObjects`, `keptWholeObjects` and `oversizeObjects`, in
+that order: the values of the runner's accessors. Recording a failure is best
+effort, as above.
+
+`Cancelled` is treated exactly as `Failed` wherever a status is consulted. It is
+not `Complete`, so it blocks dependents (`DependencyIncomplete`); the stage is
+runnable again, and that run is a re-run; and staleness (4.5) reads it as it
+reads `Failed`.
 
 ## 4.5 Staleness — `workspace/staleness_graph.hpp`
 
@@ -1639,8 +1665,8 @@ causes are its incoming edges U → S where U has changed since S:
 
 - U is stale (marking U is what reaches S); or
 - U is `Running`: a run of U is replacing its output now; or
-- U is `Failed` and completed at some time (`completedAtUnixMs(U) > 0`): a
-  re-run of U failed, replacing the output S was built against. The store
+- U is `Failed` or `Cancelled` and completed at some time
+  (`completedAtUnixMs(U) > 0`): a re-run of U failed or was cancelled, replacing the output S was built against. The store
   keeps no time for a run that did not complete, so this counts whenever it
   happened; or
 - U is `Complete` and `completedAtUnixMs(U) > completedAtUnixMs(S)`, when S
@@ -1651,8 +1677,8 @@ causes are its incoming edges U → S where U has changed since S:
   completed at or after the flag was set is the likely marker. The comparison is
   `>=` because both can fall in one millisecond, and naming U then loses nothing.
 
-A `Pending` source never ran, and a `Failed` one that never completed never
-produced output, so neither is a cause by itself; this matters for
+A `Pending` source never ran, and a `Failed` or `Cancelled` one that never
+completed never produced output, so neither is a cause by itself; this matters for
 `LayerOrdering`, whose target runs without its source (PR #17 review). Each
 source's state is read once, however many reasons join it to S. There is one
 entry per qualifying edge, each with its own reason and detail, so a source
