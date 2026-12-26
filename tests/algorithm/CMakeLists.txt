@@ -16,6 +16,7 @@ target_include_directories(slideio_processor_algorithm_test_support PUBLIC ${PRO
 # does not export is compiled in directly.
 add_executable(slideio_processor_algorithm_tests
     test_registry.cpp
+    test_declarations_oracle.cpp
     test_colour_convert.cpp
     test_stain_deconvolution.cpp
     test_convert_type.cpp

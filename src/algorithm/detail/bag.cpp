@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-RES-11
+// Requirements: UR-STG-4, UR-RES-11, UR-ALG-9
 #include "detail/bag.hpp"
 
 #include <slideio/processor/core/error.hpp>
@@ -36,6 +36,9 @@ void BagReader::throwBadValue(const char* key, const char* problem) const {
 }
 
 double BagReader::getDouble(const char* key, double fallback) {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagReadForTesting(key, fallback);
+#endif
     if (!markRead(key)) {
         return fallback;
     }
@@ -54,6 +57,9 @@ double BagReader::getDouble(const char* key, double fallback) {
 }
 
 int64_t BagReader::getInt(const char* key, int64_t fallback) {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagReadForTesting(key, fallback);
+#endif
     if (!markRead(key)) {
         return fallback;
     }
@@ -65,6 +71,9 @@ int64_t BagReader::getInt(const char* key, int64_t fallback) {
 }
 
 bool BagReader::getBool(const char* key, bool fallback) {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagReadForTesting(key, fallback);
+#endif
     if (!markRead(key)) {
         return fallback;
     }
@@ -76,6 +85,13 @@ bool BagReader::getBool(const char* key, bool fallback) {
 }
 
 const char* BagReader::getString(const char* key, const char* fallback) {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagReadForTesting(key, fallback);
+#endif
+    return readString(key, fallback);
+}
+
+const char* BagReader::readString(const char* key, const char* fallback) {
     if (!markRead(key)) {
         return fallback;
     }
@@ -87,6 +103,9 @@ const char* BagReader::getString(const char* key, const char* fallback) {
 }
 
 bool BagReader::getDoubleArray(const char* key, std::vector<double>& out) {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagReadForTesting(key, static_cast<const char*>(nullptr));
+#endif
     if (!markRead(key)) {
         return false;
     }

@@ -1,5 +1,7 @@
-// Requirements: UR-STG-4, UR-RES-11
+// Requirements: UR-STG-4, UR-RES-11, UR-ALG-9
 #pragma once
+
+#include "detail/bag_recorder_testing.hpp"
 
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 
@@ -44,7 +46,10 @@ public:
     /// throws InvalidArgumentError.
     template <typename E>
     E getEnum(const char* key, E fallback, const char* const* spellings, int32_t count) {
-        const char* text = getString(key, nullptr);
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+        recordBagReadForTesting(key, spellings[static_cast<int32_t>(fallback)]);
+#endif
+        const char* text = readString(key, nullptr);
         if (text == nullptr) {
             return fallback;
         }
@@ -65,6 +70,8 @@ public:
 private:
     /// Marks @p key read; returns whether the bag holds it.
     bool markRead(const char* key);
+    /// getString() without the test recording, for getEnum(), which records its own fallback.
+    const char* readString(const char* key, const char* fallback);
 
     std::string operation_;
     const OperationParameters& parameters_;

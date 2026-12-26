@@ -10,6 +10,7 @@
 
 #include <algorithm/detail/builtin_factory.hpp>
 
+#include <algorithm/support/builtin_names.hpp>
 #include <pipeline/test_support/operation_conformance.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
@@ -32,24 +33,10 @@
 
 using namespace slideio::processor;
 namespace ts = slideio::processor::testing_support;
+using ts::builtinNames;
+using ts::isBuiltinName;
 
 namespace {
-
-bool isBuiltinName(const char* name) {
-    return std::strncmp(name, "pixel.", 6) == 0 || std::strncmp(name, "segment.", 8) == 0 ||
-           std::strncmp(name, "measure.", 8) == 0;
-}
-
-std::vector<std::string> builtinNames() {
-    std::vector<std::string> names;
-    const OperationCatalog& catalog = OperationCatalog::instance();
-    for (int32_t i = 0; i < catalog.count(); ++i) {
-        if (isBuiltinName(catalog.nameAt(i))) {
-            names.emplace_back(catalog.nameAt(i));
-        }
-    }
-    return names;
-}
 
 std::vector<std::string> splitCsv(const std::string& line) {
     std::vector<std::string> cells;
