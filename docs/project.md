@@ -576,6 +576,22 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
     `examples/nucleus_segmentation.py`, after the library merges.
   - **Follow-up: merge action.** Joining two raw objects that are fragments of
     one nucleus (SDS 06 §6.10).
+- [Phase 0 foundations for an agent-driven server](superpowers/specs/2026-12-26-phase0-mcp-foundations-design.md)
+  — a cancelled stage is recorded as such, operations and workspaces describe
+  themselves as JSON (UR-EXE-10, UR-ALG-9, UR-API-8).
+  - **Resolved (cancellation outcome): a cancelled stage was recorded as
+    failed, and the store did not say how a run ended.** **Effect on stored
+    workspaces (QA/regulatory):** store format version 3. A version 2 store, and
+    a version 1 store through version 2, is upgraded in place on its first
+    writable open by this library (`Workspace::open`, or `Store::open` in
+    `ReadWrite` mode). The upgrade adds two columns to `stages`, `outcome` and
+    `counters`, both empty for the stages already there. A stage can now have
+    the new status value `Cancelled` (4). Older library versions then refuse the
+    store as a newer format. A read-only open of a version 1 or 2 store
+    (`Workspace::openReadOnly`, `Store::open` in `ReadOnly` mode) works, leaves
+    it at its version, and reports an empty outcome and no counters. Archive a
+    copy of an older store before opening it writable if it must stay readable
+    by an older release.
 - [Label rasters as geometry](superpowers/specs/2026-10-11-label-raster-geometry.md)
   — whether objects should be stored as an id-filled raster in HDF5 instead of
   polygons. Yes as a persisted companion to the object table: the anchor raster

@@ -1199,13 +1199,13 @@ dangerous one.
 **The counters.** `objectsWritten()` and `edgesAsserted()` are the
 `emittedCount()` of the run's `ObjectWriter` and the `assertedCount()` of its
 `EdgeWriter`, read after the flushes, so they count what was committed. Both
-are 0 before `run()` and after a failed run. `derivedEdges()` is the
+are 0 before `run()` and after a failed or cancelled run. `derivedEdges()` is the
 pipeline's `provenanceEdgeCount()` (`05-pipeline.md` 5.5), the derived-from
 edges asserted for tagged objects, a part of `edgesAsserted()` (the parent
 edges of `Contains` tags count in `edgesAsserted()` only); it is 0 before
-`run()` and after a failed run, and each run reports its own. `truncatedObjects()` is the
+`run()` and after a failed or cancelled run, and each run reports its own. `truncatedObjects()` is the
 pipeline's `truncatedObjectCount()` (SDS 05, 5.5), the objects operations dropped
-as truncated, read after the run; it is 0 before `run()` and after a failed run,
+as truncated, read after the run; it is 0 before `run()` and after a failed or cancelled run,
 and each run reports its own count. It counts dropped tile views, not distinct
 objects: each truncated object counts at least once, one dropped in several
 tiles' views counts once per view, and the figure depends on the tile size; 0
@@ -1213,12 +1213,12 @@ means nothing was dropped. `droppedPixels()` is the pipeline's
 `droppedPixelCount()` (SDS 05, 5.5), the pixels operations left out of every
 object because no marker reaches them (`segment.watershed` with
 `unreachedForeground` `"Drop"`, SDS 06 6.7), read after the run on the same
-terms: 0 before `run()` and after a failed run, and each run reports its own
+terms: 0 before `run()` and after a failed or cancelled run, and each run reports its own
 count. `removedObjects()`, `keptWholeObjects()` and `oversizeObjects()` are
 the pipeline's `removedObjectCount()`, `keptWholeObjectCount()` and
 `oversizeObjectCount()` (SDS 05, 5.5), what a `segment.refine_objects` stage
 removed, left whole and found oversize (SDS 06 6.10), read on the same terms:
-0 before `run()` and after a failed run, each run its own; each object counted
+0 before `run()` and after a failed or cancelled run, each run its own; each object counted
 once, by the tile owning its first pixel inside the restriction, so the
 figures do not depend on the tile size. The dropped-pixel count's unit is a pixel of the stage's analysis level inside the stage's
 restriction, each counted once by the tile that owns it, so unlike
@@ -1542,7 +1542,7 @@ The store keeps, beside each stage's status, how its last run ended
 | Status | Outcome | Counters |
 |---|---|---|
 | `Running` | "" | "": cleared, in one transaction with the status |
-| `Complete` | "" | the run's counters |
+| `Complete` | "" | the run's counters, when completed by this library version or later; a stage completed before the v3 migration has none ("") |
 | `Cancelled` | `cancelled` | `{}` |
 | `Failed` | the error's `cause()`, else its `what()`, cut to at most 4096 bytes on a character boundary | `{}` |
 

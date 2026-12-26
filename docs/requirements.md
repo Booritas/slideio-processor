@@ -1318,8 +1318,10 @@ will contain.
   own, distinct from failed, and the store shall say how each run of a stage
   ended. A cancelled stage has status `Cancelled` and the outcome `cancelled`; a
   failed one has the text of its error as outcome, at most 4096 bytes. A complete
-  stage has an empty outcome and the run's counters, one JSON object; a failed or
-  cancelled one has the empty object, and a stage set running again has none.
+  stage has an empty outcome and the run's counters, one JSON object, when it was
+  completed by this library version or later; a stage completed before the
+  migration to format version 3 has no counters. A failed or cancelled one has
+  the empty object, and a stage set running again has none.
   `Cancelled` behaves as `Failed` for dependents and for re-running. Status,
   outcome and counters are part of the store format (version 3), and a writable
   open of an older store migrates it.

@@ -779,6 +779,8 @@ classDiagram
         +configuration(StageId) cstr
         +completedAtUnixMs(StageId) int64_t
         +staleSinceUnixMs(StageId) int64_t
+        +outcome(StageId) cstr
+        +counters(StageId) cstr
         +dependencyAt(StageId, int32_t) StageId
         +writtenLayerAt(StageId, int32_t) LayerId
     }
@@ -787,6 +789,8 @@ classDiagram
         <<ThreadSafe>>
         +declare(cstr name, cstr configurationJson) StageId
         +setStatus(StageId, StageStatus) void
+        +setStatus(StageId, StageStatus, cstr outcome) void
+        +setCounters(StageId, cstr countersJson) void
         +setStale(StageId, bool) void
         +setConfiguration(StageId, cstr) void
         +addDependency(StageId, StageId) void
@@ -1290,8 +1294,9 @@ ceiling can span raster tiles, object accumulation and store buffers at once.
 staleness graph says a re-run invalidates (`04-workspace.md` 4.5). On a
 re-run it marks those stages stale, then sets the stage `Running`, then
 discards, so a crash part-way never leaves the stage `Complete` with its output
-gone; on a failure it abandons the raster writer, discards, and sets
-`Failed`, with each step best effort so that the exception that propagates is
+gone; on a failure or cancellation it abandons the raster writer, discards,
+sets the counters to `{}`, and sets `Failed` with the error's text as outcome,
+or `Cancelled` with outcome `cancelled`, with each step best effort so that the exception that propagates is
 the run's own (`04-workspace.md` 4.4). The run slot that keeps a second runner
 out of the workspace is an implementation detail of `Workspace` and is not a
 class in this diagram.
