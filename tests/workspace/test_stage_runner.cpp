@@ -1,4 +1,5 @@
 // Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-8, UR-STG-10, UR-STG-11, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-11
+#include "common/raw_sqlite.hpp"
 #include "pipeline/test_support/executor_support.hpp"
 #include "pipeline/test_support/test_operations.hpp"
 #include "storage/raster_test_util.hpp"
@@ -1704,6 +1705,57 @@ TEST(StageRunner, RerunClearsThePreviousCountersWhileRunning) {
 
     StageRunner(*f.workspace, id).run();
     EXPECT_NE(std::string(states.counters(id)).find("\"objectsWritten\":9"), std::string::npos);
+}
+
+// The counters and the Complete status are one transaction: when the store refuses the
+// status, the counters go with it.
+TEST(StageRunner, CountersAndCompleteAreStoredTogether) {
+    Fixture f;
+    const StageId id = f.stages().declare(blobStage("nuclei", f.nuclei));
+    f.workspace->close();
+    f.workspace.reset();
+    const std::string refuse = "CREATE TRIGGER refuse_complete BEFORE UPDATE OF status ON stages WHEN NEW.status = " +
+                               std::to_string(static_cast<int>(StageStatus::Complete)) +
+                               " BEGIN SELECT RAISE(ABORT, 'injected Complete fault'); END";
+    rawExec(fs::u8path(f.workspacePath) / "workspace.store", refuse.c_str());
+    f.workspace = Workspace::open(f.workspacePath.c_str(), Configuration::defaults());
+
+    // The failure recording fails too, which leaves what a process that died between the
+    // two writes would leave.
+    detail::failNextStageFailureRecordingForTesting();
+    {
+        CaptureLog log;
+        try {
+            StageRunner(*f.workspace, id).run();
+            FAIL() << "no StageError";
+        } catch (const StageError& e) {
+            EXPECT_NE(std::string(e.cause()).find("injected Complete fault"), std::string::npos) << e.what();
+        }
+    }
+    ASSERT_EQ(f.stages().status(id), StageStatus::Running);
+    EXPECT_STREQ(f.workspace->store()->stageStates().counters(id), "") << "counters beside a Running status";
+}
+
+// Every change of status or counters is an event with the stage's present status. Setting
+// Running comes before clearing the counters, so a re-run never reports Complete again
+// before it reports Running.
+TEST(StageRunner, StateEventsOfARunAreRunningUntilComplete) {
+    Fixture f;
+    const StageId id = f.stages().declare(blobStage("nuclei", f.nuclei));
+    StageRunner(*f.workspace, id).run();
+    StageRunner(*f.workspace, id).run();
+
+    std::vector<StageStatus> statuses;
+    const EventCursorPtr cursor = f.workspace->store()->events().subscribe(EventJournal::kFromBeginning);
+    while (cursor->next(0)) {
+        const Event& event = cursor->current();
+        if (event.kind() == EventKind::StageStateChanged && event.stage() == id) statuses.push_back(event.stageStatus());
+    }
+    // Each run: Running, counters cleared, counters stored, Complete.
+    const std::vector<StageStatus> expected = {
+        StageStatus::Running, StageStatus::Running, StageStatus::Running, StageStatus::Complete,
+        StageStatus::Running, StageStatus::Running, StageStatus::Running, StageStatus::Complete};
+    EXPECT_EQ(statuses, expected);
 }
 
 TEST(StageRunner, CancelledRunLeavesTheAnalysisLevelUnrecorded) {

@@ -319,12 +319,23 @@ public:
     }
 
     // Sets the stage Running and clears the counters of its previous run, in one
-    // transaction: neither an observer nor a crash ever leaves one without the other.
+    // transaction: neither an observer nor a crash ever leaves one without the other. The
+    // status goes first, so both journalled events carry Running.
     void markRunning(Store& store) const {
         StageStateWriter& writer = store.stageStateWriter();
         StageStateWriter::Batch batch(writer);
-        writer.setCounters(stage, "");
         writer.setStatus(stage, StageStatus::Running);
+        writer.setCounters(stage, "");
+        batch.commit();
+    }
+
+    // Stores the counters of the run and sets the stage Complete, in one transaction, for
+    // the same reason. The status goes last: Complete is the last event of a run.
+    void markComplete(Store& store) const {
+        StageStateWriter& writer = store.stageStateWriter();
+        StageStateWriter::Batch batch(writer);
+        writer.setCounters(stage, countersJson().c_str());
+        writer.setStatus(stage, StageStatus::Complete);
         batch.commit();
     }
 
@@ -593,8 +604,7 @@ public:
             for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
                 layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
             }
-            store->stageStateWriter().setCounters(stage, countersJson().c_str());
-            store->stageStateWriter().setStatus(stage, StageStatus::Complete);
+            markComplete(*store);
             registry.clearStale(stage);
         } catch (const CancelledError&) {
             recordFailure(*store, rasterWriter, StageStatus::Cancelled, "cancelled");

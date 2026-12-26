@@ -39,10 +39,10 @@ namespace slideio::processor {
  * stage is set Running; then a re-run discards the stage's prior objects, edges,
  * annotations and raster. A stage that reads the raster it writes reads it as it is
  * after the discard, never its own prior output. On success every written layer records
- * the run's analysis level, the run's counters are stored, the stage is set Complete and
- * its stale flag is cleared, in that order, after the flushes. Any failure from the re-run
- * preparation on leaves the stage Failed, or Cancelled for a cancellation, best effort,
- * and propagates.
+ * the run's analysis level, the run's counters are stored and the stage is set Complete
+ * in one transaction, and its stale flag is cleared, in that order, after the flushes. Any
+ * failure from the re-run preparation on leaves the stage Failed, or Cancelled for a
+ * cancellation, best effort, and propagates.
  *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause

@@ -121,7 +121,10 @@ public:
      */
     Rect64 boundingBox() const noexcept;
     /**
-     * @brief Returns the status a StageStateChanged event entered.
+     * @brief Returns the status of the stage of a StageStateChanged event.
+     *
+     * The event reports a change of the stage's status or of its counters, and carries
+     * the stage's present status: for a change of counters alone, the unchanged one.
      * @return The status; Pending for any other kind.
      * @throws Nothing.
      */

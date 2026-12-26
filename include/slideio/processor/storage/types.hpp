@@ -56,7 +56,7 @@ enum class EventKind : int32_t {
     EdgesAsserted,      ///< A batch of parent edges was committed.
     ObjectsAnnotated,   ///< Label or measurement assertions were committed.
     LabelAdded,         ///< A label was added to the vocabulary.
-    StageStateChanged,  ///< A stage changed status.
+    StageStateChanged,  ///< A stage's status or counters changed; carries its present status.
     StageDiscarded,     ///< A stage's output was discarded.
     LayerDropped,       ///< A layer was dropped.
     RasterDeclared,     ///< A raster was declared.
