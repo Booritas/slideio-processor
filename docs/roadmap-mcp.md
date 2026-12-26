@@ -57,13 +57,14 @@ how the item stays exact under tiling, since every operation here must
 ### Phase 0: framework prerequisites for an agent-driven server
 
 Designed in `docs/superpowers/specs/2026-12-26-phase0-mcp-foundations-design.md`
-(approved 2026-12-26).
+(approved 2026-12-26). Items 0.1 to 0.3 are done in the library; their Python
+bindings are separate work.
 
 | # | Item | Why | Tiling | Size |
 |---|---|---|---|---|
-| 0.1 | **Operation catalog as JSON Schema.** Each operation's parameters with types, defaults, ranges, units, inputs, outputs and measurement kinds it yields; emitted from the registry. | Tool descriptions are generated from it; an agent cannot use what it cannot read. | n/a | S–M |
-| 0.2 | **Workspace summary.** Layers, stages and their state, object counts, measurement names, pixel size, rasters, provenance of each stage, as JSON. | The agent orients itself before asking questions. | n/a | S |
-| 0.3 | **Cancellation of a running stage** with the stage left in a known state (open question 12). | MCP calls time out; an agent abandons runs. | n/a | M |
+| 0.1 | *Done (library).* **Operation catalog as JSON Schema.** Each operation's parameters with types, defaults, ranges, units, inputs, outputs and measurement kinds it yields; emitted from the registry. | Tool descriptions are generated from it; an agent cannot use what it cannot read. | n/a | S–M |
+| 0.2 | *Done (library).* **Workspace summary.** Layers, stages and their state, object counts, measurement names, pixel size, rasters, provenance of each stage, as JSON. | The agent orients itself before asking questions. | n/a | S |
+| 0.3 | *Done (library).* **Cancellation of a running stage** with the stage left in a known state (open question 12). | MCP calls time out; an agent abandons runs. | n/a | M |
 | 0.4 | **Image math and rescale.** Add, subtract, multiply, divide, min, max, invert, log, clip between planes; rescale against whole-slide statistics via a reduction. Verify an operation can read a raster stored by an earlier stage as a second input. | CellProfiler ImageMath and RescaleIntensity; several later items compose two images. | Per pixel; statistics by reduction. | M |
 | 0.5 | **Import of external objects** from GeoJSON or a label mask into a layer. | ML results and annotations become first-class store objects. | n/a | M |
 | 0.6 | **Measure-only stage** over an existing layer: intensity, shape, compartments on any image. | Imported objects get the same measurements as native ones. | Per object with halo. | M |

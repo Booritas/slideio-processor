@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.24 (draft) |
-| **Date** | 2026-12-11 |
+| **Version** | 0.25 (draft) |
+| **Date** | 2026-12-27 |
 | **Status** | For review |
+
+**Changes in 0.25** — **UR-ALG-9, UR-EXE-10 and UR-API-8 added**, the first part
+of the foundations for a server that an agent drives: every registered operation
+describes itself as JSON with a JSON Schema of its parameters, a cancelled stage
+is recorded as such with an outcome and the run's counters (store format version
+3), and a workspace describes itself as one JSON object. Design
+`superpowers/specs/2026-12-26-phase0-mcp-foundations-design.md` §6.1 to §6.3.
+No requirement was renumbered.
 
 **Changes in 0.24** — **UR-SEG-12 added**: a stage can grow every object of a
 layer, the nuclei, into a cell by a radius, stopped by neighbouring cells, by an
@@ -531,6 +539,20 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
 - **UR-ALG-8 (Should)** — Each algorithm's documentation shall state its
   supported types, channel arity, halo, and computational complexity in terms of
   pixels processed, so a user can predict cost on a large image.
+
+- **UR-ALG-9 (Must)** — Every registered operation shall **describe itself** as
+  JSON: its name, a one-sentence description, its arity, supported types, halo,
+  output plane count, origin and correctness reference, and a JSON Schema of its
+  parameters with their types and, where they apply, defaults, ranges,
+  enumerations and units. A built-in operation shall declare exactly the
+  parameters its parser reads, with the parser's defaults. An operation that
+  declares nothing is described with no parameter properties.
+  *Acceptance:* for every built-in operation, the keys its parser is observed to
+  read equal the keys it declares, a required key is refused when absent, and an
+  operation is created from its declared defaults
+  (`tests/algorithm/test_declarations_oracle.cpp`). A key the parser only tests
+  for presence counts as read, and its default is not compared. A parameter whose
+  fallback depends on another parameter declares no default.
 
 ## 7. Pixel-processing algorithms
 
@@ -1292,6 +1314,19 @@ will contain.
   > Concurrent slides contend for one device, so linear scaling is not
   > available and should not be promised.
 
+- **UR-EXE-10 (Must)** — A **cancelled stage** shall be left in a state of its
+  own, distinct from failed, and the store shall say how each run of a stage
+  ended. A cancelled stage has status `Cancelled` and the outcome `cancelled`; a
+  failed one has the text of its error as outcome, at most 4096 bytes. A complete
+  stage has an empty outcome and the run's counters, one JSON object; a failed or
+  cancelled one has the empty object, and a stage set running again has none.
+  `Cancelled` behaves as `Failed` for dependents and for re-running. Status,
+  outcome and counters are part of the store format (version 3), and a writable
+  open of an older store migrates it.
+  *Acceptance:* cancelling a run mid-stage leaves the stage `Cancelled` with
+  outcome `cancelled`, its dependents blocked and the stage runnable again; stores
+  of versions 1 and 2 open writably as version 3 with their content unchanged.
+
 ## 12. Extensibility
 
 - **UR-EXT-1 (Must)** — The library shall expose a documented public
@@ -1360,6 +1395,17 @@ will contain.
   every public entity shall carry documentation.
   *Acceptance:* the documentation build produces no undocumented-entity
   warnings.
+
+- **UR-API-8 (Must)** — A workspace shall **describe itself** as one JSON object,
+  so that a tool can read what it holds without linking the library's types: the
+  slide and pixel size, provenance, layers with object counts, rasters, stages
+  with status, dependencies, run blocker, outcome, counters and record,
+  vocabulary and measurement names. It shall work on a read-only workspace, also
+  while another handle or process runs a stage. Object counts cover complete
+  stages only. The parts are read one after another, not as one snapshot.
+  *Acceptance:* a read-only observer describes a workspace while a writer runs a
+  stage, without error and counting only complete stages' objects
+  (`tests/run/test_workspace_summary.cpp`).
 
 ## 14. Platform, build and quality
 

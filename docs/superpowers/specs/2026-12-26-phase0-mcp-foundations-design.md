@@ -129,8 +129,8 @@ A `ParameterDescriptor` value class, binding-friendly:
 enum class ParameterType : int32_t {
     Int, Double, Bool, String, Enum, DoubleArray,
     MeasurementSelection,   // a comma-separated MeasurementKind list
-    LayerBinding,           // names a layer bound to the stage (targetLayer, nuclei, limit)
-    RasterBinding           // names an auxiliary raster binding (auxiliaryName)
+    LayerBinding,           // names a layer bound to the stage (targetLayer)
+    RasterBinding           // names an auxiliary raster binding (auxiliaryName, nuclei, limit)
 };
 class ParameterDescriptor {
     const char* name() const noexcept;
@@ -512,6 +512,7 @@ calls:
   flag, so a label-mask import does not decode the slide (6.4, 6.5).
 - `segment.contours`' current behaviour is `Distinct`; it stays the default (6.5).
 - The bindings checkout is named in §7.
+- `targetLayer` is optional with default `""`; a parameter whose fallback depends on another parameter is declared without a default (6.1).
 
 Two questions were the user's, decided with the approval (2026-12-26): import
 stages may appear in a pipeline file and in `SlideRun`, with a per-run path override

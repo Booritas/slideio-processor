@@ -132,6 +132,10 @@ The project builds two shared libraries:
 A consumer of the pipeline links `slideio-processor-engine` and gets the data
 library and SlideIO with it.
 
+For tools that read the library rather than its headers, `OperationCatalog::describe`
+writes an operation and the JSON Schema of its parameters as JSON, and
+`describeWorkspace` writes what a workspace holds and the state of its stages.
+
 ## Data library only
 
 Setting `SLIDEIO_PROCESSOR_DATA_ONLY=ON` configures only `slideio-processor-data`

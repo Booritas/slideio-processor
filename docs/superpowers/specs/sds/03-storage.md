@@ -19,20 +19,22 @@ the third adds rasters (3.8). `Store` declares only the accessors whose classes
 exist, so `edges()` and `annotations()` arrived with the second part and
 `rasters()` with the third.
 
-**The module is complete; format v1 is frozen and migrated, and v2 is current.** Each part added its tables
+**The module is complete; formats v1 and v2 are frozen and migrated, and v3 is current.** Each part added its tables
 to the same creation DDL and `format_version` stayed 1 throughout; the third part
-closed it. Version 1 has been frozen since; the next schema change after version 2,
-additive ones included, needs `format_version` 3 and a migration. Two checked-in fixtures under
+closed it. Version 1 has been frozen since; the next schema change after version 3,
+additive ones included, needs `format_version` 4 and a migration. Two checked-in fixtures under
 `tests/storage/data/` hold v1 (ruling S53). `store-v1.schema.sql` is a snapshot of
 every `sqlite_master` row and of the `meta` keys, which the v1 golden store must
 match. `store-v1.golden.store`, with its `store-v1.golden.store-rasters/`
 directory, is a store written by v1 that must still open `ReadOnly`, unchanged,
 and read back its content; it catches a change that would leave stores already
-written unreadable. The v1 fixtures are never regenerated. **Format version 2 is
-current** (3.12, "Version 2"): a fresh store is version 2 and must match
-`store-v2.schema.sql`, `store-v2.golden.store` must open `ReadOnly` and
-`ReadWrite` and read back, and the v1 golden store is the input the migration is
-tested on. The library no longer writes version 1, so the v1 generator is gone.
+written unreadable. The v1 fixtures are never regenerated. **Version 2** is frozen
+the same way (3.12, "Version 2"): `store-v2.golden.store` must match
+`store-v2.schema.sql` and open `ReadOnly`, unchanged. **Format version 3 is
+current** (3.12, "Version 3"): a fresh store is version 3 and must match
+`store-v3.schema.sql`, `store-v3.golden.store` must open and read back, and the
+v1 and v2 golden stores are the inputs the migrations are tested on. The library
+no longer writes versions 1 and 2, so their generators are gone.
 A SQLite upgrade may change the three R\*Tree shadow-table `sql` lines of the
 current snapshot (`object_rtree_node`, `_parent` and `_rowid`); that snapshot is
 then regenerated, deliberately.
@@ -67,7 +69,7 @@ enum class OpenMode : int32_t {
 enum class LayerKind     : int32_t { Semantic, Primitive };
 enum class LabelOrigin   : int32_t { Standard, WorkspaceLocal, ImportRegistered };
 enum class ImportPolicy  : int32_t { Strict, Permissive };
-enum class StageStatus   : int32_t { Pending, Running, Complete, Failed };
+enum class StageStatus   : int32_t { Pending, Running, Complete, Failed, Cancelled };
 
 enum class EventKind : int32_t {
     LayerDeclared, ObjectsAdded, EdgesAsserted, ObjectsAnnotated,
@@ -129,7 +131,7 @@ public:
     void close();
 };
 
-int32_t storeFormatVersion() noexcept;   // storage/store_format.hpp; returns 2
+int32_t storeFormatVersion() noexcept;   // storage/store_format.hpp; returns 3
 ```
 
 **Thread-safety:** ThreadSafe. All methods callable from any thread with no
@@ -139,9 +141,9 @@ usable until `close()`.
 
 `open` gates on the format version and throws `StoreFormatError` naming both
 the store's version and the library's when they are incompatible, rather than
-misreading the file (UR-RES-12). Versions 1 and 2 are accepted; any other is
-refused, the message saying this library reads version 2 and upgrades version
-1. A writable open of a version 1 store upgrades it first (3.12, "Version 2").
+misreading the file (UR-RES-12). Versions 1, 2 and 3 are accepted; any other is
+refused, the message saying this library reads version 3 and upgrades versions
+1 and 2. A writable open of a version 1 or 2 store upgrades it first (3.12).
 A file that is not a SQLite database, or has no `meta` table, is refused the
 same way with store version 0.
 
@@ -1857,6 +1859,8 @@ public:
     const char* configuration(StageId stage) const;     // JSON, "" if none
     int64_t     completedAtUnixMs(StageId stage) const; // 0 if never completed
     int64_t     staleSinceUnixMs(StageId stage) const;  // 0 if not stale, or unknown
+    const char* outcome(StageId stage) const;           // how it ended, "" if none
+    const char* counters(StageId stage) const;          // JSON object, "" if none
 
     int32_t dependencyCount(StageId stage) const;
     StageId dependencyAt(StageId stage, int32_t index) const;
@@ -1888,6 +1892,11 @@ version 1 store `ReadOnly` keeps reporting 0 (and `formatVersion` 1) even after
 another process migrates the file; the stages it sees as stale get the cautious
 cause (04, 4.5, "The reverse answer").
 
+**`outcome` and `counters` are what the writer stored** (3.10a), returned under
+the same pointer rule as `configuration`. Both are "" when nothing was recorded,
+and always on a version 1 or 2 store opened `ReadOnly`, which has no such
+columns. **Requirements:** UR-EXE-10.
+
 **`configuration` returns a pointer that stays valid while the reader lives**,
 and always holds the value that call read: a later change is seen by a later
 call, which returns a different pointer. The reader therefore retains every
@@ -1908,7 +1917,9 @@ public:
     /// Adds a stage in status Pending, not stale, never completed.
     StageId declare(const char* name, const char* configurationJson);
     /// Sets the status and appends StageStateChanged.
-    void setStatus(StageId stage, StageStatus status);
+    void setStatus(StageId stage, StageStatus status);  // as setStatus(stage, status, "")
+    void setStatus(StageId stage, StageStatus status, const char* outcome);
+    void setCounters(StageId stage, const char* countersJson);
     void setStale(StageId stage, bool stale);
     void setConfiguration(StageId stage, const char* configurationJson);
     void addDependency(StageId stage, StageId dependsOn);
@@ -1940,6 +1951,10 @@ refuses everything — and `InvalidArgumentError` for an unknown stage.
   `Complete` sets `completedAtUnixMs` to now, and re-entering it refreshes the
   time**; no other transition changes it. **An unchanged status still appends
   an event**: every `setStatus` call is a transition the journal records.
+- Every `setStatus` replaces the stored outcome; null stores "". `setCounters`
+  stores its text as given, not parsed, and appends `StageStateChanged` with the
+  stage's present status; no status change touches the counters. What the runner
+  records is in `stage_runner.hpp` (UR-EXE-10).
 - `setStale` and `setConfiguration` append no event. **`setStale(stage, true)`
   records the stale-since time** (now, on the clock of `completedAtUnixMs`) only
   when the flag was clear; a flag already set keeps its time.
@@ -2186,23 +2201,36 @@ version 1 store migrates it** after the format check and before anything else
 uses the store: one durable transaction (`synchronous=FULL` for its commit)
 reads `meta.format_version` again, since the open read it before taking the
 writer lock and another writer may have upgraded the store in between, and,
-when it is still 1, runs that `ALTER TABLE` and sets `meta.format_version` to 2;
-`formatVersion()` then reports 2. Flags set
+when it is still 1, runs that `ALTER TABLE` and sets `meta.format_version` to 2.
+The same open then goes on to version 3, below. Flags set
 before the migration read 0. If the transaction fails it rolls back, the store
 stays at version 1, and the open throws `IoError` after releasing its
 connection and the writer lock. **A `ReadOnly` open of a version 1 store changes
 nothing:** `formatVersion()` reports 1, and `StageStateReader` reads without the
 column, `staleSinceUnixMs` answering 0. No writer exists on a version 1 store,
-since a writable open migrates it. **A migrated store is version 2, and a library
-that reads only version 1 refuses it**; archive a copy before a writable open if
-an older release must still read it.
+since a writable open migrates it.
+
+**Version 3** adds two columns after `stale_since_ms`, `stages.outcome TEXT NOT
+NULL DEFAULT ''` and `stages.counters TEXT NOT NULL DEFAULT ''`, and the
+`StageStatus` value `Cancelled` (4). The creation DDL declares the columns with
+the text the two `ALTER TABLE` statements leave in `sqlite_master`, and the v3
+tests compare a migrated store with `store-v3.schema.sql`, again apart from the
+three R\*Tree shadow-table lines. **The migration chain is v1 to v2 to v3.** A
+writable open of a version 1 store runs both steps in that one open, and a
+version 2 store runs the second. Each step is its own durable transaction that
+re-reads `meta.format_version` under the writer lock. A step that fails rolls
+back, leaves the store at the version it had before that step, and makes the open
+throw `IoError`. A `ReadOnly` open of a version 1 or 2 store changes nothing, and
+`outcome` and `counters` answer "". **A migrated store is version 3, and a
+library that reads only an older version refuses it**; archive a copy before a
+writable open if an older release must still read it.
 
 | Table | Holds |
 |---|---|
 | `meta` | Key–value, `WITHOUT ROWID`: `format_version`, `vocabulary_version`, `provenance`, `import_policy`, `journal_truncated_below` (starts at 1), `store_uuid`, `pixel_size_override_um` (a REAL; present only while a level-0 pixel size override is stored, 3.2), `layers_revision` (bumped by every `layers` mutation; the registry cache key, 3.3), `rasters_revision` (bumped by every `rasters` mutation: declare, publish and discard; the registry cache key, 3.8) |
 | `layers` | Name, kind, parent, depth, dropped flag, coarsest analysis level, `ever_populated` (set by an `ObjectWriter` commit, never cleared; 3.3) and `dropped_object_count` (objects deleted by `dropPrimitive`; 3.3) |
 | `labels` | Name, origin, `ontology_ref` (reserved, empty in v1 — 02 §2.2). No recognised flag: `isRecognised` is computed (3.4) |
-| `stages` | Name, status, stale flag, configuration, completion time, and (version 2) `stale_since_ms`, when the stale flag was last set (0: not stale, or not known) |
+| `stages` | Name, status, stale flag, configuration, completion time, (version 2) `stale_since_ms`, when the stale flag was last set (0: not stale, or not known), and (version 3) `outcome`, how the stage's run ended, and `counters`, the run's counters as one JSON object ('': none recorded) |
 | `stage_deps` | Declared dependencies, keyed `(stage_id, depends_on_id)` |
 | `stage_layers` | Layers each stage writes, keyed `(layer_id, stage_id)` |
 | `objects` | Rowid key (not `AUTOINCREMENT`, so reused after the highest rows are deleted), unique index on `(layer_id, anchor_id)`, stage (indexed), label, exact `int64` half-open bbox, geometry blob |
