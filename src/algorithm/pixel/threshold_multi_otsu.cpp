@@ -59,7 +59,10 @@ OperationPtr multiOtsuThresholdFromParameters(const OperationParameters& paramet
     // A missing cut is the top boundary of a valid classes; the constructor
     // refuses an invalid one, so it only needs a placeholder default here
     // (classes - 1 would overflow for INT64_MIN).
-    const int64_t cut = bag.getInt("cut", (classes >= 2 && classes <= 5) ? classes - 1 : 1);
+    int64_t cut = (classes >= 2 && classes <= 5) ? classes - 1 : 1;
+    if (bag.contains("cut")) {
+        cut = bag.getInt("cut", cut);
+    }
     const ThresholdDirection direction =
         bag.getEnum("direction", ThresholdDirection::Above, detail::kThresholdDirectionSpellings, 2);
     const detail::HistogramRange range = detail::readHistogramRange(bag, parameters);
@@ -83,10 +86,9 @@ OperationFactoryPtr makeMultiOtsuThresholdFactory() {
             .maximum(5)
             .description("Number of classes the histogram is split into"),
         ParameterDescriptor::integer("cut")
-            .defaultInt(2)
             .minimum(1)
             .maximum(4)
-            .description("The boundary used as the threshold, at most classes - 1; absent: classes - 1"),
+            .description("Number of lowest classes on the Below side, at most classes - 1; absent: classes - 1"),
         ParameterDescriptor::enumeration("direction", kThresholdDirectionSpellings, 2)
             .defaultText("Above")
             .description("Which side of the threshold is foreground")};
