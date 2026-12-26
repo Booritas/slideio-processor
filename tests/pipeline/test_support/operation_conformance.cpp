@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-5, UR-ALG-4, UR-STG-4, UR-SEG-11
+// Requirements: UR-EXT-1, UR-EXT-5, UR-ALG-4, UR-ALG-9, UR-STG-4, UR-SEG-11
 #include <pipeline/test_support/operation_conformance.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -7,6 +7,8 @@
 #include <pipeline/detail/parameters_json.hpp>
 
 #include <gtest/gtest.h>
+
+#include <rapidjson/document.h>
 
 #include <cstring>
 #include <string>
@@ -60,6 +62,36 @@ void expectConformant(const char* name, const OperationParameters& parameters) {
     ASSERT_NE(again, nullptr);
     expectSameDeclarations(*op, *again);
     EXPECT_TRUE(detail::parametersEqual(op->parameters(), again->parameters()));
+}
+
+void expectDescribedParametersSchema(const std::string& json) {
+    rapidjson::Document document;
+    document.Parse(json.c_str(), json.size());
+    ASSERT_FALSE(document.HasParseError()) << json;
+    ASSERT_TRUE(document.IsObject() && document.HasMember("name") && document.HasMember("parameters")) << json;
+    const char* name = document["name"].GetString();
+    SCOPED_TRACE(name);
+    const rapidjson::Value& schema = document["parameters"];
+    ASSERT_TRUE(schema.IsObject());
+    ASSERT_EQ(schema.MemberCount(), 5u);
+    for (const char* member : {"$schema", "type", "properties", "required", "additionalProperties"}) {
+        ASSERT_TRUE(schema.HasMember(member)) << member;
+    }
+    EXPECT_STREQ(schema["$schema"].GetString(), "https://json-schema.org/draft/2020-12/schema");
+    EXPECT_STREQ(schema["type"].GetString(), "object");
+    ASSERT_TRUE(schema["properties"].IsObject());
+    EXPECT_EQ(static_cast<int32_t>(schema["properties"].MemberCount()),
+              OperationCatalog::instance().parameterCount(name));
+    for (const auto& property : schema["properties"].GetObject()) {
+        EXPECT_TRUE(property.value.IsObject() && property.value.HasMember("type")) << property.name.GetString();
+    }
+    ASSERT_TRUE(schema["required"].IsArray());
+    for (const auto& required : schema["required"].GetArray()) {
+        ASSERT_TRUE(required.IsString());
+        EXPECT_TRUE(schema["properties"].HasMember(required.GetString())) << required.GetString();
+    }
+    ASSERT_TRUE(schema["additionalProperties"].IsBool());
+    EXPECT_FALSE(schema["additionalProperties"].GetBool());
 }
 
 } // namespace slideio::processor::testing_support

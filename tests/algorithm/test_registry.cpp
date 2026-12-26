@@ -15,6 +15,10 @@
 
 #include <gtest/gtest.h>
 
+#include <rapidjson/document.h>
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -195,6 +199,48 @@ TEST(Registry, SupportMatrixRowsMatchRuntime) {
         }
     }
     EXPECT_EQ(rowsChecked, static_cast<int32_t>(builtinNames().size()));
+}
+
+TEST(Registry, DescribeAllDescribesEveryBuiltin) {
+    registerBuiltinOperations();
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const int32_t length = catalog.describeAll(nullptr, 0);
+    std::string json(static_cast<size_t>(length) + 1, '\0');
+    ASSERT_EQ(catalog.describeAll(json.data(), length + 1), length);
+    json.pop_back();
+
+    rapidjson::Document document;
+    document.Parse(json.c_str(), json.size());
+    ASSERT_FALSE(document.HasParseError());
+    ASSERT_TRUE(document.IsArray());
+    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count());
+    int32_t builtins = 0;
+    bool sawTissueDetect = false;
+    for (int32_t i = 0; i < catalog.count(); ++i) {
+        const rapidjson::Value& entry = document[static_cast<rapidjson::SizeType>(i)];
+        ASSERT_TRUE(entry.IsObject() && entry.HasMember("name") && entry.HasMember("outputPlaneCount"));
+        const std::string name = entry["name"].GetString();
+        EXPECT_EQ(name, catalog.nameAt(i));
+        builtins += isBuiltinName(name.c_str()) ? 1 : 0;
+
+        rapidjson::StringBuffer text;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(text);
+        entry.Accept(writer);
+        ts::expectDescribedParametersSchema(text.GetString());
+
+        // Every built-in takes one plane or three, so each has a figure.
+        if (isBuiltinName(name.c_str())) {
+            EXPECT_FALSE(entry["outputPlaneCount"].IsNull()) << name;
+        }
+        if (name == "segment.tissue_detect") {
+            // Refuses one plane by default and gives one mask for three.
+            sawTissueDetect = true;
+            ASSERT_TRUE(entry["outputPlaneCount"].IsInt());
+            EXPECT_EQ(entry["outputPlaneCount"].GetInt(), 1);
+        }
+    }
+    EXPECT_GT(builtins, 0);
+    EXPECT_TRUE(sawTissueDetect);
 }
 
 TEST(Registry, BuiltinFactoryAnswersWithItsDescription) {

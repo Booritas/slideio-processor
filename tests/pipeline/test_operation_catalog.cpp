@@ -725,9 +725,33 @@ TEST(OperationCatalog, DescribeWrapsAFactoryException) {
     }
     EXPECT_THROW(catalog.describeAll(nullptr, 0), InternalError);
     explode = false;
-    // The failure left the catalog unlocked: registering takes the exclusive lock.
+    // The failure left the catalog usable.
     registerOnce(stub(specNamed("test.DescribeWrapsAFactoryException.after")));
     EXPECT_GT(catalog.describeAll(nullptr, 0), 0);
+}
+
+TEST(OperationCatalog, DescribeReadsAFactoryOutsideTheLock) {
+    // A declaration may register an operation, which takes the exclusive lock: this hangs if describe() or
+    // describeAll() holds the shared one.
+    class Reentrant : public StubFactory {
+    public:
+        using StubFactory::StubFactory;
+        const char* description() const override {
+            registerOnce(stub(specNamed("test.DescribeReadsAFactoryOutsideTheLock.byDescribe" +
+                                        std::to_string(registered++ % 2))));
+            return "";
+        }
+
+    private:
+        mutable std::atomic<int32_t> registered{0};
+    };
+    const std::string name = "test.DescribeReadsAFactoryOutsideTheLock.reentrant";
+    registerOnce(std::make_shared<Reentrant>(specNamed(name)));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_GT(catalog.describe(name.c_str(), nullptr, 0), 0);
+    EXPECT_TRUE(catalog.isRegistered("test.DescribeReadsAFactoryOutsideTheLock.byDescribe0"));
+    EXPECT_GT(catalog.describeAll(nullptr, 0), 0);
+    EXPECT_TRUE(catalog.isRegistered("test.DescribeReadsAFactoryOutsideTheLock.byDescribe1"));
 }
 
 TEST(OperationCatalog, PerInputPlaneVersusFixedOutputPlaneCount) {
@@ -778,29 +802,6 @@ TEST(OperationCatalog, EveryDescribedParametersMemberIsAWellFormedSchema) {
                                                     std::move(parameters)));
     const OperationCatalog& catalog = OperationCatalog::instance();
     for (int32_t i = 0; i < catalog.count(); ++i) {
-        const std::string name = catalog.nameAt(i);
-        SCOPED_TRACE(name);
-        const std::string json = describe(name);
-        rapidjson::Document document;
-        document.Parse(json.c_str(), json.size());
-        ASSERT_FALSE(document.HasParseError());
-        ASSERT_TRUE(document.IsObject() && document.HasMember("parameters"));
-        const rapidjson::Value& schema = document["parameters"];
-        ASSERT_TRUE(schema.IsObject());
-        ASSERT_EQ(schema.MemberCount(), 5u);
-        EXPECT_STREQ(schema["$schema"].GetString(), "https://json-schema.org/draft/2020-12/schema");
-        EXPECT_STREQ(schema["type"].GetString(), "object");
-        ASSERT_TRUE(schema["properties"].IsObject());
-        EXPECT_EQ(static_cast<int32_t>(schema["properties"].MemberCount()), catalog.parameterCount(name.c_str()));
-        for (const auto& property : schema["properties"].GetObject()) {
-            EXPECT_TRUE(property.value.IsObject() && property.value.HasMember("type"));
-        }
-        ASSERT_TRUE(schema["required"].IsArray());
-        for (const auto& required : schema["required"].GetArray()) {
-            ASSERT_TRUE(required.IsString());
-            EXPECT_TRUE(schema["properties"].HasMember(required.GetString())) << required.GetString();
-        }
-        ASSERT_TRUE(schema["additionalProperties"].IsBool());
-        EXPECT_FALSE(schema["additionalProperties"].GetBool());
+        ts::expectDescribedParametersSchema(describe(catalog.nameAt(i)));
     }
 }

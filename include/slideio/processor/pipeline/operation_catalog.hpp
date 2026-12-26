@@ -32,8 +32,7 @@ namespace slideio::processor {
  * are authoritative.
  * @par Thread-safety
  * Implementations must be safe to use concurrently: the catalog calls them from
- * any thread. The catalog may hold its lock while it reads the declarations
- * (OperationCatalog::describe()), so no declaration may call the catalog.
+ * any thread.
  * @par Requirements
  * UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-9
  */

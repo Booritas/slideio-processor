@@ -21,6 +21,8 @@
 #include <optional>
 #include <shared_mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace slideio::processor {
 
@@ -227,16 +229,10 @@ const ParameterDescriptor& OperationFactory::parameterAt(int32_t) const {
 class OperationCatalog::Impl {
 public:
     OperationFactoryPtr find(const char* name, const char* caller) const {
-        std::shared_lock<std::shared_mutex> lock;
-        return find(name, caller, lock);
-    }
-
-    // As above; @p lock holds the shared lock on return.
-    OperationFactoryPtr find(const char* name, const char* caller, std::shared_lock<std::shared_mutex>& lock) const {
         if (name == nullptr) {
             throw InvalidArgumentError((std::string(caller) + ": the operation name is null").c_str());
         }
-        lock = std::shared_lock<std::shared_mutex>(mutex);
+        std::shared_lock<std::shared_mutex> lock(mutex);
         const auto it = factories.find(name);
         if (it == factories.end()) {
             lock.unlock();
@@ -428,18 +424,21 @@ const ParameterDescriptor& OperationCatalog::parameterAt(const char* name, int32
 }
 
 int32_t OperationCatalog::describe(const char* name, char* buffer, int32_t capacity) const {
-    std::shared_lock<std::shared_mutex> lock;
-    const OperationFactoryPtr factory = impl_->find(name, "OperationCatalog::describe", lock);
+    const OperationFactoryPtr factory = impl_->find(name, "OperationCatalog::describe");
     return fillJson(buffer, capacity, "OperationCatalog::describe",
                     [&](JsonWriter& writer) { writeDescription(writer, name, *factory); });
 }
 
 int32_t OperationCatalog::describeAll(char* buffer, int32_t capacity) const {
-    // One consistent snapshot, as writeSupportMatrix() takes.
-    std::shared_lock<std::shared_mutex> lock(impl_->mutex);
-    return fillJson(buffer, capacity, "OperationCatalog::describeAll", [this](JsonWriter& writer) {
+    // One consistent snapshot, read outside the lock: a factory may call the catalog.
+    std::vector<std::pair<std::string, OperationFactoryPtr>> factories;
+    {
+        std::shared_lock<std::shared_mutex> lock(impl_->mutex);
+        factories.assign(impl_->factories.begin(), impl_->factories.end());
+    }
+    return fillJson(buffer, capacity, "OperationCatalog::describeAll", [&factories](JsonWriter& writer) {
         writer.StartArray();
-        for (const auto& entry : impl_->factories) {
+        for (const auto& entry : factories) {
             writeDescription(writer, entry.first, *entry.second);
         }
         writer.EndArray();
