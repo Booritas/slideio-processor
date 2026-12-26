@@ -215,6 +215,14 @@ namespace detail {
 
 OperationFactoryPtr makeColourConvertFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Converts each pixel from one colour space to another.",
+            {ParameterDescriptor::enumeration("from", kSpaceSpellings, 4)
+                 .defaultText("Rgb")
+                 .description("The colour space of the input"),
+             ParameterDescriptor::enumeration("to", kSpaceSpellings, 4)
+                 .defaultText("Grey")
+                 .description("The colour space of the output")}},
         &colourConvertFromParameters,
         "Analytic: IEC 61966-2-1 sRGB, CIE 1976 L*a*b* with D65 white, hexcone HSV, ITU-R BT.601 luma; round trips "
         "within 1e-3 on the 0-255 scale",

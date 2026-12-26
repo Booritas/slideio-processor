@@ -4,6 +4,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/histogram_threshold.hpp"
 
 #include <memory>
@@ -46,7 +47,14 @@ OperationPtr makeOtsuThreshold(ThresholdDirection direction) {
 namespace detail {
 
 OperationFactoryPtr makeOtsuThresholdFactory() {
+    std::vector<ParameterDescriptor> parameters = {
+        ParameterDescriptor::enumeration("direction", kThresholdDirectionSpellings, 2)
+            .defaultText("Above")
+            .description("Which side of the threshold is foreground")};
+    appendHistogramRange(parameters);
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Thresholds each channel by Otsu's method on a histogram of the whole slide.",
+                           std::move(parameters)},
         &otsuThresholdFromParameters,
         "Otsu N. A threshold selection method from gray-level histograms. IEEE Trans SMC 1979;9:62-66; equals the "
         "threshold of a full in-memory histogram of the same slide",

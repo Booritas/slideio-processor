@@ -2,6 +2,7 @@ add_library(slideio-processor-algorithm OBJECT
     registry.cpp
     detail/bag.cpp
     detail/bag_recorder_testing.cpp
+    detail/common_parameters.cpp
     detail/builtin_factory.cpp
     detail/colour_math.cpp
     detail/cv_plane.cpp

@@ -251,6 +251,12 @@ namespace detail {
 
 OperationFactoryPtr makeFixedThresholdFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Marks the samples strictly above or below a fixed value as foreground.",
+            {ParameterDescriptor::real("value").defaultReal(128.0).description("The threshold"),
+             ParameterDescriptor::enumeration("direction", kDirectionSpellings, 2)
+                 .defaultText("Above")
+                 .description("Which side of the threshold is foreground")}},
         &fixedThresholdFromParameters,
         "Analytic: a sample is foreground exactly when it is strictly above (or below) the value; NaN is background",
         "O(n) in the number of samples");

@@ -4,6 +4,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/histogram_threshold.hpp"
 
 #include <algorithm>
@@ -78,7 +79,19 @@ OperationPtr makePercentileThreshold(double percentile, ThresholdDirection direc
 namespace detail {
 
 OperationFactoryPtr makePercentileThresholdFactory() {
+    std::vector<ParameterDescriptor> parameters = {
+        ParameterDescriptor::real("percentile")
+            .defaultReal(50.0)
+            .minimum(0.0)
+            .maximum(100.0)
+            .description("The percentile of the samples taken as the threshold"),
+        ParameterDescriptor::enumeration("direction", kThresholdDirectionSpellings, 2)
+            .defaultText("Above")
+            .description("Which side of the threshold is foreground")};
+    appendHistogramRange(parameters);
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Thresholds each channel at a percentile of its sample distribution over the whole slide.",
+                           std::move(parameters)},
         &percentileThresholdFromParameters,
         "Empirical quantile of the sample distribution: the smallest histogram bin whose cumulative count reaches "
         "ceil(percentile * count / 100); equals the quantile bin of a full in-memory histogram of the same slide",

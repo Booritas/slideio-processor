@@ -4,6 +4,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/histogram_threshold.hpp"
 
 #include <memory>
@@ -75,7 +76,25 @@ OperationPtr makeMultiOtsuThreshold(int32_t classes, int32_t cut, ThresholdDirec
 namespace detail {
 
 OperationFactoryPtr makeMultiOtsuThresholdFactory() {
+    std::vector<ParameterDescriptor> parameters = {
+        ParameterDescriptor::integer("classes")
+            .defaultInt(3)
+            .minimum(2)
+            .maximum(5)
+            .description("Number of classes the histogram is split into"),
+        ParameterDescriptor::integer("cut")
+            .defaultInt(2)
+            .minimum(1)
+            .maximum(4)
+            .description("The boundary used as the threshold, at most classes - 1; absent: classes - 1"),
+        ParameterDescriptor::enumeration("direction", kThresholdDirectionSpellings, 2)
+            .defaultText("Above")
+            .description("Which side of the threshold is foreground")};
+    appendHistogramRange(parameters);
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Splits each channel into classes by multi-level Otsu over the whole slide and "
+                           "thresholds at one class boundary.",
+                           std::move(parameters)},
         &multiOtsuThresholdFromParameters,
         "Liao P-S, Chen T-S, Chung P-C. A fast algorithm for multilevel thresholding. J Inf Sci Eng "
         "2001;17:713-727; equals the threshold of a full in-memory histogram of the same slide",

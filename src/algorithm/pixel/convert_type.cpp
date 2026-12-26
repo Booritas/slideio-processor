@@ -11,6 +11,7 @@
 #include <cstring>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace slideio::processor {
 
@@ -158,7 +159,23 @@ OperationPtr makeTypeConvert(DataType target, RoundingMode rounding, OverflowMod
 namespace detail {
 
 OperationFactoryPtr makeTypeConvertFactory() {
+    std::vector<const char*> targetSpellings;
+    for (int32_t i = 0; i < static_cast<int32_t>(DataType::Unknown); ++i) {
+        targetSpellings.push_back(dataTypeName(static_cast<DataType>(i)));
+    }
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Converts samples to another data type, with explicit rounding and overflow rules.",
+            {ParameterDescriptor::enumeration("target", targetSpellings.data(),
+                                               static_cast<int32_t>(targetSpellings.size()))
+                 .defaultText("Float32")
+                 .description("The data type of the output"),
+             ParameterDescriptor::enumeration("rounding", kRoundingSpellings, 4)
+                 .defaultText("Nearest")
+                 .description("How a floating-point sample is rounded to an integer type"),
+             ParameterDescriptor::enumeration("overflow", kOverflowSpellings, 2)
+                 .defaultText("Saturate")
+                 .description("What happens to a sample the target type cannot hold")}},
         &typeConvertFromParameters,
         "Analytic: the documented rounding and overflow rules, checked at each type's minimum, maximum and overflow",
         "O(n) in the number of samples");

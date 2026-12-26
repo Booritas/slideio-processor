@@ -28,6 +28,10 @@ struct HistogramRange {
     int64_t binCount = 256;
 };
 
+/// The bounds of 'binCount'.
+inline constexpr int64_t kMinimumBinCount = 2;
+inline constexpr int64_t kMaximumBinCount = 1048576;
+
 /// The spellings of ThresholdDirection in a parameter bag, indexed by the
 /// enumerator.
 inline constexpr const char* const kThresholdDirectionSpellings[2] = {"Above", "Below"};

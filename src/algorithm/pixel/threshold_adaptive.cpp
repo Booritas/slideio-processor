@@ -200,6 +200,21 @@ namespace detail {
 
 OperationFactoryPtr makeAdaptiveThresholdFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Thresholds each sample against the mean of the window around it, less an offset.",
+            {ParameterDescriptor::enumeration("method", kMethodSpellings, 2)
+                 .defaultText("Mean")
+                 .description("How the window is averaged"),
+             ParameterDescriptor::integer("blockSize")
+                 .defaultInt(11)
+                 .minimum(kMinimumBlock)
+                 .maximum(kMaximumBlock)
+                 .unit("px")
+                 .description("Side of the square window; odd"),
+             ParameterDescriptor::real("offset").defaultReal(2.0).description("Subtracted from the window average"),
+             ParameterDescriptor::enumeration("direction", kDirectionSpellings, 2)
+                 .defaultText("Above")
+                 .description("Which side of the threshold is foreground")}},
         &adaptiveThresholdFromParameters,
         "Analytic: the threshold at each pixel is its window mean (or Gaussian-weighted mean) minus the offset, "
         "compared with a direct per-pixel computation",

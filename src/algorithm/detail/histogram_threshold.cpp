@@ -16,7 +16,6 @@ namespace slideio::processor::detail {
 
 namespace {
 
-constexpr int64_t kMaxBinCount = 1048576;
 // The bins of a 16-bit type binned one bin per value.
 constexpr int64_t kMaxPerValueBinCount = 65536;
 // A new channel's map node, Histogram64 and histogram state (160 bytes under
@@ -43,8 +42,13 @@ HistogramRange readHistogramRange(BagReader& bag, const OperationParameters& par
     const bool hasMinimum = hasKey(parameters, "histogramMinimum");
     const bool hasMaximum = hasKey(parameters, "histogramMaximum");
     const bool hasBinCount = hasKey(parameters, "binCount");
-    range.minimum = bag.getDouble("histogramMinimum", 0.0);
-    range.maximum = bag.getDouble("histogramMaximum", 0.0);
+    // The ends have no default: they are read only when given.
+    if (bag.contains("histogramMinimum")) {
+        range.minimum = bag.getDouble("histogramMinimum", 0.0);
+    }
+    if (bag.contains("histogramMaximum")) {
+        range.maximum = bag.getDouble("histogramMaximum", 0.0);
+    }
     range.binCount = bag.getInt("binCount", range.binCount);
     if (hasMinimum != hasMaximum) {
         bag.throwBadValue(hasMinimum ? "histogramMaximum" : "histogramMinimum",
@@ -249,7 +253,7 @@ HistogramThresholdOperation::HistogramThresholdOperation(const char* name, Thres
         if (!std::isfinite(range.maximum - range.minimum)) {
             fail("parameters 'histogramMinimum' and 'histogramMaximum' span more than a double can hold");
         }
-        if (range.binCount < 2 || range.binCount > kMaxBinCount) {
+        if (range.binCount < kMinimumBinCount || range.binCount > kMaximumBinCount) {
             fail("parameter 'binCount' must be from 2 to 1048576");
         }
         binCount_ = static_cast<int32_t>(range.binCount);

@@ -197,6 +197,13 @@ namespace detail {
 
 OperationFactoryPtr makeStainDeconvolutionFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Separates an RGB image into the amount of each stain by colour deconvolution.",
+            {ParameterDescriptor::realArray("vectors").description(
+                 "Stain vectors, 3 components each, 2 or 3 stains; absent: hematoxylin and eosin"),
+             ParameterDescriptor::text("stainName0").description("Name of the first stain"),
+             ParameterDescriptor::text("stainName1").description("Name of the second stain"),
+             ParameterDescriptor::text("stainName2").description("Name of the third stain, when there are three")}},
         &stainDeconvolutionFromParameters,
         "Ruifrok AC, Johnston DA. Quantification of histochemical staining by color deconvolution. Anal Quant Cytol "
         "Histol 2001;23:291-299; synthetic images composed from known vectors",
