@@ -7,11 +7,11 @@
  *
  * Including this file is equivalent to including each header under
  * slideio/processor/pipeline/ individually: export.hpp, backend.hpp,
- * block_chain.hpp, operation.hpp, operation_parameters.hpp, parameter_descriptor.hpp,
- * operation_catalog.hpp,
- * pipeline_spec.hpp, tile_grid.hpp, reduction.hpp, standard_measurements.hpp,
- * seam_merger.hpp, executor.hpp and pipeline.hpp. The name pipeline.hpp
- * belongs to the Pipeline class, so the umbrella is pipeline_all.hpp.
+ * block_chain.hpp, operation.hpp, operation_parameters.hpp,
+ * parameter_descriptor.hpp, operation_catalog.hpp, pipeline_spec.hpp,
+ * tile_grid.hpp, reduction.hpp, standard_measurements.hpp, seam_merger.hpp,
+ * executor.hpp and pipeline.hpp. The name pipeline.hpp belongs to the Pipeline
+ * class, so the umbrella is pipeline_all.hpp.
  *
  * Like every public pipeline header, it pulls in no OpenCV header.
  *

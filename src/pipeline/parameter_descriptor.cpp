@@ -72,10 +72,12 @@ void requireInside(double value, const Bound& lower, const Bound& upper, const c
                    const std::string& name) {
     const std::string start = "default " + numberText(value);
     if (lower.set && (value < lower.value || (lower.exclusive && value == lower.value))) {
-        refuse(method, name, start + (lower.exclusive ? " is not above its exclusive minimum" : " is below its minimum"));
+        refuse(method, name,
+               start + (lower.exclusive ? " is not above its exclusive minimum" : " is below its minimum"));
     }
     if (upper.set && (value > upper.value || (upper.exclusive && value == upper.value))) {
-        refuse(method, name, start + (upper.exclusive ? " is not below its exclusive maximum" : " is above its maximum"));
+        refuse(method, name,
+               start + (upper.exclusive ? " is not below its exclusive maximum" : " is above its maximum"));
     }
 }
 
@@ -301,7 +303,7 @@ ParameterDescriptor& ParameterDescriptor::defaultBool(bool v) {
 
 ParameterDescriptor& ParameterDescriptor::defaultText(const char* v) {
     Impl& state = forDefault(impl_, "defaultText", [](ParameterType t) {
-        return t == ParameterType::Enum || std::strcmp(schemaType(t), "string") == 0;
+        return std::strcmp(schemaType(t), "string") == 0;
     });
     const std::string value = v != nullptr ? v : "";
     if (state.type == ParameterType::Enum &&

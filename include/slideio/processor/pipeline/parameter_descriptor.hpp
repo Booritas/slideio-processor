@@ -56,8 +56,8 @@ public:
      * @brief Declares an integer parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -69,8 +69,8 @@ public:
      * @brief Declares a floating-point parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -82,8 +82,8 @@ public:
      * @brief Declares a boolean parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -95,8 +95,8 @@ public:
      * @brief Declares a string parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -110,8 +110,8 @@ public:
      * @param spellings The accepted values, copied; none may be null.
      * @param count The number of spellings, at least 1.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty, @p spellings or one
-     * of its elements is null, or @p count is less than 1.
+     * @throws InvalidArgumentError When the name is null or empty, @p spellings or
+     * one of its elements is null, or @p count is less than 1.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -123,8 +123,8 @@ public:
      * @brief Declares an array-of-double parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -136,8 +136,8 @@ public:
      * @brief Declares a measurement-selection parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -149,8 +149,8 @@ public:
      * @brief Declares a layer-binding parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -162,8 +162,8 @@ public:
      * @brief Declares a raster-binding parameter.
      * @param name UTF-8 name, non-null and non-empty.
      * @return The declaration.
-     * @throws InvalidArgumentError When the name is null or empty; the message names
-     * the factory.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -219,8 +219,8 @@ public:
      * @brief Sets the description.
      * @param text One sentence, UTF-8; null reads as empty.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When this descriptor is moved-from. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When this descriptor is moved-from. The message
+     * names the parameter and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -232,8 +232,8 @@ public:
      * @brief Sets the unit of the value.
      * @param unit UTF-8, such as "px" or "um"; null reads as empty.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When this descriptor is moved-from. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When this descriptor is moved-from. The message
+     * names the parameter and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -244,8 +244,8 @@ public:
     /**
      * @brief Marks the parameter as having no default: the caller must give it.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When the parameter has a default. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When the parameter has a default. The message
+     * names the parameter and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -257,9 +257,9 @@ public:
      * @brief Sets the default of an Int parameter.
      * @param v The default.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When the parameter is required or of another type, or the
-     * value is outside the range. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When the parameter is required or of another
+     * type, or the value is outside the range. The message names the parameter and
+     * the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -271,9 +271,9 @@ public:
      * @brief Sets the default of a Double parameter.
      * @param v The default; finite.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When the parameter is required or of another type, or the
-     * value is not finite or outside the range. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When the parameter is required or of another
+     * type, or the value is not finite or outside the range. The message names the
+     * parameter and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -285,8 +285,8 @@ public:
      * @brief Sets the default of a Bool parameter.
      * @param v The default.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When the parameter is required or of another type. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When the parameter is required or of another
+     * type. The message names the parameter and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -300,8 +300,8 @@ public:
      * @param v UTF-8 default; null reads as empty.
      * @return This descriptor, for chaining.
      * @throws InvalidArgumentError When the parameter is required or of another
-     * type, or an Enum default is not among the spellings. The message names
-     * the parameter and the descriptor is unchanged.
+     * type, or an Enum default is not among the spellings. The message names the
+     * parameter and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -315,9 +315,9 @@ public:
      * @param count The element count.
      * @return This descriptor, for chaining.
      * @throws InvalidArgumentError When the parameter is required or of another
-     * type, @p count is negative, @p values is null with a positive @p count,
-     * or an element is not finite. The message names
-     * the parameter and the descriptor is unchanged.
+     * type, @p count is negative, @p values is null with a positive @p count, or
+     * an element is not finite. The message names the parameter and the descriptor
+     * is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -330,9 +330,9 @@ public:
      * @param v The bound; finite.
      * @param exclusive True when the bound itself is not allowed.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When the parameter is not numeric, the bound
-     * is not finite, or the default is outside it. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When the parameter is not numeric, the bound is
+     * not finite, or the default is outside it. The message names the parameter
+     * and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
@@ -345,9 +345,9 @@ public:
      * @param v The bound; finite.
      * @param exclusive True when the bound itself is not allowed.
      * @return This descriptor, for chaining.
-     * @throws InvalidArgumentError When the parameter is not numeric, the bound
-     * is not finite, or the default is outside it. The message names
-     * the parameter and the descriptor is unchanged.
+     * @throws InvalidArgumentError When the parameter is not numeric, the bound is
+     * not finite, or the default is outside it. The message names the parameter
+     * and the descriptor is unchanged.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * ThreadCompatible.
