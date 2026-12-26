@@ -1,4 +1,4 @@
-// Requirements: UR-STG-8, UR-STG-11
+// Requirements: UR-STG-8, UR-STG-11, UR-EXE-10
 #pragma once
 
 // The state behind StalenessGraph: a view over the registry's edges, its mutex and its
@@ -152,8 +152,9 @@ private:
     // stage. A Running source is replacing its output now. A Failed one changed only if it
     // had completed before: a re-run failed, replacing the output the stage was built
     // against (the store keeps no time for it, so it counts whenever it happened); a first
-    // run that failed never produced output. A Pending source never ran. A Complete source
-    // changed when it completed after the stage did. A stage that never completed compares
+    // run that failed never produced output. A Cancelled source is treated as a Failed one.
+    // A Pending source never ran. A Complete source changed when it completed after the
+    // stage did. A stage that never completed compares
     // with its stale-since time instead, with >=: a source's re-run marks its dependents
     // and then completes, possibly in the same millisecond, and naming the source is the
     // likelier history. With neither time the stage is its own cause (selfCause()).
@@ -163,6 +164,7 @@ private:
         case StageStatus::Running:
             return true;
         case StageStatus::Failed:
+        case StageStatus::Cancelled:
             return states.completedAtUnixMs(source) != 0;
         case StageStatus::Complete:
             if (completed != 0) return states.completedAtUnixMs(source) > completed;

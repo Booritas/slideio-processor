@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-6, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-6, UR-SEG-11
 #include "core/detail/diagnostics.hpp"
 
 #include <slideio/processor/workspace/stage_runner.hpp>
@@ -25,6 +25,9 @@
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
+
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
 
 #include <atomic>
 #include <exception>
@@ -61,6 +64,17 @@ namespace {
     ErrorContext context;
     context.stageName = stage.c_str();
     throw StageError(message.c_str(), context);
+}
+
+// The longest outcome text stored, in bytes.
+constexpr size_t kMaxOutcomeBytes = 4096;
+
+// Cuts UTF-8 text to at most kMaxOutcomeBytes, never inside a character.
+void truncateOutcome(std::string& text) {
+    if (text.size() <= kMaxOutcomeBytes) return;
+    size_t end = kMaxOutcomeBytes;
+    while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+    text.resize(end);
 }
 
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
@@ -318,8 +332,9 @@ public:
 
     // Decision 5, best effort: each step is tried whatever the one before did, and a step
     // that throws is logged naming the stage. Nothing here throws, so the exception being
-    // handled stays the one that propagates.
-    void recordFailure(Store& store, RasterWriterPtr& rasterWriter) noexcept {
+    // handled stays the one that propagates. `status` is Failed or Cancelled.
+    void recordFailure(Store& store, RasterWriterPtr& rasterWriter, StageStatus status,
+                       const std::string& outcome) noexcept {
         // A step after the pipeline (the analysis level, the status) may fail once
         // the counts are taken; a failed run reports none of them.
         objects = 0;
@@ -338,7 +353,9 @@ public:
         guarded("discarding its edges", [&] { store.edges().discardEdgesOfStage(stage); });
         guarded("discarding its annotations", [&] { store.annotations().discardAnnotationsOfStage(stage); });
         guarded("discarding its raster", [&] { store.rasters().discardRasterOfStage(stage); });
-        guarded("marking it Failed", [&] { store.stageStateWriter().setStatus(stage, StageStatus::Failed); });
+        guarded("clearing its counters", [&] { store.stageStateWriter().setCounters(stage, "{}"); });
+        guarded(status == StageStatus::Cancelled ? "marking it Cancelled" : "marking it Failed",
+                [&] { store.stageStateWriter().setStatus(stage, status, outcome.c_str()); });
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
         injectFault = false;
 #endif
@@ -357,6 +374,50 @@ public:
             logMessage(LogLevel::Error, "StageRunner: stage \"%s\": %s failed (%s)", name.c_str(), what,
                        workspace.path());
         }
+    }
+
+    // The outcome text of the exception being handled, a failure of the run: the cause it
+    // wraps, else its own text; empty when there is no memory for it. Call only from a
+    // handler.
+    static std::string failureOutcome() noexcept {
+        try {
+            std::string text;
+            try {
+                throw;
+            } catch (const ProcessorError& e) {
+                text = e.cause()[0] != '\0' ? e.cause() : e.what();
+            } catch (const std::exception& e) {
+                text = detail::diagnosticText(e);
+            } catch (...) {
+                text = "an exception of unknown type";
+            }
+            truncateOutcome(text);
+            return text;
+        } catch (...) {
+            return std::string();
+        }
+    }
+
+    // The counts of the run as the JSON object stored with a Complete stage: the names and
+    // the order of StageRunner's accessors.
+    std::string countersJson() const {
+        rapidjson::StringBuffer buffer;
+        rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+        const auto put = [&writer](const char* key, int64_t value) {
+            writer.Key(key);
+            writer.Int64(value);
+        };
+        writer.StartObject();
+        put("objectsWritten", objects);
+        put("edgesAsserted", edges);
+        put("derivedEdges", derived);
+        put("truncatedObjects", truncated);
+        put("droppedPixels", dropped);
+        put("removedObjects", removed);
+        put("keptWholeObjects", keptWhole);
+        put("oversizeObjects", oversize);
+        writer.EndObject();
+        return std::string(buffer.GetString(), buffer.GetSize());
     }
 
     // The context of an error raised for this stage, with `cause` (may be null).
@@ -459,7 +520,8 @@ public:
     }
 
     // Everything after prepare(): the run proper, §4.4's listing from the re-run
-    // preparation on. All of it is inside the guarded region, so any failure records Failed.
+    // preparation on. All of it is inside the guarded region, so any failure records
+    // Failed, or Cancelled for a cancellation.
     void execute(Prepared& prepared) {
         StageRegistry& registry = workspace.stages();
         const StageDefinition& definition = *prepared.definition;
@@ -502,6 +564,8 @@ public:
             if (rasterWriter) pipeline.rasterSink(rasterWriter.get());
 
             pipeline.runInto(*sink, progress, cancel);
+            // A cancellation the pipeline finished too late to see still cancels the stage.
+            cancel.throwIfCancelled();
 
             sink->flush();  // endpoints first
             edgeWriter->flush();  // then the edges naming them
@@ -519,10 +583,14 @@ public:
             for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
                 layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
             }
+            store->stageStateWriter().setCounters(stage, countersJson().c_str());
             store->stageStateWriter().setStatus(stage, StageStatus::Complete);
             registry.clearStale(stage);
+        } catch (const CancelledError&) {
+            recordFailure(*store, rasterWriter, StageStatus::Cancelled, "cancelled");
+            rethrowForStage("\" failed");
         } catch (...) {
-            recordFailure(*store, rasterWriter);
+            recordFailure(*store, rasterWriter, StageStatus::Failed, failureOutcome());
             rethrowForStage("\" failed");
         }
     }

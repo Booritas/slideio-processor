@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11, UR-EXE-10
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/declare_fault.hpp>
@@ -353,6 +353,9 @@ TEST(StageRegistry, RunnableWhenDependenciesCompleteAndCurrent) {
     EXPECT_FALSE(f.stages().isRunnable(bid));
     w.setStatus(a, StageStatus::Failed);
     EXPECT_FALSE(f.stages().isRunnable(bid));
+    w.setStatus(a, StageStatus::Cancelled);
+    EXPECT_FALSE(f.stages().isRunnable(bid));
+    EXPECT_TRUE(f.stages().isRunnable(a));
     w.setStatus(a, StageStatus::Complete);
     EXPECT_TRUE(f.stages().isRunnable(bid));
     w.setStale(a, true);

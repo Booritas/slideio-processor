@@ -1,4 +1,4 @@
-// Requirements: UR-STG-8, UR-STG-11, UR-STG-12
+// Requirements: UR-STG-8, UR-STG-11, UR-STG-12, UR-EXE-10
 #include "common/raw_sqlite.hpp"
 #include "workspace/support/test_slide.hpp"
 
@@ -436,7 +436,7 @@ TEST(StalenessGraph, CausesAreTheSameAfterReopen) {
 // A source whose re-run did not complete is a cause even though it completed, last,
 // before the dependent did: it is not Complete.
 TEST(StalenessGraph, SourceLeftIncompleteIsACause) {
-    for (const StageStatus left : {StageStatus::Failed, StageStatus::Running}) {
+    for (const StageStatus left : {StageStatus::Failed, StageStatus::Cancelled, StageStatus::Running}) {
         Fixture f;
         const StageId background = f.stages().declare(writerOf("background", f.tissue));
         StageDefinition c("cells");
@@ -445,7 +445,7 @@ TEST(StalenessGraph, SourceLeftIncompleteIsACause) {
         complete(f, background);
         complete(f, cells);
 
-        // The re-run of background marks cells stale and is left Failed or Running: its
+        // The re-run of background marks cells stale and is left Failed, Cancelled or Running: its
         // completion time is the old one, before cells, and it is not stale itself.
         f.stages().markAffectedStale(background);
         f.workspace->store()->stageStateWriter().setStatus(background, left);
@@ -495,12 +495,13 @@ TEST(StalenessGraph, NeverCompletedStageIsReconfiguredNotItsCompleteUpstream) {
     EXPECT_EQ(fromStale[0].reason, StalenessReason::LayerRead);
 }
 
-// A source that never produced output, Pending or failed on its first run, did not change:
+// A source that never produced output, Pending or failed or cancelled on its first run, did not change:
 // a stage it reaches only by LayerOrdering, which ran without it, marked stale directly is
 // its own cause (PR #17 finding 2). A Running source is replacing its output now, so it is
 // a cause even on its first run.
 TEST(StalenessGraph, SourceThatNeverProducedOutputIsNotACauseUnlessRunning) {
-    for (const StageStatus left : {StageStatus::Pending, StageStatus::Failed, StageStatus::Running}) {
+    for (const StageStatus left :
+         {StageStatus::Pending, StageStatus::Failed, StageStatus::Cancelled, StageStatus::Running}) {
         Fixture f;
         const StageId background = f.stages().declare(writerOf("background", f.tissue));
         const StageId nuclei = f.stages().declare(writerOf("nuclei", f.nuclei));

@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-11
 #pragma once
 
 /**
@@ -39,9 +39,18 @@ namespace slideio::processor {
  * stage is set Running; then a re-run discards the stage's prior objects, edges,
  * annotations and raster. A stage that reads the raster it writes reads it as it is
  * after the discard, never its own prior output. On success every written layer records
- * the run's analysis level, the stage is set Complete and its stale flag is cleared, in
- * that order, after the flushes. Any failure from the re-run preparation on leaves the
- * stage Failed, best effort, and propagates.
+ * the run's analysis level, the run's counters are stored, the stage is set Complete and
+ * its stale flag is cleared, in that order, after the flushes. Any failure from the re-run
+ * preparation on leaves the stage Failed, or Cancelled for a cancellation, best effort,
+ * and propagates.
+ *
+ * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
+ * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
+ * it wraps, else its message, cut to at most 4096 bytes. The stored counters
+ * (StageStateReader::counters()) of a Complete stage are one JSON object of integers, its
+ * keys objectsWritten, edgesAsserted, derivedEdges, truncatedObjects, droppedPixels,
+ * removedObjects, keptWholeObjects and oversizeObjects, in that order: the values of the
+ * accessors below. A Failed or Cancelled stage has the empty object.
  *
  * Every error leaving run(), but std::bad_alloc, names the stage in the message and in
  * ErrorContext::stageName. The runner adds no slide path to any message; a wrapped
@@ -49,7 +58,8 @@ namespace slideio::processor {
  * @par Thread-safety
  * ThreadConfined; one runner at a time per workspace.
  * @par Requirements
- * UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5
+ * UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5,
+ * UR-EXE-10
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageRunner {
 public:
@@ -116,8 +126,9 @@ public:
      * copies the operation and tile when the original names them. A StageError naming
      * this stage propagates unchanged; one naming another stage (a nested runner's) is
      * wrapped.
-     * @throws CancelledError When the run's token is cancelled; it names the stage and
-     * the stage is left Failed.
+     * @throws CancelledError When the run's token is cancelled before the flushes; it
+     * names the stage and the stage is left Cancelled (best effort). A cancellation that
+     * arrives once the flushes have begun is not seen and the stage completes.
      * @throws IoError When a std::system_error (std::filesystem::filesystem_error
      * included) or a std::ios_base::failure that is not a ProcessorError escapes the run,
      * with its text as the cause; the stage is left Failed, or, at the gate, unchanged.
@@ -129,15 +140,15 @@ public:
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5
+     * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10
      */
     void run();
 
     /**
      * @brief Tells whether this run replaces an earlier one: the stage's status at the
-     * start of the last run() was not Pending (Complete, Failed, or Running left by a
-     * process that died mid-run). A refused run() updates it too. Before any run() it
-     * answers for the status at construction.
+     * start of the last run() was not Pending (Complete, Failed, Cancelled, or Running
+     * left by a process that died mid-run). A refused run() updates it too. Before any
+     * run() it answers for the status at construction.
      * @return True for a re-run.
      * @throws Nothing.
      * @par Thread-safety

@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
 #include "algorithm/support/disks_operation.hpp"
 #include "run/csv_columns.hpp"
 #include "workspace/support/test_slide.hpp"
@@ -229,6 +229,19 @@ private:
     std::atomic<int64_t> reports_{0};
 };
 
+// Cancels the source on the first report of one stage.
+class CancelInStage : public ProgressObserver {
+public:
+    CancelInStage(CancellationSource& source, const char* stage) : source_(source), stage_(stage) {}
+    void onProgress(const char* stageName, double, int64_t, int64_t) override {
+        if (stageName != nullptr && stage_ == stageName) source_.cancel();
+    }
+
+private:
+    CancellationSource& source_;
+    const std::string stage_;
+};
+
 } // namespace
 
 TEST(SlideRun, FirstRunRunsEverythingAndExports) {
@@ -406,6 +419,31 @@ TEST(SlideRun, CancelledRunLeavesNoPartialFiles) {
         EXPECT_TRUE(fs::exists(fs::u8path(f.out) / file)) << file;
     }
     EXPECT_EQ(readFile(fs::u8path(f.out) / kGeoJson), geoJson);
+}
+
+TEST(SlideRun, CancelledRunLeavesTheStageCancelled) {
+    Fixture f;
+    CancellationSource source;
+    CancelInStage observer(source, "nuclei");
+    SlideRun run(threeStageFile(), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
+    run.progress(&observer).cancellation(source.token());
+    try {
+        run.run();
+        ADD_FAILURE() << "no CancelledError";
+    } catch (const CancelledError& e) {
+        EXPECT_STREQ(e.stageName(), "nuclei");
+    }
+
+    const WorkspacePtr workspace = Workspace::openReadOnly(f.workspace.c_str(), Configuration::defaults());
+    const auto statusOf = [&workspace](const char* name) {
+        StageId id;
+        EXPECT_TRUE(workspace->stages().find(name, id)) << name;
+        return workspace->stages().status(id);
+    };
+    EXPECT_EQ(statusOf("tissue"), StageStatus::Complete);
+    EXPECT_EQ(statusOf("nuclei"), StageStatus::Cancelled);
+    EXPECT_EQ(statusOf("prob"), StageStatus::Pending);
+    workspace->close();
 }
 
 // Two single-stage files over the strip slide: Drop at a spacing of 8 drops 282 of its 300 pixels, a

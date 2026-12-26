@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-8, UR-STG-10, UR-STG-11, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-8, UR-STG-10, UR-STG-11, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-11
 #include "pipeline/test_support/executor_support.hpp"
 #include "pipeline/test_support/test_operations.hpp"
 #include "storage/raster_test_util.hpp"
@@ -38,6 +38,7 @@
 #include <workspace/detail/run_fault.hpp>
 
 #include <gtest/gtest.h>
+#include <rapidjson/document.h>
 
 #include <algorithm>
 #include <atomic>
@@ -45,7 +46,9 @@
 #include <filesystem>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace slideio::processor;
@@ -991,6 +994,29 @@ private:
     CancellationSource& source_;
 };
 
+// Cancels the source once the run's tiles are done and its pipeline has joined its worker
+// threads: each worker that reports progress cancels as it exits. The pipeline no longer
+// consults the token by then, so only the runner itself can notice.
+class CancelWhenWorkersExit : public ProgressObserver {
+public:
+    explicit CancelWhenWorkersExit(CancellationSource& source) : source_(source) {}
+    void onProgress(const char*, double, int64_t, int64_t) override {
+        if (std::this_thread::get_id() == caller_) return;  // a report of the calling thread, which lives on
+        thread_local AtExit atExit;
+        atExit.source = &source_;
+    }
+
+private:
+    struct AtExit {
+        CancellationSource* source = nullptr;
+        ~AtExit() {
+            if (source != nullptr) source->cancel();
+        }
+    };
+    CancellationSource& source_;
+    const std::thread::id caller_ = std::this_thread::get_id();
+};
+
 ObjectRecord unitSquare(LayerId layer, int64_t x, int64_t y) {
     const Point64 points[] = {{x, y}, {x + 1, y}, {x + 1, y + 1}, {x, y + 1}};
     Polygon polygon;
@@ -1069,7 +1095,7 @@ TEST(StageRunner, IoErrorBecomesStageError) {
     EXPECT_EQ(f.objectsOf(f.nuclei), 0);
 }
 
-TEST(StageRunner, CancellationFailsStageAndRethrowsCancelled) {
+TEST(StageRunner, CancellationRecordsCancelledWithOutcome) {
     Fixture f(SlideKind::Blobs, 1, smallTiles());
     const StageId nuclei = f.stages().declare(blobStage("nuclei", f.nuclei));
     CancellationSource source;
@@ -1082,9 +1108,112 @@ TEST(StageRunner, CancellationFailsStageAndRethrowsCancelled) {
     } catch (const CancelledError& e) {
         EXPECT_STREQ(e.stageName(), "nuclei");
     }
-    EXPECT_EQ(f.stages().status(nuclei), StageStatus::Failed);
+    EXPECT_EQ(f.stages().status(nuclei), StageStatus::Cancelled);
+    const StageStateReader& states = f.workspace->store()->stageStates();
+    EXPECT_STREQ(states.outcome(nuclei), "cancelled");
+    EXPECT_STREQ(states.counters(nuclei), "{}");
     EXPECT_EQ(f.objectsOf(f.nuclei), 0);
     EXPECT_EQ(runner.objectsWritten(), 0);
+}
+
+TEST(StageRunner, FailureRecordsTheErrorTextAsOutcome) {
+    ProbeGuard guard;
+    Fixture f(SlideKind::Blobs, 1, smallTiles());
+    const StageId nuclei = declareProbed(f, 0);
+    const StageStateReader& states = f.workspace->store()->stageStates();
+    EXPECT_THROW(StageRunner(*f.workspace, nuclei).run(), StageError);
+    EXPECT_EQ(f.stages().status(nuclei), StageStatus::Failed);
+    EXPECT_NE(std::string(states.outcome(nuclei)).find("deliberate failure"), std::string::npos)
+        << states.outcome(nuclei);
+    EXPECT_STREQ(states.counters(nuclei), "{}");
+
+    // A run that completes clears the outcome of the one before, and a failure after it
+    // replaces its counters.
+    ts::ProbeOperation::setFailuresArmed(false);
+    StageRunner(*f.workspace, nuclei).run();
+    EXPECT_STREQ(states.outcome(nuclei), "");
+    EXPECT_NE(std::string(states.counters(nuclei)).find("\"objectsWritten\":9"), std::string::npos)
+        << states.counters(nuclei);
+    ts::ProbeOperation::setFailuresArmed(true);
+    EXPECT_THROW(StageRunner(*f.workspace, nuclei).run(), StageError);
+    EXPECT_STREQ(states.counters(nuclei), "{}");
+}
+
+TEST(StageRunner, CompletionStoresTheCounters) {
+    Fixture f;
+    const StageId nuclei = f.stages().declare(blobStage("nuclei", f.nuclei));
+    StageRunner runner(*f.workspace, nuclei);
+    runner.run();
+    ASSERT_EQ(runner.objectsWritten(), 9);
+
+    const StageStateReader& states = f.workspace->store()->stageStates();
+    EXPECT_STREQ(states.outcome(nuclei), "");
+    rapidjson::Document counters;
+    counters.Parse(states.counters(nuclei));
+    ASSERT_FALSE(counters.HasParseError()) << states.counters(nuclei);
+    ASSERT_TRUE(counters.IsObject());
+    const std::vector<std::pair<std::string, int64_t>> expected = {
+        {"objectsWritten", runner.objectsWritten()},     {"edgesAsserted", runner.edgesAsserted()},
+        {"derivedEdges", runner.derivedEdges()},         {"truncatedObjects", runner.truncatedObjects()},
+        {"droppedPixels", runner.droppedPixels()},       {"removedObjects", runner.removedObjects()},
+        {"keptWholeObjects", runner.keptWholeObjects()}, {"oversizeObjects", runner.oversizeObjects()}};
+    std::vector<std::pair<std::string, int64_t>> stored;
+    for (const auto& member : counters.GetObject()) {
+        ASSERT_TRUE(member.value.IsInt64()) << member.name.GetString();
+        stored.emplace_back(member.name.GetString(), member.value.GetInt64());
+    }
+    EXPECT_EQ(stored, expected);
+}
+
+// The cancellation comes after the pipeline finished and handed its objects to the store:
+// the stage is Cancelled and empty, not Complete.
+TEST(StageRunner, CancellationAfterThePipelineStillRecordsCancelled) {
+    Fixture f(SlideKind::Blobs, 1, smallTiles());
+    const StageId nuclei = f.stages().declare(blobStage("nuclei", f.nuclei));
+    CancellationSource source;
+    CancelWhenWorkersExit observer(source);
+    StageRunner runner(*f.workspace, nuclei);
+    runner.progress(&observer).cancellation(source.token());
+    EXPECT_THROW(runner.run(), CancelledError);
+    ASSERT_TRUE(source.token().isCancelled());
+    EXPECT_GE(firstOf(eventKinds(f), EventKind::ObjectsAdded), 0) << "the pipeline did not finish";
+
+    const StageStateReader& states = f.workspace->store()->stageStates();
+    EXPECT_EQ(f.stages().status(nuclei), StageStatus::Cancelled);
+    EXPECT_STREQ(states.outcome(nuclei), "cancelled");
+    EXPECT_STREQ(states.counters(nuclei), "{}");
+    EXPECT_EQ(f.workspace->store()->objects().count(
+                  ObjectQuery().layer(f.nuclei).visibility(StageVisibility::IncludeInFlight)),
+              0);
+    EXPECT_EQ(runner.objectsWritten(), 0);
+}
+
+TEST(StageRunner, ADependentOfACancelledStageIsBlocked) {
+    Fixture f(SlideKind::Blobs, 1, smallTiles());
+    const StageId background = f.stages().declare(blobStage("background", f.background));
+    StageDefinition def("nuclei");
+    def.readsLayer(f.background).writesLayer(f.nuclei).pipeline(blobChain());
+    const StageId nuclei = f.stages().declare(def);
+    CancellationSource source;
+    CancelOnFirst observer(source);
+    StageRunner cancelled(*f.workspace, background);
+    cancelled.progress(&observer).cancellation(source.token());
+    EXPECT_THROW(cancelled.run(), CancelledError);
+    ASSERT_EQ(f.stages().status(background), StageStatus::Cancelled);
+
+    EXPECT_FALSE(f.stages().isRunnable(nuclei));
+    const char* name = nullptr;
+    EXPECT_EQ(f.stages().runBlocker(nuclei, name), RunBlocker::DependencyIncomplete);
+    EXPECT_STREQ(name, "background");
+    StageRunner refused(*f.workspace, nuclei);
+    EXPECT_NE(messageOf(refused).find("its dependency \"background\" is not complete"), std::string::npos);
+    EXPECT_EQ(f.stages().status(nuclei), StageStatus::Pending);
+
+    // The cancelled stage itself is runnable, and running it releases the dependent.
+    StageRunner again(*f.workspace, background);
+    EXPECT_TRUE(again.isRerun());
+    again.run();
+    EXPECT_TRUE(f.stages().isRunnable(nuclei));
 }
 
 TEST(StageRunner, RerunReplacesNotDuplicates) {
@@ -1243,7 +1372,7 @@ TEST(StageRunner, RunSlotIsReleasedAfterFailureAndCancellation) {
     StageRunner cancelled(*f.workspace, later);
     cancelled.progress(&observer).cancellation(source.token());
     EXPECT_THROW(cancelled.run(), CancelledError);
-    EXPECT_EQ(f.stages().status(later), StageStatus::Failed);
+    EXPECT_EQ(f.stages().status(later), StageStatus::Cancelled);
 
     StageRunner(*f.workspace, later).run();
     EXPECT_EQ(f.stages().status(later), StageStatus::Complete);
@@ -1405,6 +1534,44 @@ TEST(StageRunner, NestedStageErrorNamesTheOuterStage) {
     EXPECT_EQ(f.stages().status(second), StageStatus::Pending);
 }
 
+namespace {
+
+// "test.ws.longFault": throws an error whose text is one ASCII byte and 3000 two-byte
+// characters, so byte 4096 falls inside a character.
+class LongFaultOperation : public PassThroughOperation {
+public:
+    using PassThroughOperation::PassThroughOperation;
+    const char* name() const override { return "test.ws.longFault"; }
+    void apply(OperationContext&) override { throw std::runtime_error(text()); }
+    static std::string text() {
+        std::string text = "x";
+        for (int i = 0; i < 3000; ++i) text += "\xC3\xA9";
+        return text;
+    }
+};
+
+} // namespace
+
+TEST(StageRunner, LongOutcomeIsCutAtAWholeCharacter) {
+    OperationCatalog& catalog = OperationCatalog::instance();
+    if (!catalog.isRegistered("test.ws.longFault")) {
+        catalog.registerFactory(std::make_shared<testing_support::PrototypeFactory>(
+            [](const OperationParameters& p) -> OperationPtr { return std::make_shared<LongFaultOperation>(p); },
+            "Throws an error with a long text", "O(1)"));
+    }
+    Fixture f;
+    PipelineSpec spec;
+    spec.operation("test.ws.longFault", OperationParameters());
+    StageDefinition def("long");
+    def.pipeline(spec);
+    const StageId id = f.stages().declare(def);
+    EXPECT_THROW(StageRunner(*f.workspace, id).run(), StageError);
+    EXPECT_EQ(f.stages().status(id), StageStatus::Failed);
+    const std::string outcome = f.workspace->store()->stageStates().outcome(id);
+    EXPECT_EQ(outcome.size(), 4095u);
+    EXPECT_TRUE(outcome == LongFaultOperation::text().substr(0, 4095));
+}
+
 TEST(StageRunner, FailureAfterObjectsReachedTheStoreDiscardsThem) {
     // One tile, one worker: the whole slide is processed before the raster write fails, so
     // all nine discs are pending however the slide's reader schedules tiles.
@@ -1517,7 +1684,7 @@ TEST(StageRunner, RerunIsRunningBeforeItsOutputIsDiscarded) {
     EXPECT_FALSE(f.stages().isStale(nuclei));
 }
 
-TEST(StageRunner, FailedRunLeavesTheAnalysisLevelUnrecorded) {
+TEST(StageRunner, CancelledRunLeavesTheAnalysisLevelUnrecorded) {
     // Three levels; the stage analyses at level 2.
     Fixture f(SlideKind::Blobs, 3);
     PipelineSpec spec = blobChain();
@@ -1531,7 +1698,7 @@ TEST(StageRunner, FailedRunLeavesTheAnalysisLevelUnrecorded) {
     StageRunner failing(*f.workspace, id);
     failing.progress(&observer).cancellation(source.token());
     EXPECT_THROW(failing.run(), CancelledError);
-    EXPECT_EQ(f.stages().status(id), StageStatus::Failed);
+    EXPECT_EQ(f.stages().status(id), StageStatus::Cancelled);
     EXPECT_EQ(f.workspace->layers().coarsestAnalysisLevel(f.nuclei), 0);
 
     StageRunner(*f.workspace, id).run();
