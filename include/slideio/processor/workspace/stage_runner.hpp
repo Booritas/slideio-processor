@@ -50,7 +50,8 @@ namespace slideio::processor {
  * (StageStateReader::counters()) of a Complete stage are one JSON object of integers, its
  * keys objectsWritten, edgesAsserted, derivedEdges, truncatedObjects, droppedPixels,
  * removedObjects, keptWholeObjects and oversizeObjects, in that order: the values of the
- * accessors below. A Failed or Cancelled stage has the empty object.
+ * accessors below. A Failed or Cancelled stage has the empty object, and a Running one
+ * the empty text: setting it Running clears the previous run's counters.
  *
  * Every error leaving run(), but std::bad_alloc, names the stage in the message and in
  * ErrorContext::stageName. The runner adds no slide path to any message; a wrapped

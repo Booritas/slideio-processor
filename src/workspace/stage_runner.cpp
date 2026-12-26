@@ -318,6 +318,16 @@ public:
         }
     }
 
+    // Sets the stage Running and clears the counters of its previous run, in one
+    // transaction: neither an observer nor a crash ever leaves one without the other.
+    void markRunning(Store& store) const {
+        StageStateWriter& writer = store.stageStateWriter();
+        StageStateWriter::Batch batch(writer);
+        writer.setCounters(stage, "");
+        writer.setStatus(stage, StageStatus::Running);
+        batch.commit();
+    }
+
     // Decision 3, last step of a re-run, after the stage is set Running: the prior output
     // goes. A crash part-way leaves the stage Running, which the next run treats as a re-run.
     void discardPriorOutput(Store& store) {
@@ -544,7 +554,7 @@ public:
             // output gone, nor its dependents looking current. Step 1 marks every stage the
             // staleness graph reaches from this one (SDS 04 4.5), whatever this run's outcome.
             if (rerun) registry.markAffectedStale(stage);
-            store->stageStateWriter().setStatus(stage, StageStatus::Running);
+            markRunning(*store);
             if (rerun) {
                 releaseSelfReads(prepared);  // first: an open source would keep the file
                 discardPriorOutput(*store);

@@ -1684,6 +1684,28 @@ TEST(StageRunner, RerunIsRunningBeforeItsOutputIsDiscarded) {
     EXPECT_FALSE(f.stages().isStale(nuclei));
 }
 
+TEST(StageRunner, RerunClearsThePreviousCountersWhileRunning) {
+    Fixture f;
+    const StageId id = f.stages().declare(blobStage("nuclei", f.nuclei));
+    const StageStateReader& states = f.workspace->store()->stageStates();
+    StageRunner(*f.workspace, id).run();
+    ASSERT_NE(std::string(states.counters(id)).find("\"objectsWritten\":9"), std::string::npos);
+
+    // The re-run's first discard and its failure recording both fail, which leaves what a
+    // process that died at that point leaves: the stage Running.
+    detail::failNextRerunDiscardForTesting();
+    detail::failNextStageFailureRecordingForTesting();
+    {
+        CaptureLog log;
+        EXPECT_THROW(StageRunner(*f.workspace, id).run(), StageError);
+    }
+    ASSERT_EQ(f.stages().status(id), StageStatus::Running);
+    EXPECT_STREQ(states.counters(id), "") << "the first run's counters beside a Running status";
+
+    StageRunner(*f.workspace, id).run();
+    EXPECT_NE(std::string(states.counters(id)).find("\"objectsWritten\":9"), std::string::npos);
+}
+
 TEST(StageRunner, CancelledRunLeavesTheAnalysisLevelUnrecorded) {
     // Three levels; the stage analyses at level 2.
     Fixture f(SlideKind::Blobs, 3);
