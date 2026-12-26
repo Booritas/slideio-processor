@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6
+// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -146,6 +146,18 @@ namespace detail {
 
 OperationFactoryPtr makeGaussianBlurFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Smooths each channel with a Gaussian kernel.",
+                           {ParameterDescriptor::real("sigma")
+                                .defaultReal(1.0)
+                                .minimum(kMinimumSigma)
+                                .unit("px")
+                                .description("Standard deviation of the Gaussian"),
+                            ParameterDescriptor::integer("kernelSize")
+                                .defaultInt(0)
+                                .minimum(0)
+                                .maximum(kMaximumKernel)
+                                .unit("px")
+                                .description("Side of the square kernel; odd, or 0 to derive it from sigma")}},
         &gaussianBlurFromParameters,
         "Analytic: a normalised Gaussian kernel's response to constant, linear and impulse images",
         "O(n * kernelSize) in the number of samples");

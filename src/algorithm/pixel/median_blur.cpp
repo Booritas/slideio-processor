@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6
+// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -256,6 +256,13 @@ namespace detail {
 
 OperationFactoryPtr makeMedianBlurFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Replaces each sample with the median of the window around it.",
+                           {ParameterDescriptor::integer("kernelSize")
+                                .defaultInt(3)
+                                .minimum(kMinimumKernel)
+                                .maximum(kMaximumKernel)
+                                .unit("px")
+                                .description("Side of the square window; odd")}},
         &medianBlurFromParameters,
         "Published definition: the middle value of the sorted window; checked against a direct sort-based reference",
         "O(n * kernelSize^2) in the number of samples (O(n * kernelSize) for Byte)");

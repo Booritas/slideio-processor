@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6
+// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -231,20 +231,43 @@ namespace detail {
 
 OperationFactoryPtr makeSobelFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Takes a Sobel derivative of each channel.",
+                           {ParameterDescriptor::integer("dx").defaultInt(1).minimum(0).maximum(2).description(
+                                "Order of the derivative in x; dx and dy not both 0"),
+                            ParameterDescriptor::integer("dy").defaultInt(0).minimum(0).maximum(2).description(
+                                "Order of the derivative in y"),
+                            ParameterDescriptor::integer("kernelSize")
+                                .defaultInt(3)
+                                .minimum(1)
+                                .maximum(7)
+                                .unit("px")
+                                .description("Size of the derivative kernel: 1, 3, 5 or 7")}},
         &sobelFromParameters, "Analytic: responses to polynomial images; coefficients of OpenCV getDerivKernels",
         kComplexity);
 }
 
 OperationFactoryPtr makeScharrFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Takes a first derivative of each channel with the 3 x 3 Scharr kernel.",
+                           {ParameterDescriptor::integer("dx").defaultInt(1).minimum(0).maximum(1).description(
+                                "Order of the derivative in x; exactly one of dx and dy is 1"),
+                            ParameterDescriptor::integer("dy").defaultInt(0).minimum(0).maximum(1).description(
+                                "Order of the derivative in y")}},
         &scharrFromParameters, "Analytic: response to a linear ramp; Scharr coefficients [3 10 3] x [-1 0 1]",
         kComplexity);
 }
 
 OperationFactoryPtr makeLaplacianFactory() {
     return std::make_shared<BuiltinFactory>(
-        &laplacianFromParameters,
-        "Analytic: responses to polynomial images; coefficients of OpenCV getDerivKernels", kComplexity);
+        BuiltinDescription{"Takes the Laplacian of each channel.",
+                           {ParameterDescriptor::integer("kernelSize")
+                                .defaultInt(1)
+                                .minimum(1)
+                                .maximum(7)
+                                .unit("px")
+                                .description("Size of the derivative kernel: 1, 3, 5 or 7")}},
+        &laplacianFromParameters, "Analytic: responses to polynomial images; coefficients of OpenCV getDerivKernels",
+        kComplexity);
 }
 
 } // namespace detail

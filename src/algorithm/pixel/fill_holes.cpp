@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-8, UR-QA-2, UR-ALG-6
+// Requirements: UR-PIX-8, UR-QA-2, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -244,6 +244,17 @@ namespace detail {
 
 OperationFactoryPtr makeFillHolesFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Fills the holes of the foreground that are within the size limits.",
+                           {ParameterDescriptor::integer("maximumHoleSizePx")
+                                .defaultInt(kDefaultSize)
+                                .minimum(kMinimumSize)
+                                .maximum(kMaximumSize)
+                                .unit("px")
+                                .description("Largest width and height of a hole that is filled"),
+                            ParameterDescriptor::integer("maximumHoleAreaPx")
+                                .minimum(1)
+                                .unit("px")
+                                .description("Largest area of a hole that is filled; absent: no area limit")}},
         &fillHolesFromParameters,
         "Published definition: background components enclosed within the declared size; checked against a "
         "brute-force flood fill",

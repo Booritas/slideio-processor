@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-9, UR-QA-3, UR-ALG-6
+// Requirements: UR-PIX-9, UR-QA-3, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -221,6 +221,13 @@ namespace detail {
 
 OperationFactoryPtr makeRemoveLargeObjectsFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Removes the foreground objects that exceed the size limit.",
+                           {ParameterDescriptor::integer("maximumObjectSizePx")
+                                .defaultInt(kDefaultSize)
+                                .minimum(kMinimumSize)
+                                .maximum(kMaximumSize)
+                                .unit("px")
+                                .description("Largest width and height of an object that is kept")}},
         &removeLargeObjectsFromParameters,
         "Published definition: 8-connected foreground components within the declared size; checked against a "
         "brute-force flood fill",

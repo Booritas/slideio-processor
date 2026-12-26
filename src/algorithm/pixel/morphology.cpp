@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-4, UR-QA-2, UR-ALG-6
+// Requirements: UR-PIX-4, UR-QA-2, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -454,6 +454,33 @@ OperationPtr closeFromParameters(const OperationParameters& parameters) {
     return morphologyFromParameters(kClose, parameters);
 }
 
+// The declarations of the keys morphologyFromParameters() reads.
+std::vector<ParameterDescriptor> morphologyParameters() {
+    return {ParameterDescriptor::enumeration("shape", kShapeSpellings, kShapeCount)
+                .defaultText("Rectangle")
+                .description("Shape of the structuring element"),
+            ParameterDescriptor::integer("elementWidth")
+                .defaultInt(3)
+                .minimum(1)
+                .maximum(kMaximumSize)
+                .unit("px")
+                .description("Width of the structuring element; odd"),
+            ParameterDescriptor::integer("elementHeight")
+                .defaultInt(3)
+                .minimum(1)
+                .maximum(kMaximumSize)
+                .unit("px")
+                .description("Height of the structuring element; odd"),
+            ParameterDescriptor::realArray("elementMask")
+                .description("The element as 0 and 1, row by row, given only with the shape Custom; absent: the shape "
+                             "draws the element"),
+            ParameterDescriptor::integer("iterations")
+                .defaultInt(1)
+                .minimum(1)
+                .maximum(kMaximumIterations)
+                .description("Number of times the element is applied")};
+}
+
 } // namespace
 
 OperationPtr makeErode(const StructuringElement& element, int32_t iterations) {
@@ -475,19 +502,27 @@ OperationPtr makeClose(const StructuringElement& element, int32_t iterations) {
 namespace detail {
 
 OperationFactoryPtr makeErodeFactory() {
-    return std::make_shared<BuiltinFactory>(&erodeFromParameters, kReference, kComplexity);
+    return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Takes the minimum of each channel over a structuring element.", morphologyParameters()},
+        &erodeFromParameters, kReference, kComplexity);
 }
 
 OperationFactoryPtr makeDilateFactory() {
-    return std::make_shared<BuiltinFactory>(&dilateFromParameters, kReference, kComplexity);
+    return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Takes the maximum of each channel over a structuring element.", morphologyParameters()},
+        &dilateFromParameters, kReference, kComplexity);
 }
 
 OperationFactoryPtr makeOpenFactory() {
-    return std::make_shared<BuiltinFactory>(&openFromParameters, kReference, kComplexity);
+    return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Erodes, then dilates each channel with a structuring element.", morphologyParameters()},
+        &openFromParameters, kReference, kComplexity);
 }
 
 OperationFactoryPtr makeCloseFactory() {
-    return std::make_shared<BuiltinFactory>(&closeFromParameters, kReference, kComplexity);
+    return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Dilates, then erodes each channel with a structuring element.", morphologyParameters()},
+        &closeFromParameters, kReference, kComplexity);
 }
 
 } // namespace detail

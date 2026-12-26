@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-7, UR-QA-2, UR-ALG-6, UR-SEG-11
+// Requirements: UR-PIX-7, UR-QA-2, UR-ALG-6, UR-SEG-11, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -147,6 +147,13 @@ namespace detail {
 
 OperationFactoryPtr makeDistanceWeightFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Multiplies each sample by its Euclidean distance to the nearest background pixel.",
+                           {ParameterDescriptor::integer("maximumDistancePx")
+                                .defaultInt(kDefaultMaximum)
+                                .minimum(kMinimumMaximum)
+                                .maximum(kMaximumMaximum)
+                                .unit("px")
+                                .description("Distance at which the result is clamped")}},
         &distanceWeightFromParameters,
         "Published definition: exact Euclidean distance (Felzenszwalb and Huttenlocher) times the sample; checked "
         "against brute force",

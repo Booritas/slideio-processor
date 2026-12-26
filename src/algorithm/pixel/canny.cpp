@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-8
+// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-8, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -246,6 +246,22 @@ namespace detail {
 
 OperationFactoryPtr makeCannyFactory() {
     return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Marks the edges of each channel with Canny's detector.",
+            {ParameterDescriptor::real("lowThreshold")
+                 .defaultReal(50.0)
+                 .minimum(0.0)
+                 .description("Gradient magnitude above which a weak edge is kept; not above highThreshold"),
+             ParameterDescriptor::real("highThreshold")
+                 .defaultReal(150.0)
+                 .minimum(0.0)
+                 .description("Gradient magnitude above which an edge is strong"),
+             ParameterDescriptor::integer("apertureSize")
+                 .defaultInt(3)
+                 .minimum(3)
+                 .maximum(7)
+                 .unit("px")
+                 .description("Size of the Sobel gradient kernel: 3, 5 or 7")}},
         &cannyFromParameters,
         "Canny J. A computational approach to edge detection. IEEE TPAMI 1986;8:679-698; equals OpenCV Canny on "
         "one tile",

@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6
+// Requirements: UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-9
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -215,10 +215,28 @@ OperationPtr makeBilateralFilter(int32_t diameter, double sigmaColour, double si
 namespace detail {
 
 OperationFactoryPtr makeBilateralFilterFactory() {
-    return std::make_shared<BuiltinFactory>(&bilateralFilterFromParameters,
-                                            "Tomasi C, Manduchi R. Bilateral filtering for gray and color images. "
-                                            "ICCV 1998; checked against a direct per-pixel computation",
-                                            "O(n * diameter^2) in the number of samples");
+    return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{"Smooths each channel with weights that fall off with distance and with sample difference, "
+                           "preserving edges.",
+                           {ParameterDescriptor::integer("diameter")
+                                .defaultInt(5)
+                                .minimum(kMinimumDiameter)
+                                .maximum(kMaximumDiameter)
+                                .unit("px")
+                                .description("Diameter of the disc averaged over; odd"),
+                            ParameterDescriptor::real("sigmaColour")
+                                .defaultReal(25.0)
+                                .minimum(kMinimumSigma)
+                                .description("Fall-off of the weight with the difference in sample value"),
+                            ParameterDescriptor::real("sigmaSpace")
+                                .defaultReal(5.0)
+                                .minimum(kMinimumSigma)
+                                .unit("px")
+                                .description("Fall-off of the weight with the distance")}},
+        &bilateralFilterFromParameters,
+        "Tomasi C, Manduchi R. Bilateral filtering for gray and color images. "
+        "ICCV 1998; checked against a direct per-pixel computation",
+        "O(n * diameter^2) in the number of samples");
 }
 
 } // namespace detail
