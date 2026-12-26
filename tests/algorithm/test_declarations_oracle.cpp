@@ -4,9 +4,8 @@
 // keys its parser reads, with the parser's own defaults. The parser is observed through
 // the recording seam on detail::BagReader.
 //
-// Limit: a key the parser reads only after BagReader::contains() finds it is not
-// recorded while it is absent. Once declared, the oracle gives it a value and checks it;
-// undeclared, it is not seen here.
+// A key the parser reads only after BagReader::contains() finds it counts as read. Its
+// default is not checked: the getter's fallback is never used, so it says nothing.
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
@@ -22,6 +21,7 @@
 
 #include <rapidjson/document.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -177,15 +177,32 @@ std::string parametersJson(const Operation& operation) {
     return text;
 }
 
-// The keys @p subject's parser reads, each with the fallback of its first read: created
-// from the defaults, then once per spelling of each enum and once with each other
+// Whether the parser, in @p creation, passed the key to a getter, not only to contains().
+bool readByGetter(const Creation& creation, const std::string& key) {
+    return std::any_of(creation.reads.begin(), creation.reads.end(), [&key](const detail::BagRead& read) {
+        return read.key == key && !read.fallbackJson.empty();
+    });
+}
+
+// Whether the parser, in @p creation, passed the key to contains() and to no getter.
+bool onlyPresenceChecked(const Creation& creation, const std::string& key) {
+    return !readByGetter(creation, key) &&
+           std::any_of(creation.reads.begin(), creation.reads.end(),
+                       [&key](const detail::BagRead& read) { return read.key == key; });
+}
+
+// The keys @p subject's parser reads, each with the fallback of its first getter, or
+// empty when only contains() was asked for it: created from the defaults, then once per spelling of each enum and once with each other
 // optional parameter given. The parser may refuse such a bag, for a value that needs
 // another beside it; what it read before that counts.
 std::map<std::string, std::string> keysRead(const Subject& subject, const Creation& fromDefaults) {
     std::map<std::string, std::string> keys;
     const auto add = [&keys](const Creation& creation) {
         for (const detail::BagRead& read : creation.reads) {
-            keys.emplace(read.key, read.fallbackJson);
+            std::string& fallbackJson = keys[read.key];
+            if (fallbackJson.empty()) {
+                fallbackJson = read.fallbackJson;
+            }
         }
     };
     add(fromDefaults);
@@ -208,19 +225,19 @@ std::map<std::string, std::string> keysRead(const Subject& subject, const Creati
 std::string defaultMismatch(const Subject& subject, const ParameterDescriptor& parameter,
                             const std::string& fallbackJson, const Creation& fromDefaults) {
     const std::string key = parameter.name();
+    if (onlyPresenceChecked(fromDefaults, key)) {
+        return std::string();
+    }
     if (fallbackJson != "null") {
         if (parameter.hasDefault()) {
             return equalJson(fallbackJson, parameter.defaultJson())
                        ? std::string()
                        : key + " declares " + parameter.defaultJson() + ", the parser falls back to " + fallbackJson;
         }
-        // Without a declared default the key must be one the parser reads only when given.
-        for (const detail::BagRead& read : fromDefaults.reads) {
-            if (read.key == key) {
-                return key + " declares no default, the parser falls back to " + fallbackJson;
-            }
-        }
-        return std::string();
+        // Without a declared default the key must be one the parser reads only beside another.
+        return readByGetter(fromDefaults, key)
+                   ? key + " declares no default, the parser falls back to " + fallbackJson
+                   : std::string();
     }
     if (!parameter.hasDefault() || fromDefaults.operation == nullptr) {
         return std::string();
@@ -269,7 +286,7 @@ std::string disagreement(const Subject& subject) {
     std::vector<std::string> undeclared;
     for (const auto& [key, fallbackJson] : read) {
         if (declared.count(key) == 0) {
-            undeclared.push_back(key + "=" + fallbackJson);
+            undeclared.push_back(fallbackJson.empty() ? key + " (only when given)" : key + "=" + fallbackJson);
         }
     }
 
@@ -353,14 +370,19 @@ TEST(DeclarationsOracle, OracleUnionsKeysOverEnumValues) {
         return operation;
     };
     subject.parameters = {ParameterDescriptor::enumeration("mode", kSpellings, 2).defaultText("Plain")};
-    EXPECT_EQ(disagreement(subject), "test.conditional: declared 1, read 2; read but undeclared: bands=3");
+    EXPECT_EQ(disagreement(subject), "test.conditional: declared 1, read 3; "
+                                     "read but undeclared: bands=3, limit (only when given)");
 
     subject.parameters.push_back(ParameterDescriptor::integer("bands").defaultInt(4));
-    EXPECT_EQ(disagreement(subject), "test.conditional: declared 2, read 2; "
+    EXPECT_EQ(disagreement(subject), "test.conditional: declared 2, read 3; "
+                                     "read but undeclared: limit (only when given); "
                                      "defaults differ: bands declares 4, the parser falls back to 3");
 
     subject.parameters.back() = ParameterDescriptor::integer("bands").defaultInt(3);
     subject.parameters.push_back(ParameterDescriptor::real("limit"));
+    EXPECT_EQ(disagreement(subject), "");
+    // The getter's fallback, 0.0, is never used: the declared default is not held to it.
+    subject.parameters.back() = ParameterDescriptor::real("limit").defaultReal(5.0);
     EXPECT_EQ(disagreement(subject), "");
 
     subject.parameters.push_back(ParameterDescriptor::boolean("absent").defaultBool(true));
@@ -376,7 +398,6 @@ TEST(DeclarationsOracle, RecorderKeepsEachGettersKeyAndFallback) {
     {
         const Recording recording(reads);
         std::vector<double> values;
-        bag.contains("count");
         bag.getInt("count", 3);
         bag.getDouble("sigma", 1.5);
         bag.getBool("on", true);
@@ -395,4 +416,24 @@ TEST(DeclarationsOracle, RecorderKeepsEachGettersKeyAndFallback) {
         EXPECT_EQ(reads[i].key, expected[i][0]);
         EXPECT_EQ(reads[i].fallbackJson, expected[i][1]) << reads[i].key;
     }
+}
+
+TEST(DeclarationsOracle, RecorderKeepsPresenceChecksApartFromFallbacks) {
+    OperationParameters parameters;
+    parameters.setInt("given", 7);
+    std::vector<detail::BagRead> reads;
+    detail::BagReader bag("test.recorder", parameters);
+    {
+        const Recording recording(reads);
+        EXPECT_TRUE(bag.contains("given"));
+        bag.getInt("given", 3);
+        EXPECT_FALSE(bag.contains("absent"));
+    }
+    ASSERT_EQ(reads.size(), 3u);
+    EXPECT_EQ(reads[0].key, "given");
+    EXPECT_EQ(reads[0].fallbackJson, "");
+    EXPECT_EQ(reads[1].key, "given");
+    EXPECT_EQ(reads[1].fallbackJson, "3");
+    EXPECT_EQ(reads[2].key, "absent");
+    EXPECT_EQ(reads[2].fallbackJson, "");
 }

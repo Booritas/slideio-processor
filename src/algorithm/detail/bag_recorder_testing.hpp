@@ -17,14 +17,15 @@ namespace slideio::processor::detail {
 
 // One read of a BagReader getter: the key and the fallback it was given, as JSON text.
 // The fallback is null for getString(key, nullptr) and for getDoubleArray, and the
-// spelling, as a JSON string, for getEnum.
+// spelling, as a JSON string, for getEnum. An empty fallback, which is no JSON text,
+// marks a presence check: contains() was asked for the key.
 struct BagRead {
     std::string key;
     std::string fallbackJson;
 };
 
-// While a sink is set, every BagReader getter called on this thread appends its read to
-// it, whether or not the bag holds the key; contains() appends nothing. Null stops the
+// While a sink is set, every BagReader getter and contains() called on this thread
+// append their read to it, whether or not the bag holds the key. Null stops the
 // recording. The sink must outlive it.
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS void setBagRecorderForTesting(std::vector<BagRead>* sink) noexcept;
 
@@ -34,6 +35,9 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS void recordBagReadForTesting(const char* key, d
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS void recordBagReadForTesting(const char* key, int64_t fallback);
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS void recordBagReadForTesting(const char* key, bool fallback);
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS void recordBagReadForTesting(const char* key, const char* fallback);
+
+// Called by BagReader::contains(): appends a presence check to the sink, if one is set.
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS void recordBagPresenceCheckForTesting(const char* key);
 
 } // namespace slideio::processor::detail
 

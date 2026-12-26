@@ -18,6 +18,9 @@ BagReader::BagReader(const char* operationName, const OperationParameters& param
 }
 
 bool BagReader::contains(const char* key) const {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagPresenceCheckForTesting(key);
+#endif
     return std::find(keys_.begin(), keys_.end(), key) != keys_.end();
 }
 

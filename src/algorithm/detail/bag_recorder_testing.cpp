@@ -54,6 +54,10 @@ void recordBagReadForTesting(const char* key, const char* fallback) {
     });
 }
 
+void recordBagPresenceCheckForTesting(const char* key) {
+    append(key, [](JsonWriter&) {});
+}
+
 } // namespace slideio::processor::detail
 
 #endif  // SLIDEIO_PROCESSOR_TEST_SEAMS
