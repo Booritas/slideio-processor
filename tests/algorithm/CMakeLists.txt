@@ -58,6 +58,7 @@ add_executable(slideio_processor_algorithm_tests
     # with libtiff, as the workspace tests do.
     ${PROJECT_SOURCE_DIR}/tests/workspace/support/test_slide.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/bag.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/builtin_factory.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/colour_math.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/sample_codec.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/cv_plane.cpp

@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-SEG-11
+// Requirements: UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-SEG-11
 #include "detail/builtin_factory.hpp"
 
 #include <slideio/processor/core/error.hpp>
@@ -9,12 +9,21 @@ namespace slideio::processor::detail {
 
 BuiltinFactory::BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), const char* correctnessReference,
                                const char* complexityNote)
-    : BuiltinFactory(maker, maker != nullptr ? maker(OperationParameters()) : nullptr, correctnessReference,
-                     complexityNote) {}
+    : BuiltinFactory(BuiltinDescription{"", {}}, maker, correctnessReference, complexityNote) {}
 
 BuiltinFactory::BuiltinFactory(OperationPtr (*maker)(const OperationParameters&), OperationPtr prototype,
                                const char* correctnessReference, const char* complexityNote)
-    : maker_(maker),
+    : BuiltinFactory(BuiltinDescription{"", {}}, maker, std::move(prototype), correctnessReference, complexityNote) {}
+
+BuiltinFactory::BuiltinFactory(BuiltinDescription description, OperationPtr (*maker)(const OperationParameters&),
+                               const char* correctnessReference, const char* complexityNote)
+    : BuiltinFactory(std::move(description), maker, maker != nullptr ? maker(OperationParameters()) : nullptr,
+                     correctnessReference, complexityNote) {}
+
+BuiltinFactory::BuiltinFactory(BuiltinDescription description, OperationPtr (*maker)(const OperationParameters&),
+                               OperationPtr prototype, const char* correctnessReference, const char* complexityNote)
+    : description_(std::move(description)),
+      maker_(maker),
       prototype_(std::move(prototype)),
       correctnessReference_(correctnessReference),
       complexityNote_(complexityNote) {
@@ -43,6 +52,14 @@ int64_t BuiltinFactory::accumulatedStateBytes(int32_t planeCount) const {
 }
 int64_t BuiltinFactory::accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) const {
     return prototype_->accumulatedStateBytesOver(levelPixels, planeCount);
+}
+const char* BuiltinFactory::description() const { return description_.description; }
+int32_t BuiltinFactory::parameterCount() const { return static_cast<int32_t>(description_.parameters.size()); }
+const ParameterDescriptor& BuiltinFactory::parameterAt(int32_t index) const {
+    if (index < 0 || index >= parameterCount()) {
+        return OperationFactory::parameterAt(index); // throws
+    }
+    return description_.parameters[static_cast<size_t>(index)];
 }
 
 } // namespace slideio::processor::detail

@@ -1,16 +1,17 @@
-// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-EXT-5
+// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
 #pragma once
 
 /**
  * @file operation_catalog.hpp
  * @brief OperationFactory and OperationCatalog: the registry that resolves
- * operations by name, and the support matrix generated from it.
+ * operations by name, and the support matrix and descriptions generated from it.
  */
 
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/pipeline/export.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -31,9 +32,10 @@ namespace slideio::processor {
  * are authoritative.
  * @par Thread-safety
  * Implementations must be safe to use concurrently: the catalog calls them from
- * any thread.
+ * any thread. The catalog may hold its lock while it reads the declarations
+ * (OperationCatalog::describe()), so no declaration may call the catalog.
  * @par Requirements
- * UR-EXT-5, UR-ALG-4, UR-ALG-6
+ * UR-EXT-5, UR-ALG-4, UR-ALG-6, UR-ALG-9
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationFactory {
 public:
@@ -216,6 +218,35 @@ public:
      * UR-EXE-2, UR-EXT-4
      */
     virtual int64_t accumulatedStateBytesOver(int64_t levelPixels, int32_t planeCount) const;
+    /**
+     * @brief Says what the operation does, in one sentence.
+     * @return A UTF-8 text, valid for the life of the factory; empty by default.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    virtual const char* description() const;
+    /**
+     * @brief Returns the number of parameters the factory declares.
+     * @return 0 by default.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    virtual int32_t parameterCount() const;
+    /**
+     * @brief Returns the declaration of one parameter create() accepts.
+     * @param index From 0 to parameterCount() - 1.
+     * @return The declaration, valid and unchanged for the life of the factory.
+     * @throws InvalidArgumentError When @p index is out of range; always by default.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    virtual const ParameterDescriptor& parameterAt(int32_t index) const;
 };
 /** @brief Shared ownership of a factory, as the catalog holds it. */
 using OperationFactoryPtr = std::shared_ptr<OperationFactory>;
@@ -231,7 +262,7 @@ using OperationFactoryPtr = std::shared_ptr<OperationFactory>;
  * @par Thread-safety
  * ThreadSafe.
  * @par Requirements
- * UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-EXT-5
+ * UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationCatalog {
 public:
@@ -489,6 +520,93 @@ public:
      * UR-EXE-2, UR-EXT-4
      */
     int64_t accumulatedStateBytesOver(const char* name, int64_t levelPixels, int32_t planeCount) const;
+    /**
+     * @brief Returns OperationFactory::description() of a registered operation.
+     * @param name The operation name.
+     * @return The description, valid for the life of the process.
+     * @throws InvalidArgumentError When the name is null or unknown.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    const char* description(const char* name) const;
+    /**
+     * @brief Returns OperationFactory::parameterCount() of a registered operation.
+     * @param name The operation name.
+     * @return The number of declared parameters.
+     * @throws InvalidArgumentError When the name is null or unknown.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    int32_t parameterCount(const char* name) const;
+    /**
+     * @brief Returns OperationFactory::parameterAt() of a registered operation.
+     * @param name The operation name.
+     * @param index From 0 to parameterCount() - 1.
+     * @return The declaration, valid for the life of the process.
+     * @throws InvalidArgumentError When the name is null or unknown, or
+     * @p index is out of range.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    const ParameterDescriptor& parameterAt(const char* name, int32_t index) const;
+
+    /**
+     * @brief Writes the description of a registered operation as one JSON object.
+     *
+     * The members, in this order: `name`, `description`, `arity` (`PerChannel`
+     * or `Joint`), `supportedTypes` (the dataTypeName() of each declared type),
+     * `requiresUniformTypes`, `halo` (`x` and `y`, the wider side of each axis),
+     * `producesObjects`, `isDeterministic`, `origin`, `correctnessReference`,
+     * `complexityNote`, `outputPlaneCount`, `figuresFor` (`defaults`: the
+     * figures are those of default parameters) and `parameters`, a JSON Schema
+     * (draft 2020-12) of the parameter object with one property per
+     * parameterAt(), in that order.
+     *
+     * `outputPlaneCount` is `"perInputPlane"` when one input plane gives one
+     * and three give three, else the number of planes one input plane gives.
+     * When the operation refuses one input plane it is the number three give,
+     * and null when it refuses both.
+     * @param name The operation name.
+     * @param buffer Where to write the UTF-8 text, null-terminated and truncated
+     * to fit; may be null.
+     * @param capacity Size of @p buffer in bytes.
+     * @return The length of the whole text in bytes, without the terminator; a
+     * value not below @p capacity means the text was truncated.
+     * @throws InvalidArgumentError When the name is null or unknown (the message
+     * names it).
+     * @throws InternalError When the factory throws something that is not a
+     * ProcessorError.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    int32_t describe(const char* name, char* buffer, int32_t capacity) const;
+    /**
+     * @brief Writes the describe() objects of all registered operations as one
+     * JSON array, in nameAt() order.
+     * @param buffer Where to write the UTF-8 text, null-terminated and truncated
+     * to fit; may be null.
+     * @param capacity Size of @p buffer in bytes.
+     * @return The length of the whole text in bytes, without the terminator; a
+     * value not below @p capacity means the text was truncated. The length grows
+     * when an operation is registered between two calls.
+     * @throws InternalError When a factory throws something that is not a
+     * ProcessorError.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    int32_t describeAll(char* buffer, int32_t capacity) const;
 
     /**
      * @brief Emits the operation-by-type support matrix as CSV, generated from

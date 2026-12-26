@@ -1,9 +1,10 @@
-// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-EXT-5
+// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/backend.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
 
 #include <pipeline/detail/type_contract.hpp>
 
@@ -12,6 +13,8 @@
 #include <pipeline/test_support/test_operations.hpp>
 
 #include <gtest/gtest.h>
+
+#include <rapidjson/document.h>
 
 #include <atomic>
 #include <cstdint>
@@ -39,6 +42,7 @@ using slideio::processor::OperationFactory;
 using slideio::processor::OperationFactoryPtr;
 using slideio::processor::OperationParameters;
 using slideio::processor::OperationPtr;
+using slideio::processor::ParameterDescriptor;
 using slideio::processor::TileRequirement;
 namespace detail = slideio::processor::detail;
 namespace ts = slideio::processor::testing_support;
@@ -548,4 +552,255 @@ TEST(OperationOrigin, CatalogReportsOrigin) {
     EXPECT_STREQ(catalog.origin("segment.contours"), "");
     EXPECT_THROW(catalog.origin("test.OperationOrigin.unknown"), InvalidArgumentError);
     EXPECT_THROW(catalog.origin(nullptr), InvalidArgumentError);
+}
+
+namespace {
+
+// A StubFactory that declares a description and parameters.
+class DescribedFactory : public StubFactory {
+public:
+    DescribedFactory(StubSpec spec, const char* description, std::vector<ParameterDescriptor> parameters)
+        : StubFactory(std::move(spec)), description_(description), parameters_(std::move(parameters)) {}
+    const char* description() const override { return description_; }
+    int32_t parameterCount() const override { return static_cast<int32_t>(parameters_.size()); }
+    const ParameterDescriptor& parameterAt(int32_t index) const override {
+        return parameters_.at(static_cast<size_t>(index));
+    }
+
+private:
+    const char* description_;
+    std::vector<ParameterDescriptor> parameters_;
+};
+
+// A factory whose outputPlaneCount() is given by a function.
+class PlaneCountFactory : public StubFactory {
+public:
+    PlaneCountFactory(const std::string& name, int32_t (*planes)(int32_t))
+        : StubFactory(specNamed(name)), planes_(planes) {}
+    int32_t outputPlaneCount(int32_t n) const override { return planes_(n); }
+
+private:
+    int32_t (*planes_)(int32_t);
+};
+
+// The whole text a fill-caller-buffer method writes.
+template <typename Fill>
+std::string filled(Fill&& fill) {
+    const int32_t length = fill(nullptr, 0);
+    std::string text(static_cast<size_t>(length) + 1, '#');
+    EXPECT_EQ(fill(text.data(), length + 1), length);
+    EXPECT_EQ(text.back(), '\0');
+    text.pop_back();
+    return text;
+}
+
+std::string describe(const std::string& name) {
+    return filled([&](char* buffer, int32_t capacity) {
+        return OperationCatalog::instance().describe(name.c_str(), buffer, capacity);
+    });
+}
+
+std::string describeAll() {
+    return filled([](char* buffer, int32_t capacity) {
+        return OperationCatalog::instance().describeAll(buffer, capacity);
+    });
+}
+
+} // namespace
+
+TEST(OperationCatalog, DescribeWritesTheDocumentedShape) {
+    const std::string name = "test.DescribeWritesTheDocumentedShape.blur";
+    StubSpec spec = specNamed(name);
+    spec.arity = ChannelArity::Joint;
+    spec.types = DataTypeSet().add(DataType::Float32).add(DataType::Byte);
+    spec.halo = Halo{1, 5, 4, 2};
+    spec.producesObjects = true;
+    spec.reference = "Analytic: \"quoted\"";
+    std::vector<ParameterDescriptor> parameters;
+    parameters.push_back(ParameterDescriptor::real("sigma").description("Blur width.").unit("px").defaultReal(1.5));
+    parameters.push_back(ParameterDescriptor::layerBinding("nuclei").required());
+    registerOnce(std::make_shared<DescribedFactory>(spec, "Blurs a plane.", std::move(parameters)));
+
+    // The halo's figures are the wider side of each axis; the stub gives n + 1 planes.
+    const std::string expected =
+        R"({"name":"test.DescribeWritesTheDocumentedShape.blur","description":"Blurs a plane.","arity":"Joint",)"
+        R"("supportedTypes":["Byte","Float32"],"requiresUniformTypes":false,"halo":{"x":4,"y":5},)"
+        R"("producesObjects":true,"isDeterministic":true,"origin":"",)"
+        R"j("correctnessReference":"Analytic: \"quoted\"","complexityNote":"O(n)","outputPlaneCount":2,)j"
+        R"("figuresFor":"defaults","parameters":{"$schema":"https://json-schema.org/draft/2020-12/schema",)"
+        R"("type":"object","properties":{)"
+        R"("sigma":{"type":"number","default":1.5,"description":"Blur width.","x-unit":"px"},)"
+        R"("nuclei":{"type":"string","x-kind":"layerBinding"}},)"
+        R"("required":["nuclei"],"additionalProperties":false}})";
+    EXPECT_EQ(describe(name), expected);
+
+    // An undersized buffer holds the start of the text, terminated; the full length is still returned.
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    char small[9] = {};
+    EXPECT_EQ(catalog.describe(name.c_str(), small, sizeof(small)), static_cast<int32_t>(expected.size()));
+    EXPECT_STREQ(small, R"({"name":)");
+
+    EXPECT_STREQ(catalog.description(name.c_str()), "Blurs a plane.");
+    ASSERT_EQ(catalog.parameterCount(name.c_str()), 2);
+    EXPECT_STREQ(catalog.parameterAt(name.c_str(), 1).name(), "nuclei");
+}
+
+TEST(OperationCatalog, DescribeOfAFactoryWithoutDeclarations) {
+    const std::string name = "test.DescribeOfAFactoryWithoutDeclarations.plain";
+    registerOnce(stub(specNamed(name)));
+    EXPECT_EQ(describe(name),
+              R"({"name":"test.DescribeOfAFactoryWithoutDeclarations.plain","description":"","arity":"PerChannel",)"
+              R"("supportedTypes":["Byte"],"requiresUniformTypes":false,"halo":{"x":0,"y":0},)"
+              R"("producesObjects":false,"isDeterministic":true,"origin":"",)"
+              R"j("correctnessReference":"Analytic","complexityNote":"O(n)","outputPlaneCount":2,)j"
+              R"("figuresFor":"defaults","parameters":{"$schema":"https://json-schema.org/draft/2020-12/schema",)"
+              R"("type":"object","properties":{},"required":[],"additionalProperties":false}})");
+
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_STREQ(catalog.description(name.c_str()), "");
+    EXPECT_EQ(catalog.parameterCount(name.c_str()), 0);
+    EXPECT_EQ(messageOf([&] { catalog.parameterAt(name.c_str(), 0); }),
+              "OperationFactory::parameterAt: index out of range");
+    EXPECT_THROW(catalog.parameterAt(name.c_str(), 0), InvalidArgumentError);
+}
+
+TEST(OperationCatalog, DescribeAllIsAnArrayInNameOrder) {
+    ts::registerTestOperations();
+    registerOnce(stub(specNamed("test.DescribeAllIsAnArrayInNameOrder.b")));
+    registerOnce(stub(specNamed("test.DescribeAllIsAnArrayInNameOrder.a")));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+
+    const std::string json = describeAll();
+    rapidjson::Document document;
+    document.Parse(json.c_str(), json.size());
+    ASSERT_FALSE(document.HasParseError());
+    ASSERT_TRUE(document.IsArray());
+    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count());
+    std::string joined = "[";
+    for (int32_t i = 0; i < catalog.count(); ++i) {
+        const std::string name = document[static_cast<rapidjson::SizeType>(i)]["name"].GetString();
+        EXPECT_EQ(name, catalog.nameAt(i));
+        if (i > 0) {
+            EXPECT_LT(std::string(catalog.nameAt(i - 1)), name);
+            joined += ',';
+        }
+        joined += describe(name);
+    }
+    EXPECT_EQ(json, joined + "]");
+}
+
+TEST(OperationCatalog, DescribeUnknownNameIsNamed) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_THROW(catalog.describe("test.nope", nullptr, 0), InvalidArgumentError);
+    EXPECT_EQ(messageOf([&] { catalog.describe("test.nope", nullptr, 0); }),
+              "OperationCatalog::describe: no operation named 'test.nope' is registered");
+    EXPECT_THROW(catalog.describe(nullptr, nullptr, 0), InvalidArgumentError);
+    EXPECT_THROW(catalog.description("test.nope"), InvalidArgumentError);
+    EXPECT_THROW(catalog.parameterCount("test.nope"), InvalidArgumentError);
+    EXPECT_THROW(catalog.parameterAt("test.nope", 0), InvalidArgumentError);
+}
+
+TEST(OperationCatalog, DescribeWrapsAFactoryException) {
+    // The factory stays in the catalog for the other tests, so it throws only while asked to.
+    static std::atomic<bool> explode{false};
+    class Exploding : public StubFactory {
+    public:
+        using StubFactory::StubFactory;
+        const char* description() const override {
+            if (explode) {
+                throw std::runtime_error("description exploded");
+            }
+            return "";
+        }
+    };
+    const std::string name = "test.DescribeWrapsAFactoryException.exploding";
+    registerOnce(std::make_shared<Exploding>(specNamed(name)));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    explode = true;
+    try {
+        catalog.describe(name.c_str(), nullptr, 0);
+        ADD_FAILURE() << "no exception";
+    } catch (const InternalError& e) {
+        EXPECT_STREQ(e.cause(), "description exploded");
+    }
+    EXPECT_THROW(catalog.describeAll(nullptr, 0), InternalError);
+    explode = false;
+    // The failure left the catalog unlocked: registering takes the exclusive lock.
+    registerOnce(stub(specNamed("test.DescribeWrapsAFactoryException.after")));
+    EXPECT_GT(catalog.describeAll(nullptr, 0), 0);
+}
+
+TEST(OperationCatalog, PerInputPlaneVersusFixedOutputPlaneCount) {
+    const auto figure = [](const std::string& suffix, int32_t (*planes)(int32_t)) {
+        const std::string name = "test.PerInputPlaneVersusFixedOutputPlaneCount." + suffix;
+        registerOnce(std::make_shared<PlaneCountFactory>(name, planes));
+        const std::string json = describe(name);
+        const std::string key = "\"outputPlaneCount\":";
+        const size_t start = json.find(key) + key.size();
+        return json.substr(start, json.find(',', start) - start);
+    };
+    EXPECT_EQ(figure("same", [](int32_t n) { return n; }), "\"perInputPlane\"");
+    EXPECT_EQ(figure("one", [](int32_t) { return 1; }), "1");
+    EXPECT_EQ(figure("three", [](int32_t) { return 3; }), "3");
+    // A factory may refuse a plane count: the count it accepts answers, and null when it accepts neither.
+    EXPECT_EQ(figure("onlyThree",
+                     [](int32_t n) {
+                         if (n != 3) {
+                             throw InvalidArgumentError("takes three planes");
+                         }
+                         return 2;
+                     }),
+              "2");
+    EXPECT_EQ(figure("onlyOne",
+                     [](int32_t n) {
+                         if (n != 1) {
+                             throw InvalidArgumentError("takes one plane");
+                         }
+                         return 1;
+                     }),
+              "1");
+    EXPECT_EQ(figure("onlyTwo",
+                     [](int32_t n) {
+                         if (n != 2) {
+                             throw InvalidArgumentError("takes two planes");
+                         }
+                         return 1;
+                     }),
+              "null");
+}
+
+TEST(OperationCatalog, EveryDescribedParametersMemberIsAWellFormedSchema) {
+    ts::registerTestOperations();
+    std::vector<ParameterDescriptor> parameters;
+    parameters.push_back(ParameterDescriptor::integer("radius").defaultInt(1).minimum(0));
+    parameters.push_back(ParameterDescriptor::rasterBinding("raster").required());
+    registerOnce(std::make_shared<DescribedFactory>(specNamed("test.EveryDescribedParameters.declared"), "Declares.",
+                                                    std::move(parameters)));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    for (int32_t i = 0; i < catalog.count(); ++i) {
+        const std::string name = catalog.nameAt(i);
+        SCOPED_TRACE(name);
+        const std::string json = describe(name);
+        rapidjson::Document document;
+        document.Parse(json.c_str(), json.size());
+        ASSERT_FALSE(document.HasParseError());
+        ASSERT_TRUE(document.IsObject() && document.HasMember("parameters"));
+        const rapidjson::Value& schema = document["parameters"];
+        ASSERT_TRUE(schema.IsObject());
+        ASSERT_EQ(schema.MemberCount(), 5u);
+        EXPECT_STREQ(schema["$schema"].GetString(), "https://json-schema.org/draft/2020-12/schema");
+        EXPECT_STREQ(schema["type"].GetString(), "object");
+        ASSERT_TRUE(schema["properties"].IsObject());
+        EXPECT_EQ(static_cast<int32_t>(schema["properties"].MemberCount()), catalog.parameterCount(name.c_str()));
+        for (const auto& property : schema["properties"].GetObject()) {
+            EXPECT_TRUE(property.value.IsObject() && property.value.HasMember("type"));
+        }
+        ASSERT_TRUE(schema["required"].IsArray());
+        for (const auto& required : schema["required"].GetArray()) {
+            ASSERT_TRUE(required.IsString());
+            EXPECT_TRUE(schema["properties"].HasMember(required.GetString())) << required.GetString();
+        }
+        ASSERT_TRUE(schema["additionalProperties"].IsBool());
+        EXPECT_FALSE(schema["additionalProperties"].GetBool());
+    }
 }

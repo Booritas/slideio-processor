@@ -1,11 +1,14 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-STG-4, UR-SEG-11, UR-SEG-12
+// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/backend.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
+
+#include <algorithm/detail/builtin_factory.hpp>
 
 #include <pipeline/test_support/operation_conformance.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
@@ -192,4 +195,28 @@ TEST(Registry, SupportMatrixRowsMatchRuntime) {
         }
     }
     EXPECT_EQ(rowsChecked, static_cast<int32_t>(builtinNames().size()));
+}
+
+TEST(Registry, BuiltinFactoryAnswersWithItsDescription) {
+    const auto maker = [](const OperationParameters& parameters) {
+        return OperationCatalog::instance().create("pixel.gaussian_blur", parameters);
+    };
+    const auto description = [] {
+        return detail::BuiltinDescription{"Blurs.",
+                                          {ParameterDescriptor::real("sigma"), ParameterDescriptor::integer("size")}};
+    };
+    const detail::BuiltinFactory fromDefaults(description(), maker, "reference", "note");
+    const detail::BuiltinFactory fromPrototype(description(), maker, maker(OperationParameters()), "reference",
+                                               "note");
+    for (const detail::BuiltinFactory* factory : {&fromDefaults, &fromPrototype}) {
+        EXPECT_STREQ(factory->name(), "pixel.gaussian_blur");
+        EXPECT_STREQ(factory->correctnessReference(), "reference");
+        EXPECT_STREQ(factory->complexityNote(), "note");
+        EXPECT_STREQ(factory->description(), "Blurs.");
+        ASSERT_EQ(factory->parameterCount(), 2);
+        EXPECT_STREQ(factory->parameterAt(0).name(), "sigma");
+        EXPECT_STREQ(factory->parameterAt(1).name(), "size");
+        EXPECT_THROW(factory->parameterAt(-1), InvalidArgumentError);
+        EXPECT_THROW(factory->parameterAt(2), InvalidArgumentError);
+    }
 }

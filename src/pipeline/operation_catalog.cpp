@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-EXT-5
+// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -6,6 +6,10 @@
 
 #include <pipeline/detail/type_contract.hpp>
 
+#include <rapidjson/stringbuffer.h>
+#include <rapidjson/writer.h>
+
+#include <algorithm>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -14,6 +18,7 @@
 #include <map>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <shared_mutex>
 #include <string>
 
@@ -34,6 +39,134 @@ bool sameText(const char* a, const char* b) {
 constexpr DataType kMatrixTypes[] = {DataType::Byte,    DataType::Int8,    DataType::UInt16,  DataType::Int16,
                                      DataType::UInt32,  DataType::Int32,   DataType::UInt64,  DataType::Int64,
                                      DataType::Float16, DataType::Float32, DataType::Float64};
+
+using JsonWriter = rapidjson::Writer<rapidjson::StringBuffer>;
+
+void writeText(JsonWriter& writer, const char* key, const char* text) {
+    writer.Key(key);
+    writer.String(text != nullptr ? text : "");
+}
+
+// The factory's outputPlaneCount(), or nothing when it refuses that many input planes.
+std::optional<int32_t> planesFor(const OperationFactory& factory, int32_t inputPlaneCount) {
+    try {
+        return factory.outputPlaneCount(inputPlaneCount);
+    } catch (const ProcessorError&) {
+        return std::nullopt;
+    }
+}
+
+void writeOutputPlaneCount(JsonWriter& writer, const OperationFactory& factory) {
+    const std::optional<int32_t> one = planesFor(factory, 1);
+    const std::optional<int32_t> three = planesFor(factory, 3);
+    writer.Key("outputPlaneCount");
+    if (one == 1 && three == 3) {
+        writer.String("perInputPlane");
+    } else if (one || three) {
+        writer.Int(one ? *one : *three);
+    } else {
+        writer.Null();
+    }
+}
+
+void writeParameters(JsonWriter& writer, const OperationFactory& factory) {
+    const int32_t count = factory.parameterCount();
+    writer.Key("parameters");
+    writer.StartObject();
+    writeText(writer, "$schema", "https://json-schema.org/draft/2020-12/schema");
+    writeText(writer, "type", "object");
+    writer.Key("properties");
+    writer.StartObject();
+    for (int32_t i = 0; i < count; ++i) {
+        const ParameterDescriptor& parameter = factory.parameterAt(i);
+        const int32_t length = parameter.toJson(nullptr, 0);
+        std::string property(static_cast<size_t>(length) + 1, '\0');
+        parameter.toJson(property.data(), length + 1);
+        writer.Key(parameter.name());
+        writer.RawValue(property.data(), static_cast<size_t>(length), rapidjson::kObjectType);
+    }
+    writer.EndObject();
+    writer.Key("required");
+    writer.StartArray();
+    for (int32_t i = 0; i < count; ++i) {
+        const ParameterDescriptor& parameter = factory.parameterAt(i);
+        if (parameter.isRequired()) {
+            writer.String(parameter.name());
+        }
+    }
+    writer.EndArray();
+    writer.Key("additionalProperties");
+    writer.Bool(false);
+    writer.EndObject();
+}
+
+void writeDescription(JsonWriter& writer, const std::string& name, const OperationFactory& factory) {
+    writer.StartObject();
+    writeText(writer, "name", name.c_str());
+    writeText(writer, "description", factory.description());
+    writeText(writer, "arity", factory.arity() == ChannelArity::Joint ? "Joint" : "PerChannel");
+    writer.Key("supportedTypes");
+    writer.StartArray();
+    const DataTypeSet types = factory.supportedTypes();
+    for (const DataType type : kMatrixTypes) {
+        if (types.contains(type)) {
+            writer.String(dataTypeName(type));
+        }
+    }
+    writer.EndArray();
+    writer.Key("requiresUniformTypes");
+    writer.Bool(factory.requiresUniformTypes());
+    const Halo halo = factory.halo();
+    writer.Key("halo");
+    writer.StartObject();
+    writer.Key("x");
+    writer.Int(std::max(halo.left, halo.right));
+    writer.Key("y");
+    writer.Int(std::max(halo.top, halo.bottom));
+    writer.EndObject();
+    writer.Key("producesObjects");
+    writer.Bool(factory.producesObjects());
+    writer.Key("isDeterministic");
+    writer.Bool(factory.isDeterministic());
+    writeText(writer, "origin", factory.origin());
+    writeText(writer, "correctnessReference", factory.correctnessReference());
+    writeText(writer, "complexityNote", factory.complexityNote());
+    writeOutputPlaneCount(writer, factory);
+    writeText(writer, "figuresFor", "defaults");
+    writeParameters(writer, factory);
+    writer.EndObject();
+}
+
+// Runs @p write over a JSON writer and copies the text to the caller's buffer
+// as OperationParameters::toJson() does.
+template <typename Write>
+int32_t fillJson(char* buffer, int32_t capacity, const char* caller, Write write) {
+    rapidjson::StringBuffer json;
+    try {
+        JsonWriter writer(json);
+        write(writer);
+    } catch (const ProcessorError&) {
+        throw;
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& e) {
+        ErrorContext context;
+        const std::string causeText = detail::diagnosticText(e);
+        context.cause = causeText.c_str();
+        throw InternalError((std::string(caller) + ": a factory failed").c_str(), context);
+    } catch (...) {
+        ErrorContext context;
+        context.cause = "an exception not derived from std::exception";
+        throw InternalError((std::string(caller) + ": a factory failed").c_str(), context);
+    }
+    const int32_t length = static_cast<int32_t>(json.GetSize());
+    if (buffer != nullptr && capacity > 0) {
+        const int32_t n = std::min(length, capacity - 1);
+        std::memcpy(buffer, json.GetString(), static_cast<size_t>(n));
+        buffer[n] = '\0';
+    }
+    return length;
+}
 
 } // namespace
 
@@ -75,6 +208,18 @@ int64_t OperationFactory::accumulatedStateBytesOver(int64_t, int32_t) const {
     return 0;
 }
 
+const char* OperationFactory::description() const {
+    return "";
+}
+
+int32_t OperationFactory::parameterCount() const {
+    return 0;
+}
+
+const ParameterDescriptor& OperationFactory::parameterAt(int32_t) const {
+    throw InvalidArgumentError("OperationFactory::parameterAt: index out of range");
+}
+
 // std::map keeps the names in ascending bytewise order (char compares as
 // unsigned char) and never moves a node, so a name or a factory pointer handed
 // out stays valid: nothing is ever removed. The transparent comparator finds a
@@ -82,10 +227,16 @@ int64_t OperationFactory::accumulatedStateBytesOver(int64_t, int32_t) const {
 class OperationCatalog::Impl {
 public:
     OperationFactoryPtr find(const char* name, const char* caller) const {
+        std::shared_lock<std::shared_mutex> lock;
+        return find(name, caller, lock);
+    }
+
+    // As above; @p lock holds the shared lock on return.
+    OperationFactoryPtr find(const char* name, const char* caller, std::shared_lock<std::shared_mutex>& lock) const {
         if (name == nullptr) {
             throw InvalidArgumentError((std::string(caller) + ": the operation name is null").c_str());
         }
-        std::shared_lock<std::shared_mutex> lock(mutex);
+        lock = std::shared_lock<std::shared_mutex>(mutex);
         const auto it = factories.find(name);
         if (it == factories.end()) {
             lock.unlock();
@@ -262,6 +413,37 @@ int64_t OperationCatalog::accumulatedStateBytes(const char* name, int32_t planeC
 int64_t OperationCatalog::accumulatedStateBytesOver(const char* name, int64_t levelPixels, int32_t planeCount) const {
     return impl_->find(name, "OperationCatalog::accumulatedStateBytesOver")
         ->accumulatedStateBytesOver(levelPixels, planeCount);
+}
+
+const char* OperationCatalog::description(const char* name) const {
+    return impl_->find(name, "OperationCatalog::description")->description();
+}
+
+int32_t OperationCatalog::parameterCount(const char* name) const {
+    return impl_->find(name, "OperationCatalog::parameterCount")->parameterCount();
+}
+
+const ParameterDescriptor& OperationCatalog::parameterAt(const char* name, int32_t index) const {
+    return impl_->find(name, "OperationCatalog::parameterAt")->parameterAt(index);
+}
+
+int32_t OperationCatalog::describe(const char* name, char* buffer, int32_t capacity) const {
+    std::shared_lock<std::shared_mutex> lock;
+    const OperationFactoryPtr factory = impl_->find(name, "OperationCatalog::describe", lock);
+    return fillJson(buffer, capacity, "OperationCatalog::describe",
+                    [&](JsonWriter& writer) { writeDescription(writer, name, *factory); });
+}
+
+int32_t OperationCatalog::describeAll(char* buffer, int32_t capacity) const {
+    // One consistent snapshot, as writeSupportMatrix() takes.
+    std::shared_lock<std::shared_mutex> lock(impl_->mutex);
+    return fillJson(buffer, capacity, "OperationCatalog::describeAll", [this](JsonWriter& writer) {
+        writer.StartArray();
+        for (const auto& entry : impl_->factories) {
+            writeDescription(writer, entry.first, *entry.second);
+        }
+        writer.EndArray();
+    });
 }
 
 int64_t OperationCatalog::writeSupportMatrix(const char* path) const {
