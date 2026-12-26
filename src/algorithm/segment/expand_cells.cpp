@@ -653,9 +653,9 @@ OperationFactoryPtr makeExpandCellsFactory() {
     return std::make_shared<BuiltinFactory>(
         BuiltinDescription{
             "Grows one cell from each nucleus, up to a radius and to the neighbouring cells.",
-            {ParameterDescriptor::layerBinding("nuclei")
+            {ParameterDescriptor::rasterBinding("nuclei")
                  .required()
-                 .description("The layer of the nuclei, bound as its anchor raster; not empty and "
+                 .description("The nucleus layer, bound as a raster of its anchors; not empty and "
                               "different from limit"),
              ParameterDescriptor::integer("radiusPx")
                  .required()
@@ -669,10 +669,10 @@ OperationFactoryPtr makeExpandCellsFactory() {
                  .maximum(static_cast<double>(kMaximumSizePx))
                  .unit("px")
                  .description("Largest width and height of a nucleus that grows a cell"),
-             ParameterDescriptor::layerBinding("limit")
+             ParameterDescriptor::rasterBinding("limit")
                  .defaultText("")
-                 .description("The layer, bound as a raster, outside which no cell grows: where the raster is 0 or "
-                              "NaN; different from nuclei; empty: no limit"),
+                 .description("The mask, bound as a raster, that growth may not leave: no cell grows where it is 0 or "
+                              "NaN; must not equal nuclei; empty: no limit"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),
