@@ -398,6 +398,26 @@ TEST(WorkspaceSummary, DeclaredKindsAreTheUnionOfTheWritersWithDefaultsApplied) 
     EXPECT_EQ(stringsOf(named(summaryOf(*f.workspace)["layers"], "nuclei")["declaredMeasurementKinds"]), standard);
 }
 
+TEST(WorkspaceSummary, ARedeclaredStageIsAWriterOfItsCurrentLayersOnly) {
+    Fixture f;
+    f.declareBlobs("moved", f.tissue, "Shape");
+    const StageId moved = f.declareBlobs("moved", f.nuclei, "Area");
+    StageRunner(*f.workspace, moved).run();
+    ASSERT_EQ(f.workspace->layers().writerStageCount(f.tissue), 1) << "the store keeps the dropped writer";
+
+    const rapidjson::Document doc = summaryOf(*f.workspace);
+    const auto& before = named(doc["layers"], "tissue");
+    EXPECT_TRUE(before["writerStages"].Empty());
+    EXPECT_TRUE(before["declaredMeasurementKinds"].Empty());
+    EXPECT_TRUE(before["analysisLevel"].IsNull());
+    const auto& now = named(doc["layers"], "nuclei");
+    EXPECT_EQ(stringsOf(now["writerStages"]), Names{"moved"});
+    EXPECT_EQ(stringsOf(now["declaredMeasurementKinds"]), Names{"Area"});
+    ASSERT_TRUE(now["analysisLevel"].IsInt());
+    EXPECT_EQ(now["analysisLevel"].GetInt(), 0);
+    EXPECT_EQ(now["objectCount"].GetInt64(), 9);
+}
+
 TEST(WorkspaceSummary, ReadOnlyObserverDescribesWhileAWriterRuns) {
     Fixture f;
     const StageId tissue = f.declareBlobs("tissue", f.tissue);
@@ -481,6 +501,8 @@ TEST(WorkspaceSummary, UnparsableStoredTextBecomesAString) {
     EXPECT_STREQ(stage["record"].GetString(), "{not \"json\"");
     EXPECT_FALSE(stage["isRunnable"].GetBool());
     EXPECT_EQ(compact(stage["runBlocker"]), R"({"reason":"Unreadable","stage":null})");
+    EXPECT_EQ(stringsOf(named(doc["layers"], "tissue")["writerStages"]), Names{"tissue"})
+        << "an unreadable stage's stored layers stand";
     reader->close();
 }
 

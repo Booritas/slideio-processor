@@ -29,7 +29,8 @@ namespace slideio::processor {
  * - `layers`, in id order, the pixel layer first: `name`; `kind`, "Pixel" for the pixel layer,
  *   else "Semantic" or "Primitive"; `parent`, a layer name, null for the pixel layer and a
  *   primitive one; `isDropped`; `objectCount`, the objects of Complete stages only;
- *   `droppedObjectCount`; `writerStages`, the names of the stages declared to write it;
+ *   `droppedObjectCount`; `writerStages`, the names of the stages declared to write it
+ *   (for a stage whose record cannot be read, the layers the store holds for it);
  *   `analysisLevel`, the coarsest pyramid level it was written at, null for the pixel layer and
  *   a layer nothing was written to; `declaredMeasurementKinds`, the MeasurementKind spellings in
  *   the `measurements` parameters of its writer stages, their union in enumeration order, an

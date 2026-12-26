@@ -217,6 +217,13 @@ std::map<int32_t, std::set<std::string>> assertedNamesByLayer(Workspace& workspa
     return names;
 }
 
+bool writesLayer(const StageDefinition& definition, LayerId layer) {
+    for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
+        if (definition.writtenLayerAt(i) == layer) return true;
+    }
+    return false;
+}
+
 void writeLayers(Writer& w, Workspace& workspace) {
     const LayerRegistry& layers = workspace.layers();
     const StageRegistry& stages = workspace.stages();
@@ -236,9 +243,12 @@ void writeLayers(Writer& w, Workspace& workspace) {
         const int32_t writerCount = layers.writerStageCount(layer);
         for (int32_t s = 0; s < writerCount; ++s) {
             const StageId stage = layers.writerStageAt(layer, s);
+            const StageDefinition definition = stages.definition(stage);
+            // The store keeps a writer that a redeclaration dropped, so the definition decides. An
+            // unreadable stage's definition is empty: its stored rows are all there is, and stand.
+            if (!writesLayer(definition, layer) && !stages.isUnreadable(stage)) continue;
             writers.emplace_back(stages.name(stage));
             written = written || stages.status(stage) == StageStatus::Complete;
-            const StageDefinition definition = stages.definition(stage);
             for (int32_t o = 0; o < definition.pipeline().operationCount(); ++o) {
                 addKinds(measurementSelectionOf(definition.pipeline(), o), kinds);
             }
