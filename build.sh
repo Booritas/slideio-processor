@@ -85,7 +85,13 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$root"
 
 # Native tools (cmake, conan, python) on Windows need Windows paths, not /d/... ones.
-native() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else printf '%s\n' "$1"; fi; }
+# Git for Windows' own cygpath first: an Anaconda cygpath earlier on PATH maps /d/... under
+# its Library directory and makes CMake look for the toolchain file where nothing is.
+native() {
+    if [[ -x /usr/bin/cygpath ]]; then /usr/bin/cygpath -m "$1"
+    elif command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"
+    else printf '%s\n' "$1"; fi
+}
 
 # --- Tools -------------------------------------------------------------------
 
