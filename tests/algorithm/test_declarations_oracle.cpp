@@ -350,6 +350,29 @@ TEST(DeclarationsOracle, RequiredKeysAreRefusedWhenAbsent) {
     EXPECT_GT(checked, 0) << "no built-in declares a required parameter; segment.expand_cells has three";
 }
 
+// A client may send every declared default, so the parser must accept them all together.
+TEST(DeclarationsOracle, FilledDefaultsAreAccepted) {
+    registerBuiltinOperations();
+    int32_t checked = 0;
+    for (const std::string& name : ts::builtinNames()) {
+        const Subject subject = builtinSubject(name);
+        // Nothing to fill in; EveryBuiltinDeclaresWhatItReads reports what is undeclared.
+        if (subject.parameters.empty()) {
+            continue;
+        }
+        ++checked;
+        OperationParameters bag = requiredOnly(subject);
+        for (const ParameterDescriptor& parameter : subject.parameters) {
+            if (parameter.hasDefault()) {
+                setDefault(bag, parameter);
+            }
+        }
+        const Creation filled = createRecorded(subject, bag);
+        EXPECT_NE(filled.operation, nullptr) << name << " refuses its declared defaults: " << filled.refusal;
+    }
+    EXPECT_GT(checked, 0) << "no built-in declares a parameter";
+}
+
 TEST(DeclarationsOracle, OracleUnionsKeysOverEnumValues) {
     // Made here: creating it inside the parser would record its own reads.
     const OperationPtr operation =

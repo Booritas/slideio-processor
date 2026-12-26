@@ -42,14 +42,16 @@ HistogramRange readHistogramRange(BagReader& bag, const OperationParameters& par
     const bool hasMinimum = hasKey(parameters, "histogramMinimum");
     const bool hasMaximum = hasKey(parameters, "histogramMaximum");
     const bool hasBinCount = hasKey(parameters, "binCount");
-    // The ends have no default: they are read only when given.
+    // None of the three has a default to declare: each is read only when given.
     if (bag.contains("histogramMinimum")) {
         range.minimum = bag.getDouble("histogramMinimum", 0.0);
     }
     if (bag.contains("histogramMaximum")) {
         range.maximum = bag.getDouble("histogramMaximum", 0.0);
     }
-    range.binCount = bag.getInt("binCount", range.binCount);
+    if (bag.contains("binCount")) {
+        range.binCount = bag.getInt("binCount", range.binCount);
+    }
     if (hasMinimum != hasMaximum) {
         bag.throwBadValue(hasMinimum ? "histogramMaximum" : "histogramMinimum",
                           "must be given together with the other end of the histogram range");

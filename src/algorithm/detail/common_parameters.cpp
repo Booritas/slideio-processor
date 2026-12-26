@@ -23,10 +23,9 @@ void appendHistogramRange(std::vector<ParameterDescriptor>& parameters) {
     parameters.push_back(ParameterDescriptor::real("histogramMaximum")
                              .description("Upper end of the histogram range, above histogramMinimum"));
     parameters.push_back(ParameterDescriptor::integer("binCount")
-                             .defaultInt(HistogramRange{}.binCount)
                              .minimum(static_cast<double>(kMinimumBinCount))
                              .maximum(static_cast<double>(kMaximumBinCount))
-                             .description("Number of bins of the histogram range; given only with a range"));
+                             .description("Number of bins of the histogram range, given only with a range; absent: 256"));
 }
 
 } // namespace slideio::processor::detail
