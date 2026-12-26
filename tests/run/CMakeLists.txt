@@ -9,9 +9,10 @@ add_executable(slideio_processor_run_tests
     test_pipeline_file.cpp
     test_slide_run.cpp
     test_workspace_export.cpp
+    test_workspace_summary.cpp
 )
 target_link_libraries(slideio_processor_run_tests PRIVATE
-    slideio-processor-engine slideio_processor_algorithm_test_support TIFF::TIFF GTest::gtest_main)
+    slideio-processor-engine slideio_processor_algorithm_test_support rapidjson TIFF::TIFF GTest::gtest_main)
 target_include_directories(slideio_processor_run_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/src
     ${PROJECT_SOURCE_DIR}/tests)
@@ -32,6 +33,7 @@ add_library(run_headers_are_opencv_free OBJECT
     header_check/check_slide_run.cpp
     header_check/check_slide_run_result.cpp
     header_check/check_workspace_export.cpp
+    header_check/check_workspace_summary.cpp
 )
 file(GLOB RUN_PUBLIC_HEADERS RELATIVE "${PROJECT_SOURCE_DIR}/include/slideio/processor/run"
     CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/include/slideio/processor/run/*.hpp")

@@ -94,6 +94,9 @@ TEST_F(RasterRegistryTest, DeclareAndReadBack) {
     EXPECT_EQ(R.at(1), anchors);
     EXPECT_EQ(R.planeType(anchors), DataType::Int64);
     EXPECT_EQ(R.planeCount(anchors), 3);
+    EXPECT_EQ(R.compression(anchors), RasterCompression::Lzw);
+    EXPECT_EQ(R.compression(p), RasterCompression::Deflate);
+    EXPECT_THROW(R.compression(RasterId(9)), InvalidArgumentError);
 }
 
 TEST_F(RasterRegistryTest, DeclarationIsValidated) {

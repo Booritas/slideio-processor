@@ -290,6 +290,14 @@ public:
      */
     int32_t planeCount(RasterId raster) const;
     /**
+     * @brief Returns the declared compression of a raster.
+     * @param raster The raster.
+     * @return The compression.
+     * @throws InvalidArgumentError When the raster is unknown.
+     * @throws IoError When the store is closed, or when SQLite fails.
+     */
+    RasterCompression compression(RasterId raster) const;
+    /**
      * @brief Tells whether a raster is declared.
      * @param raster The raster.
      * @return True when declared; false for an unknown raster, a closed store or a

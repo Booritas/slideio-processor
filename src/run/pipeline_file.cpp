@@ -584,8 +584,7 @@ PipelineFile PipelineFile::fromWorkspace(Workspace& workspace) {
     RasterRegistry& rasters = workspace.store()->rasters();
     for (int32_t i = 0; i < rasters.count(); ++i) {
         const RasterId id = rasters.at(i);
-        // The registry cannot report a raster's compression, so none is written: the default
-        // applies when the file is loaded.
+        // A raster's compression is not carried over: the default applies when the file is loaded.
         impl.addRaster(RasterDeclaration(rasters.name(id), rasters.planeType(id), rasters.planeCount(id)));
     }
     StageRegistry& stages = workspace.stages();

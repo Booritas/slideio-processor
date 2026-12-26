@@ -274,6 +274,10 @@ int32_t RasterRegistry::planeCount(RasterId raster) const {
     return impl_->withRow("RasterRegistry::planeCount", raster, [](const Impl::Row& row) { return row.planeCount; });
 }
 
+RasterCompression RasterRegistry::compression(RasterId raster) const {
+    return impl_->withRow("RasterRegistry::compression", raster, [](const Impl::Row& row) { return row.compression; });
+}
+
 bool RasterRegistry::exists(RasterId raster) const noexcept {
     return impl_->readOr("RasterRegistry::exists", raster, false, [](const Impl::Row&) { return true; });
 }
