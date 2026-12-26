@@ -6,6 +6,7 @@ add_library(slideio-processor-pipeline OBJECT
     operation_context.cpp
     operation_catalog.cpp
     operation_parameters.cpp
+    parameter_descriptor.cpp
     pipeline.cpp
     pipeline_spec.cpp
     reduction.cpp

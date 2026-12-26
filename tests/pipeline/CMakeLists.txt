@@ -47,6 +47,7 @@ add_executable(slideio_processor_pipeline_tests
     test_operation.cpp
     test_operation_catalog.cpp
     test_operation_parameters.cpp
+    test_parameter_descriptor.cpp
     test_pipeline_spec.cpp
     test_pipeline_validate.cpp
     test_resolve_for_run.cpp
@@ -110,6 +111,7 @@ add_library(pipeline_headers_are_opencv_free OBJECT
     header_check/check_operation.cpp
     header_check/check_operation_catalog.cpp
     header_check/check_operation_parameters.cpp
+    header_check/check_parameter_descriptor.cpp
     header_check/check_pipeline.cpp
     header_check/check_pipeline_all.cpp
     header_check/check_pipeline_spec.cpp

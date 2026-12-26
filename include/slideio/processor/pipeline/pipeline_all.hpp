@@ -7,7 +7,8 @@
  *
  * Including this file is equivalent to including each header under
  * slideio/processor/pipeline/ individually: export.hpp, backend.hpp,
- * block_chain.hpp, operation.hpp, operation_parameters.hpp, operation_catalog.hpp,
+ * block_chain.hpp, operation.hpp, operation_parameters.hpp, parameter_descriptor.hpp,
+ * operation_catalog.hpp,
  * pipeline_spec.hpp, tile_grid.hpp, reduction.hpp, standard_measurements.hpp,
  * seam_merger.hpp, executor.hpp and pipeline.hpp. The name pipeline.hpp
  * belongs to the Pipeline class, so the umbrella is pipeline_all.hpp.
@@ -25,6 +26,7 @@
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/pipeline/reduction.hpp>
