@@ -1,9 +1,10 @@
 // Requirements: UR-RES-12
 // Store format v1 is frozen (ruling S53), and this library no longer writes it: a fresh store
-// is version 2, so the v1 generator is gone and the v1 fixtures can never be regenerated. The
+// is version 3, so the v1 generator is gone and the v1 fixtures can never be regenerated. The
 // checked-in golden store, written by v1, must still match the v1 schema snapshot and open
 // read-only without being changed, reading back its content. A writable open migrates it to
-// version 2; test_store_format_v2.cpp tests that, with this golden store as its input. Only a
+// version 3; test_store_format_v2.cpp and test_store_format_v3.cpp test that, with this golden
+// store as their input. Only a
 // SQLite upgrade could change the snapshot's three rtree shadow-table sql lines
 // (object_rtree_node, _parent and _rowid), and the golden store was written by the SQLite of
 // its day, so the snapshot stays as it is.

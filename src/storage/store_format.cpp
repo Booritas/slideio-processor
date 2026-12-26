@@ -3,7 +3,7 @@
 namespace slideio::processor {
 
 int32_t storeFormatVersion() noexcept {
-    return 2;
+    return 3;
 }
 
 }  // namespace slideio::processor

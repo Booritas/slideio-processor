@@ -1,4 +1,4 @@
-// Requirements: UR-RES-12
+// Requirements: UR-RES-12, UR-EXE-10
 #include "storage/store_format_golden.hpp"
 
 #include "common/temp_path.hpp"
@@ -31,6 +31,10 @@ constexpr const char* kScoreName = "ki67_score";
 constexpr double kScore = 0.75;
 // The V2 addition: a stage marked stale, so its stale-since time is set.
 constexpr const char* kStaleStageName = "review";
+// The V3 addition: a cancelled stage with an outcome and counters.
+constexpr const char* kCancelledStageName = "refine";
+constexpr const char* kOutcome = "cancelled";
+constexpr const char* kCounters = R"({"objectsWritten":3})";
 
 Polygon square(int64_t x, int64_t y, int64_t side) {
     const Point64 points[] = {{x, y}, {x + side, y}, {x + side, y + side}, {x, y + side}};
@@ -235,9 +239,14 @@ void writeGoldenStore(const std::filesystem::path& path) {
 
     layers.dropPrimitive(superpixels);
 
-    // The V2 addition. Neither call appends an event, so the journal is V1's.
+    // The V2 addition. Neither call appends an event.
     const StageId review = stages.declare(kStaleStageName, "{}");
     stages.setStale(review, true);
+
+    // The V3 addition, which appends one event per set call.
+    const StageId refine = stages.declare(kCancelledStageName, "{}");
+    stages.setStatus(refine, StageStatus::Cancelled, kOutcome);
+    stages.setCounters(refine, kCounters);
     store->close();
 }
 
@@ -266,7 +275,7 @@ void expectGoldenContent(Store& store, int32_t formatVersion, GoldenContent cont
     EXPECT_EQ(vocabulary.origin(ki67), LabelOrigin::WorkspaceLocal);
 
     StageStateReader& stages = store.stageStates();
-    EXPECT_EQ(stages.count(), content == GoldenContent::V2 ? 4 : 3);
+    EXPECT_EQ(stages.count(), content == GoldenContent::V1 ? 3 : content == GoldenContent::V2 ? 4 : 5);
     const StageId seg = mustFind<StageStateReader, StageId>(stages, "seg");
     const StageId prob = mustFind<StageStateReader, StageId>(stages, "prob");
     const StageId classify = mustFind<StageStateReader, StageId>(stages, "classify");
@@ -274,15 +283,29 @@ void expectGoldenContent(Store& store, int32_t formatVersion, GoldenContent cont
         EXPECT_EQ(stages.status(stage), StageStatus::Complete);
         EXPECT_FALSE(stages.isStale(stage));
         EXPECT_EQ(stages.staleSinceUnixMs(stage), 0);
+        EXPECT_STREQ(stages.outcome(stage), "");
+        EXPECT_STREQ(stages.counters(stage), "");
     }
-    if (content == GoldenContent::V2) {
+    if (content != GoldenContent::V1) {
         const StageId review = mustFind<StageStateReader, StageId>(stages, kStaleStageName);
         EXPECT_EQ(stages.status(review), StageStatus::Pending);
         EXPECT_TRUE(stages.isStale(review));
         EXPECT_GT(stages.staleSinceUnixMs(review), 0);
+        EXPECT_STREQ(stages.outcome(review), "");
+        EXPECT_STREQ(stages.counters(review), "");
     } else {
         StageId review;
         EXPECT_FALSE(stages.find(kStaleStageName, review));
+    }
+    if (content == GoldenContent::V3) {
+        const StageId refine = mustFind<StageStateReader, StageId>(stages, kCancelledStageName);
+        EXPECT_EQ(stages.status(refine), StageStatus::Cancelled);
+        EXPECT_STREQ(stages.outcome(refine), kOutcome);
+        EXPECT_STREQ(stages.counters(refine), kCounters);
+        EXPECT_EQ(stages.completedAtUnixMs(refine), 0);
+    } else {
+        StageId refine;
+        EXPECT_FALSE(stages.find(kCancelledStageName, refine));
     }
 
     // Objects: ten cells, one of which round-trips its area.
@@ -315,16 +338,17 @@ void expectGoldenContent(Store& store, int32_t formatVersion, GoldenContent cont
     EXPECT_EQ(score.value(), kScore);
     EXPECT_EQ(score.unit(), MeasurementUnit::Dimensionless);
 
-    // The journal, in order; the same for both contents.
+    // The journal, in order; V3 adds the two events of its cancelled stage.
     std::vector<EventKind> kinds;
     EventCursorPtr cursor = store.events().subscribe(EventJournal::kFromBeginning);
     while (cursor->next(0)) kinds.push_back(cursor->current().kind());
-    const std::vector<EventKind> expected = {
+    std::vector<EventKind> expected = {
         EventKind::LayerDeclared,     EventKind::LayerDeclared,     EventKind::LayerDeclared,
         EventKind::LabelAdded,        EventKind::ObjectsAdded,      EventKind::ObjectsAdded,
         EventKind::ObjectsAdded,      EventKind::StageStateChanged, EventKind::RasterDeclared,
         EventKind::RasterWritten,     EventKind::StageStateChanged, EventKind::EdgesAsserted,
         EventKind::ObjectsAnnotated,  EventKind::StageStateChanged, EventKind::LayerDropped};
+    if (content == GoldenContent::V3) expected.insert(expected.end(), 2, EventKind::StageStateChanged);
     EXPECT_EQ(kinds, expected);
 
     // The raster, published by prob, reads x + y at a known level-1 pixel.

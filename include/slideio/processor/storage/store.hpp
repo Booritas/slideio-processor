@@ -68,11 +68,11 @@ public:
     /**
      * @brief Opens or creates a store.
      *
-     * The store's format version is read before anything else. Versions 1 and 2
+     * The store's format version is read before anything else. Versions 1 to 3
      * (storeFormatVersion()) are accepted, and a store of any other version is refused
-     * rather than misread. A ReadWrite open of a version 1 store migrates it to version 2
-     * in place, in one durable transaction, before the store is returned; a ReadOnly open
-     * leaves it at version 1.
+     * rather than misread. A ReadWrite open of a version 1 or 2 store migrates it to
+     * version 3 in place, in one durable transaction per version, before the store is
+     * returned; a ReadOnly open leaves it at its version.
      * @param path UTF-8 path of the store file.
      * @param mode CreateNew creates the file, which must not exist. ReadWrite and
      * ReadOnly open an existing file; ReadWrite takes the exclusive writer lock,
@@ -85,10 +85,10 @@ public:
      * ReadOnly finds it missing (the message names the store by its role and its
      * path); when another handle, in this process or another, holds the writer lock
      * (the message says so and, where it is known, "process <pid>"); when the migration of a version 1
-     * store fails, which leaves the file at version 1; or when SQLite fails (the cause
+     * or 2 store fails, which leaves the file at the last version it reached; or when SQLite fails (the cause
      * is SQLite's message).
      * @throws StoreFormatError When the file is not a store (storeVersion() 0) or has
-     * a format version other than 1 or storeFormatVersion(); the message names both
+     * a format version other than 1, 2 or storeFormatVersion(); the message names the
      * versions.
      * @throws std::bad_alloc When memory is exhausted.
      */
@@ -107,8 +107,8 @@ public:
     const char* path() const noexcept;
     /**
      * @brief Returns the store's format version.
-     * @return The version of the file as opened: storeFormatVersion() (2), including
-     * for a version 1 store a writable open has migrated; 1 for a version 1 store opened
+     * @return The version of the file as opened: storeFormatVersion() (3), including
+     * for an older store a writable open has migrated; 1 or 2 for an older store opened
      * ReadOnly. Answers after close().
      * @throws Nothing.
      */

@@ -467,20 +467,20 @@ TEST(WorkspacePixelSize, ClearRefusedWhileRunning) {
 TEST(WorkspacePixelSize, StoreFormatUnchanged) {
     {
         // The override is a meta row, never a table or column: a store holding one is still
-        // format version 2.
+        // format version 3.
         const Prepared t;
         WorkspacePtr ws = t.create(0.25);
-        EXPECT_EQ(ws->store()->formatVersion(), 2);
+        EXPECT_EQ(ws->store()->formatVersion(), 3);
     }
-    // A new store without an override matches the frozen v2 snapshot (its meta key list
+    // A new store without an override matches the frozen v3 snapshot (its meta key list
     // included, so the key is added only when an override is stored).
     const Prepared t;
     WorkspacePtr ws = t.create();
-    EXPECT_EQ(ws->store()->formatVersion(), 2);
+    EXPECT_EQ(ws->store()->formatVersion(), 3);
     golden::expectSchemaMatchesSnapshot(
-        golden::schemaDump(fs::path(ws->store()->path())), "store-v2.schema.sql",
-        "store-v2.schema.pixel-size.actual.sql",
-        "store format v2 is frozen: the pixel-size override must not change the schema", golden::SchemaLines::All);
+        golden::schemaDump(fs::path(ws->store()->path())), "store-v3.schema.sql",
+        "store-v3.schema.pixel-size.actual.sql",
+        "store format v3 is frozen: the pixel-size override must not change the schema", golden::SchemaLines::All);
 }
 
 TEST(WorkspacePixelSize, StoreMethodsStoreReadAndClear) {

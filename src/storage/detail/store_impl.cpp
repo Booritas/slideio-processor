@@ -198,9 +198,14 @@ void StoreImpl::openExisting() {
     writerLock_ = WriterLock::acquire(path_);
     configureWriteConnection();
     if (formatVersion_ == 1) migrateFromVersion1();
+    if (formatVersion_ == 2) migrateFromVersion2();
 }
 
-void StoreImpl::migrateFromVersion1() {
+void StoreImpl::migrateFromVersion1() { runMigration(1, 2, migrateSchemaFromVersion1); }
+
+void StoreImpl::migrateFromVersion2() { runMigration(2, 3, migrateSchemaFromVersion2); }
+
+void StoreImpl::runMigration(int32_t from, int32_t to, bool (*migrate)(sqlite3*)) {
     constexpr const char* kOperation = "Store::open";
     try {
         // No other handle can reach the store yet: the write mutex is not needed.
@@ -209,7 +214,7 @@ void StoreImpl::migrateFromVersion1() {
         try {
             // Re-reads the version under the lock: a store upgraded since it was read above
             // is left unchanged, and the empty transaction commits.
-            migrateSchemaFromVersion1(writeConnection_.get());
+            migrate(writeConnection_.get());
             commitWrite(kOperation);
         } catch (...) {
             rollbackWrite();
@@ -218,14 +223,14 @@ void StoreImpl::migrateFromVersion1() {
     } catch (const std::bad_alloc&) {
         throw;
     } catch (const std::exception& e) {
-        // The transaction rolled back: the file is still version 1. The connection and the
+        // The transaction rolled back: the file is still version `from`. The connection and the
         // writer lock are released as the constructor unwinds.
-        throwIo(withPath("Store::open: cannot upgrade the store from store format version 1 to " +
-                             std::to_string(storeFormatVersion()),
+        throwIo(withPath("Store::open: cannot upgrade the store from store format version " +
+                             std::to_string(from) + " to " + std::to_string(to),
                          path_),
                 detail::diagnosticText(e).c_str());
     }
-    formatVersion_ = storeFormatVersion();
+    formatVersion_ = to;
 }
 
 WriterLock lockForCreateNew(const std::string& path) {
@@ -297,7 +302,7 @@ int32_t StoreImpl::readFormatVersion(sqlite3* db) const {
         // Not a SQLite database, or one without a meta table.
         const std::string message =
             withPath("Store::open: the file is not a slideio-processor store (store format version 0; this library "
-                     "reads version " + std::to_string(library) + " and upgrades version 1)",
+                     "reads version " + std::to_string(library) + " and upgrades versions 1 and 2)",
                      path_);
         ErrorContext context;
         context.cause = sqlite3_errmsg(db);
@@ -308,11 +313,11 @@ int32_t StoreImpl::readFormatVersion(sqlite3* db) const {
     const std::optional<int64_t> stored = metaInt64(db, kMetaFormatVersion);
     const int32_t version =
         stored && *stored > 0 && *stored <= INT32_MAX ? static_cast<int32_t>(*stored) : 0;
-    // Version 1 is read as it is, and upgraded by a writable open (migrateFromVersion1).
-    if (version != library && version != 1) {
+    // Versions 1 and 2 are read as they are, and upgraded by a writable open (openExisting).
+    if (version < 1 || version > library) {
         const std::string message = withPath("Store::open: the file has store format version " +
                                                  std::to_string(version) + "; this library reads version " +
-                                                 std::to_string(library) + " and upgrades version 1",
+                                                 std::to_string(library) + " and upgrades versions 1 and 2",
                                              path_);
         throw StoreFormatError(message.c_str(), version, library);
     }

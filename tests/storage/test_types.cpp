@@ -1,4 +1,4 @@
-// Requirements: UR-RES-12, UR-BLD-5
+// Requirements: UR-RES-12, UR-BLD-5, UR-EXE-10
 #include <slideio/processor/storage/store_format.hpp>
 #include <slideio/processor/storage/types.hpp>
 
@@ -11,12 +11,13 @@ TEST(StorageTypes, EnumeratorValuesArePinned) {  // persisted: never renumber
     EXPECT_EQ(static_cast<int32_t>(OpenMode::CreateNew), 2);
     EXPECT_EQ(static_cast<int32_t>(LabelOrigin::ImportRegistered), 2);
     EXPECT_EQ(static_cast<int32_t>(StageStatus::Failed), 3);
+    EXPECT_EQ(static_cast<int32_t>(StageStatus::Cancelled), 4);
     EXPECT_EQ(static_cast<int32_t>(EventKind::LayerDeclared), 0);
     EXPECT_EQ(static_cast<int32_t>(EventKind::RasterDropped), 10);
 }
 
-TEST(StorageTypes, StoreFormatVersionIsTwo) {
-    EXPECT_EQ(storeFormatVersion(), 2);
+TEST(StorageTypes, StoreFormatVersionIsThree) {
+    EXPECT_EQ(storeFormatVersion(), 3);
 }
 
 TEST(StorageTypes, SqliteHasRtree) {  // UR-BLD-5

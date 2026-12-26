@@ -1,12 +1,12 @@
 // Requirements: UR-RES-12
-// Store format v2 (SDS 03 §3.12): v1 plus stages.stale_since_ms. Frozen as v1 is (ruling
-// S53): a fresh store's schema must match the checked-in snapshot, and the checked-in golden
-// store, written by v2, must still open and read back its content. A v1 store opened writable
-// is migrated, and then has the schema of a fresh v2 store, apart from the three rtree
-// shadow-table sql lines (object_rtree_node, _parent and _rowid), which it keeps as the
-// v1 golden store's SQLite wrote them, so that comparison skips them. The disabled generator
-// writes the v2 fixtures; never run it once they are checked in. Only a SQLite upgrade may
-// change the snapshot, and only those three lines; regenerate the snapshot then, deliberately.
+// Store format v2 (SDS 03 §3.12): v1 plus stages.stale_since_ms. It is frozen (ruling S53), and
+// this library no longer writes it: a fresh store is version 3, so the v2 generator is gone and
+// the v2 fixtures can never be regenerated. The checked-in golden store, written by v2, must
+// still match the v2 schema snapshot and open read-only without being changed, reading back its
+// content. The version 1 to 2 migration step is tested here against that snapshot, apart from
+// the three rtree shadow-table sql lines (object_rtree_node, _parent and _rowid), which a
+// migrated store keeps as the v1 golden store's SQLite wrote them. A writable open goes on to
+// version 3; test_store_format_v3.cpp tests that, with this golden store as its input.
 #include "common/raw_sqlite.hpp"
 #include "storage/detail/schema.hpp"
 #include "storage/store_format_golden.hpp"
@@ -30,17 +30,33 @@ namespace {
 constexpr const char* kSchemaFile = "store-v2.schema.sql";
 constexpr const char* kSchemaActualFile = "store-v2.schema.actual.sql";
 constexpr const char* kMigratedActualFile = "store-v2.schema.migrated.actual.sql";
+constexpr const char* kMigratedTwiceActualFile = "store-v2.schema.migrated-twice.actual.sql";
 constexpr const char* kGoldenFile = "store-v2.golden.store";
 constexpr const char* kV1GoldenFile = "store-v1.golden.store";
 constexpr const char* kFrozenMessage =
-    "store format v2 is frozen: a schema change needs format_version 3 and a migration (SDS 03 §3.12)";
+    "store format v2 is frozen: the v2 golden store no longer matches its snapshot (SDS 03 §3.12)";
 constexpr const char* kMigratedMessage =
-    "a migrated v1 store differs from a fresh v2 store: the migration and the v2 DDL disagree (SDS 03 §3.12)";
+    "a v1 store migrated to version 2 no longer matches the v2 snapshot (SDS 03 §3.12)";
+
+// Runs the version 1 to 2 step alone on the store at `path`: Store::open would go on to version 3.
+bool migrateToVersion2(const std::filesystem::path& path) {
+    sqlite3* db = nullptr;
+    EXPECT_EQ(sqlite3_open_v2(path.u8string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
+    EXPECT_EQ(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
+    const bool upgraded = detail::migrateSchemaFromVersion1(db);
+    EXPECT_EQ(sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr), SQLITE_OK);
+    sqlite3_close(db);
+    return upgraded;
+}
 
 }  // namespace
 
 TEST(StoreFormatV2, SchemaMatchesTheFrozenSnapshot) {
-    expectSchemaMatchesSnapshot(freshSchemaDump(), kSchemaFile, kSchemaActualFile, kFrozenMessage);
+    // Dumped from a copy: even a read-only SQLite open may leave -wal and -shm beside the file.
+    TempDirGuard dir("golden_v2_schema");
+    const std::filesystem::path copy = dir.path() / kGoldenFile;
+    copyStore(dataDir() / kGoldenFile, copy);
+    expectSchemaMatchesSnapshot(schemaDump(copy), kSchemaFile, kSchemaActualFile, kFrozenMessage);
 }
 
 TEST(StoreFormatV2, MigratedV1SchemaMatchesTheV2Snapshot) {
@@ -48,16 +64,11 @@ TEST(StoreFormatV2, MigratedV1SchemaMatchesTheV2Snapshot) {
     const std::filesystem::path copy = dir.path() / kV1GoldenFile;
     copyStore(dataDir() / kV1GoldenFile, copy);
 
-    StorePtr store = Store::open(copy.u8string().c_str(), OpenMode::ReadWrite, Configuration());
-    EXPECT_EQ(store->formatVersion(), 2);
-    expectGoldenContent(*store, 2, GoldenContent::V1);  // every staleSinceUnixMs is 0
-    store->close();
-    store.reset();
-
+    EXPECT_TRUE(migrateToVersion2(copy));
     expectSchemaMatchesSnapshot(schemaDump(copy), kSchemaFile, kMigratedActualFile, kMigratedMessage,
                                 SchemaLines::WithoutRtreeShadowTables);
     StorePtr reader = Store::open(copy.u8string().c_str(), OpenMode::ReadOnly, Configuration());
-    EXPECT_EQ(reader->formatVersion(), 2);
+    expectGoldenContent(*reader, 2, GoldenContent::V1);  // every staleSinceUnixMs is 0
     reader->close();
 }
 
@@ -78,8 +89,7 @@ TEST(StoreFormatV2, FailedMigrationLeavesVersionOne) {
     // With the obstacle gone, the lock is free and the migration runs.
     rawExec(copy, "ALTER TABLE stages DROP COLUMN stale_since_ms");
     StorePtr store = Store::open(copy.u8string().c_str(), OpenMode::ReadWrite, Configuration());
-    EXPECT_EQ(store->formatVersion(), 2);
-    expectGoldenContent(*store, 2, GoldenContent::V1);
+    expectGoldenContent(*store, 3, GoldenContent::V1);
     store->close();
 }
 
@@ -92,22 +102,14 @@ TEST(StoreFormatV2, MigrationOfAnUpgradedStoreChangesNothing) {
     const std::filesystem::path copy = dir.path() / kV1GoldenFile;
     copyStore(dataDir() / kV1GoldenFile, copy);
 
-    sqlite3* db = nullptr;
-    ASSERT_EQ(sqlite3_open_v2(copy.u8string().c_str(), &db, SQLITE_OPEN_READWRITE, nullptr), SQLITE_OK);
-    for (const bool expectUpgrade : {true, false}) {
-        SCOPED_TRACE(expectUpgrade ? "first run" : "second run");
-        ASSERT_EQ(sqlite3_exec(db, "BEGIN IMMEDIATE", nullptr, nullptr, nullptr), SQLITE_OK);
-        EXPECT_EQ(detail::migrateSchemaFromVersion1(db), expectUpgrade);
-        ASSERT_EQ(sqlite3_exec(db, "COMMIT", nullptr, nullptr, nullptr), SQLITE_OK);
-    }
-    sqlite3_close(db);
+    EXPECT_TRUE(migrateToVersion2(copy));
+    EXPECT_FALSE(migrateToVersion2(copy));
 
-    expectSchemaMatchesSnapshot(schemaDump(copy), kSchemaFile, kMigratedActualFile, kMigratedMessage,
+    expectSchemaMatchesSnapshot(schemaDump(copy), kSchemaFile, kMigratedTwiceActualFile, kMigratedMessage,
                                 SchemaLines::WithoutRtreeShadowTables);
-    StorePtr store = Store::open(copy.u8string().c_str(), OpenMode::ReadWrite, Configuration());
-    EXPECT_EQ(store->formatVersion(), 2);
-    expectGoldenContent(*store, 2, GoldenContent::V1);
-    store->close();
+    StorePtr reader = Store::open(copy.u8string().c_str(), OpenMode::ReadOnly, Configuration());
+    expectGoldenContent(*reader, 2, GoldenContent::V1);
+    reader->close();
 }
 
 // A handle that opened a version 1 store read-only keeps reading it as version 1 while a
@@ -123,7 +125,7 @@ TEST(StoreFormatV2, ReadOnlyV1HandleOutlivesAMigration) {
     EXPECT_EQ(reader->stageStates().staleSinceUnixMs(seg), 0);
 
     StorePtr writer = Store::open(copy.u8string().c_str(), OpenMode::ReadWrite, Configuration());
-    EXPECT_EQ(writer->formatVersion(), 2);
+    EXPECT_EQ(writer->formatVersion(), 3);
     writer->close();
     writer.reset();
 
@@ -140,26 +142,11 @@ TEST(StoreFormatV2, GoldenStoreStillOpens) {
     const std::filesystem::path copy = dir.path() / kGoldenFile;
     copyStore(golden, copy);
 
-    for (OpenMode mode : {OpenMode::ReadOnly, OpenMode::ReadWrite}) {
-        SCOPED_TRACE(mode == OpenMode::ReadOnly ? "ReadOnly" : "ReadWrite");
-        StorePtr store = Store::open(copy.u8string().c_str(), mode, Configuration());
-        expectGoldenContent(*store, 2, GoldenContent::V2);
-        store->close();
-    }
-}
-
-// Writes both v2 fixtures into SLIDEIO_PROCESSOR_TEST_DATA_DIR. Never run it once they are
-// checked in (see the top of this file); a version 3 writes store-v3.* fixtures of its own.
-// Run: --gtest_also_run_disabled_tests --gtest_filter=StoreFormatV2.DISABLED_GenerateFixtures
-TEST(StoreFormatV2, DISABLED_GenerateFixtures) {
-    writeFile(dataDir() / kSchemaFile, freshSchemaDump());
-
-    // Built in a temp directory and copied, so neither -wal, -shm nor -writer.lock reaches
-    // the data directory.
-    TempDirGuard dir("golden_v2_gen");
-    const std::filesystem::path built = dir.path() / kGoldenFile;
-    writeGoldenStore(built);
-    const std::filesystem::path golden = dataDir() / kGoldenFile;
-    removeStoreFiles(golden);
-    copyStore(built, golden);
+    StorePtr store = Store::open(copy.u8string().c_str(), OpenMode::ReadOnly, Configuration());
+    expectGoldenContent(*store, 2, GoldenContent::V2);
+    store->close();
+    store.reset();
+    const std::string original = readFile(golden);
+    ASSERT_FALSE(original.empty());
+    EXPECT_TRUE(readFile(copy) == original) << "a read-only open changed the v2 store";
 }

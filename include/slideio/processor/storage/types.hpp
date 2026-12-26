@@ -45,7 +45,8 @@ enum class StageStatus : int32_t {
     Pending,    ///< Declared, not started.
     Running,    ///< In progress.
     Complete,   ///< Finished successfully.
-    Failed      ///< Finished unsuccessfully.
+    Failed,     ///< Finished unsuccessfully.
+    Cancelled   ///< Stopped by cancellation; blocks dependents and reruns like Failed.
 };
 
 /** @brief The kind of a record in the event journal. */

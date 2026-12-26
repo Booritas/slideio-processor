@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-STG-2, UR-OBS-5
+// Requirements: UR-STG-4, UR-STG-2, UR-OBS-5, UR-EXE-10
 #pragma once
 
 /**
@@ -25,13 +25,13 @@ class StoreImpl;
  *
  * Every member is one write transaction. Every member throws IoError on a closed or
  * ReadOnly store, and InvalidArgumentError for an unknown stage. A null configuration
- * is stored as "". A change of status appends a StageStateChanged event in the same
- * transaction.
+ * is stored as "". A change of status or of counters appends a StageStateChanged event
+ * in the same transaction.
  * @par Thread-safety
  * ThreadSafe: every member may be called from any thread with no external locking.
  * Writes are serialised.
  * @par Requirements
- * UR-STG-4, UR-STG-2, UR-OBS-5
+ * UR-STG-4, UR-STG-2, UR-OBS-5, UR-EXE-10
  */
 class SLIDEIO_PROCESSOR_DATA_EXPORTS StageStateWriter {
 public:
@@ -57,7 +57,8 @@ public:
      * @brief Sets the status of a stage and appends a StageStateChanged event.
      *
      * Entering Complete sets the completion time to now; no other transition changes
-     * it. The event is appended even when the status is unchanged.
+     * it. The event is appended even when the status is unchanged. Stores an empty
+     * outcome: it is setStatus(stage, status, "").
      * @param stage The stage.
      * @param status The new status.
      * @throws InvalidArgumentError When the stage is unknown or status is not a
@@ -65,6 +66,34 @@ public:
      * @throws IoError When the store is closed or read-only, or when SQLite fails.
      */
     void setStatus(StageId stage, StageStatus status);
+    /**
+     * @brief Sets the status of a stage and the text that says how it ended, together,
+     * and appends one StageStateChanged event.
+     *
+     * Otherwise as setStatus(StageId, StageStatus).
+     * @param stage The stage.
+     * @param status The new status.
+     * @param outcome UTF-8 text, such as why the stage failed; replaces the stored one.
+     * Null stores "". Read it with StageStateReader::outcome().
+     * @throws InvalidArgumentError When the stage is unknown or status is not a
+     * StageStatus.
+     * @throws IoError When the store is closed or read-only, or when SQLite fails.
+     * @throws std::bad_alloc When memory is exhausted.
+     */
+    void setStatus(StageId stage, StageStatus status, const char* outcome);
+    /**
+     * @brief Replaces the counters recorded for a stage and appends a StageStateChanged
+     * event with the stage's present status.
+     *
+     * No status change touches the counters. The text is stored as given, not parsed.
+     * @param stage The stage.
+     * @param countersJson The counters of the stage's run as one JSON object; null or ""
+     * clears them. Read them with StageStateReader::counters().
+     * @throws InvalidArgumentError When the stage is unknown.
+     * @throws IoError When the store is closed or read-only, or when SQLite fails.
+     * @throws std::bad_alloc When memory is exhausted.
+     */
+    void setCounters(StageId stage, const char* countersJson);
     /**
      * @brief Marks a stage stale or fresh. No event is appended.
      *
@@ -162,8 +191,8 @@ public:
      *   thread, and deadlocks against one held by the thread that calls it.
      * - Keep a batch short. It holds the write lock, so every other writer of the store
      *   waits for it.
-     * - A setStatus() in a batch posts its commit notification when the batch commits,
-     *   and never when it rolls back.
+     * - A setStatus() or setCounters() in a batch posts its commit notification when the
+     *   batch commits, and never when it rolls back.
      * - revision() counts every setStatus() and setStale() call, as it does outside a
      *   batch. It may therefore count a change that a rolled-back batch then discarded;
      *   it never misses a change that committed. Callers that key a cache on it
@@ -197,7 +226,7 @@ public:
 
         /**
          * @brief Commits every write of the batch at once, then posts the notification
-         * a setStatus() in it deferred.
+         * a setStatus() or setCounters() in it deferred.
          *
          * The batch has ended afterwards, whether or not the commit succeeded.
          * @throws InvalidArgumentError When the batch has already been committed, or when

@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-STG-2, UR-STG-10
+// Requirements: UR-STG-4, UR-STG-2, UR-STG-10, UR-EXE-10
 #pragma once
 
 /**
@@ -20,8 +20,8 @@ class StoreImpl;
 } // namespace detail
 
 /**
- * @brief Reads the state of the stages recorded in a store: status, staleness,
- * configuration, dependencies and the layers each stage wrote.
+ * @brief Reads the state of the stages recorded in a store: status, outcome, counters,
+ * staleness, configuration, dependencies and the layers each stage wrote.
  *
  * Declaring, running and invalidating stages belong to the workspace, which writes
  * through StageStateWriter; this reader lets an observer report "nuclei: complete,
@@ -31,7 +31,7 @@ class StoreImpl;
  * @par Thread-safety
  * ThreadSafe: every member may be called from any thread with no external locking.
  * @par Requirements
- * UR-STG-4, UR-STG-2, UR-STG-10
+ * UR-STG-4, UR-STG-2, UR-STG-10, UR-EXE-10
  */
 class SLIDEIO_PROCESSOR_DATA_EXPORTS StageStateReader {
 public:
@@ -124,6 +124,30 @@ public:
      * @throws IoError When the store is closed, or when SQLite fails.
      */
     int64_t staleSinceUnixMs(StageId stage) const;
+    /**
+     * @brief Returns the text recorded with a stage's status: how the stage ended.
+     * @param stage The stage.
+     * @return A null-terminated UTF-8 string, "" when none was recorded, and always on a
+     * store of format version 1 or 2 opened read-only.
+     * The pointer stays valid for as long as this reader lives and always holds the
+     * value read by this call, as configuration()'s does.
+     * @throws InvalidArgumentError When the stage is unknown.
+     * @throws IoError When the store is closed, or when SQLite fails.
+     * @throws std::bad_alloc When memory is exhausted.
+     */
+    const char* outcome(StageId stage) const;
+    /**
+     * @brief Returns the counters recorded for a stage, as one JSON object.
+     * @param stage The stage.
+     * @return A null-terminated UTF-8 string, "" when none were recorded, and always on a
+     * store of format version 1 or 2 opened read-only.
+     * The pointer stays valid for as long as this reader lives and always holds the
+     * value read by this call, as configuration()'s does.
+     * @throws InvalidArgumentError When the stage is unknown.
+     * @throws IoError When the store is closed, or when SQLite fails.
+     * @throws std::bad_alloc When memory is exhausted.
+     */
+    const char* counters(StageId stage) const;
 
     /**
      * @brief Returns the number of stages a stage depends on.

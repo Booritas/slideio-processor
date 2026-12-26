@@ -23,6 +23,15 @@ public:
         return pool.insert(std::move(text)).first->c_str();
     }
 
+    // The interned text of a stages column added by format version 3, `sql` selecting it. A
+    // store of an earlier version, opened read-only and so not migrated, lacks the column:
+    // every stage reads "" there.
+    const char* textSinceVersion3(const char* operation, StageId stage, const char* sql) {
+        return intern(readStage(operation, stage,
+                                store.formatVersion() < 3 ? "SELECT '' FROM stages WHERE id = ?" : sql,
+                                [](detail::Statement& s) { return s.columnText(0); }));
+    }
+
     [[noreturn]] static void throwUnknown(const char* operation, StageId stage) {
         const std::string message =
             std::string(operation) + ": there is no stage " + std::to_string(stage.value());
@@ -129,11 +138,19 @@ int64_t StageStateReader::completedAtUnixMs(StageId stage) const {
 
 int64_t StageStateReader::staleSinceUnixMs(StageId stage) const {
     // A version 1 store, opened read-only and so not migrated, has no stale_since_ms: every
-    // stage reads 0 there. Any other open store is version 2.
+    // stage reads 0 there. Any later version has the column.
     const char* sql = impl_->store.formatVersion() == 1 ? "SELECT 0 FROM stages WHERE id = ?"
                                                         : "SELECT stale_since_ms FROM stages WHERE id = ?";
     return impl_->readStage("StageStateReader::staleSinceUnixMs", stage, sql,
                             [](detail::Statement& s) { return s.columnInt64(0); });
+}
+
+const char* StageStateReader::outcome(StageId stage) const {
+    return impl_->textSinceVersion3("StageStateReader::outcome", stage, "SELECT outcome FROM stages WHERE id = ?");
+}
+
+const char* StageStateReader::counters(StageId stage) const {
+    return impl_->textSinceVersion3("StageStateReader::counters", stage, "SELECT counters FROM stages WHERE id = ?");
 }
 
 int32_t StageStateReader::dependencyCount(StageId stage) const {

@@ -1,6 +1,7 @@
-// Requirements: UR-STG-4, UR-STG-2, UR-OBS-5
+// Requirements: UR-STG-4, UR-STG-2, UR-OBS-5, UR-EXE-10
 #include "storage/detail/store_impl.hpp"
 #include "storage/store_fixture.hpp"
+#include "storage/store_format_golden.hpp"
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/storage/event_journal.hpp>
@@ -13,6 +14,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -211,6 +213,89 @@ TEST_F(StageState, StaleSinceIsSetOnceAndClearedWithTheFlag) {
     EXPECT_THROW(r.staleSinceUnixMs(StageId(99)), InvalidArgumentError);
 }
 
+TEST_F(StageState, StatusWithOutcomeAndCountersRoundTrip) {
+    StageStateWriter& w = store().stageStateWriter();
+    const StageStateReader& r = store().stageStates();
+    const StageId a = w.declare("nuclei", "");
+    const StageId b = w.declare("cells", "");
+    EXPECT_STREQ(r.outcome(a), "");
+    EXPECT_STREQ(r.counters(a), "");
+
+    w.setStatus(a, StageStatus::Cancelled, "cancelled");
+    w.setCounters(a, R"({"objectsWritten":3})");
+    EXPECT_EQ(r.status(a), StageStatus::Cancelled);
+    EXPECT_STREQ(r.outcome(a), "cancelled");
+    EXPECT_STREQ(r.counters(a), R"({"objectsWritten":3})");
+    EXPECT_EQ(r.completedAtUnixMs(a), 0);
+    EXPECT_STREQ(r.outcome(b), "");  // per stage
+    EXPECT_STREQ(r.counters(b), "");
+
+    w.setStatus(a, StageStatus::Failed, "disk full");
+    EXPECT_STREQ(r.outcome(a), "disk full");
+    w.setStatus(a, StageStatus::Failed, nullptr);
+    EXPECT_STREQ(r.outcome(a), "");
+
+    // The two-argument overload clears the outcome, and leaves the counters.
+    w.setStatus(a, StageStatus::Cancelled, "cancelled");
+    w.setStatus(a, StageStatus::Complete);
+    EXPECT_EQ(r.status(a), StageStatus::Complete);
+    EXPECT_GT(r.completedAtUnixMs(a), 0);
+    EXPECT_STREQ(r.outcome(a), "");
+    EXPECT_STREQ(r.counters(a), R"({"objectsWritten":3})");
+
+    w.setCounters(a, "");
+    EXPECT_STREQ(r.counters(a), "");
+    w.setCounters(a, "{}");
+    EXPECT_STREQ(r.counters(a), "{}");
+    w.setCounters(a, nullptr);
+    EXPECT_STREQ(r.counters(a), "");
+
+    EXPECT_THROW(w.setStatus(StageId(99), StageStatus::Failed, "x"), InvalidArgumentError);
+    EXPECT_THROW(w.setStatus(a, static_cast<StageStatus>(5), "x"), InvalidArgumentError);
+    EXPECT_THROW(w.setCounters(StageId(99), "{}"), InvalidArgumentError);
+    EXPECT_THROW(r.outcome(StageId(99)), InvalidArgumentError);
+    EXPECT_THROW(r.counters(StageId(99)), InvalidArgumentError);
+    EXPECT_STREQ(r.outcome(a), "");  // the failed calls changed nothing
+}
+
+// Both journal StageStateChanged; the event of setCounters carries the status as it is. Only
+// the status change advances revision(): staleness does not depend on counters.
+TEST_F(StageState, OutcomeAndCountersAreJournalled) {
+    StageStateWriter& w = store().stageStateWriter();
+    const StageId a = w.declare("nuclei", "");
+    EventCursorPtr cursor = store().events().subscribe(EventJournal::kFromBeginning);
+    w.setStatus(a, StageStatus::Cancelled, "cancelled");
+    EXPECT_EQ(w.revision(), 1u);
+    w.setCounters(a, "{}");
+    EXPECT_EQ(w.revision(), 1u);
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_TRUE(cursor->next(0));
+        EXPECT_EQ(cursor->current().kind(), EventKind::StageStateChanged);
+        EXPECT_EQ(cursor->current().stage(), a);
+        EXPECT_EQ(cursor->current().stageStatus(), StageStatus::Cancelled);
+    }
+    EXPECT_THROW(w.setCounters(StageId(99), "{}"), InvalidArgumentError);
+    EXPECT_FALSE(cursor->next(0));
+}
+
+// A version 2 store opened read-only is not migrated and has neither column.
+TEST_F(StageState, OutcomeAndCountersReadEmptyOnAnUnmigratedStore) {
+    golden::TempDirGuard dir("stage_state_v2");
+    const std::filesystem::path copy = dir.path() / "store-v2.golden.store";
+    golden::copyStore(golden::dataDir() / "store-v2.golden.store", copy);
+    StorePtr ro = Store::open(copy.u8string().c_str(), OpenMode::ReadOnly, config());
+    ASSERT_EQ(ro->formatVersion(), 2);
+    const StageStateReader& r = ro->stageStates();
+    ASSERT_GT(r.count(), 0);
+    for (int32_t i = 0; i < r.count(); ++i) {
+        EXPECT_STREQ(r.outcome(r.at(i)), "");
+        EXPECT_STREQ(r.counters(r.at(i)), "");
+    }
+    EXPECT_THROW(r.outcome(StageId(99)), InvalidArgumentError);  // still checked
+    EXPECT_THROW(r.counters(StageId(99)), InvalidArgumentError);
+    ro->close();
+}
+
 TEST_F(StageState, WrittenLayerValidation) {
     StageStateWriter& w = store().stageStateWriter();
     const StageStateReader& r = store().stageStates();
@@ -286,6 +371,8 @@ TEST_F(StageState, ReadOnlyAnswersAndRefusesWrites) {
 
     EXPECT_THROW(rw.declare("x", ""), IoError);
     EXPECT_THROW(rw.setStatus(a, StageStatus::Running), IoError);
+    EXPECT_THROW(rw.setStatus(a, StageStatus::Cancelled, "cancelled"), IoError);
+    EXPECT_THROW(rw.setCounters(a, "{}"), IoError);
     EXPECT_THROW(rw.setStale(a, false), IoError);
     EXPECT_THROW(rw.setConfiguration(a, ""), IoError);
     EXPECT_THROW(rw.addDependency(a, b), IoError);

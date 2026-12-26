@@ -26,6 +26,22 @@ int64_t nowMs() {
         .count();
 }
 
+// The status an existing stage has on the write connection.
+StageStatus storedStatus(sqlite3* db, StageId stage) {
+    detail::Statement select(db, "SELECT status FROM stages WHERE id = ?");
+    select.bindInt64(1, stage.value());
+    return select.step() ? static_cast<StageStatus>(select.columnInt64(0)) : StageStatus::Pending;
+}
+
+void appendStageStateChanged(sqlite3* db, StageId stage, StageStatus status) {
+    detail::EventRow event;
+    event.kind = EventKind::StageStateChanged;
+    event.stageId = stage.value();
+    event.hasStageStatus = true;
+    event.stageStatus = status;
+    detail::appendEvent(db, event);
+}
+
 } // namespace
 
 class StageStateWriter::Impl {
@@ -93,37 +109,49 @@ StageId StageStateWriter::declare(const char* name, const char* configurationJso
     });
 }
 
-void StageStateWriter::setStatus(StageId stage, StageStatus status) {
+void StageStateWriter::setStatus(StageId stage, StageStatus status) { setStatus(stage, status, ""); }
+
+void StageStateWriter::setStatus(StageId stage, StageStatus status, const char* outcome) {
     constexpr const char* kOperation = "StageStateWriter::setStatus";
-    bool appended = false;
     impl_->store.withWriteTransaction(kOperation, [&](sqlite3* db) {
         requireStage(db, kOperation, stage);
         const int32_t raw = static_cast<int32_t>(status);
-        if (raw < static_cast<int32_t>(StageStatus::Pending) || raw > static_cast<int32_t>(StageStatus::Failed)) {
+        if (raw < static_cast<int32_t>(StageStatus::Pending) || raw > static_cast<int32_t>(StageStatus::Cancelled)) {
             detail::throwInvalid(kOperation, "status " + std::to_string(raw) + " is not a StageStatus");
         }
+        const std::string text = outcome != nullptr ? outcome : "";
         if (status == StageStatus::Complete) {
-            detail::Statement update(db, "UPDATE stages SET status = ?, completed_at_ms = ? WHERE id = ?");
+            detail::Statement update(db,
+                                     "UPDATE stages SET status = ?, outcome = ?, completed_at_ms = ? WHERE id = ?");
             update.bindInt64(1, raw);
-            update.bindInt64(2, nowMs());
-            update.bindInt64(3, stage.value());
+            update.bindText(2, text);
+            update.bindInt64(3, nowMs());
+            update.bindInt64(4, stage.value());
             update.run();
         } else {
-            detail::Statement update(db, "UPDATE stages SET status = ? WHERE id = ?");
+            detail::Statement update(db, "UPDATE stages SET status = ?, outcome = ? WHERE id = ?");
             update.bindInt64(1, raw);
-            update.bindInt64(2, stage.value());
+            update.bindText(2, text);
+            update.bindInt64(3, stage.value());
             update.run();
         }
-        detail::EventRow event;
-        event.kind = EventKind::StageStateChanged;
-        event.stageId = stage.value();
-        event.hasStageStatus = true;
-        event.stageStatus = status;
-        detail::appendEvent(db, event);
-        appended = true;
+        appendStageStateChanged(db, stage, status);
     });
     impl_->revision.fetch_add(1);
-    if (appended) impl_->store.notifyCommitted();
+    impl_->store.notifyCommitted();
+}
+
+void StageStateWriter::setCounters(StageId stage, const char* countersJson) {
+    constexpr const char* kOperation = "StageStateWriter::setCounters";
+    impl_->store.withWriteTransaction(kOperation, [&](sqlite3* db) {
+        requireStage(db, kOperation, stage);
+        detail::Statement update(db, "UPDATE stages SET counters = ? WHERE id = ?");
+        update.bindText(1, countersJson != nullptr ? countersJson : "");
+        update.bindInt64(2, stage.value());
+        update.run();
+        appendStageStateChanged(db, stage, storedStatus(db, stage));
+    });
+    impl_->store.notifyCommitted();
 }
 
 void StageStateWriter::setStale(StageId stage, bool stale) {

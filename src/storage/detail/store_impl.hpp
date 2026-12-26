@@ -1,4 +1,4 @@
-// Requirements: UR-RES-12, UR-OBS-1, UR-RES-11
+// Requirements: UR-RES-12, UR-OBS-1, UR-RES-11, UR-EXE-10
 #pragma once
 
 // The shared core of an open store (rulings S2, S3, S4): its connections, the write
@@ -178,9 +178,10 @@ public:
     // Opens or creates the store per S2-S4. Throws InvalidArgumentError for a null or
     // empty path or an unknown mode; IoError when the path exists (CreateNew) or is
     // missing (otherwise), when the writer lock is held, or on a SQLite failure;
-    // StoreFormatError when the file is not a store of format version 1 or 2. A writable
-    // open of a version 1 store upgrades it to version 2 in one durable transaction
-    // (SDS 03 §3.12), and throws IoError, leaving it at version 1, when that fails.
+    // StoreFormatError when the file is not a store of format version 1, 2 or 3. A writable
+    // open of an older store upgrades it to version 3, one durable transaction per version
+    // (SDS 03 §3.12), and throws IoError when one fails, leaving the store at the version
+    // that transaction started from.
     StoreImpl(const char* path, OpenMode mode, const Configuration& configuration);
     StoreImpl(const StoreImpl&) = delete;
     StoreImpl& operator=(const StoreImpl&) = delete;
@@ -295,13 +296,18 @@ private:
     void openChangeSignal() noexcept;
     void openWriteConnection(int flags);
     void configureWriteConnection();
-    // Returns the stored format version, 1 or 2; throws StoreFormatError for any other.
+    // Returns the stored format version, 1, 2 or 3; throws StoreFormatError for any other.
     int32_t readFormatVersion(sqlite3* db) const;
     // Upgrades the version 1 store just opened for writing to version 2, durably, and sets
     // formatVersion_ to 2. The version was read before the writer lock was taken, so it
     // is read again inside the transaction; a store another writer has upgraded since is
     // left unchanged. Throws IoError, the transaction rolled back, when that fails.
     void migrateFromVersion1();
+    // The same for a version 2 store and version 3.
+    void migrateFromVersion2();
+    // Runs one migration step, `migrate`, in one durable transaction and sets formatVersion_
+    // to `to`. Throws IoError naming both versions, the transaction rolled back, when it fails.
+    void runMigration(int32_t from, int32_t to, bool (*migrate)(sqlite3*));
     // Raises the write connection to synchronous=FULL for one durable transaction, and
     // restores NORMAL when it ends; does nothing for any other. Caller holds writeMutex_
     // and is outside a transaction. The constructor throws IoError when the pragma

@@ -1,5 +1,5 @@
-// Requirements: UR-RES-12
-// Test-only: the store format fixtures (ruling S53) shared by the v1 and v2 tests. A schema
+// Requirements: UR-RES-12, UR-EXE-10
+// Test-only: the store format fixtures (ruling S53) shared by the v1, v2 and v3 tests. A schema
 // dump compared with a checked-in snapshot, and the golden content: written into a new store
 // by the generator, checked through every public read by the tests.
 #pragma once
@@ -61,11 +61,12 @@ private:
 };
 
 // Which golden content a store holds. V1 is what the v1 golden store was written with. V2 adds
-// one stage, "review", declared after the others and marked stale.
-enum class GoldenContent { V1, V2 };
+// one stage, "review", declared after the others and marked stale. V3 adds another, "refine",
+// Cancelled with an outcome and counters; every other stage's are empty.
+enum class GoldenContent { V1, V2, V3 };
 
-// Writes the V2 golden content into a new store at `path` and closes it. The library writes
-// only the current format, so there is no V1 writer: the v1 golden store is checked in.
+// Writes the V3 golden content into a new store at `path` and closes it. The library writes
+// only the current format, so V1 and V2 have no writer: their golden stores are checked in.
 void writeGoldenStore(const std::filesystem::path& path);
 
 // Checks `content` through every public read, and that the store reports `formatVersion`.

@@ -41,6 +41,8 @@ CREATE TABLE labels(
 -- stale_since_ms (version 2) is written as kAddStaleSinceColumn's ALTER TABLE leaves it in
 -- a migrated version 1 store, so both hold the same sqlite_master sql: SQLite inserts ", "
 -- and the column definition before the closing parenthesis. 0: not stale, or not known.
+-- outcome and counters (version 3) follow in the same form, as kAddOutcomeColumn and then
+-- kAddCountersColumn leave them in a migrated version 2 store. '': none recorded.
 CREATE TABLE stages(
     id                INTEGER PRIMARY KEY,
     name              TEXT    NOT NULL UNIQUE,
@@ -48,7 +50,7 @@ CREATE TABLE stages(
     stale             INTEGER NOT NULL DEFAULT 0,
     configuration     TEXT    NOT NULL DEFAULT '',
     completed_at_ms   INTEGER NOT NULL DEFAULT 0
-, stale_since_ms INTEGER NOT NULL DEFAULT 0);
+, stale_since_ms INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT '', counters TEXT NOT NULL DEFAULT '');
 
 CREATE TABLE stage_deps(
     stage_id      INTEGER NOT NULL REFERENCES stages(id),
@@ -167,9 +169,13 @@ CREATE TABLE events(
 );
 )sql";
 
-// The version 1 to 2 migration. kDdl's stages table ends with the text this leaves.
+// The version 1 to 2 migration. kDdl's stages table holds the text this leaves.
 constexpr const char* kAddStaleSinceColumn =
     "ALTER TABLE stages ADD COLUMN stale_since_ms INTEGER NOT NULL DEFAULT 0";
+
+// The version 2 to 3 migration, in this order. kDdl's stages table ends with the text these leave.
+constexpr const char* kAddOutcomeColumn = "ALTER TABLE stages ADD COLUMN outcome TEXT NOT NULL DEFAULT ''";
+constexpr const char* kAddCountersColumn = "ALTER TABLE stages ADD COLUMN counters TEXT NOT NULL DEFAULT ''";
 
 } // namespace
 
@@ -208,10 +214,20 @@ void createSchema(sqlite3* db, const char* provenanceJson, const char* storeUuid
 
 bool migrateSchemaFromVersion1(sqlite3* db) {
     // The caller read version 1 before it held the writer lock; another writer may have
-    // upgraded the store in between.
-    if (StoreImpl::metaInt64(db, kMetaFormatVersion) == std::optional<int64_t>(2)) return false;
+    // upgraded the store in between, to version 2 or on to 3.
+    const std::optional<int64_t> version = StoreImpl::metaInt64(db, kMetaFormatVersion);
+    if (version == std::optional<int64_t>(2) || version == std::optional<int64_t>(3)) return false;
     exec(db, kAddStaleSinceColumn);
     StoreImpl::setMetaInt64(db, kMetaFormatVersion, 2);
+    return true;
+}
+
+bool migrateSchemaFromVersion2(sqlite3* db) {
+    // As above: another writer may have upgraded the store in between.
+    if (StoreImpl::metaInt64(db, kMetaFormatVersion) == std::optional<int64_t>(3)) return false;
+    exec(db, kAddOutcomeColumn);
+    exec(db, kAddCountersColumn);
+    StoreImpl::setMetaInt64(db, kMetaFormatVersion, 3);
     return true;
 }
 

@@ -34,6 +34,7 @@ add_executable(slideio_processor_storage_tests
     store_format_golden.cpp
     test_store_format_v1.cpp
     test_store_format_v2.cpp
+    test_store_format_v3.cpp
     test_store_impl.cpp
     test_tiff_io.cpp
     test_types.cpp
