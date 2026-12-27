@@ -239,7 +239,7 @@ public:
      * @param kind What the file holds.
      * @param path UTF-8 path of the file; copied as given.
      * @return This definition. A later call replaces the kind and the path.
-     * @throws InvalidArgumentError When the path is null.
+     * @throws InvalidArgumentError When the path is null, or `kind` is not an enumerator.
      * @throws std::bad_alloc When memory is exhausted.
      * @par Thread-safety
      * ThreadConfined.
@@ -253,7 +253,7 @@ public:
      * stage without importsFile().
      * @param policy The policy; ImportPolicy::Strict until this is called.
      * @return This definition.
-     * @throws Nothing.
+     * @throws InvalidArgumentError When `policy` is not an enumerator.
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements

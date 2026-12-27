@@ -625,6 +625,13 @@ TEST(StageDefinition, ImportAccessorsAndDefaults) {
     EXPECT_THROW(def.labelNameAt(3), InvalidArgumentError);
 
     EXPECT_THROW(def.importsFile(ImportKind::GeoJson, nullptr), InvalidArgumentError);
+    // An integer that is no enumerator is refused, not recorded as another declaration.
+    EXPECT_THROW(def.importsFile(static_cast<ImportKind>(2), "other"), InvalidArgumentError);
+    EXPECT_THROW(def.importsFile(static_cast<ImportKind>(-1), "other"), InvalidArgumentError);
+    EXPECT_THROW(def.importPolicy(static_cast<ImportPolicy>(2)), InvalidArgumentError);
+    EXPECT_THROW(def.importPolicy(static_cast<ImportPolicy>(-1)), InvalidArgumentError);
+    EXPECT_STREQ(def.importPath(), "masks/nuclei.tif");
+    EXPECT_EQ(def.importPolicyValue(), ImportPolicy::Permissive);
     EXPECT_THROW(def.labelValue(1, nullptr), InvalidArgumentError);
     EXPECT_THROW(def.labelValue(1, ""), InvalidArgumentError);
     EXPECT_EQ(def.importKind(), ImportKind::LabelMask);

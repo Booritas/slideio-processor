@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11, UR-SEG-14
 #pragma once
 
 /**
@@ -31,9 +31,10 @@ namespace slideio::processor {
  * built from its definition and bound to its written layers, auxiliary rasters and
  * restriction, fails Pipeline::validate() or cannot be built (an unregistered
  * operation, an operation producing objects with no written layer to target, two
- * operations targeting one layer, a bad auxiliary binding, an unreadable stored raster
- * and so on). A stale stage whose dependencies are current is runnable: running it is
- * how it becomes current.
+ * operations targeting one layer, a bad auxiliary binding, an unreadable stored raster,
+ * an operation that asserts measurements, such as `measure.intensity`, in a stage that
+ * declares no StageDefinition::annotatesLayer(), and so on). A stale stage whose
+ * dependencies are current is runnable: running it is how it becomes current.
  *
  * Once past those refusals, a re-run first marks every direct dependent stale; then the
  * stage is set Running; then a re-run discards the stage's prior objects, edges,
@@ -59,7 +60,7 @@ namespace slideio::processor {
  * For ImportKind::LabelMask, scene 0 of the file is traced tile by tile, without reading a
  * slide pixel: each 4-connected region of one non-zero value becomes one object, whatever the
  * tile size, with the value as its measurement "maskValue". The mask must have one channel of
- * an integer type of at most 32 bits and exactly the size of a level of the slide, which is
+ * type Int32 or a narrower integer type and exactly the size of a level of the slide, which is
  * the run's analysis level; any other mask, or a file SlideIO cannot open, is one of the
  * refusals. The stage then asserts the label of each StageDefinition::labelValue() on its
  * objects of that value; objects of other values stay unlabelled. A label the vocabulary lacks
@@ -84,7 +85,7 @@ namespace slideio::processor {
  * ThreadConfined; one runner at a time per workspace.
  * @par Requirements
  * UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5,
- * UR-EXE-10, UR-RES-20, UR-RES-21
+ * UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-14
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageRunner {
 public:

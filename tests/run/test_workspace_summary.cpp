@@ -14,6 +14,7 @@
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/run/run.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
+#include <slideio/processor/storage/event_journal.hpp>
 #include <slideio/processor/storage/geojson_import.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
@@ -40,6 +41,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -396,6 +398,83 @@ TEST(WorkspaceSummary, DeclaredKindsAreTheUnionOfTheWritersWithDefaultsApplied) 
     }
     f.declareBlobs("default", f.nuclei);
     EXPECT_EQ(stringsOf(named(summaryOf(*f.workspace)["layers"], "nuclei")["declaredMeasurementKinds"]), standard);
+}
+
+// A layer filled from a GeoJSON file and one filled from a label mask: what a tool that has
+// only the summary and the event journal learns about them.
+TEST(WorkspaceSummary, DescribesImportStages) {
+    Fixture f;
+    Workspace& ws = *f.workspace;
+    const std::string geojson = (f.dir.path() / "regions.geojson").u8string();
+    std::ofstream(fs::u8path(geojson)) << R"({"type":"FeatureCollection","features":[{"type":"Feature","geometry":)"
+                                          R"({"type":"Polygon","coordinates":[[[10,10],[20,10],[20,20],[10,20],)"
+                                          R"([10,10]]]},"properties":{"measurements":{"score":12.5}}}]})";
+    const std::string mask = (f.dir.path() / "nuclei.tif").u8string();
+    ts::writeTestMask(fs::u8path(mask), 600, 600, DataType::UInt16, [](int64_t x, int64_t y) -> int64_t {
+        if (y < 100 || y >= 120) return 0;
+        return x < 30 ? 1 : (x >= 300 && x < 340 ? 2 : 0);
+    });
+    StageDefinition regions("regions");
+    regions.writesLayer(f.tissue).importsFile(ImportKind::GeoJson, geojson.c_str());
+    StageDefinition nuclei("nuclei");
+    nuclei.writesLayer(f.nuclei).importsFile(ImportKind::LabelMask, mask.c_str()).labelValue(1, "tumour");
+    const StageId regionsId = ws.stages().declare(regions);
+    const StageId nucleiId = ws.stages().declare(nuclei);
+    EventJournal& journal = ws.store()->events();
+    const int64_t before = journal.newestSequence();
+    StageRunner(ws, regionsId).run();
+    StageRunner(ws, nucleiId).run();
+
+    const rapidjson::Document doc = summaryOf(ws);
+    const auto expectStage = [&](const char* name, StageId id, const char* kind, const std::string& path,
+                                 const char* labels, int64_t imported) {
+        SCOPED_TRACE(name);
+        const auto& stage = named(doc["stages"], name);
+        EXPECT_STREQ(stage["status"].GetString(), "Complete");
+        EXPECT_TRUE(stage["dependencies"].Empty());
+        EXPECT_EQ(stage["counters"]["objectsImported"].GetInt64(), imported);
+        const auto& record = stage["record"];
+        ASSERT_TRUE(record.IsObject());
+        EXPECT_TRUE(record == parsed(ws.stages().configuration(id))) << compact(record);
+        EXPECT_EQ(record["stageRecordVersion"].GetInt(), 2);
+        EXPECT_TRUE(record["pipeline"].IsNull());
+        ASSERT_TRUE(record.HasMember("import"));
+        EXPECT_STREQ(record["import"]["kind"].GetString(), kind);
+        EXPECT_EQ(record["import"]["path"].GetString(), path);
+        EXPECT_STREQ(record["import"]["policy"].GetString(), "Strict");
+        EXPECT_EQ(compact(record["import"]["labelValues"]), labels);
+    };
+    expectStage("regions", regionsId, "GeoJson", geojson, "{}", 1);
+    expectStage("nuclei", nucleiId, "LabelMask", mask, R"({"1":"tumour"})", 2);
+
+    const auto& tissueLayer = named(doc["layers"], "tissue");
+    EXPECT_EQ(stringsOf(tissueLayer["writerStages"]), Names{"regions"});
+    EXPECT_EQ(tissueLayer["objectCount"].GetInt64(), 1);
+    const auto& nucleiLayer = named(doc["layers"], "nuclei");
+    EXPECT_EQ(stringsOf(nucleiLayer["writerStages"]), Names{"nuclei"});
+    EXPECT_EQ(nucleiLayer["objectCount"].GetInt64(), 2);
+    ASSERT_TRUE(nucleiLayer["analysisLevel"].IsInt());
+    EXPECT_EQ(nucleiLayer["analysisLevel"].GetInt(), 0);
+    // An import computes no measurement kind and asserts no name: the names its objects carry
+    // are in the workspace's list, the mask's value beside the geometry of the traced regions.
+    for (const auto* layer : {&tissueLayer, &nucleiLayer}) {
+        EXPECT_TRUE((*layer)["declaredMeasurementKinds"].Empty());
+        EXPECT_TRUE((*layer)["assertedMeasurementNames"].Empty());
+    }
+    EXPECT_EQ(stringsOf(doc["measurementNames"]), (Names{"area", "area.um2", "maskValue", "perimeter", "perimeter.um", "score"}));
+
+    // A reader at the position before the runs sees each stage add its objects and complete.
+    std::map<int32_t, int64_t> added;
+    std::map<int32_t, StageStatus> last;
+    const EventCursorPtr changes = journal.subscribe(before);
+    while (changes->next(0)) {
+        const Event& event = changes->current();
+        if (event.kind() == EventKind::ObjectsAdded) added[event.stage().value()] += event.objectCount();
+        if (event.kind() == EventKind::StageStateChanged) last[event.stage().value()] = event.stageStatus();
+    }
+    EXPECT_EQ(added, (std::map<int32_t, int64_t>{{regionsId.value(), 1}, {nucleiId.value(), 2}}));
+    EXPECT_EQ(last, (std::map<int32_t, StageStatus>{{regionsId.value(), StageStatus::Complete},
+                                                    {nucleiId.value(), StageStatus::Complete}}));
 }
 
 TEST(WorkspaceSummary, ARedeclaredStageIsAWriterOfItsCurrentLayersOnly) {

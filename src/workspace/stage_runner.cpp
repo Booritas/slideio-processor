@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-6, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-6, UR-SEG-11, UR-SEG-14
 #include "core/detail/diagnostics.hpp"
 
 #include <slideio/processor/workspace/stage_runner.hpp>
@@ -16,7 +16,9 @@
 #include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/masks/scene_raster_source.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
+#include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <pipeline/detail/level_table.hpp>
@@ -284,6 +286,7 @@ public:
             }
             pipeline.validate();
             checkProvenanceLayers(prepared);
+            checkAnnotatedLayer(prepared);
             return prepared;
         } catch (...) {
             rethrowForStage("\" cannot run: preparing its pipeline failed");
@@ -503,6 +506,38 @@ public:
                 }
                 break;
             }
+        }
+    }
+
+    // Whether an operation asserts measurements on the objects of a layer it reads: it
+    // produces none, and its catalog entry declares the raster binding `objects`, the one
+    // measure.intensity names its measured objects by. An operation that only reads a
+    // raster, such as pixel.from_auxiliary, declares its binding under another name.
+    static bool assertsMeasurements(const Operation& operation) {
+        if (operation.producesObjects()) return false;
+        const OperationCatalog& catalog = OperationCatalog::instance();
+        for (int32_t p = 0; p < catalog.parameterCount(operation.name()); ++p) {
+            const ParameterDescriptor& parameter = catalog.parameterAt(operation.name(), p);
+            if (parameter.type() == ParameterType::RasterBinding && std::string(parameter.name()) == "objects") {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // describeWorkspace() finds the names a stage asserted through the layers it declares to
+    // annotate, so a stage that asserts measurements and declares none is refused.
+    void checkAnnotatedLayer(const Prepared& prepared) const {
+        if (prepared.definition->annotatedLayerCount() > 0) return;
+        for (const auto& operation : detail::PipelineAccess::plan(*prepared.pipeline).operations) {
+            if (!assertsMeasurements(*operation)) continue;
+            ErrorContext context = contextOf(nullptr);
+            context.operationName = operation->name();
+            throw InvalidArgumentError((std::string("stage \"") + name + "\": operation \"" + operation->name() +
+                                        "\" asserts measurements on the objects of a layer, so the stage must "
+                                        "declare that layer with annotatesLayer")
+                                           .c_str(),
+                                       context);
         }
     }
 

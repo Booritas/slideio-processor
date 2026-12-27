@@ -8,6 +8,7 @@
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/data_type.hpp>
+#include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/measurement.hpp>
@@ -19,6 +20,7 @@
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
+#include <slideio/processor/storage/raster_store.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/layer_lifecycle.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
@@ -181,5 +183,64 @@ TEST(MeasureStage, ImportedObjectsMeasuredInADeconvolvedPlane) {
         }
     }
     EXPECT_EQ(objects, 3);
+    workspace->close();
+}
+
+// The figures of a stage that annotates no layer would be stored where describeWorkspace()
+// lists them under none, so the stage is refused before anything is written.
+TEST(MeasureStage, AStageThatAnnotatesNoLayerIsRefused) {
+    TempDirectory dir;
+    fs::create_directories(dir.path());
+    const fs::path slide = testing_support::writeTestSlide(dir.path() / "slide.tif", kWidth, kHeight);
+    const std::string mask = (dir.path() / "mask.tif").u8string();
+    testing_support::writeTestMask(fs::u8path(mask), kWidth, kHeight, DataType::UInt16, [](int64_t x, int64_t y) {
+        return regions()[0].contains(Point64{x, y}) ? int64_t{1} : int64_t{0};
+    });
+    const WorkspacePtr workspace = Workspace::create((dir.path() / "ws").u8string().c_str(),
+                                                     slide.u8string().c_str(), 0, Configuration::defaults());
+    const LayerId cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
+    StageDefinition importing("import");
+    importing.writesLayer(cells).importsFile(ImportKind::LabelMask, mask.c_str());
+    StageRunner(*workspace, workspace->stages().declare(importing)).run();
+
+    PipelineSpec chain;
+    chain.operation("measure.intensity",
+                    makeMeasureIntensity(MeasureIntensityParameters().objects("objects").maximumObjectSizePx(30))
+                        ->parameters());
+    StageDefinition measure("measure");
+    measure.readsLayerAsRaster("objects", cells, LayerRasterContent::ObjectAnchor).pipeline(chain);
+    const StageId stage = workspace->stages().declare(measure);
+    try {
+        StageRunner(*workspace, stage).run();
+        ADD_FAILURE() << "no StageError";
+    } catch (const StageError& e) {
+        const std::string what = e.what();
+        EXPECT_STREQ(e.stageName(), "measure");
+        EXPECT_STREQ(e.operationName(), "measure.intensity");
+        for (const char* text : {"stage \"measure\"", "\"measure.intensity\"", "annotatesLayer"}) {
+            EXPECT_NE(what.find(text), std::string::npos) << what;
+        }
+    }
+    EXPECT_EQ(workspace->stages().status(stage), StageStatus::Pending);
+    EXPECT_EQ(workspace->store()->annotations().assertedMeasurementColumnCount(), 0);
+
+    // An operation that only reads an ObjectAnchor raster asserts nothing and needs no declaration.
+    PipelineSpec reading;
+    reading.operation("pixel.from_auxiliary", OperationParameters().setString("auxiliaryName", "objects")
+                                                     .setString("outputType", "Int64"));
+    const RasterId anchors = workspace->store()->rasters().declare(RasterDeclaration("anchors", DataType::Int64, 1));
+    StageDefinition copying("copy");
+    copying.readsLayerAsRaster("objects", cells, LayerRasterContent::ObjectAnchor)
+        .writesRaster(anchors)
+        .pipeline(reading);
+    const StageId copy = workspace->stages().declare(copying);
+    StageRunner(*workspace, copy).run();
+    EXPECT_EQ(workspace->stages().status(copy), StageStatus::Complete);
+
+    // Declared, the same stage runs.
+    measure.annotatesLayer(cells);
+    const StageId declared = workspace->stages().declare(measure);
+    StageRunner(*workspace, declared).run();
+    EXPECT_EQ(workspace->stages().status(declared), StageStatus::Complete);
     workspace->close();
 }

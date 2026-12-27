@@ -220,6 +220,10 @@ StageDefinition& StageDefinition::importsFile(ImportKind kind, const char* path)
     if (path == nullptr) {
         fail("importsFile: stage '" + impl_->name + "': the path is null");
     }
+    if (kind != ImportKind::GeoJson && kind != ImportKind::LabelMask) {
+        fail("importsFile: stage '" + impl_->name + "': " + std::to_string(static_cast<int32_t>(kind)) +
+             " is not an ImportKind");
+    }
     impl_->importPath = path; // may throw: assigned before the rest changes
     impl_->importKind = kind;
     impl_->hasImport = true;
@@ -227,6 +231,10 @@ StageDefinition& StageDefinition::importsFile(ImportKind kind, const char* path)
 }
 
 StageDefinition& StageDefinition::importPolicy(ImportPolicy policy) {
+    if (policy != ImportPolicy::Strict && policy != ImportPolicy::Permissive) {
+        fail("importPolicy: stage '" + impl_->name + "': " + std::to_string(static_cast<int32_t>(policy)) +
+             " is not an ImportPolicy");
+    }
     impl_->importPolicy = policy;
     return *this;
 }

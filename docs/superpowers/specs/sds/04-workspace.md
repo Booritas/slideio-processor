@@ -1085,7 +1085,8 @@ public:
 
 **Thread-safety:** ThreadConfined; one runner at a time per workspace.
 **Requirements:** UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1,
-UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11.
+UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11,
+UR-SEG-14.
 
 `run()` binds the definition's layer restriction to a mask source, constructs
 a `Pipeline` from the definition's `PipelineSpec`, binds the stage's declared
@@ -1315,12 +1316,16 @@ when the original carries one. The stage is left as it was: no status change,
 no discard, no stale marking. The runner keeps no copy of the resolution, so
 the two cannot disagree.
 
-**Annotation targets are not checked here.** `measure.intensity`
+**A measuring stage must annotate a layer.** `measure.intensity`
 (`06-algorithm.md` 6.8) asserts on the objects of the layer its raster was bound
 from, and has no parameter that names a layer. A stage that uses it declares that
-layer with `annotatesLayer` as well as `readsLayerAsRaster`; the declaration is
-what records which stages annotated a layer, and nothing verifies at run time that
-it was made.
+layer with `annotatesLayer` as well as `readsLayerAsRaster`: the declaration is
+what records which stages annotated a layer, and `describeWorkspace` lists asserted
+names by it. A stage that uses the operation and declares no annotated layer is
+refused at the gate, naming the stage and the operation. The gate recognises such an
+operation by its catalog entry: it produces no objects and has a raster binding
+parameter named `objects`. Whether the annotated layer is the measured one is not
+checked.
 
 **The mask source outlives the run.** `makeLayerMaskSource` borrows the object
 store, and the `Pipeline` borrows the mask source, so the runner holds it in
@@ -1630,7 +1635,7 @@ level, because imported geometry is at level 0.
 **Label mask.** Scene 0 of the file is read through SlideIO. The mask must have
 
 - one channel,
-- samples of an integer type of at most 32 bits, and
+- samples of type `Int32` or a narrower integer type, and
 - exactly the size of one level of the slide, which becomes the analysis level of
   the run and of the layer. The refusal lists the levels' sizes. Nothing is
   resampled.
