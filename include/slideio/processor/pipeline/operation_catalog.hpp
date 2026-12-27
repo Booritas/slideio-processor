@@ -250,8 +250,9 @@ public:
      * @brief Visits every parameter declaration create() accepts, in index
      * order, through one call.
      *
-     * A factory whose declarations can change between calls so answers with one
-     * consistent set. The default loops parameterCount() and parameterAt().
+     * A factory whose declarations can change between calls overrides it to
+     * answer from one snapshot, so a reader sees one consistent set; the default
+     * loops parameterCount() and parameterAt().
      * @param visit Called once per declaration; not null. Each descriptor handed
      * to it stays valid for the life of the factory.
      * @param context Passed to @p visit unchanged.

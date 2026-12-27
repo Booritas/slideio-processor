@@ -263,8 +263,9 @@ public:
             if (definition.hasLayerRestriction()) {
                 const LayerId source = definition.layerRestriction();
                 // A layer written at level 0 has no half-step: its edges are exact
-                // (docs/superpowers/specs/sds/01-core.md: "For a `cells` layer written at
-                // level 0 the half-step is 0 and the radius is 0").
+                // (docs/superpowers/specs/sds/01-core.md, "The fill rule is pinned, and it
+                // is conservative": "For a `cells` layer written at level 0 the half-step
+                // is 0 and the radius is 0").
                 const int32_t sourceLevel = layers.coarsestAnalysisLevel(source);
                 const double halfStep =
                     sourceLevel == 0 ? 0.0 : LevelSelector(workspace.scene()).scaleOfLevel(sourceLevel) / 2.0;

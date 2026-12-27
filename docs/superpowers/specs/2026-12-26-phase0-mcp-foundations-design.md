@@ -366,9 +366,11 @@ different values are one object. A stored stage record without the key replays a
 Import stages enter the pipeline file: `pipeline_file.cpp` accepts stage record
 version 2, the file's `formatVersion` stays 1 (the record version is the stage's
 own), and the path in the file is the default. `SlideRun::importPath(const char*
-stage, const char* path)` overrides it for one run, so a file reused across slides
-names each slide's mask or GeoJSON at run time; an override for a stage that is not an
-import stage, or a missing file at run time, is a `StageError` naming the stage. The
+stage, const char* path)` overrides it for every run of
+that `SlideRun` object (the override is stored and never cleared), so a file reused
+across slides names each slide's mask or GeoJSON at run time; an override for a stage
+that is not an import stage, or a missing file at run time, is a `StageError` naming
+the stage. The
 level-matching rule for a mask is exact size only; the message names the nearest
 level.
 

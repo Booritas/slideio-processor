@@ -8,17 +8,19 @@
 | **Date** | 2026-12-27 |
 | **Status** | For review |
 
-**Changes in 0.27** — **UR-ALG-9, UR-STG-3, UR-RES-20 and UR-RES-21 amended**, a level-0
-restriction layer is no longer dilated, so a stage restricted to it admits exactly
-the objects whose anchors lie inside its objects (edge objects one pixel outside
-were admitted before), a TIFF without
-`SamplesPerPixel` is read as a one-channel label mask (SlideIO 7c8be4d), and an
+**Changes in 0.27** — **UR-RES-20, UR-RES-21, UR-STG-3 and UR-ALG-9 amended**, an
 import file is validated (opened, parsed, and its labels checked under a strict
 policy) before an earlier import's objects are discarded, and a cancellation
-before the run starts changes nothing, and a factory's parameters are described
-through one visit (`OperationFactory::forEachParameter`, a new virtual on an
-exported class, an ABI change). Design
-`superpowers/specs/2026-12-27-phase0-followups-design.md` §B1, §B4. No requirement
+before the run starts changes nothing (UR-RES-20), a TIFF without
+`SamplesPerPixel` is read as a one-channel label mask (SlideIO 7c8be4d;
+UR-RES-21), a level-0 restriction layer is no longer dilated, so a stage
+restricted to it admits exactly the objects whose anchor pixel the layer's objects
+cover under the fill rule, which for outlines along pixel lines means exactly the
+anchors inside them (edge objects one pixel outside were admitted before;
+UR-STG-3), and a factory's parameters are described through one visit
+(`OperationFactory::forEachParameter`, a new virtual on an exported class, an ABI
+change; UR-ALG-9). Design
+`superpowers/specs/2026-12-27-phase0-followups-design.md` §B1-§B5. No requirement
 was renumbered.
 
 **Changes in 0.26** — **UR-PIX-10, UR-PIX-11, UR-PIX-12, UR-SEG-13, UR-SEG-14,
@@ -581,7 +583,8 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   for presence counts as read, and its default is not compared. A parameter whose
   fallback depends on another parameter declares no default. A factory's
   declarations are read through one visit (`forEachParameter`), so a factory that
-  swaps its declarations between calls describes one consistent set.
+  swaps its declarations between calls and overrides `forEachParameter` describes
+  one consistent set.
 
 ## 7. Pixel-processing algorithms
 
@@ -1282,8 +1285,9 @@ will contain.
   children of the objects it writes (UR-RES-5).
   *Acceptance:* a `cells` stage restricted to regions from a `background` stage
   produces no objects outside those regions, and a stage run at level 0 and
-  restricted to a layer written at level 0 admits exactly the objects whose anchors
-  lie inside that layer's objects.
+  restricted to a layer written at level 0 admits exactly the objects whose anchor
+  pixel the layer's objects cover under the fill rule (for outlines along pixel
+  lines, exactly the anchors inside them).
 
 - **UR-STG-4 (Must)** — Each stage shall record its state — at minimum
   `pending`, `running`, `complete`, `failed` — together with its configuration
