@@ -30,6 +30,15 @@ namespace slideio::processor {
 
 namespace {
 
+// What goes before a measurement name: nothing for an empty prefix, otherwise
+// the prefix and one dot, which the prefix may already end in.
+std::string namePrefix(std::string prefix) {
+    if (!prefix.empty() && prefix.back() == '.') {
+        prefix.pop_back();
+    }
+    return prefix.empty() ? prefix : prefix + ".";
+}
+
 MeasurementSelection defaultSelection() {
     return MeasurementSelection()
         .add(MeasurementKind::IntensityMean)
@@ -79,7 +88,7 @@ constexpr int64_t kMaximumSizePx = 4096;
 // and the map's buckets (16 each, up to two per node after growth, 48 while
 // they are rehashed). The planes are measured one after the other in the same
 // map, so their number does not count.
-// The meter measures at most 118 per halo'd pixel (MSVC) in
+// The meter measures at most 116 per halo'd pixel (MSVC) in
 // test_working_set_segment.cpp: every pixel an object of its own, a 257-pixel
 // tile, one plane or three.
 constexpr int64_t kBytesPerPixel = 72 + 48;
@@ -133,7 +142,7 @@ public:
     explicit MeasureIntensityOperation(const detail::MeasureIntensityValues& p)
         : objects_(p.objects),
           size_(p.maximumObjectSizePx),
-          namePrefix_(p.prefix.empty() ? std::string() : p.prefix + "."),
+          namePrefix_(namePrefix(p.prefix)),
           mean_(p.measurements.contains(MeasurementKind::IntensityMean)),
           stddev_(p.measurements.contains(MeasurementKind::IntensityStdDev)),
           minimum_(p.measurements.contains(MeasurementKind::IntensityMin)),
@@ -150,9 +159,11 @@ public:
     // The output planes share one type, so only planes of one type pass through.
     bool requiresUniformTypes() const override { return true; }
     DataTypeSet supportedTypes() const override { return DataTypeSet::all(); }
-    // An object of the declared size holding its anchor in the tile ends at
-    // least one pixel short of the halo rect's sides.
-    Halo halo() const override { return Halo::uniform(size_); }
+    // An anchor is a vertex, the topmost and then leftmost one, so it can lie
+    // one pixel right of every pixel of its object: a pixel of an object of the
+    // declared size lies at most that size from the tile, and one more keeps it
+    // off the halo rect's sides.
+    Halo halo() const override { return Halo::uniform(size_ + 1); }
     DataType outputType(DataType inputType) const override { return inputType; }
     const OperationParameters& parameters() const override { return parameters_; }
     bool producesObjects() const override { return false; }
@@ -267,9 +278,17 @@ private:
     }
 
     // Enters into @p owned every object with a pixel in @p pixels whose anchor
-    // this tile holds and the run's restriction admits.
+    // this tile holds and the run's restriction admits. An anchor on or beyond
+    // the level's right or bottom edge, which no tile holds, is judged at the
+    // level's last pixel; an unknown level moves none.
     static void collectOwned(const OperationContext& context, const BlockView& anchors, const Rect64& pixels,
                              OwnedObjects& owned) {
+        const Rect64 level = context.levelRectAtLevel();
+        constexpr int64_t kUnbounded = std::numeric_limits<int64_t>::max();
+        Point64 end{kUnbounded, kUnbounded};
+        if (!level.isEmpty()) {
+            end = context.toLevel0(Point64{level.right(), level.bottom()});
+        }
         int64_t last = -1;
         for (int64_t y = pixels.y; y < pixels.bottom(); ++y) {
             const uint8_t* row = rowOf(anchors, 0, y);
@@ -281,7 +300,8 @@ private:
                 last = anchor;
                 // -1 is no object; the packing is ObjectId::anchorPacked()'s.
                 if (anchor >= 0 &&
-                    context.admitsAnchor(Point64{anchor & ((int64_t(1) << 31) - 1), anchor >> 31})) {
+                    context.admitsAnchor(Point64{std::min(anchor & ((int64_t(1) << 31) - 1), end.x - 1),
+                                                 std::min(anchor >> 31, end.y - 1)})) {
                     owned.try_emplace(anchor);
                 }
             }
@@ -474,7 +494,9 @@ OperationFactoryPtr makeMeasureIntensityFactory() {
     // declarations are those of the defaults with it filled in.
     return std::make_shared<BuiltinFactory>(
         BuiltinDescription{
-            "Measures the chain's planes under each object of another layer and asserts the results on it.",
+            "Measures the chain's planes under each object of another layer and asserts the results on it. An object "
+            "with parts farther apart than maximumObjectSizePx, or whose halo-side pixels lie under a smaller id, is "
+            "measured over the visible pixels within the halo and not counted truncated.",
             {ParameterDescriptor::rasterBinding("objects")
                  .required()
                  .description("The measured layer, bound as the raster of its objects' anchors; not empty"),
@@ -486,10 +508,12 @@ OperationFactoryPtr makeMeasureIntensityFactory() {
                  .minimum(1)
                  .maximum(static_cast<double>(kMaximumSizePx))
                  .unit("px")
-                 .description("Largest width and height of an object sure to be measured; a larger one that leaves "
-                              "its tile's halo is skipped and counted"),
+                 .description("Choose it at least the largest object's extent. A larger object seen to reach its "
+                              "tile's halo side is skipped and counted truncated; an object with parts farther apart "
+                              "than it, or whose halo-side pixels lie under a smaller id, is measured over the "
+                              "visible pixels within the halo and not counted truncated"),
              ParameterDescriptor::text("prefix").defaultText("").description(
-                 "Put before every measurement name, followed by a dot; empty: none")}},
+                 "Put before every measurement name, followed by a dot unless it ends in one; empty: none")}},
         &measureIntensityFromParameters, makeMeasureIntensity(MeasureIntensityParameters().objects("objects")),
         "Analytic: per-object double sums over the pixels the anchor raster assigns",
         "O(n) in the halo pixels plus O(k) in the objects owned");

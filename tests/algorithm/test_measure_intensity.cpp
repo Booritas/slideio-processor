@@ -219,6 +219,36 @@ Assertions reference(const Value& raster, const Sample& sample, int channels) {
     return out;
 }
 
+// A stored object of one ring.
+ObjectRecord stored(const std::vector<Point64>& ring) {
+    Polygon polygon;
+    polygon.addRing(ring.data(), static_cast<int64_t>(ring.size()), false);
+    ObjectRecord record;
+    record.setLayer(kLayer);
+    record.setGeometry(polygon);
+    return record;
+}
+
+// Expects @p object, whose anchor is its right-hand apex, to be measured alike
+// at tiles 64 and 256 of analysis level @p level with objects of @p size.
+void expectMeasuredAtBothTileSizes(const ObjectRecord& object, int32_t level, int32_t size) {
+    SCOPED_TRACE("level " + std::to_string(level));
+    const auto scene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}, {kWidth / 2, kHeight / 2, 0, 0}},
+                                              {slideio::DataType::DT_Float32}, texture);
+    FakeObjectSource source({object});
+    const TileRasterSourcePtr objects = makeLayerRasterSource(source, kLayer, LayerRasterContent::ObjectAnchor);
+    PipelineSpec spec = measuring(sized(size));
+    spec.analysisLevel(level);
+    // One worker: the fake source is not thread-safe.
+    const Measured whole = measure(scene, spec, 256, *objects, 1);
+    const Measured tiled = measure(scene, spec, 64, *objects, 1);
+    EXPECT_EQ(whole.values.size(), 4u);
+    EXPECT_EQ(whole.values.count({object.id().anchorPacked(), "intensity.0.mean"}), 1u);
+    EXPECT_EQ(tiled.values, whole.values);
+    EXPECT_EQ(whole.truncated, 0);
+    EXPECT_EQ(tiled.truncated, 0);
+}
+
 // The message of the InvalidArgumentError @p call throws; empty for none.
 std::string refusal(const std::function<void()>& call) {
     try {
@@ -284,6 +314,22 @@ TEST(MeasureIntensity, ObjectLargerThanTheHaloIsSkippedAndCounted) {
     EXPECT_EQ(whole.values, reference(raster, texture, 2));
 }
 
+// The anchor of a right-hand apex lies one pixel right of every pixel of the
+// object, here on a seam of the 64-pixel tiles: the far side is a whole size
+// away from the tile, and still inside the halo.
+TEST(MeasureIntensity, ObjectOfTheDeclaredSizeAnchoredAtItsRightApexIsMeasured) {
+    expectMeasuredAtBothTileSizes(stored({{64, 20}, {64, 40}, {44, 40}, {44, 30}}), 0, 20);
+    expectMeasuredAtBothTileSizes(stored({{128, 20}, {128, 40}, {108, 40}, {108, 30}}), 1, 10);
+}
+
+// Such an anchor on the level's right edge lies in no tile rect; the tile
+// holding the level's last pixel owns the object.
+TEST(MeasureIntensity, ObjectAnchoredOnTheLevelsRightEdgeIsMeasured) {
+    const ObjectRecord object = stored({{kWidth, 20}, {kWidth, 40}, {kWidth - 20, 40}, {kWidth - 20, 30}});
+    expectMeasuredAtBothTileSizes(object, 0, 20);
+    expectMeasuredAtBothTileSizes(object, 1, 10);
+}
+
 TEST(MeasureIntensity, PrefixAndPlaneMeanNames) {
     ts::AnchorSource objects([](int64_t x, int64_t y) { return x < 4 && y < 4 ? packed(0, 0) : int64_t{-1}; });
     const auto scene = sceneOf(texture);
@@ -299,6 +345,9 @@ TEST(MeasureIntensity, PrefixAndPlaneMeanNames) {
     EXPECT_EQ(namesOf(sized(8).measurements(two).prefix("dab")),
               (std::vector<std::string>{"dab.intensity.0.max", "dab.intensity.1.max", "dab.plane.0.mean",
                                         "dab.plane.1.mean"}));
+    // One dot at the end of the prefix is the separator itself.
+    EXPECT_EQ(namesOf(sized(8).measurements(two).prefix("dab.")), namesOf(sized(8).measurements(two).prefix("dab")));
+    EXPECT_EQ(namesOf(sized(8).prefix(".")), namesOf(sized(8)));
     EXPECT_EQ(namesOf(sized(8)),
               (std::vector<std::string>{"intensity.0.max", "intensity.0.mean", "intensity.0.min",
                                         "intensity.0.stddev", "intensity.1.max", "intensity.1.mean",

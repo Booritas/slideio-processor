@@ -1270,7 +1270,7 @@ TEST(MeasureIntensity, WorkingSetIsDeclared) {
                                                                      .measurements(MeasurementSelection()
                                                                                        .add(MeasurementKind::IntensityMean)
                                                                                        .add(MeasurementKind::PlaneMean)));
-                    const int64_t side = tile + 2;
+                    const int64_t side = tile + op->halo().left + op->halo().right;
                     ts::WorkingSetAuxiliary anchors = anchorsOf(input.second, side, side);
                     anchors.layer = LayerId(2);
                     const std::vector<DataType> types(1 + static_cast<size_t>(extraPlanes), DataType::Float64);

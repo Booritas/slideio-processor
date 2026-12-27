@@ -143,9 +143,13 @@ public:
      */
     MeasureIntensityParameters& measurements(const MeasurementSelection& selection);
     /**
-     * @brief Sets the object size measured whatever the tile size, in level
-     * pixels: the operation's halo on every side. An object that reaches
-     * beyond the halo of the tile owning it is not measured.
+     * @brief Sets the largest object extent, in level pixels: the operation's
+     * halo is one pixel more on every side.
+     *
+     * Choose it at least the largest object's extent; an object with parts
+     * farther apart than it, or whose halo-side pixels lie under a smaller id,
+     * is measured over the visible pixels within the halo and not counted
+     * truncated (makeMeasureIntensity()).
      * @param size The size; checked by makeMeasureIntensity(): 1 to 4096.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When these parameters are moved-from.
@@ -158,7 +162,8 @@ public:
     /**
      * @brief Sets the text put before every measurement name, followed by a
      * dot, so one layer can be measured over two chains: `dab` gives
-     * `dab.intensity.0.mean`.
+     * `dab.intensity.0.mean`. One dot at the end of the text is taken as that
+     * dot, so `dab.` names the same.
      * @param text The prefix, UTF-8; not null; copied; empty, the default, for
      * none.
      * @return These parameters, so calls can be chained.
@@ -180,8 +185,8 @@ private:
 
 /**
  * @brief Creates `measure.intensity`: Joint over any number of planes of one
- * type, every input type, halo `maximumObjectSizePx` on every side; the output
- * is the input, byte for byte.
+ * type, every input type, halo `maximumObjectSizePx + 1` on every side; the
+ * output is the input, byte for byte.
  *
  * The objects are read from the `Int64` anchor raster bound under `objects`:
  * each pixel holds the packed level-0 anchor of the object covering it, or -1.
@@ -189,10 +194,15 @@ private:
  * id, so no pixel counts twice. Per tile, over its halo rect:
  * - **Ownership.** An object is measured by the tile holding its anchor, when
  *   the run's restriction admits that anchor (OperationContext::admitsAnchor()).
+ *   An anchor on or beyond the level's right or bottom edge is judged at the
+ *   level's last column or row.
  * - **Truncation.** An owned object with a pixel on a side of the halo rect that
  *   lies inside the level may continue beyond it: it is counted
  *   (OperationContext::countTruncatedObjects()) and nothing is asserted on it.
- *   An object at most `maximumObjectSizePx` wide and high never is.
+ *   Choose `maximumObjectSizePx` at least the largest object's extent: an
+ *   object with parts farther apart than it, or whose halo-side pixels lie
+ *   under a smaller id, is measured over the visible pixels within the halo and
+ *   not counted truncated, as the raster does not show that it continues.
  * - **Measurement.** Over the object's pixels inside the level, for each input
  *   plane p, counted from 0 in the chain and not by scene channel:
  *   `intensity.<p>.mean`, `.stddev` (the population deviation), `.min` and
@@ -205,8 +215,11 @@ private:
  * layer the raster was bound with; a run without that sink asserts nothing.
  * When a later operation of the chain has a halo (a second `measure.intensity`,
  * say), neighbouring tiles evaluate this one over overlapping rects, so an
- * object may be asserted more than once, always with the same values, which
- * AnnotationWriter takes as one claim; the truncated count may then be higher.
+ * object may be asserted more than once. The values are the same, which
+ * AnnotationWriter takes as one claim, except on an object larger than
+ * `maximumObjectSizePx` that is measured in part, as above: its values may
+ * differ, and AnnotationWriter then refuses the second. The truncated count may
+ * be higher too.
  *
  * The first tile fails with InvalidArgumentError when nothing is bound under
  * `objects`, when it was bound without a layer, and when it is not one `Int64`
