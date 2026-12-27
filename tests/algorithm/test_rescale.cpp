@@ -164,16 +164,26 @@ TEST(Rescale, MinMaxMapsAPlaneOntoTheOutputRange) {
     EXPECT_TRUE(run(same, {DT_Byte, DT_UInt16}, scenePixel, 41).planes == out.planes);
 }
 
-TEST(Rescale, MinMaxLeavesNaNOutAndRefusesInfinity) {
+TEST(Rescale, MinMaxSkipsNonFiniteSamples) {
     const auto withNaN = [](int c, int64_t x, int64_t y) { return x == 3 ? kNaN : scenePixel(c, x, y); };
     const ts::Image out = run(OperationParameters(), {DT_Float32}, withNaN, 64);
     EXPECT_TRUE(std::isnan(out.at(0, 3, 5)));
     EXPECT_EQ(out.at(0, 4, 5), static_cast<float>(mapped(scenePixel(0, 4, 5), 10.0, 59.0)));
 
-    const auto withInfinity = [](int c, int64_t x, int64_t y) { return x == 3 ? -kInf : scenePixel(c, x, y); };
-    const std::string error = runError(OperationParameters(), DT_Float32, withInfinity);
-    expectContains(error, "pixel.rescale: ");
-    expectContains(error, "infinite");
+    // A stray infinity leaves the range finite; it maps to an infinity, clipped
+    // to the end of the output range when clip is on.
+    const auto withInfinity = [](int c, int64_t x, int64_t y) {
+        return x == 3 ? -kInf : x == 5 ? kInf : scenePixel(c, x, y);
+    };
+    const ts::Image clipped = run(OperationParameters(), {DT_Float32}, withInfinity, 64);
+    const ts::Image open = run(OperationParameters().setBool("clip", false), {DT_Float32}, withInfinity, 64);
+    EXPECT_EQ(clipped.at(0, 3, 5), 0.0);
+    EXPECT_EQ(clipped.at(0, 5, 5), 1.0);
+    EXPECT_EQ(open.at(0, 3, 5), -kInf);
+    EXPECT_EQ(open.at(0, 5, 5), kInf);
+    for (const ts::Image* image : {&clipped, &open}) {
+        EXPECT_EQ(image->at(0, 4, 5), static_cast<float>(mapped(scenePixel(0, 4, 5), 10.0, 59.0)));
+    }
 
     // A range wider than a double's still maps onto [0, 1].
     const auto wide = [](int, int64_t x, int64_t) { return x % 3 == 0 ? -1.7e308 : x % 3 == 1 ? 0.0 : 1.7e308; };

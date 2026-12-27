@@ -236,6 +236,7 @@ TEST(Histogram64, RoundUpIsClampedToTheLastBin) {
 }
 
 TEST(Reduction, MinMaxOverTypesSkipsNaNAndCombines) {
+    const double inf = std::numeric_limits<double>::infinity();
     const auto rangeOf = [](void* data, DataType type, int64_t count) {
         MinMax m;
         m.accumulate(viewOf({planeOf(data, type, count)}, count, 1), 0);
@@ -250,9 +251,9 @@ TEST(Reduction, MinMaxOverTypesSkipsNaNAndCombines) {
     int32_t i32[] = {7, std::numeric_limits<int32_t>::min(), 3};
     uint64_t u64[] = {7, std::numeric_limits<uint64_t>::max(), 3};
     int64_t i64[] = {7, std::numeric_limits<int64_t>::min(), 3};
-    uint16_t half[] = {0x3C00, 0x7E00, 0xC500}; // 1, NaN, -5
+    uint16_t half[] = {0x3C00, 0x7E00, 0xC500, 0x7C00}; // 1, NaN, -5, infinity
     float f32[] = {kNaN, 0.5f, -2.5f};
-    double f64[] = {1e300, static_cast<double>(kNaN), -std::numeric_limits<double>::infinity()};
+    double f64[] = {-inf, 1e300, static_cast<double>(kNaN), -2.0, inf};
     EXPECT_EQ(rangeOf(u8, DataType::Byte, 3), (Range{3, 255}));
     EXPECT_EQ(rangeOf(i8, DataType::Int8, 3), (Range{-128, 7}));
     EXPECT_EQ(rangeOf(u16, DataType::UInt16, 3), (Range{3, 65535}));
@@ -261,17 +262,18 @@ TEST(Reduction, MinMaxOverTypesSkipsNaNAndCombines) {
     EXPECT_EQ(rangeOf(i32, DataType::Int32, 3), (Range{-2147483648.0, 7}));
     EXPECT_EQ(rangeOf(u64, DataType::UInt64, 3), (Range{3, 0x1p64}));
     EXPECT_EQ(rangeOf(i64, DataType::Int64, 3), (Range{-0x1p63, 7}));
-    EXPECT_EQ(rangeOf(half, DataType::Float16, 3), (Range{-5, 1}));
+    EXPECT_EQ(rangeOf(half, DataType::Float16, 4), (Range{-5, 1}));
     EXPECT_EQ(rangeOf(f32, DataType::Float32, 3), (Range{-2.5, 0.5}));
-    EXPECT_EQ(rangeOf(f64, DataType::Float64, 3), (Range{-std::numeric_limits<double>::infinity(), 1e300}));
+    EXPECT_EQ(rangeOf(f64, DataType::Float64, 5), (Range{-2, 1e300}));
 
-    // Empty until a sample that is not NaN arrives.
+    // Empty until a finite sample arrives.
     MinMax m;
     EXPECT_TRUE(m.isOrderIndependent());
     EXPECT_TRUE(m.isEmpty());
     EXPECT_THROW(m.minimum(), InvalidArgumentError);
     EXPECT_THROW(m.maximum(), InvalidArgumentError);
     m.accumulate(viewOf({planeOf(f32, DataType::Float32, 1)}, 1, 1), 0);
+    m.accumulate(viewOf({planeOf(f64, DataType::Float64, 1)}, 1, 1), 0);
     EXPECT_TRUE(m.isEmpty());
     EXPECT_THROW(m.accumulate(BlockView(), 0), InvalidArgumentError);
 

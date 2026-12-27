@@ -177,7 +177,7 @@ public:
     void finalizeAccumulation() override {
         for (auto& entry : channels_) {
             ChannelState& state = entry.second;
-            state.range = settings_.mode == RescaleMode::MinMax ? minMaxRange(entry.first, state)
+            state.range = settings_.mode == RescaleMode::MinMax ? minMaxRange(state)
                                                                 : percentileRange(state);
         }
     }
@@ -259,17 +259,9 @@ private:
         return channels_.emplace(channel, std::move(state)).first->second;
     }
 
-    static InputRange minMaxRange(int32_t channel, const ChannelState& state) {
+    static InputRange minMaxRange(const ChannelState& state) {
         const auto& samples = static_cast<const MinMax&>(*state.reduction);
-        if (samples.isEmpty()) {
-            return InputRange{};
-        }
-        const InputRange range{samples.minimum(), samples.maximum()};
-        if (!std::isfinite(range.low) || !std::isfinite(range.high)) {
-            fail("channel " + std::to_string(channel) +
-                 " holds infinite samples, so mode MinMax finds no finite range; use mode Percentile or Fixed");
-        }
-        return range;
+        return samples.isEmpty() ? InputRange{} : InputRange{samples.minimum(), samples.maximum()};
     }
 
     InputRange percentileRange(const ChannelState& state) const {
@@ -385,8 +377,9 @@ OperationFactoryPtr makeRescaleFactory() {
         ParameterDescriptor::enumeration("mode", kModeSpellings, kModeCount)
             .defaultText("MinMax")
             .description("Where each plane's input range comes from. MinMax: its smallest and largest sample over the "
-                         "whole slide, NaN left out and infinite samples refused; Percentile: its lowPercentile and highPercentile over the whole slide; Fixed: "
-                         "inputLow and inputHigh, the same for every plane. Percentile needs histogramMinimum and "
+                         "whole slide, non-finite samples skipped; Percentile: its lowPercentile and "
+                         "highPercentile over the whole slide; Fixed: inputLow and inputHigh, the same for "
+                         "every plane. Percentile needs histogramMinimum and "
                          "histogramMaximum unless the input is Byte, Int8, UInt16 or Int16; the three histogram "
                          "parameters are used by Percentile only"),
         ParameterDescriptor::real("lowPercentile")
@@ -413,7 +406,8 @@ OperationFactoryPtr makeRescaleFactory() {
                          "is empty or a single value"),
         ParameterDescriptor::real("outputHigh")
             .defaultReal(1.0)
-            .description("The value the high end of the input range maps to; below outputLow, it inverts the plane"),
+            .description("The value the high end of the input range maps to; it may be below outputLow, which inverts "
+                         "the plane"),
         ParameterDescriptor::enumeration("outputType", kOutputSpellings, kOutputCount)
             .defaultText("Float32")
             .description("The data type of the output; Same: the input's. An integral output is rounded half away "

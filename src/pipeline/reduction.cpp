@@ -210,8 +210,8 @@ int64_t Histogram64::totalCount() const {
     return total;
 }
 
-// Empty is the inverted range [infinity, -infinity], which any sample, an
-// infinite one included, turns into one with lowest <= highest.
+// Empty is the inverted range [infinity, -infinity], which any finite
+// sample turns into one with lowest <= highest.
 class MinMax::Impl {
 public:
     Impl() = default;
@@ -277,7 +277,9 @@ void MinMax::accumulate(const BlockView& block, int64_t /*tileIndex*/) {
         const unsigned char* p = base + y * stride;
         for (int64_t x = 0; x < block.width(); ++x, p += size) {
             const double v = read(p);
-            // Both comparisons are false for NaN.
+            if (!std::isfinite(v)) {
+                continue;
+            }
             if (v < low) {
                 low = v;
             }

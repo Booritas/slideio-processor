@@ -206,14 +206,15 @@ private:
 };
 
 /**
- * @brief The smallest and largest sample of one plane, accumulated across
- * threads.
+ * @brief The smallest and largest finite sample of one plane, accumulated
+ * across threads.
  *
  * Plane 0 of every accumulated view is read, each sample as a double by its
  * DataType: exact but for a 64-bit integer beyond 2^53, which is taken as the
- * nearest double. NaN is skipped, an infinity counts, and negative zero counts
- * as zero. The minimum and maximum of a set of doubles do not depend on the
- * order they are met in, so neither thread count nor order affects the result.
+ * nearest double. Non-finite samples are skipped (NaN and both infinities), so
+ * the range is always finite; negative zero counts as zero. The minimum and
+ * maximum of a set of doubles do not depend on the order they are met in, so
+ * neither thread count nor order affects the result.
  * Copies copy the range. A moved-from object is empty and may only be asked
  * isEmpty(), destroyed or assigned to; every other call throws
  * InvalidArgumentError.
@@ -264,7 +265,7 @@ public:
     ~MinMax() override;
 
     /**
-     * @brief Widens the range by every sample of plane 0 of @p block that is not NaN.
+     * @brief Widens the range by every finite sample of plane 0 of @p block.
      * @param block The tile's pixels.
      * @param tileIndex Unused.
      * @throws InvalidArgumentError When @p block is null or its plane 0 is of
@@ -298,8 +299,7 @@ public:
 
     /**
      * @brief Tells whether no sample has been counted.
-     * @return True before the first sample that is not NaN, and for a
-     * moved-from object.
+     * @return True before the first finite sample, and for a moved-from object.
      * @throws Nothing.
      * @par Thread-safety
      * Safe once accumulation has finished.
@@ -308,7 +308,7 @@ public:
      */
     bool isEmpty() const noexcept;
     /**
-     * @brief Returns the smallest sample.
+     * @brief Returns the smallest finite sample.
      * @return The minimum, as a double.
      * @throws InvalidArgumentError When the range is empty.
      * @par Thread-safety
@@ -318,7 +318,7 @@ public:
      */
     double minimum() const;
     /**
-     * @brief Returns the largest sample.
+     * @brief Returns the largest finite sample.
      * @return The maximum, as a double.
      * @throws InvalidArgumentError When the range is empty.
      * @par Thread-safety
