@@ -34,9 +34,15 @@ namespace slideio::processor {
  * operations targeting one layer, a bad auxiliary binding, an unreadable stored raster,
  * an operation that asserts measurements, such as `measure.intensity`, in a stage that
  * declares no StageDefinition::annotatesLayer(), and so on). A stale stage whose
- * dependencies are current is runnable: running it is how it becomes current. A token that
- * is already cancelled, or is cancelled while these refusals are being checked, ends run()
- * with a CancelledError and nothing changed.
+ * dependencies are current is runnable: running it is how it becomes current.
+ *
+ * The read-only, run-slot, record, dependency and raster refusals come first, with their own
+ * errors. The cancellation token is checked after them, before the preparations (building and
+ * validating the Pipeline, checking an import's file), and again after the preparations. A
+ * token found cancelled at either check, or by the GeoJSON file check while it reads, ends
+ * run() with a CancelledError and nothing changed; a preparation that fails is reported as its
+ * refusal. A cancellation that arrives after the last check ends the run as a cancelled one,
+ * the stage Cancelled with no objects, unless it arrives too late to be seen (run()).
  *
  * Once past those refusals, a re-run first marks every direct dependent stale; then the
  * stage is set Running; then a re-run discards the stage's prior objects, edges,
@@ -164,9 +170,10 @@ public:
      * copies the operation and tile when the original names them. A StageError naming
      * this stage propagates unchanged; one naming another stage (a nested runner's) is
      * wrapped.
-     * @throws CancelledError When the run's token is cancelled before the run starts (before
-     * the re-run preparation; nothing is changed) or, once it has started, before the flushes
-     * (the stage is left Cancelled, best effort); it names the stage. A cancellation that
+     * @throws CancelledError When the run's token is found cancelled before or after the
+     * preparations (above; nothing is changed) or is cancelled after that last check and
+     * before the flushes (the stage is left Cancelled with no objects, best effort); it
+     * names the stage. A cancellation that
      * arrives once the flushes have begun is not seen and the stage completes, except that a
      * label-mask import sees it until its labels are flushed.
      * @throws IoError When a std::system_error (std::filesystem::filesystem_error

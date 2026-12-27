@@ -238,11 +238,15 @@ public:
     // per tile. The sinks are attached after the re-run preparation; validate() does not
     // consult them.
     Prepared prepare() const {
+        std::string cancelled = "\" was cancelled";  // an import's names its file, as execute()'s does
         try {
             Prepared prepared;
             prepared.definition.emplace(workspace.stages().definition(stage));
             prepared.store = workspace.store();
             const StageDefinition& definition = *prepared.definition;
+            if (definition.hasImport()) {
+                cancelled = detail::withPath(cancelled + " importing its file", definition.importPath());
+            }
             cancel.throwIfCancelled();  // a cancelled token refuses the run before anything changes
             if (definition.hasImport()) {
                 if (definition.importKind() == ImportKind::LabelMask) {
@@ -251,6 +255,7 @@ public:
                     checkImportFile(definition.importPath());
                     checkGeoJsonContent(*prepared.store, definition);
                 }
+                cancel.throwIfCancelled();  // one that arrived during the checks
                 return prepared;
             }
             Store& store = *prepared.store;
@@ -289,9 +294,10 @@ public:
             pipeline.validate();
             checkProvenanceLayers(prepared);
             checkAnnotatedLayer(prepared);
+            cancel.throwIfCancelled();  // one that arrived during the preparations
             return prepared;
         } catch (...) {
-            rethrowForStage("\" cannot run: preparing its pipeline failed");
+            rethrowForStage("\" cannot run: preparing its pipeline failed", cancelled.c_str());
         }
     }
 

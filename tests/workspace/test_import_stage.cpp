@@ -497,14 +497,17 @@ TEST(ImportStage, PermissiveRerunOnAMalformedFileKeepsTheObjects) {
 TEST(ImportStage, ACancelledTokenRefusesTheRunBeforeAnythingChanges) {
     CancellationSource source;
     source.cancel();
-    const auto expectRefused = [&source](Workspace& workspace, StageId id) {
+    const auto expectRefused = [&source](Workspace& workspace, StageId id, const std::string& path) {
         StageRunner runner(workspace, id);
         runner.cancellation(source.token());
         try {
             runner.run();
             FAIL() << "no CancelledError";
         } catch (const CancelledError& e) {
+            const std::string what = e.what();
             EXPECT_STREQ(e.stageName(), "import");
+            EXPECT_NE(what.find("stage \"import\" was cancelled importing its file"), std::string::npos) << what;
+            EXPECT_NE(what.find(path), std::string::npos) << what;
         }
         EXPECT_EQ(workspace.stages().status(id), StageStatus::Complete);
         EXPECT_FALSE(journalHolds(workspace, EventKind::StageDiscarded));
@@ -521,7 +524,7 @@ TEST(ImportStage, ACancelledTokenRefusesTheRunBeforeAnythingChanges) {
 
         f.write({squareFeature(10, 10), squareFeature(100, 10)});
         f.workspace->stages().markStale(id);
-        expectRefused(*f.workspace, id);
+        expectRefused(*f.workspace, id, f.geojson);
         EXPECT_EQ(f.lefts(), (std::vector<int64_t>{10}));
         EXPECT_EQ(f.storedObjects(), 1);
         EXPECT_EQ(f.states().outcome(id), outcome);
@@ -536,7 +539,7 @@ TEST(ImportStage, ACancelledTokenRefusesTheRunBeforeAnythingChanges) {
         const std::vector<Region> regions = f.regions();
 
         f.workspace->stages().markStale(id);
-        expectRefused(*f.workspace, id);
+        expectRefused(*f.workspace, id, f.mask);
         EXPECT_EQ(f.regions(), regions);
         EXPECT_EQ(f.storedObjects(), 1);
     }

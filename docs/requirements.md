@@ -1104,15 +1104,16 @@ objects of a stage at once.
   is, and can be read by later stages. The label policy (UR-RES-19) is the
   stage's own, strict unless declared otherwise. A file that is missing,
   cannot be opened or parsed, or names a label a strict stage does not accept,
-  shall be refused before the objects of an earlier import are discarded. The
-  numbers of objects imported, labels registered and features skipped shall be
-  recorded with the stage.
+  shall be refused before the objects of an earlier import are discarded. A
+  cancellation before the run starts shall leave the stage's status and
+  objects as they were. The numbers of objects imported, labels registered and
+  features skipped shall be recorded with the stage.
   *Acceptance:* the imported objects land in the layer as the stage's; a
   re-run replaces them; an unknown label is refused by a strict stage before
   any discard, with the stage, the file and the label named, and is registered
-  by a permissive one; a cancelled or failed import leaves no object; a
-  refused file leaves the stage's status and its earlier objects as they were
-  (`tests/workspace/test_import_stage.cpp`).
+  by a permissive one; an import cancelled or failed after it starts leaves no
+  object; a refused file leaves the stage's status and its earlier objects as
+  they were (`tests/workspace/test_import_stage.cpp`).
 
   > A label a permissive import registered stays in the vocabulary when the
   > import then fails or is cancelled. The provenance the file itself carries is

@@ -1471,6 +1471,10 @@ TEST(StageRunner, NonStringTargetLayerIsRefusedBeforeAnyWrite) {
 
 namespace {
 
+// Makes the factory below cancel this source, when set: the factory is called while the
+// runner prepares the stage's Pipeline, before the run starts.
+CancellationSource* gCancelOnCreate = nullptr;
+
 // "test.ws.nestedRun": a pass-through whose factory, once armed, runs another stage the
 // first time it is called while the armed stage is Running. Pipeline::runInto() validates
 // again after the runner attaches its sinks, so that call is inside the run, after the
@@ -1507,17 +1511,77 @@ OperationPtr makeNestedRun(const OperationParameters& parameters) {
         arming.fired = true;
         arming.inner->run();
     }
+    if (gCancelOnCreate != nullptr) gCancelOnCreate->cancel();
     return std::make_shared<PassThroughOperation>(parameters);
 }
 
-} // namespace
-
-TEST(StageRunner, NestedStageErrorNamesTheOuterStage) {
+void registerNestedRun() {
     OperationCatalog& catalog = OperationCatalog::instance();
     if (!catalog.isRegistered("test.ws.nestedRun")) {
         catalog.registerFactory(std::make_shared<testing_support::PrototypeFactory>(
             &makeNestedRun, "Passes its input through; runs another stage when armed", "O(1)"));
     }
+}
+
+// blobChain() behind the pass-through, declared as "nuclei", run once, then marked stale.
+StageId completeStaleStage(Fixture& f) {
+    registerNestedRun();
+    PipelineSpec spec;
+    spec.operation("test.ws.nestedRun", OperationParameters());
+    spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    spec.operation("pixel.threshold_fixed",
+                   OperationParameters().setDouble("value", 128.0).setString("direction", "Below"));
+    spec.operation("segment.connected_components", OperationParameters());
+    StageDefinition def("nuclei");
+    def.writesLayer(f.nuclei).pipeline(spec);
+    const StageId id = f.stages().declare(def);
+    StageRunner(*f.workspace, id).run();
+    f.stages().markStale(id);
+    return id;
+}
+
+// Runs the stage under `source`, expecting a CancelledError that leaves the stage Complete
+// with its objects.
+void expectCancelledBeforeTheRun(Fixture& f, StageId id, CancellationSource& source) {
+    const std::vector<ObjectId> ids = idsOf(f, f.nuclei);
+    const std::string counters = f.workspace->store()->stageStates().counters(id);
+    ASSERT_FALSE(ids.empty());
+    StageRunner runner(*f.workspace, id);
+    runner.cancellation(source.token());
+    try {
+        runner.run();
+        ADD_FAILURE() << "no CancelledError";
+    } catch (const CancelledError& e) {
+        EXPECT_STREQ(e.stageName(), "nuclei");
+    }
+    EXPECT_EQ(f.stages().status(id), StageStatus::Complete);
+    EXPECT_TRUE(f.stages().isStale(id));
+    EXPECT_EQ(idsOf(f, f.nuclei), ids);
+    EXPECT_STREQ(f.workspace->store()->stageStates().counters(id), counters.c_str());
+}
+
+} // namespace
+
+TEST(StageRunner, ACancelledTokenLeavesAStaleStageAsItWas) {
+    Fixture f;
+    const StageId id = completeStaleStage(f);
+    CancellationSource source;
+    source.cancel();
+    expectCancelledBeforeTheRun(f, id, source);
+}
+
+TEST(StageRunner, ACancellationDuringThePreparationChangesNothing) {
+    Fixture f;
+    const StageId id = completeStaleStage(f);
+    CancellationSource source;
+    gCancelOnCreate = &source;
+    expectCancelledBeforeTheRun(f, id, source);
+    gCancelOnCreate = nullptr;
+    EXPECT_TRUE(source.token().isCancelled()) << "the factory was never called";
+}
+
+TEST(StageRunner, NestedStageErrorNamesTheOuterStage) {
+    registerNestedRun();
     Fixture f;
     PipelineSpec spec;
     spec.operation("test.ws.nestedRun", OperationParameters());
