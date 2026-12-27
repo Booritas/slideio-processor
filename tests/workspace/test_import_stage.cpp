@@ -80,6 +80,14 @@ std::string collection(const std::vector<std::string>& features) {
     return out + "]}";
 }
 
+bool journalHolds(Workspace& workspace, EventKind kind) {
+    const EventCursorPtr cursor = workspace.store()->events().subscribe(EventJournal::kFromBeginning);
+    while (cursor->next(0)) {
+        if (cursor->current().kind() == kind) return true;
+    }
+    return false;
+}
+
 // A 600 x 600 slide in a workspace with one layer to import into, and the GeoJSON file.
 struct Fixture {
     explicit Fixture(const Configuration& config = Configuration::defaults()) {
@@ -119,13 +127,7 @@ struct Fixture {
         return out;
     }
 
-    bool journalHolds(EventKind kind) {
-        const EventCursorPtr cursor = workspace->store()->events().subscribe(EventJournal::kFromBeginning);
-        while (cursor->next(0)) {
-            if (cursor->current().kind() == kind) return true;
-        }
-        return false;
-    }
+    bool journalHolds(EventKind kind) { return ::journalHolds(*workspace, kind); }
 
     TempDirectory dir;
     std::string geojson;
@@ -492,6 +494,54 @@ TEST(ImportStage, PermissiveRerunOnAMalformedFileKeepsTheObjects) {
     expectRerunRefused(f, ImportPolicy::Permissive, kTruncatedCollection, "its file cannot be imported");
 }
 
+TEST(ImportStage, ACancelledTokenRefusesTheRunBeforeAnythingChanges) {
+    CancellationSource source;
+    source.cancel();
+    const auto expectRefused = [&source](Workspace& workspace, StageId id) {
+        StageRunner runner(workspace, id);
+        runner.cancellation(source.token());
+        try {
+            runner.run();
+            FAIL() << "no CancelledError";
+        } catch (const CancelledError& e) {
+            EXPECT_STREQ(e.stageName(), "import");
+        }
+        EXPECT_EQ(workspace.stages().status(id), StageStatus::Complete);
+        EXPECT_FALSE(journalHolds(workspace, EventKind::StageDiscarded));
+    };
+
+    {
+        SCOPED_TRACE("GeoJSON");
+        Fixture f;
+        f.write({squareFeature(10, 10)});
+        const StageId id = f.declareImport();
+        StageRunner(*f.workspace, id).run();
+        const std::string outcome = f.states().outcome(id);
+        const std::string counters = f.states().counters(id);
+
+        f.write({squareFeature(10, 10), squareFeature(100, 10)});
+        f.workspace->stages().markStale(id);
+        expectRefused(*f.workspace, id);
+        EXPECT_EQ(f.lefts(), (std::vector<int64_t>{10}));
+        EXPECT_EQ(f.storedObjects(), 1);
+        EXPECT_EQ(f.states().outcome(id), outcome);
+        EXPECT_EQ(f.states().counters(id), counters);
+    }
+    {
+        SCOPED_TRACE("label mask");
+        MaskFixture f;
+        f.write([](int64_t x, int64_t) -> int64_t { return x < 50 ? 1 : 0; });
+        const StageId id = f.declare();
+        StageRunner(*f.workspace, id).run();
+        const std::vector<Region> regions = f.regions();
+
+        f.workspace->stages().markStale(id);
+        expectRefused(*f.workspace, id);
+        EXPECT_EQ(f.regions(), regions);
+        EXPECT_EQ(f.storedObjects(), 1);
+    }
+}
+
 TEST(ImportStage, ADependentTileStageMayReadTheImportedLayer) {
     testing_support::registerAuxProbe();
     testing_support::resetAuxProbe();
@@ -624,14 +674,49 @@ TEST(ImportStage, StrictUnknownMaskLabelFailsTheStageNamingIt) {
     f.write([](int64_t x, int64_t) -> int64_t { return x < 50 ? 1 : 0; });
     const StageId id = f.declare({{1, "my-weird-class"}});
     StageRunner runner(*f.workspace, id);
-    expectStageError(f.mask, runner, "my-weird-class");
-    EXPECT_EQ(f.status(id), StageStatus::Failed);
-    const std::string outcome = f.states().outcome(id);
-    EXPECT_NE(outcome.find("my-weird-class"), std::string::npos) << outcome;
-    EXPECT_NE(outcome.find(f.mask), std::string::npos) << outcome;
+    expectStageError(f.mask, runner, "cannot run");  // refused before the run
+    expectStageError(f.mask, runner, "'my-weird-class'");
+
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+    EXPECT_STREQ(f.states().outcome(id), "");
     EXPECT_EQ(f.storedObjects(), 0);
     LabelId label;
     EXPECT_FALSE(f.vocabulary().find("my-weird-class", label));
+    EXPECT_EQ(f.vocabulary().importPolicy(), ImportPolicy::Permissive) << "the stored policy changed";
+}
+
+TEST(ImportStage, MaskRerunWithANewUnknownStrictLabelKeepsTheObjectsAndTheStatus) {
+    MaskFixture f;
+    f.write([](int64_t x, int64_t y) -> int64_t {
+        if (inRect(x, y, {10, 10, 20, 15})) return 7;
+        if (inRect(x, y, {100, 10, 20, 15})) return 9;
+        return 0;
+    });
+    const StageId id = f.declare({{7, "Tumor"}});
+    StageRunner(*f.workspace, id).run();
+    ASSERT_EQ(f.status(id), StageStatus::Complete);
+    const std::vector<Region> regions = f.regions();
+    ASSERT_EQ(regions.size(), 2u);
+    const std::string outcome = f.states().outcome(id);
+    const std::string counters = f.states().counters(id);
+    const int32_t labels = f.vocabulary().count();
+    const int64_t annotations = f.workspace->store()->annotations().labelAnnotationCount();
+
+    // A changed declaration: the stage is stale.
+    ASSERT_EQ(f.declare({{7, "Tumor"}, {9, "my-weird-class"}}).value(), id.value());
+    ASSERT_TRUE(f.workspace->stages().isStale(id));
+    StageRunner runner(*f.workspace, id);
+    expectStageError(f.mask, runner, "cannot run");
+    expectStageError(f.mask, runner, "'my-weird-class'");
+
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    EXPECT_EQ(f.regions(), regions);
+    EXPECT_EQ(f.storedObjects(), 2);
+    EXPECT_EQ(f.states().outcome(id), outcome);
+    EXPECT_EQ(f.states().counters(id), counters);
+    EXPECT_EQ(f.vocabulary().count(), labels);
+    EXPECT_EQ(f.workspace->store()->annotations().labelAnnotationCount(), annotations);
+    EXPECT_FALSE(journalHolds(*f.workspace, EventKind::StageDiscarded));
 }
 
 TEST(ImportStage, MaskOfNoLevelSizeIsRefusedNamingTheLevels) {

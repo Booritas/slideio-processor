@@ -34,7 +34,9 @@ namespace slideio::processor {
  * operations targeting one layer, a bad auxiliary binding, an unreadable stored raster,
  * an operation that asserts measurements, such as `measure.intensity`, in a stage that
  * declares no StageDefinition::annotatesLayer(), and so on). A stale stage whose
- * dependencies are current is runnable: running it is how it becomes current.
+ * dependencies are current is runnable: running it is how it becomes current. A token that
+ * is already cancelled, or is cancelled while these refusals are being checked, ends run()
+ * with a CancelledError and nothing changed.
  *
  * Once past those refusals, a re-run first marks every direct dependent stale; then the
  * stage is set Running; then a re-run discards the stage's prior objects, edges,
@@ -50,15 +52,20 @@ namespace slideio::processor {
  * into its written layer.
  * The stage's import policy is the vocabulary's (VocabularyRegistry::importPolicy()) for the
  * duration of the import, and the previous one is restored however it ends; a process that
- * dies during the import leaves the stage's. Under ImportPolicy::Strict a label the
- * vocabulary lacks fails the stage; under ImportPolicy::Permissive it is registered, and
- * stays registered when the run then fails or is cancelled. A file that is missing, cannot
- * be opened or does not parse, and under ImportPolicy::Strict one holding a label the
- * vocabulary lacks, is one of the refusals (StageError naming the stage and the path), so the
- * stage and what an earlier import stored stay as they were; the whole file is read for this
- * check (GeoJsonImporter::validate()). A file that passes it but still does not import, for
- * an object the store refuses or an anchor collision, leaves the stage Failed. The provenance
- * record the file carries is not stored.
+ * dies during the import leaves the stage's. Under ImportPolicy::Permissive a label the
+ * vocabulary lacks is registered, and stays registered when the run then fails or is
+ * cancelled. The provenance record the file carries is not stored.
+ *
+ * The import's file is checked before the run starts. A file that is missing, cannot be
+ * opened or parsed, or under ImportPolicy::Strict names a label the vocabulary lacks (a
+ * GeoJSON classification or a StageDefinition::labelValue() of a label mask), is one of the
+ * refusals (StageError "cannot run", naming the stage and the path), as is a label mask of
+ * the wrong type, channel count or size (below): the stage and what an earlier import stored
+ * stay as they were. For GeoJSON the whole file is read for this check
+ * (GeoJsonImporter::validate()). A file that passes it but then fails while importing
+ * (changed since the check, mask pixels that cannot be read, a writer fault, an object the
+ * store refuses or an anchor collision) leaves the stage Failed with no objects, and a
+ * cancellation after the start leaves it Cancelled with none.
  *
  * For ImportKind::LabelMask, scene 0 of the file is traced tile by tile, without reading a
  * slide pixel: each 4-connected region of one non-zero value becomes one object, whatever the
@@ -67,8 +74,8 @@ namespace slideio::processor {
  * the run's analysis level; any other mask, or a file SlideIO cannot open, is one of the
  * refusals. The stage then asserts the label of each StageDefinition::labelValue() on its
  * objects of that value; objects of other values stay unlabelled. A label the vocabulary lacks
- * is treated as above, whether or not the mask has its value; the vocabulary's own policy is
- * neither consulted nor changed.
+ * is refused under Strict and registered under Permissive, as above, whether or not the mask
+ * has its value; the vocabulary's own policy is neither consulted nor changed.
  *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
@@ -146,18 +153,20 @@ public:
      * @throws StageError When another runner of the workspace is inside run(), the
      * stage's record is unreadable, a dependency is not Complete or is stale, the stage
      * writes a raster another stage populated, or the stage's bound Pipeline cannot be
-     * built or fails validate(), or the stage imports a GeoJSON file that is refused (above)
-     * or an unusable label mask; nothing is changed, and when the Pipeline is at fault the cause is
-     * the pipeline's error, whose operation, when it names one, is copied. Also when
-     * reading the stage's state fails before that (a closed workspace), with the
-     * original error as the cause. Also for every ProcessorError of the run itself,
+     * built or fails validate(), or the stage's import file is refused (above): missing,
+     * unopenable or unparseable, naming under Strict a label the vocabulary lacks, or a label
+     * mask of the wrong type, channel count or size; nothing is changed, and when the Pipeline
+     * is at fault the cause is the pipeline's error, whose operation, when it names one, is
+     * copied. Also when reading the stage's state fails before that (a closed workspace),
+     * with the original error as the cause. Also for every ProcessorError of the run itself,
      * from the re-run preparation to the final status write: the stage is left Failed
      * (best effort) and the error carries the original error's text as its cause, and
      * copies the operation and tile when the original names them. A StageError naming
      * this stage propagates unchanged; one naming another stage (a nested runner's) is
      * wrapped.
-     * @throws CancelledError When the run's token is cancelled before the flushes; it
-     * names the stage and the stage is left Cancelled (best effort). A cancellation that
+     * @throws CancelledError When the run's token is cancelled before the run starts (before
+     * the re-run preparation; nothing is changed) or, once it has started, before the flushes
+     * (the stage is left Cancelled, best effort); it names the stage. A cancellation that
      * arrives once the flushes have begun is not seen and the stage completes, except that a
      * label-mask import sees it until its labels are flushed.
      * @throws IoError When a std::system_error (std::filesystem::filesystem_error

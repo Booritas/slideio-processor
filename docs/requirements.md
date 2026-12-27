@@ -8,8 +8,11 @@
 | **Date** | 2026-12-27 |
 | **Status** | For review |
 
-**Changes in 0.27** — **UR-RES-21 amended**, a TIFF without `SamplesPerPixel`
-is read as a one-channel label mask (SlideIO 7c8be4d). Design
+**Changes in 0.27** — **UR-RES-20 and UR-RES-21 amended**, a TIFF without
+`SamplesPerPixel` is read as a one-channel label mask (SlideIO 7c8be4d), and an
+import file is validated (opened, parsed, and its labels checked under a strict
+policy) before an earlier import's objects are discarded, and a cancellation
+before the run starts changes nothing. Design
 `superpowers/specs/2026-12-27-phase0-followups-design.md` §B1. No requirement
 was renumbered.
 
@@ -1097,17 +1100,19 @@ objects of a stage at once.
 
 - **UR-RES-20 (Must)** — The import of a GeoJSON file (UR-RES-8) shall be
   available **as a stage**: it writes one layer, depends on nothing in the
-  workspace, is recorded, re-run, cancelled and discarded as any other stage is,
-  and can be read by later stages. The label policy (UR-RES-19) is the stage's
-  own, strict unless declared otherwise. A file that is missing or cannot be
-  opened shall be refused before the objects of an earlier import are discarded.
-  The numbers of objects imported, labels registered and features skipped shall
-  be recorded with the stage.
-  *Acceptance:* the imported objects land in the layer as the stage's; a re-run
-  replaces them; an unknown label fails a strict stage with the stage, the file
-  and the label named, and is registered by a permissive one; a cancelled or
-  failed import leaves no object; a missing file leaves the stage's status and
-  its earlier objects as they were (`tests/workspace/test_import_stage.cpp`).
+  workspace, is recorded, re-run, cancelled and discarded as any other stage
+  is, and can be read by later stages. The label policy (UR-RES-19) is the
+  stage's own, strict unless declared otherwise. A file that is missing,
+  cannot be opened or parsed, or names a label a strict stage does not accept,
+  shall be refused before the objects of an earlier import are discarded. The
+  numbers of objects imported, labels registered and features skipped shall be
+  recorded with the stage.
+  *Acceptance:* the imported objects land in the layer as the stage's; a
+  re-run replaces them; an unknown label is refused by a strict stage before
+  any discard, with the stage, the file and the label named, and is registered
+  by a permissive one; a cancelled or failed import leaves no object; a
+  refused file leaves the stage's status and its earlier objects as they were
+  (`tests/workspace/test_import_stage.cpp`).
 
   > A label a permissive import registered stays in the vocabulary when the
   > import then fails or is cancelled. The provenance the file itself carries is

@@ -243,6 +243,7 @@ public:
             prepared.definition.emplace(workspace.stages().definition(stage));
             prepared.store = workspace.store();
             const StageDefinition& definition = *prepared.definition;
+            cancel.throwIfCancelled();  // a cancelled token refuses the run before anything changes
             if (definition.hasImport()) {
                 if (definition.importKind() == ImportKind::LabelMask) {
                     prepareMaskImport(prepared);
@@ -405,6 +406,7 @@ public:
             Pipeline& pipeline = makePipeline(prepared, spec);
             pipeline.auxiliaryRaster(kMaskBinding, prepared.sources.back().get());
             pipeline.validate();
+            checkMaskLabels(*prepared.store, definition);
         } catch (...) {
             rethrowForStage(
                 detail::withPath("\" cannot run: preparing the import of its label mask failed", path).c_str());
@@ -849,8 +851,8 @@ public:
     }
 
     // The run of a stage importing a label mask: its pipeline as any other's, then the labels
-    // its values map to. The labels are resolved first, so one the policy refuses fails the
-    // stage before the mask is traced.
+    // its values map to. The labels are resolved first, before the mask is traced; one Strict
+    // refuses has already refused the run (prepareMaskImport()).
     void runMaskImport(Prepared& prepared, RasterWriterPtr& rasterWriter) {
         const StageDefinition& definition = *prepared.definition;
         Store& store = *prepared.store;
@@ -863,21 +865,31 @@ public:
         skipped = truncated;
     }
 
+    // Under ImportPolicy::Strict, refuses the first labelValue() of the definition whose name
+    // the vocabulary lacks. The stage's own policy decides; the vocabulary's stored one is not
+    // consulted. Registers nothing.
+    static void checkMaskLabels(const Store& store, const StageDefinition& definition) {
+        if (definition.importPolicyValue() != ImportPolicy::Strict) return;
+        for (int32_t i = 0; i < definition.labelValueCount(); ++i) {
+            const char* labelName = definition.labelNameAt(i);
+            LabelId label;
+            if (store.vocabulary().find(labelName, label)) continue;
+            const std::string message = "the label '" + std::string(labelName) + "' of mask value " +
+                                        std::to_string(definition.labelValueAt(i)) +
+                                        " is not in the vocabulary (import policy Strict)";
+            throw InvalidArgumentError(detail::withPath(message, definition.importPath()).c_str());
+        }
+    }
+
     // The label of each labelValue() of the definition, in order. One the vocabulary lacks is
-    // registered under ImportPolicy::Permissive, counted in `added`, and refused under Strict.
-    // The stage's own policy decides; the vocabulary's stored one is not consulted.
+    // refused under Strict (checkMaskLabels()) and otherwise registered, counted in `added`.
     static std::vector<LabelId> resolveMaskLabels(Store& store, const StageDefinition& definition, int64_t& added) {
+        checkMaskLabels(store, definition);
         std::vector<LabelId> labels;
         for (int32_t i = 0; i < definition.labelValueCount(); ++i) {
             const char* labelName = definition.labelNameAt(i);
             LabelId label;
             if (!store.vocabulary().find(labelName, label)) {
-                if (definition.importPolicyValue() == ImportPolicy::Strict) {
-                    const std::string message = "the label '" + std::string(labelName) + "' of mask value " +
-                                                std::to_string(definition.labelValueAt(i)) +
-                                                " is not in the vocabulary (import policy Strict)";
-                    throw InvalidArgumentError(detail::withPath(message, definition.importPath()).c_str());
-                }
                 bool isNew = false;
                 label = detail::registerImportedLabel(store, "StageRunner::run", labelName, isNew);
                 if (isNew) ++added;

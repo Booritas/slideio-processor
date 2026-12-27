@@ -1,4 +1,4 @@
-// Requirements: UR-RES-8, UR-RES-13, UR-RES-19, UR-IMG-5
+// Requirements: UR-RES-8, UR-RES-13, UR-RES-19, UR-RES-20, UR-IMG-5
 #include "storage/store_fixture.hpp"
 
 #include "common/temp_path.hpp"
@@ -251,6 +251,7 @@ TEST_F(GeoJsonImport, ValidateRefusesAnUnknownLabelUnderStrictAndRegistersNothin
         FAIL() << "a label outside the vocabulary was accepted under Strict";
     } catch (const InvalidArgumentError& e) {
         const std::string message = e.what();
+        EXPECT_EQ(message.find("GeoJsonImporter::validate: "), 0u) << message;
         EXPECT_NE(message.find("feature 1 of the file"), std::string::npos) << message;
         EXPECT_NE(message.find("the label 'my-weird-class'"), std::string::npos) << message;
         EXPECT_NE(message.find("(import policy Strict)"), std::string::npos) << message;
@@ -271,6 +272,14 @@ TEST_F(GeoJsonImport, ValidateUnderPermissiveIgnoresLabelsButRefusesAParseError)
         InvalidArgumentError);
 
     EXPECT_EQ(store().vocabulary().count(), labels);
+}
+
+TEST_F(GeoJsonImport, ValidateAcceptsAFileWithOneUnsupportedGeometry) {
+    const std::string lineString =
+        R"({"type":"Feature","geometry":{"type":"LineString","coordinates":[[0,0],[5,5]]},"properties":{}})";
+    const GeoJsonFile file(collection({squareFeature(0, 0, qupathClass("Tumor")), lineString}));
+    EXPECT_NO_THROW(
+        GeoJsonImporter::validate(store(), file.utf8().c_str(), ImportPolicy::Strict, CancellationToken()));
 }
 
 TEST_F(GeoJsonImport, ValidateStopsOnACancelledToken) {
