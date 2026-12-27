@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
@@ -268,6 +268,31 @@ TEST(WorkingSetSegment, ContoursBoundedOnAdversarialLabelRasters) {
                 }
             }
         }
+    }
+}
+
+// The same worst rasters under each value mode, with the value measured under a
+// name too long for a string to hold in place.
+TEST(WorkingSetSegment, ContoursValueParametersBounded) {
+    const std::string name(300, 'v');
+    const LabelRaster square{"square", [](int64_t x, int64_t y) { return x >= 3 && x < 5 && y >= 3 && y < 5 ? 3 : 0; }};
+    for (const ValueMode mode : {ValueMode::Distinct, ValueMode::Foreground}) {
+        const OperationPtr op =
+            makeContourExtraction(ContourParameters().valueMode(mode).valueMeasurement(name.c_str()));
+        for (const int64_t tile : ts::kWorkingSetTileSizes) {
+            for (const LabelRaster& raster : adversarialLabelRasters()) {
+                for (const bool interior : {false, true}) {
+                    const int64_t peak =
+                        ts::measureWorkingSetPeakOn(*op, {DataType::Int32}, labelPlaneOf(raster, tile, tile, interior),
+                                                    tile, tile, ts::WorkingSetCall::Apply);
+                    EXPECT_LE(peak, ts::declaredWorkingSet(*op, tile, tile))
+                        << raster.name << (interior ? ", kept inside" : "") << ", tile " << tile;
+                }
+            }
+        }
+        const int64_t peak = ts::measureWorkingSetPeakOn(*op, {DataType::Int32}, labelPlaneOf(square, 8, 8, false), 6,
+                                                         6, ts::WorkingSetCall::Apply);
+        EXPECT_LE(peak, op->workingSetBytesPerTile()) << "measured " << peak;
     }
 }
 

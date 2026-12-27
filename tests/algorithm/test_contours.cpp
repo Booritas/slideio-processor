@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-QA-2, UR-ALG-6
+// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-13, UR-QA-2, UR-ALG-6
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <string>
@@ -140,6 +141,43 @@ double labelRaster(int64_t x, int64_t y) {
     }
     return static_cast<double>(1 + ((x / 45) * 7 + (y / 38) * 3) % 4);
 }
+
+// The unit of measurement @p name of @p record; fails the test when absent.
+MeasurementUnit unitOf(const ObjectRecord& record, const char* name) {
+    Measurement m;
+    EXPECT_TRUE(record.measurements().find(name, m)) << name;
+    return m.unit();
+}
+
+// Touching regions of the values 7, 70000 and -3 around the seams of 50- and
+// 25-pixel tiles, an island of value 9 whole inside one tile of either size,
+// and a separate region of value 7.
+double touchingValues(int64_t x, int64_t y) {
+    if (x >= 60 && x < 65 && y >= 55 && y < 60) {
+        return 9.0;
+    }
+    if (y >= 30 && y < 70 && x >= 30 && x < 50) {
+        return 7.0;
+    }
+    if (y >= 30 && y < 70 && x >= 50 && x < 70) {
+        return 70000.0;
+    }
+    if (y >= 70 && y < 80 && x >= 30 && x < 70) {
+        return -3.0;
+    }
+    return x >= 80 && x < 95 && y >= 5 && y < 40 ? 7.0 : 0.0;
+}
+
+struct ValuedBox {
+    Rect64 box;
+    double value;
+};
+
+const ValuedBox kTouchingBoxes[] = {{{30, 30, 20, 40}, 7.0},
+                                    {{50, 30, 20, 40}, 70000.0},
+                                    {{30, 70, 40, 10}, -3.0},
+                                    {{60, 55, 5, 5}, 9.0},
+                                    {{80, 5, 15, 35}, 7.0}};
 
 } // namespace
 
@@ -497,4 +535,217 @@ TEST(Contours, TargetLayerByName) {
     const std::vector<ObjectRecord> records = sink.records();
     ASSERT_EQ(records.size(), 1u);
     EXPECT_EQ(records[0].layer(), other);
+}
+
+TEST(Contours, DistinctIsTheDefaultAndKeepsTouchingValuesApart) {
+    const auto scene = sceneOf(100, 100, slideio::DataType::DT_Int32,
+                               [](int, int64_t x, int64_t y) { return touchingValues(x, y); });
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, specOf(ContourParameters()), 100, 2);
+    ASSERT_EQ(reference.size(), std::size(kTouchingBoxes));
+    for (const ValuedBox& want : kTouchingBoxes) {
+        ASSERT_NE(findByBox(reference, want.box), nullptr) << want.value;
+    }
+    const PipelineSpec named = specOf(ContourParameters().valueMode(ValueMode::Distinct));
+    for (const int32_t tile : {100, 50, 25}) {
+        expectSameObjects(reference, ts::runEagerObjects(scene, named, tile, 4), std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+TEST(Contours, ForegroundMergesTouchingValues) {
+    // Two touching values in one tile are one object of one label.
+    const OperationPtr op = makeContourExtraction(ContourParameters().valueMode(ValueMode::Foreground));
+    const auto pair = [](int32_t, int64_t x, int64_t y) {
+        return y < 2 || y >= 6 || x < 2 || x >= 10 ? 0.0 : (x < 6 ? 1.0 : 2.0);
+    };
+    const ts::DirectObjects whole = ts::applyDirectObjects(*op, {DataType::Int32}, {0}, 12, 8, pair);
+    EXPECT_TRUE(whole.fragments.empty());
+    ASSERT_EQ(whole.objects.size(), 1u);
+    EXPECT_EQ(whole.objects[0].boundingBox(), (Rect64{2, 2, 8, 4}));
+    EXPECT_EQ(whole.objects[0].geometry().ringCount(), 1);
+    EXPECT_EQ(measurement(whole.objects[0], "area"), 32.0);
+    const ts::Image labels = ts::applyDirect(*op, {DataType::Int32}, {0}, 12, 8, pair);
+    EXPECT_EQ(labels.at(0, 2, 2), 1.0);
+    EXPECT_EQ(labels.at(0, 9, 5), 1.0);
+
+    // Regions touching the edge share one key, whatever their values.
+    const ts::DirectObjects cut = ts::applyDirectObjects(
+        *op, {DataType::Int16}, {0}, 9, 8,
+        [](int32_t, int64_t x, int64_t) { return x < 4 ? -5.0 : (x == 4 ? 0.0 : 300.0); });
+    ASSERT_EQ(cut.fragmentKeys.size(), 2u);
+    EXPECT_EQ(cut.fragmentKeys[0], cut.fragmentKeys[1]);
+
+    // Regions touching only at a corner stay two objects; NaN and -0 are background.
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+    const ts::DirectObjects corner = ts::applyDirectObjects(
+        *op, {DataType::Float32}, {0}, 8, 8, [nan](int32_t, int64_t x, int64_t y) {
+            return x == 2 && y == 2 ? 0.5 : (x == 3 && y == 3 ? 1.5 : (x == 2 && y == 3 ? nan : -0.0));
+        });
+    EXPECT_EQ(corner.objects.size(), 2u);
+
+    // Across seams, one of them running exactly between two values.
+    const auto scene = sceneOf(100, 100, slideio::DataType::DT_Int32,
+                               [](int, int64_t x, int64_t y) { return touchingValues(x, y); });
+    const PipelineSpec spec = specOf(ContourParameters().valueMode(ValueMode::Foreground));
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 100, 2);
+    ASSERT_EQ(reference.size(), 2u);
+    const ObjectRecord* merged = findByBox(reference, {30, 30, 40, 50});
+    ASSERT_NE(merged, nullptr);
+    EXPECT_EQ(merged->geometry().ringCount(), 1);
+    EXPECT_EQ(measurement(*merged, "area"), 2000.0);
+    ASSERT_NE(findByBox(reference, {80, 5, 15, 35}), nullptr);
+    for (const int32_t tile : {50, 25}) {
+        expectSameObjects(reference, ts::runEagerObjects(scene, spec, tile, 4), std::to_string(tile) + "-pixel tiles");
+    }
+
+    // The larger raster, with holes, against the same raster made binary.
+    const auto many = sceneOf(400, 300, slideio::DataType::DT_Byte,
+                              [](int, int64_t x, int64_t y) { return labelRaster(x, y); });
+    const auto binary = sceneOf(400, 300, slideio::DataType::DT_Byte,
+                                [](int, int64_t x, int64_t y) { return labelRaster(x, y) != 0.0 ? 1.0 : 0.0; });
+    const std::vector<ObjectRecord> expected = ts::runEagerObjects(binary, specOf(ContourParameters()), 400, 4);
+    ASSERT_FALSE(expected.empty());
+    for (const int32_t tile : {400, 64, 100}) {
+        expectSameObjects(expected, ts::runEagerObjects(many, spec, tile, 4), std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+TEST(Contours, ValueMeasurementCarriesTheRegionValue) {
+    // An object found whole.
+    const auto square = [](double value) {
+        return [value](int32_t, int64_t x, int64_t y) { return x >= 2 && x < 5 && y >= 2 && y < 5 ? value : 0.0; };
+    };
+    const OperationPtr op = makeContourExtraction(ContourParameters().valueMeasurement("maskValue"));
+    const ts::DirectObjects seven = ts::applyDirectObjects(*op, {DataType::Byte}, {0}, 8, 8, square(7.0), 0.5);
+    ASSERT_EQ(seven.objects.size(), 1u);
+    EXPECT_EQ(measurement(seven.objects[0], "maskValue"), 7.0);
+    EXPECT_EQ(unitOf(seven.objects[0], "maskValue"), MeasurementUnit::Dimensionless);
+    EXPECT_EQ(measurement(seven.objects[0], "area"), 9.0);
+    EXPECT_EQ(seven.objects[0].measurements().count(), 5);
+
+    // Absent when unset.
+    const ts::DirectObjects unset = ts::applyDirectObjects(*makeContourExtraction(ContourParameters()),
+                                                           {DataType::Byte}, {0}, 8, 8, square(7.0));
+    ASSERT_EQ(unset.objects.size(), 1u);
+    EXPECT_FALSE(has(unset.objects[0], "maskValue"));
+    EXPECT_EQ(unset.objects[0].measurements().count(), 2);
+
+    // Foreground names no value, so it writes none.
+    const OperationPtr foreground = makeContourExtraction(
+        ContourParameters().valueMode(ValueMode::Foreground).valueMeasurement("maskValue"));
+    const ts::DirectObjects none = ts::applyDirectObjects(*foreground, {DataType::Byte}, {0}, 8, 8, square(7.0));
+    ASSERT_EQ(none.objects.size(), 1u);
+    EXPECT_FALSE(has(none.objects[0], "maskValue"));
+
+    // The ends of each type, exactly, whether the object is found whole or
+    // closed by the seam merger (one covering the whole scene).
+    struct Extreme {
+        DataType type;
+        slideio::DataType sceneType;
+        double value;
+    };
+    const Extreme extremes[] = {
+        {DataType::Int8, slideio::DataType::DT_Int8, -128.0},
+        {DataType::UInt16, slideio::DataType::DT_UInt16, 65535.0},
+        {DataType::Int16, slideio::DataType::DT_Int16, -32768.0},
+        {DataType::Int32, slideio::DataType::DT_Int32, 2147483647.0},
+        {DataType::Int32, slideio::DataType::DT_Int32, -2147483648.0},
+        {DataType::Float32, slideio::DataType::DT_Float32, static_cast<double>(std::nextafter(1.0f, 2.0f))}};
+    for (const Extreme& e : extremes) {
+        const ts::DirectObjects result = ts::applyDirectObjects(*op, {e.type}, {0}, 8, 8, square(e.value));
+        ASSERT_EQ(result.objects.size(), 1u) << dataTypeName(e.type);
+        EXPECT_EQ(measurement(result.objects[0], "maskValue"), e.value) << dataTypeName(e.type);
+        const double value = e.value;
+        const auto scene = sceneOf(40, 40, e.sceneType, [value](int, int64_t, int64_t) { return value; });
+        const std::vector<ObjectRecord> merged =
+            ts::runEagerObjects(scene, specOf(ContourParameters().valueMeasurement("maskValue")), 16, 2);
+        ASSERT_EQ(merged.size(), 1u) << dataTypeName(e.type);
+        EXPECT_EQ(measurement(merged[0], "maskValue"), e.value) << dataTypeName(e.type);
+    }
+    const ts::DirectObjects big = ts::applyDirectObjects(*op, {DataType::UInt32}, {0}, 8, 8, square(4294967295.0));
+    ASSERT_EQ(big.objects.size(), 1u);
+    EXPECT_EQ(measurement(big.objects[0], "maskValue"), 4294967295.0);
+
+    // Touching regions of different values, whole and cut by seams.
+    const auto scene = sceneOf(100, 100, slideio::DataType::DT_Int32,
+                               [](int, int64_t x, int64_t y) { return touchingValues(x, y); });
+    const PipelineSpec spec = specOf(ContourParameters().valueMeasurement("maskValue"));
+    const std::vector<ObjectRecord> reference = ts::runEagerObjects(scene, spec, 100, 2);
+    ASSERT_EQ(reference.size(), std::size(kTouchingBoxes));
+    for (const ValuedBox& want : kTouchingBoxes) {
+        const ObjectRecord* object = findByBox(reference, want.box);
+        ASSERT_NE(object, nullptr) << want.value;
+        EXPECT_EQ(measurement(*object, "maskValue"), want.value);
+        EXPECT_EQ(unitOf(*object, "maskValue"), MeasurementUnit::Dimensionless);
+    }
+    for (const int32_t tile : {50, 25}) {
+        const std::vector<ObjectRecord> tiled = ts::runEagerObjects(scene, spec, tile, 4);
+        expectSameObjects(reference, tiled, std::to_string(tile) + "-pixel tiles");
+        // In the same order too, whichever way each object was completed.
+        for (size_t i = 0; i < tiled.size(); ++i) {
+            for (int32_t k = 0; k < tiled[i].measurements().count(); ++k) {
+                EXPECT_STREQ(tiled[i].measurements().at(k).name(), reference[i].measurements().at(k).name());
+            }
+        }
+    }
+}
+
+TEST(Contours, RecordWithoutValueModeReplaysAsDistinct) {
+    // A record written before the key existed.
+    OperationParameters stored;
+    stored.setBool("includeHoles", true);
+    const OperationPtr replayed = OperationCatalog::instance().create(kName, stored);
+    // Its bag is unchanged, and so is any fingerprint over it.
+    EXPECT_EQ(jsonOf(replayed->parameters()), jsonOf(stored));
+    const auto pixel = [](int32_t, int64_t x, int64_t y) {
+        return y < 2 || y >= 6 || x < 2 || x >= 10 ? 0.0 : (x < 6 ? 1.0 : 2.0);
+    };
+    const ts::DirectObjects result = ts::applyDirectObjects(*replayed, {DataType::Int32}, {0}, 12, 8, pixel);
+    ASSERT_EQ(result.objects.size(), 2u);
+    EXPECT_EQ(result.objects[0].measurements().count(), 2);
+
+    // Naming the defaults builds the same operation.
+    stored.setString("valueMode", "Distinct").setString("valueMeasurement", "");
+    EXPECT_EQ(jsonOf(OperationCatalog::instance().create(kName, stored)->parameters()),
+              jsonOf(replayed->parameters()));
+
+    // The new keys replay too.
+    OperationParameters both;
+    both.setString("valueMode", "Foreground").setString("valueMeasurement", "maskValue");
+    const OperationPtr named = OperationCatalog::instance().create(kName, both);
+    EXPECT_EQ(jsonOf(named->parameters()), jsonOf(makeContourExtraction(ContourParameters()
+                                                                            .valueMode(ValueMode::Foreground)
+                                                                            .valueMeasurement("maskValue"))
+                                                      ->parameters()));
+    EXPECT_STREQ(named->parameters().getString("valueMode", ""), "Foreground");
+    EXPECT_STREQ(named->parameters().getString("valueMeasurement", ""), "maskValue");
+}
+
+TEST(Contours, RejectsBadValueParameters) {
+    EXPECT_THROW(ContourParameters().valueMeasurement(nullptr), InvalidArgumentError);
+    const auto expectInvalid = [](const char* key, const char* text) {
+        OperationParameters bag;
+        bag.setString(key, text);
+        try {
+            OperationCatalog::instance().create(kName, bag);
+            ADD_FAILURE() << key << ": nothing thrown for " << text;
+        } catch (const InvalidArgumentError& e) {
+            const std::string message = e.what();
+            EXPECT_EQ(message.rfind("segment.contours: ", 0), 0u) << message;
+            EXPECT_NE(message.find(key), std::string::npos) << message;
+        }
+    };
+    expectInvalid("valueMode", "distinct");
+    expectInvalid("valueMode", "");
+    // The names the operation writes itself.
+    for (const char* taken : {"area", "area.um2", "perimeter", "perimeter.um"}) {
+        expectInvalid("valueMeasurement", taken);
+    }
+    EXPECT_THROW(makeContourExtraction(ContourParameters().valueMode(static_cast<ValueMode>(2))),
+                 InvalidArgumentError);
+    // Any other name is kept, even one a measurement selection would strip.
+    const OperationPtr op = makeContourExtraction(ContourParameters().valueMeasurement("intensity.0.mean"));
+    const ts::DirectObjects result = ts::applyDirectObjects(
+        *op, {DataType::Byte}, {0}, 8, 8, [](int32_t, int64_t x, int64_t y) { return x == 3 && y == 3 ? 5.0 : 0.0; });
+    ASSERT_EQ(result.objects.size(), 1u);
+    EXPECT_EQ(measurement(result.objects[0], "intensity.0.mean"), 5.0);
 }

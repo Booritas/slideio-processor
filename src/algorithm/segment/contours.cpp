@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9
+// Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-13, UR-ALG-6, UR-ALG-8, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -27,6 +28,8 @@ namespace detail {
 // The values ContourParameters holds.
 struct ContourValues {
     bool includeHoles = true;
+    ValueMode valueMode = ValueMode::Distinct;
+    std::string valueMeasurement; // empty: none
     std::string targetLayer; // empty: the run's only bound layer
 };
 
@@ -50,6 +53,13 @@ const ContourValues* ContourParametersAccess::values(const ContourParameters& pa
 namespace {
 
 constexpr const char* kName = "segment.contours";
+
+constexpr const char* const kValueModeSpellings[] = {"Distinct", "Foreground"};
+constexpr int32_t kValueModeCount = 2;
+
+// The measurements the operation writes itself, which a value measurement
+// would overwrite.
+constexpr const char* const kOwnMeasurements[] = {"area", "area.um2", "perimeter", "perimeter.um"};
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the tile, objects emitted included: the run's tile filter
@@ -88,10 +98,14 @@ constexpr const char* kName = "segment.contours";
 // another value at every other pixel.
 constexpr int64_t kBytesPerPixel = 264;
 // What does not scale with the tile: one object being emitted, its record and
-// the finishing sink's copy each holding up to four measurements (area and
-// perimeter, and both in micrometres), plus the small arrays of a tile with
-// few objects. The meter measures 1.1 KiB for one object.
+// the finishing sink's copy each holding up to five measurements (area and
+// perimeter, both in micrometres, and the region's value), plus the small
+// arrays of a tile with few objects. The meter measures 1.1 KiB for one object
+// without the value.
 constexpr int64_t kBytesPerTile = 4096;
+// The copies of the value measurement's name alive at once, counted
+// generously: the record's, the finishing sink's and those of a set being copied.
+constexpr int64_t kValueNameCopies = 4;
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
@@ -146,12 +160,39 @@ int64_t joinKeyOf(T value) {
     }
 }
 
+// A region's value as the join key of an operation that measures it: the bit
+// pattern of the value as a double, which holds every supported type's values
+// exactly. So the key is as distinct as the value, never 0 (the value is not
+// 0), and gives the value back without the type it was read as.
+int64_t valueKeyOf(double value) {
+    int64_t key = 0;
+    static_assert(sizeof(key) == sizeof(value), "a double's bits fill the key");
+    std::memcpy(&key, &value, sizeof(key));
+    return key;
+}
+
+double valueOfKey(int64_t key) {
+    double value = 0.0;
+    std::memcpy(&value, &key, sizeof(value));
+    return value;
+}
+
 class ContourOperation : public Operation {
 public:
     explicit ContourOperation(const detail::ContourValues& p)
         : plan_(MeasurementSelection().add(MeasurementKind::Area).add(MeasurementKind::Perimeter), 0.0, 0.0,
-                p.includeHoles) {
+                p.includeHoles),
+          valueMode_(p.valueMode),
+          valueMeasurement_(p.valueMode == ValueMode::Distinct ? p.valueMeasurement : std::string()) {
         parameters_.setBool("includeHoles", p.includeHoles);
+        // Recorded only when set, so the configurations recorded before the
+        // keys existed are unchanged.
+        if (p.valueMode != ValueMode::Distinct) {
+            parameters_.setString("valueMode", kValueModeSpellings[static_cast<int32_t>(p.valueMode)]);
+        }
+        if (!p.valueMeasurement.empty()) {
+            parameters_.setString("valueMeasurement", p.valueMeasurement.c_str());
+        }
         if (!p.targetLayer.empty()) {
             parameters_.setString("targetLayer", p.targetLayer.c_str());
         }
@@ -167,10 +208,32 @@ public:
     bool producesObjects() const override { return true; }
     bool objectsAreEightConnected() const override { return false; }
     bool finishObject(ObjectRecord& record, const ObjectFinishContext& context) const override {
-        return plan_.finish(record, context);
+        if (valueMeasurement_.empty()) {
+            return plan_.finish(record, context);
+        }
+        // An object merged from fragments has its value in the join key they
+        // share; one found whole, which has key 0, got it as a measurement in
+        // apply(). Either way it is set last, so the plan cannot strip it and
+        // the measurements have one order.
+        double value = valueOfKey(context.joinKey);
+        if (context.joinKey == 0) {
+            Measurement found;
+            if (!record.measurements().find(valueMeasurement_.c_str(), found)) {
+                throw InternalError((std::string(kName) + ": an object lost its region's value").c_str());
+            }
+            value = found.value();
+            record.measurements().remove(valueMeasurement_.c_str());
+        }
+        if (!plan_.finish(record, context)) {
+            return false;
+        }
+        record.measurements().set(valueMeasurement_.c_str(), value, MeasurementUnit::Dimensionless);
+        return true;
     }
     int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
-    int64_t workingSetBytesPerTile() const override { return kBytesPerTile; }
+    int64_t workingSetBytesPerTile() const override {
+        return kBytesPerTile + kValueNameCopies * static_cast<int64_t>(valueMeasurement_.size());
+    }
 
     void apply(OperationContext& context) override {
         const BlockView& in = context.input();
@@ -199,9 +262,10 @@ public:
     }
 
 private:
-    // Labels each region of equal value as one connected region 1..K within
-    // the tile rect, as the tracer requires, traces them and emits each keyed
-    // by its value.
+    // Labels each region as one connected region 1..K within the tile rect, as
+    // the tracer requires, traces them and emits each keyed by its identity:
+    // its value, or with Foreground, whose regions background separates, one
+    // key for all.
     template <typename T>
     void trace(OperationContext& context, const Rect64& tile, const Rect64& halo) const {
         const BlockView& in = context.input();
@@ -216,12 +280,15 @@ private:
         const auto sample = [&](int64_t x, int64_t y) {
             return load<T>(base + (y + offsetY) * inStride, x + offsetX);
         };
+        const bool distinct = valueMode_ == ValueMode::Distinct;
         // Every pixel may start a label: its left and upper neighbours may
         // both hold other values.
         detail::labelRegions(
             labels, stride, tile.width, tile.height, false, tile.width * tile.height, kName,
             [&](int64_t x, int64_t y) { return foregroundSample(sample(x, y)); },
-            [&](int64_t x, int64_t y, int64_t nx, int64_t ny) { return sample(x, y) == sample(nx, ny); });
+            [&](int64_t x, int64_t y, int64_t nx, int64_t ny) {
+                return !distinct || sample(x, y) == sample(nx, ny);
+            });
         const detail::TracedRegions traced = detail::traceRegions(labels, tile.width, tile.height, stride, false);
         // A region's first outer ring starts at the top-left corner of its
         // first pixel, so that pixel gives its value.
@@ -231,12 +298,24 @@ private:
             if (labels[first.y * stride + first.x] != traced.regions[r].label) {
                 throw InternalError((std::string(kName) + ": a traced ring does not start at its region").c_str());
             }
-            keys[r] = joinKeyOf(sample(first.x, first.y));
+            const T value = distinct ? sample(first.x, first.y) : static_cast<T>(1);
+            keys[r] = valueMeasurement_.empty() ? joinKeyOf(value) : valueKeyOf(static_cast<double>(value));
         }
-        detail::emitRegions(context, labels, stride, traced, in, 1, keys.data());
+        if (valueMeasurement_.empty()) {
+            detail::emitRegions(context, labels, stride, traced, in, 1, keys.data());
+            return;
+        }
+        const std::function<void(int32_t, ObjectRecord&)> addValue = [this, &keys](int32_t region,
+                                                                                   ObjectRecord& record) {
+            record.measurements().set(valueMeasurement_.c_str(), valueOfKey(keys[static_cast<size_t>(region)]),
+                                      MeasurementUnit::Dimensionless);
+        };
+        detail::emitRegions(context, labels, stride, traced, in, 1, keys.data(), nullptr, nullptr, &addValue);
     }
 
     detail::MeasurementPlan plan_;
+    ValueMode valueMode_;
+    std::string valueMeasurement_; // empty when no value is measured
     OperationParameters parameters_;
 };
 
@@ -244,6 +323,8 @@ OperationPtr contoursFromParameters(const OperationParameters& parameters) {
     detail::BagReader bag(kName, parameters);
     ContourParameters p;
     p.includeHoles(bag.getBool("includeHoles", true));
+    p.valueMode(bag.getEnum("valueMode", ValueMode::Distinct, kValueModeSpellings, kValueModeCount));
+    p.valueMeasurement(bag.getString("valueMeasurement", ""));
     p.targetLayer(bag.getString("targetLayer", ""));
     bag.finish();
     return makeContourExtraction(p);
@@ -276,6 +357,21 @@ ContourParameters& ContourParameters::includeHoles(bool include) {
     return *this;
 }
 
+ContourParameters& ContourParameters::valueMode(ValueMode mode) {
+    checkNotMovedFrom(impl_.get());
+    impl_->valueMode = mode;
+    return *this;
+}
+
+ContourParameters& ContourParameters::valueMeasurement(const char* name) {
+    checkNotMovedFrom(impl_.get());
+    if (name == nullptr) {
+        throw InvalidArgumentError("ContourParameters: parameter 'valueMeasurement' must not be null");
+    }
+    impl_->valueMeasurement = name;
+    return *this;
+}
+
 ContourParameters& ContourParameters::targetLayer(const char* layerName) {
     checkNotMovedFrom(impl_.get());
     if (layerName == nullptr) {
@@ -290,6 +386,15 @@ OperationPtr makeContourExtraction(const ContourParameters& parameters) {
     if (p == nullptr) {
         fail("parameter 'parameters' was moved from");
     }
+    if (p->valueMode != ValueMode::Distinct && p->valueMode != ValueMode::Foreground) {
+        fail("parameter 'valueMode' is not a ValueMode");
+    }
+    for (const char* own : kOwnMeasurements) {
+        if (p->valueMeasurement == own) {
+            fail("parameter 'valueMeasurement' must not be a measurement the operation writes itself: area, "
+                 "area.um2, perimeter or perimeter.um");
+        }
+    }
     return std::make_shared<ContourOperation>(*p);
 }
 
@@ -298,10 +403,23 @@ namespace detail {
 OperationFactoryPtr makeContoursFactory() {
     return std::make_shared<BuiltinFactory>(
         BuiltinDescription{
-            "Makes one object of each 4-connected region of equal label in each channel.",
+            "Makes one object of each 4-connected region of a label raster: of each region of one equal value, or "
+            "of all touching non-zero pixels together.",
             {ParameterDescriptor::boolean("includeHoles")
                  .defaultBool(true)
                  .description("Whether an object keeps its holes; false fills them"),
+             ParameterDescriptor::enumeration("valueMode", kValueModeSpellings, kValueModeCount)
+                 .defaultText("Distinct")
+                 .description("How the raster's values make regions, 0 and NaN always being background. Distinct: "
+                              "each connected set of one equal value is an object, so touching regions of "
+                              "different values stay apart; Foreground: all remaining pixels are one foreground, so "
+                              "touching regions of different values are one object"),
+             ParameterDescriptor::text("valueMeasurement")
+                 .defaultText("")
+                 .description("The name of an extra measurement written on every object: its region's value, "
+                              "dimensionless; empty writes none. Used only when valueMode is Distinct; it must "
+                              "not be area, area.um2, perimeter or perimeter.um, which the operation writes "
+                              "itself"),
              targetLayerParameter()}},
         &contoursFromParameters,
         "Analytic: label rasters of touching regions, holes filled by other labels or by background, and "

@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12, UR-SEG-13
 #include "detail/region_emit.hpp"
 
 #include "detail/sample_codec.hpp"
@@ -190,9 +190,10 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
 
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
-                 const BlockView* planeMeanInput, const int64_t* provenance) {
+                 const BlockView* planeMeanInput, const int64_t* provenance,
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate) {
     emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
-             joinKeys, planeMeanInput, provenance, nullptr);
+             joinKeys, planeMeanInput, provenance, decorate);
 }
 
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,

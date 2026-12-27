@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10, UR-SEG-11
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10, UR-SEG-11, UR-SEG-13
 #pragma once
 
 /**
@@ -291,6 +291,23 @@ private:
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeConnectedComponents(const ConnectedComponentsParameters& parameters);
 
 /**
+ * @brief How `segment.contours` reads the values of its label raster.
+ *
+ * Stored in the operation's parameters as its enumerator spelling,
+ * `"Distinct"` or `"Foreground"`; only `"Foreground"` is recorded.
+ * @par Requirements
+ * UR-SEG-13
+ */
+enum class ValueMode : int32_t {
+    /// Each connected set of one equal value is a region; touching regions of
+    /// different values are different objects.
+    Distinct,
+    /// Every pixel neither 0 nor NaN is one foreground; touching regions of
+    /// different values are one object.
+    Foreground
+};
+
+/**
  * @brief The parameters of `segment.contours`, set one by one and passed to
  * makeContourExtraction().
  *
@@ -300,19 +317,21 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeConnectedComponents(const Conn
  * | Key | Type | Default | Range |
  * |---|---|---|---|
  * | `includeHoles` | bool | true | |
+ * | `valueMode` | string | absent: `"Distinct"` | a ValueMode spelling; recorded only when `"Foreground"` |
+ * | `valueMeasurement` | string | absent: no such measurement | a measurement name other than `area`, `area.um2`, `perimeter` and `perimeter.um`; used only with `"Distinct"` |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
  * A moved-from object may only be assigned to or destroyed.
  * @par Thread-safety
  * ThreadCompatible.
  * @par Requirements
- * UR-SEG-2, UR-SEG-4
+ * UR-SEG-2, UR-SEG-4, UR-SEG-13
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS ContourParameters {
 public:
     /**
-     * @brief Creates the default parameters: holes kept, the run's only bound
-     * layer.
+     * @brief Creates the default parameters: holes kept, regions of distinct
+     * values, no value measurement, the run's only bound layer.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -389,6 +408,44 @@ public:
      */
     ContourParameters& includeHoles(bool include);
     /**
+     * @brief Sets whether touching regions of different values are different
+     * objects; ValueMode::Distinct, by default, keeps them apart.
+     *
+     * The default leaves the key out of the parameter bag, so a bag recorded
+     * before the key existed is unchanged.
+     * @param mode The mode; makeContourExtraction() refuses a value that is
+     * not an enumerator.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-13
+     */
+    ContourParameters& valueMode(ValueMode mode);
+    /**
+     * @brief Names a measurement that carries each object's label value.
+     *
+     * Every object gets the value of its region, exactly, in
+     * MeasurementUnit::Dimensionless. Used only with ValueMode::Distinct: a
+     * ValueMode::Foreground object may hold several values and gets none. An
+     * empty name, the default, writes no such measurement and leaves the key
+     * out of the parameter bag.
+     * @param name The measurement's name, UTF-8; not null; copied.
+     * makeContourExtraction() refuses the names the operation writes itself:
+     * `area`, `area.um2`, `perimeter` and `perimeter.um`.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p name is null or these parameters
+     * are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-13
+     */
+    ContourParameters& valueMeasurement(const char* name);
+    /**
      * @brief Names the bound layer the objects go to.
      *
      * An empty name, the default, leaves the key out of the parameter bag, and
@@ -425,12 +482,16 @@ private:
  * may touch: their objects then share the edges between them. An object cut
  * by tile seams is merged from its fragments, and only fragments of one value
  * are joined, so neighbouring regions stay apart across seams too. Two regions
- * of one value touching only at a corner are two objects.
+ * of one value touching only at a corner are two objects. That is
+ * ValueMode::Distinct, the default; with ValueMode::Foreground every pixel
+ * neither 0 nor NaN is one foreground, so regions of different values that share
+ * an edge are one object, in one tile and across seams.
  *
  * Nothing is measured but the geometry: each object has `area` and
  * `perimeter` in level-0 pixels, also as `area.um2` and `perimeter.um` when
  * the scene is calibrated. Without holes kept, they are those of the outer
- * ring.
+ * ring. With `valueMeasurement` set and ValueMode::Distinct, each object also
+ * carries its region's value under that name.
  *
  * The operation runs on exactly one channel, the label raster: run per
  * channel over several, it would store every region once per channel under
@@ -442,18 +503,20 @@ private:
  * row by row, and 0 elsewhere. The index is local to the tile: it is a view
  * for inspection, not an object's identity.
  *
- * By name, an unknown key or a value of the wrong type throws
- * InvalidArgumentError naming the key, never the value.
+ * By name, an unknown key, a value of the wrong type or an unknown
+ * `valueMode` spelling throws InvalidArgumentError naming the key, never the
+ * value.
  * @param parameters The parameters; not moved-from.
  * @return The operation, never null.
- * @throws InvalidArgumentError When @p parameters is moved-from; the message
- * names the operation and the parameter.
+ * @throws InvalidArgumentError When @p parameters is moved-from, the value
+ * mode is not an enumerator, or the value measurement is a name the operation
+ * writes itself; the message names the operation and the parameter.
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety
  * Safe to call concurrently. The operation's apply() and finishObject() may
  * run concurrently on different contexts and objects.
  * @par Requirements
- * UR-SEG-2, UR-SEG-3, UR-SEG-4
+ * UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-13
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeContourExtraction(const ContourParameters& parameters);
 

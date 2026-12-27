@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12, UR-PIX-12
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-PIX-12
 #pragma once
 
 #include "detail/region_trace.hpp"
@@ -36,8 +36,11 @@ namespace slideio::processor::detail {
 /// run supplied no object sink it is not emitted. When @p provenance is not
 /// null, region r is tagged with @p provenance[r] (the six-argument
 /// emitSeamFragment(), or context.emitObject() for a finished object); null
-/// leaves every region untagged. Throws what OperationContext::toLevel0(),
-/// emitSeamFragment() and emitObject() throw.
+/// leaves every region untagged. When @p decorate is not null, it is called with
+/// each finished record and its region index in @p traced just before emission,
+/// so the caller can add measurements; a seam fragment has no record, so what
+/// it must carry travels in its join key (ObjectFinishContext::joinKey). Throws
+/// what OperationContext::toLevel0(), emitSeamFragment() and emitObject() throw.
 ///
 /// Memory: one IntensityPartial (48 bytes) per region and measured plane (those
 /// of @p planeMeanInput included), and one buffer of the longest ring's
@@ -45,7 +48,8 @@ namespace slideio::processor::detail {
 /// its record.
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys = nullptr,
-                 const BlockView* planeMeanInput = nullptr, const int64_t* provenance = nullptr);
+                 const BlockView* planeMeanInput = nullptr, const int64_t* provenance = nullptr,
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr);
 
 /// Emits the regions r of @p traced with chosen[r] non-zero, each whole: a
 /// finished object, never a seam fragment, whether or not it touches the
