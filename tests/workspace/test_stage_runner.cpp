@@ -45,6 +45,7 @@
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -616,6 +617,44 @@ TEST(StageRunner, RestrictedObjectCrossingIntoASkippedTileIsNotTruncated) {
         EXPECT_EQ(box.height, 41) << "disc D's height";
     }
     EXPECT_TRUE(foundD) << "disc D, whose anchor is in the dilated region, was not found";
+}
+
+// A level-0 restriction layer is not dilated: its edges are exact. The top-left disc's anchor
+// is the pixel (100, 80), its topmost row. A ring's edge on a pixel line marks nothing beyond
+// it, so a rectangle with lower edge y = 80 covers rows 40 to 79, and y = 81 covers 40 to 80.
+TEST(StageRunner, LevelZeroRestrictionAdmitsExactlyTheAnchorsInside) {
+    Fixture f;
+    const fs::path file = f.dir.path() / "regions.geojson";
+    const auto writeRegion = [&](int64_t bottom) {
+        const std::string y1 = std::to_string(bottom);
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << R"({"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Polygon",)"
+            << R"("coordinates":[[[60,40],[140,40],[140,)" << y1 << "],[60," << y1
+            << R"(],[60,40]]]},"properties":{}}]})";
+    };
+    const std::string path = file.u8string();
+    StageDefinition import("regions");
+    import.writesLayer(f.background).importsFile(ImportKind::GeoJson, path.c_str()).importPolicy(ImportPolicy::Strict);
+    StageDefinition def("nuclei");
+    def.writesLayer(f.nuclei).restrictToLayer(f.background).pipeline(chainFor(128.0, "Below", nullptr));
+
+    writeRegion(80);
+    const StageId regions = f.stages().declare(import);
+    StageRunner(*f.workspace, regions).run();
+    ASSERT_EQ(f.objectsOf(f.background), 1);
+    ASSERT_EQ(f.workspace->layers().coarsestAnalysisLevel(f.background), 0);
+    const StageId nuclei = f.stages().declare(def);
+    StageRunner(*f.workspace, nuclei).run();
+    EXPECT_EQ(f.stages().status(nuclei), StageStatus::Complete);
+    EXPECT_EQ(f.objectsOf(f.nuclei), 0) << "a disc anchored one row below the region was admitted";
+
+    writeRegion(81);
+    StageRunner(*f.workspace, regions).run();
+    StageRunner(*f.workspace, nuclei).run();
+    const std::vector<Rect64> bounds = boundsOf(f, f.nuclei);
+    ASSERT_EQ(bounds.size(), 1u) << "the disc anchored in the region's last row was not admitted alone";
+    EXPECT_EQ(bounds[0].y, 80);
+    EXPECT_EQ(bounds[0].x, 80);
 }
 
 // A cells stage seeded by nuclei, a layer above cells: the staleness graph stays acyclic

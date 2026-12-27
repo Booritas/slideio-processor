@@ -1103,7 +1103,8 @@ TileMaskSourcePtr mask;                            // null when unrestricted
 if (def.hasLayerRestriction()) {                   // the one thing a spec
     LayerId src = def.layerRestriction();          // cannot express alone
     int32_t srcLevel = layers.coarsestAnalysisLevel(src);
-    double  halfStep = LevelSelector(ws_.scene()).scaleOfLevel(srcLevel) / 2.0;
+    double  halfStep = srcLevel == 0          // level 0: the edges are exact
+        ? 0.0 : LevelSelector(ws_.scene()).scaleOfLevel(srcLevel) / 2.0;
     mask = makeLayerMaskSource(ws_.store()->objects(), src, halfStep);
 }
 

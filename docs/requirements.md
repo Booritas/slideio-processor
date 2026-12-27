@@ -8,7 +8,10 @@
 | **Date** | 2026-12-27 |
 | **Status** | For review |
 
-**Changes in 0.27** — **UR-ALG-9, UR-RES-20 and UR-RES-21 amended**, a TIFF without
+**Changes in 0.27** — **UR-ALG-9, UR-STG-3, UR-RES-20 and UR-RES-21 amended**, a level-0
+restriction layer is no longer dilated, so a stage restricted to it admits exactly
+the objects whose anchors lie inside its objects (edge objects one pixel outside
+were admitted before), a TIFF without
 `SamplesPerPixel` is read as a one-channel label mask (SlideIO 7c8be4d), and an
 import file is validated (opened, parsed, and its labels checked under a strict
 policy) before an earlier import's objects are discarded, and a cancellation
@@ -1278,7 +1281,9 @@ will contain.
   edges involving them, whether those earlier objects are the parents or the
   children of the objects it writes (UR-RES-5).
   *Acceptance:* a `cells` stage restricted to regions from a `background` stage
-  produces no objects outside those regions.
+  produces no objects outside those regions, and a stage run at level 0 and
+  restricted to a layer written at level 0 admits exactly the objects whose anchors
+  lie inside that layer's objects.
 
 - **UR-STG-4 (Must)** — Each stage shall record its state — at minimum
   `pending`, `running`, `complete`, `failed` — together with its configuration
