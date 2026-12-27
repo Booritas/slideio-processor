@@ -259,6 +259,8 @@ void SlideRun::Impl::runStages(Workspace& workspace, const std::vector<StageId>&
     std::vector<int64_t> keptWhole(stages.size(), 0);
     std::vector<int64_t> oversize(stages.size(), 0);
     std::vector<int64_t> imported(stages.size(), 0);
+    std::vector<int64_t> registered(stages.size(), 0);
+    std::vector<int64_t> skipped(stages.size(), 0);
     for (;;) {
         size_t next = stages.size();
         size_t firstPending = stages.size();
@@ -309,10 +311,12 @@ void SlideRun::Impl::runStages(Workspace& workspace, const std::vector<StageId>&
         keptWhole[next] = runner.keptWholeObjects();
         oversize[next] = runner.oversizeObjects();
         imported[next] = runner.objectsImported();
+        registered[next] = runner.labelsRegistered();
+        skipped[next] = runner.featuresSkipped();
     }
     for (size_t i = 0; i < stages.size(); ++i) {
         result.addStage(file.stageName(static_cast<int32_t>(i)), ran[i], objects[i], truncated[i], dropped[i],
-                        removed[i], keptWhole[i], oversize[i], imported[i]);
+                        removed[i], keptWhole[i], oversize[i], imported[i], registered[i], skipped[i]);
     }
 }
 

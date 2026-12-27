@@ -738,11 +738,32 @@ TEST(SlideRun, ImportStageRunsFromAFile) {
     EXPECT_EQ(first.stageObjectsWritten(1), 9);
     EXPECT_EQ(first.stageObjectsImported(1), 0);
     EXPECT_THROW(first.stageObjectsImported(2), InvalidArgumentError);
+    // Unclassified squares register no label and nothing is skipped; a pipeline stage has neither.
+    for (int32_t i = 0; i < 2; ++i) {
+        EXPECT_EQ(first.stageLabelsRegistered(i), 0) << i;
+        EXPECT_EQ(first.stageFeaturesSkipped(i), 0) << i;
+    }
+    EXPECT_THROW(first.stageLabelsRegistered(2), InvalidArgumentError);
+    EXPECT_THROW(first.stageFeaturesSkipped(2), InvalidArgumentError);
     EXPECT_EQ(leftsOf(f.workspace, "cells"), (std::vector<int64_t>{10, 50}));
 
     const SlideRunResult second = f.run(file);
     EXPECT_FALSE(ran(second, "import"));
     EXPECT_EQ(second.stageObjectsImported(0), 0);
+
+    // A point is skipped; the Permissive stage registers the square's new class.
+    const fs::path mixed = f.dir.path() / "mixed.geojson";
+    std::ofstream(mixed, std::ios::binary)
+        << R"({"type":"FeatureCollection","features":[)"
+           R"({"type":"Feature","geometry":{"type":"Point","coordinates":[5,5]},"properties":{}},)"
+           R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[10,10],[20,10],[20,20],[10,20],[10,10]]]},"properties":{"classification":{"name":"unseen class"}}}]})";
+    const SlideRunResult third =
+        f.run(importFile("GeoJson", mixed.u8string()), (f.dir.path() / "ws-mixed").u8string(), f.out);
+    EXPECT_EQ(third.stageObjectsImported(0), 1);
+    EXPECT_EQ(third.stageFeaturesSkipped(0), 1);
+    EXPECT_EQ(third.stageLabelsRegistered(0), 1);
+    EXPECT_EQ(third.stageFeaturesSkipped(1), 0);
+    EXPECT_EQ(third.stageLabelsRegistered(1), 0);
 }
 
 // One file for two slides' workspaces, each with its own mask.

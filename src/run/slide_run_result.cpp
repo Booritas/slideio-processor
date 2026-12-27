@@ -23,6 +23,8 @@ public:
         int64_t keptWholeObjects = 0;
         int64_t oversizeObjects = 0;
         int64_t objectsImported = 0;
+        int64_t labelsRegistered = 0;
+        int64_t featuresSkipped = 0;
     };
     struct Export {
         std::string file;
@@ -101,6 +103,14 @@ int64_t SlideRunResult::stageObjectsImported(int32_t index) const {
     return impl_->stages[checked(index, stageCount(), "stage")].objectsImported;
 }
 
+int64_t SlideRunResult::stageLabelsRegistered(int32_t index) const {
+    return impl_->stages[checked(index, stageCount(), "stage")].labelsRegistered;
+}
+
+int64_t SlideRunResult::stageFeaturesSkipped(int32_t index) const {
+    return impl_->stages[checked(index, stageCount(), "stage")].featuresSkipped;
+}
+
 int32_t SlideRunResult::exportCount() const noexcept {
     return impl_ ? static_cast<int32_t>(impl_->exports.size()) : 0;
 }
@@ -115,10 +125,12 @@ int64_t SlideRunResult::exportBytes(int32_t index) const {
 
 void SlideRunResult::addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
                               int64_t droppedPixels, int64_t removedObjects, int64_t keptWholeObjects,
-                              int64_t oversizeObjects, int64_t objectsImported) {
+                              int64_t oversizeObjects, int64_t objectsImported, int64_t labelsRegistered,
+                              int64_t featuresSkipped) {
     if (!impl_) impl_ = std::make_unique<Impl>();
     impl_->stages.push_back(Impl::Stage{name, ran, objectsWritten, truncatedObjects, droppedPixels, removedObjects,
-                                        keptWholeObjects, oversizeObjects, objectsImported});
+                                        keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered,
+                                        featuresSkipped});
 }
 
 void SlideRunResult::addExport(const char* file, int64_t bytes) {
