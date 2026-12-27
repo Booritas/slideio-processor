@@ -8,12 +8,14 @@
 | **Date** | 2026-12-27 |
 | **Status** | For review |
 
-**Changes in 0.27** — **UR-RES-20 and UR-RES-21 amended**, a TIFF without
+**Changes in 0.27** — **UR-ALG-9, UR-RES-20 and UR-RES-21 amended**, a TIFF without
 `SamplesPerPixel` is read as a one-channel label mask (SlideIO 7c8be4d), and an
 import file is validated (opened, parsed, and its labels checked under a strict
 policy) before an earlier import's objects are discarded, and a cancellation
-before the run starts changes nothing. Design
-`superpowers/specs/2026-12-27-phase0-followups-design.md` §B1. No requirement
+before the run starts changes nothing, and a factory's parameters are described
+through one visit (`OperationFactory::forEachParameter`, a new virtual on an
+exported class, an ABI change). Design
+`superpowers/specs/2026-12-27-phase0-followups-design.md` §B1, §B4. No requirement
 was renumbered.
 
 **Changes in 0.26** — **UR-PIX-10, UR-PIX-11, UR-PIX-12, UR-SEG-13, UR-SEG-14,
@@ -574,7 +576,9 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   operation is created from its declared defaults
   (`tests/algorithm/test_declarations_oracle.cpp`). A key the parser only tests
   for presence counts as read, and its default is not compared. A parameter whose
-  fallback depends on another parameter declares no default.
+  fallback depends on another parameter declares no default. A factory's
+  declarations are read through one visit (`forEachParameter`), so a factory that
+  swaps its declarations between calls describes one consistent set.
 
 ## 7. Pixel-processing algorithms
 

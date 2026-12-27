@@ -608,6 +608,83 @@ std::string describeAll() {
 
 } // namespace
 
+namespace {
+
+// A factory whose declarations are swapped between parameterCount() calls, as when a class
+// is redefined in a binding: only forEachParameter() answers with one consistent set.
+class SwappingFactory : public StubFactory {
+public:
+    explicit SwappingFactory(StubSpec spec) : StubFactory(std::move(spec)) {
+        parameters_.push_back(ParameterDescriptor::integer("a").defaultInt(1));
+        parameters_.push_back(ParameterDescriptor::text("b").defaultText(""));
+    }
+    int32_t parameterCount() const override { return calls_++ == 0 ? 2 : 0; }
+    const ParameterDescriptor& parameterAt(int32_t) const override {
+        throw std::runtime_error("the declarations were swapped");
+    }
+    void forEachParameter(void (*visit)(const ParameterDescriptor&, void*), void* context) const override {
+        for (const ParameterDescriptor& parameter : parameters_) {
+            visit(parameter, context);
+        }
+    }
+
+private:
+    mutable std::atomic<int32_t> calls_{0};
+    std::vector<ParameterDescriptor> parameters_;
+};
+
+void collectName(const ParameterDescriptor& parameter, void* context) {
+    static_cast<std::vector<std::string>*>(context)->push_back(parameter.name());
+}
+
+} // namespace
+
+TEST(OperationCatalog, DescribeReadsAFactoryThroughOneVisit) {
+    const std::string name = "test.DescribeReadsAFactoryThroughOneVisit.swapping";
+    registerOnce(std::make_shared<SwappingFactory>(specNamed(name)));
+    const std::string text = describe(name);
+    rapidjson::Document json;
+    json.Parse(text.c_str());
+    ASSERT_FALSE(json.HasParseError());
+    const rapidjson::Value& schema = json["parameters"];
+    const rapidjson::Value& properties = schema["properties"];
+    ASSERT_EQ(properties.MemberCount(), 2u);
+    EXPECT_STREQ(properties.MemberBegin()->name.GetString(), "a");
+    EXPECT_STREQ((properties.MemberBegin() + 1)->name.GetString(), "b");
+    EXPECT_TRUE(schema["required"].IsArray());
+    EXPECT_EQ(schema["required"].Size(), 0u);
+}
+
+TEST(OperationCatalog, ForEachParameterByNameVisitsInIndexOrder) {
+    const std::string name = "test.ForEachParameterByNameVisitsInIndexOrder.described";
+    std::vector<ParameterDescriptor> parameters;
+    parameters.push_back(ParameterDescriptor::real("sigma").defaultReal(1.5));
+    parameters.push_back(ParameterDescriptor::layerBinding("nuclei").required());
+    parameters.push_back(ParameterDescriptor::integer("alpha").defaultInt(2));
+    registerOnce(std::make_shared<DescribedFactory>(specNamed(name), "Blurs.", std::move(parameters)));
+
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    std::vector<std::string> names;
+    catalog.forEachParameter(name.c_str(), &collectName, &names);
+    EXPECT_EQ(names, (std::vector<std::string>{"sigma", "nuclei", "alpha"}));
+
+    EXPECT_THROW(catalog.forEachParameter("test.ForEachParameter.unknown", &collectName, &names),
+                 InvalidArgumentError);
+    EXPECT_THROW(catalog.forEachParameter(nullptr, &collectName, &names), InvalidArgumentError);
+    EXPECT_EQ(names.size(), 3u);
+}
+
+TEST(OperationCatalog, ThirdPartyFactoryDescribesThroughTheDefaultVisitor) {
+    registerOnce(thirdparty::makeInvertFactory());
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    std::vector<std::string> names;
+    catalog.forEachParameter("thirdparty.invert", &collectName, &names);
+    EXPECT_EQ(static_cast<int32_t>(names.size()), catalog.parameterCount("thirdparty.invert"));
+    EXPECT_NE(describe("thirdparty.invert")
+                  .find(R"("type":"object","properties":{},"required":[],"additionalProperties":false})"),
+              std::string::npos);
+}
+
 TEST(OperationCatalog, DescribeWritesTheDocumentedShape) {
     const std::string name = "test.DescribeWritesTheDocumentedShape.blur";
     StubSpec spec = specNamed(name);

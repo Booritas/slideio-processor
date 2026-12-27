@@ -72,28 +72,32 @@ void writeOutputPlaneCount(JsonWriter& writer, const OperationFactory& factory) 
 }
 
 void writeParameters(JsonWriter& writer, const OperationFactory& factory) {
-    const int32_t count = factory.parameterCount();
+    // One visit, so both members below describe the same set of declarations.
+    std::vector<const ParameterDescriptor*> parameters;
+    factory.forEachParameter(
+        [](const ParameterDescriptor& parameter, void* context) {
+            static_cast<std::vector<const ParameterDescriptor*>*>(context)->push_back(&parameter);
+        },
+        &parameters);
     writer.Key("parameters");
     writer.StartObject();
     writeText(writer, "$schema", "https://json-schema.org/draft/2020-12/schema");
     writeText(writer, "type", "object");
     writer.Key("properties");
     writer.StartObject();
-    for (int32_t i = 0; i < count; ++i) {
-        const ParameterDescriptor& parameter = factory.parameterAt(i);
-        const int32_t length = parameter.toJson(nullptr, 0);
+    for (const ParameterDescriptor* parameter : parameters) {
+        const int32_t length = parameter->toJson(nullptr, 0);
         std::string property(static_cast<size_t>(length) + 1, '\0');
-        parameter.toJson(property.data(), length + 1);
-        writer.Key(parameter.name());
+        parameter->toJson(property.data(), length + 1);
+        writer.Key(parameter->name());
         writer.RawValue(property.data(), static_cast<size_t>(length), rapidjson::kObjectType);
     }
     writer.EndObject();
     writer.Key("required");
     writer.StartArray();
-    for (int32_t i = 0; i < count; ++i) {
-        const ParameterDescriptor& parameter = factory.parameterAt(i);
-        if (parameter.isRequired()) {
-            writer.String(parameter.name());
+    for (const ParameterDescriptor* parameter : parameters) {
+        if (parameter->isRequired()) {
+            writer.String(parameter->name());
         }
     }
     writer.EndArray();
@@ -220,6 +224,13 @@ int32_t OperationFactory::parameterCount() const {
 
 const ParameterDescriptor& OperationFactory::parameterAt(int32_t) const {
     throw InvalidArgumentError("OperationFactory::parameterAt: index out of range");
+}
+
+void OperationFactory::forEachParameter(void (*visit)(const ParameterDescriptor&, void*), void* context) const {
+    const int32_t count = parameterCount();
+    for (int32_t i = 0; i < count; ++i) {
+        visit(parameterAt(i), context);
+    }
 }
 
 // std::map keeps the names in ascending bytewise order (char compares as
@@ -421,6 +432,11 @@ int32_t OperationCatalog::parameterCount(const char* name) const {
 
 const ParameterDescriptor& OperationCatalog::parameterAt(const char* name, int32_t index) const {
     return impl_->find(name, "OperationCatalog::parameterAt")->parameterAt(index);
+}
+
+void OperationCatalog::forEachParameter(const char* name, void (*visit)(const ParameterDescriptor&, void*),
+                                        void* context) const {
+    impl_->find(name, "OperationCatalog::forEachParameter")->forEachParameter(visit, context);
 }
 
 int32_t OperationCatalog::describe(const char* name, char* buffer, int32_t capacity) const {

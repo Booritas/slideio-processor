@@ -170,14 +170,19 @@ std::string measurementSelectionOf(const PipelineSpec& pipeline, int32_t index) 
     const OperationCatalog& catalog = OperationCatalog::instance();
     const char* operation = pipeline.operationName(index);
     if (!catalog.isRegistered(operation)) return std::string();
-    for (int32_t p = 0; p < catalog.parameterCount(operation); ++p) {
-        const ParameterDescriptor& parameter = catalog.parameterAt(operation, p);
-        if (std::strcmp(parameter.name(), "measurements") != 0 || !parameter.hasDefault()) continue;
-        rapidjson::Document value;
-        value.Parse(parameter.defaultJson());
-        return !value.HasParseError() && value.IsString() ? value.GetString() : std::string();
-    }
-    return std::string();
+    const ParameterDescriptor* measurements = nullptr;
+    catalog.forEachParameter(
+        operation,
+        [](const ParameterDescriptor& parameter, void* context) {
+            if (std::strcmp(parameter.name(), "measurements") == 0 && parameter.hasDefault()) {
+                *static_cast<const ParameterDescriptor**>(context) = &parameter;
+            }
+        },
+        &measurements);
+    if (measurements == nullptr) return std::string();
+    rapidjson::Document value;
+    value.Parse(measurements->defaultJson());
+    return !value.HasParseError() && value.IsString() ? value.GetString() : std::string();
 }
 
 // Adds the items of a comma-separated selection to `kinds`.

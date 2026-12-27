@@ -246,6 +246,21 @@ public:
      * UR-ALG-9
      */
     virtual const ParameterDescriptor& parameterAt(int32_t index) const;
+    /**
+     * @brief Visits every parameter declaration create() accepts, in index
+     * order, through one call.
+     *
+     * A factory whose declarations can change between calls so answers with one
+     * consistent set. The default loops parameterCount() and parameterAt().
+     * @param visit Called once per declaration; not null. Each descriptor handed
+     * to it stays valid for the life of the factory.
+     * @param context Passed to @p visit unchanged.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    virtual void forEachParameter(void (*visit)(const ParameterDescriptor&, void*), void* context) const;
 };
 /** @brief Shared ownership of a factory, as the catalog holds it. */
 using OperationFactoryPtr = std::shared_ptr<OperationFactory>;
@@ -554,6 +569,19 @@ public:
      * UR-ALG-9
      */
     const ParameterDescriptor& parameterAt(const char* name, int32_t index) const;
+    /**
+     * @brief Calls OperationFactory::forEachParameter() of a registered operation.
+     * @param name The operation name.
+     * @param visit Called once per declaration, in index order; not null. Each
+     * descriptor handed to it is valid for the life of the process.
+     * @param context Passed to @p visit unchanged.
+     * @throws InvalidArgumentError When the name is null or unknown.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    void forEachParameter(const char* name, void (*visit)(const ParameterDescriptor&, void*), void* context) const;
 
     /**
      * @brief Writes the description of a registered operation as one JSON object.

@@ -537,14 +537,16 @@ public:
     // raster, such as pixel.from_auxiliary, declares its binding under another name.
     static bool assertsMeasurements(const Operation& operation) {
         if (operation.producesObjects()) return false;
-        const OperationCatalog& catalog = OperationCatalog::instance();
-        for (int32_t p = 0; p < catalog.parameterCount(operation.name()); ++p) {
-            const ParameterDescriptor& parameter = catalog.parameterAt(operation.name(), p);
-            if (parameter.type() == ParameterType::RasterBinding && std::string(parameter.name()) == "objects") {
-                return true;
-            }
-        }
-        return false;
+        bool declaresObjects = false;
+        OperationCatalog::instance().forEachParameter(
+            operation.name(),
+            [](const ParameterDescriptor& parameter, void* context) {
+                if (parameter.type() == ParameterType::RasterBinding && std::string(parameter.name()) == "objects") {
+                    *static_cast<bool*>(context) = true;
+                }
+            },
+            &declaresObjects);
+        return declaresObjects;
     }
 
     // describeWorkspace() finds the names a stage asserted through the layers it declares to
