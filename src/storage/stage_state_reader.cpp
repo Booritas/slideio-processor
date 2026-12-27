@@ -23,15 +23,6 @@ public:
         return pool.insert(std::move(text)).first->c_str();
     }
 
-    // The interned text of a stages column added by format version 3, `sql` selecting it. A
-    // store of an earlier version, opened read-only and so not migrated, lacks the column:
-    // every stage reads "" there.
-    const char* textSinceVersion3(const char* operation, StageId stage, const char* sql) {
-        return intern(readStage(operation, stage,
-                                store.formatVersion() < 3 ? "SELECT '' FROM stages WHERE id = ?" : sql,
-                                [](detail::Statement& s) { return s.columnText(0); }));
-    }
-
     [[noreturn]] static void throwUnknown(const char* operation, StageId stage) {
         const std::string message =
             std::string(operation) + ": there is no stage " + std::to_string(stage.value());
@@ -55,6 +46,15 @@ public:
             if (!select.step()) throwUnknown(operation, stage);
             return read(select);
         });
+    }
+
+    // The interned text of a stages column added by format version 3, `sql` selecting it. A
+    // store of an earlier version, opened read-only and so not migrated, lacks the column:
+    // every stage reads "" there.
+    const char* textSinceVersion3(const char* operation, StageId stage, const char* sql) {
+        return intern(readStage(operation, stage,
+                                store.formatVersion() < 3 ? "SELECT '' FROM stages WHERE id = ?" : sql,
+                                [](detail::Statement& s) { return s.columnText(0); }));
     }
 
     detail::StoreImpl& store;
