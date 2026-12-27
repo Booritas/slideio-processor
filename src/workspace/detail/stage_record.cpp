@@ -761,6 +761,16 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
     }
 }
 
+void checkImportJson(const char* json) {
+    rapidjson::Document doc;
+    doc.Parse<rapidjson::kParseIterativeFlag>(json);
+    if (doc.HasParseError()) {
+        fail("the import does not parse");
+    }
+    StageDefinition unused("import");
+    readImport(doc, unused);
+}
+
 bool sameDeclaration(const StageDefinition& a, const StageDefinition& b) {
     if (std::strcmp(a.name(), b.name()) != 0 || !a.pipeline().equals(b.pipeline()) || !sameImport(a, b)) {
         return false;

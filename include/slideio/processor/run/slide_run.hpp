@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13
 #pragma once
 
 /**
@@ -27,7 +27,8 @@ namespace slideio::processor {
  *    registered in the OperationCatalog; the first that is not is refused, naming it.
  *    Then each is built with OperationCatalog::create() from its parameters, whose
  *    errors propagate. Nothing has been created or written yet. Validation precedes
- *    declaration so that a stage's record lists its nondeterministic operations.
+ *    declaration so that a stage's record lists its nondeterministic operations. Then
+ *    each importPath() must name an import stage of the file.
  * 2. **Open or create the workspace.** A workspace directory holding a store
  *    ("<workspace>/workspace.store", Workspace's layout) is first checked: when the slide
  *    given does not exist, the run fails with IoError ("the slide cannot be found",
@@ -45,7 +46,8 @@ namespace slideio::processor {
  * 3. **Declare.** Each layer of the file is declared unless the workspace has one of
  *    that name, which is reused when it has the same kind and parent and refused
  *    otherwise; each raster likewise, compared by plane type and plane count. Then every
- *    stage is declared from its record. An identical declaration changes nothing; a
+ *    stage is declared from its record, an import stage with its importPath() when the
+ *    run has one. An identical declaration changes nothing; a
  *    changed one makes the stage and its dependents stale (StageRegistry::declare()).
  * 4. **Run stages.** Repeatedly, the first stage in file order that is not Complete, or
  *    is stale, and is runnable, runs with a StageRunner. When stages still need to run
@@ -72,7 +74,8 @@ namespace slideio::processor {
  * @par Thread-safety
  * ThreadConfined. One run at a time per workspace: the store's writer lock refuses a second.
  * @par Requirements
- * UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9
+ * UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9,
+ * UR-STG-13
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS SlideRun {
 public:
@@ -170,6 +173,24 @@ public:
      * UR-SEG-6, UR-STG-1, UR-STG-8
      */
     SlideRun& useSlidePixelSize() noexcept;
+    /**
+     * @brief Replaces, for this run, the path an import stage of the pipeline file imports
+     * from, so that one file serves many slides. The kind, policy and label values stay the
+     * file's. The path is part of the stage's declaration: another path than the workspace
+     * has makes the stage and its dependents stale, as does a later run without this call.
+     * A call for the same stage replaces the earlier path. The stage is checked by run(), and
+     * the file is opened only when the stage runs.
+     * @param stage UTF-8 name of an import stage of the pipeline file; copied.
+     * @param path UTF-8 path of the file to import; copied as given.
+     * @return This run, for chaining.
+     * @throws InvalidArgumentError When either is null or empty; the run is unchanged.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-13
+     */
+    SlideRun& importPath(const char* stage, const char* path);
 
     /**
      * @brief Runs the file against the slide: validates, opens or creates the workspace,
@@ -183,8 +204,11 @@ public:
      * workspace differs from the file's (the message names it); when a stage record does
      * not declare (as StageRegistry::declare()); or when an export names a layer or raster
      * the workspace does not hold, or a raster no stage has written.
-     * @throws StageError When stages still need to run but none can (the message names
-     * the first and why), or as StageRunner::run().
+     * @throws StageError When importPath() names a stage the file does not have or one that
+     * imports no file (the message names the stage), before anything is created or declared;
+     * when an import stage's file is missing or cannot be read (naming the stage and the
+     * path), leaving the stage's status as it was; when stages still need to run but none can
+     * (the message names the first and why); or as StageRunner::run().
      * @throws CancelledError When the token is cancelled; no partial file is left.
      * @throws IoError When the workspace exists and the slide given does not ("the slide
      * cannot be found", naming the slide's path); as Workspace::create() and
@@ -196,7 +220,8 @@ public:
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9
+     * UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9,
+     * UR-STG-13
      */
     SlideRunResult run();
 

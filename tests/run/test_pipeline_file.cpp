@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-4, UR-RES-11
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-RES-11
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/config/configuration.hpp>
@@ -35,6 +35,17 @@ std::string record(const std::string& name, const std::string& reads, const std:
            "\"readsLayersAsRaster\":[],\"writesRaster\":" + raster + ",\"readsRasters\":[],\"dependsOn\":[],"
            "\"pipeline\":{\"specVersion\":1,\"channels\":\"all\",\"analysisLevel\":-1,\"operations\":[]}}";
 }
+
+// An import stage's record (stageRecordVersion 2) writing the layer "cells", as the stage registry
+// writes it; `import` is the JSON value of its "import".
+std::string importRecord(const std::string& import) {
+    return "{\"stageRecordVersion\":2,\"stage\":\"mask\",\"readsLayers\":[],\"writesLayers\":[\"cells\"],"
+           "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+           "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,\"import\":" + import + "}";
+}
+
+const char* kMaskImport = "{\"kind\":\"LabelMask\",\"path\":\"masks/cells.tif\",\"policy\":\"Permissive\","
+                          "\"labelValues\":{\"-1\":\"ignore\",\"2\":\"immune\",\"10\":\"tumour\"}}";
 
 // A file body from the pieces given; the stages and exports are JSON array contents.
 std::string file(const std::string& layers, const std::string& rasters, const std::string& stages,
@@ -129,6 +140,66 @@ TEST(PipelineFile, KeepsUnknownStageRecordKeys) {
     const PipelineFile f = PipelineFile::fromJson(file("{\"name\":\"tissue\"}", "", stage, "").c_str());
     EXPECT_NE(std::string(f.stageRecord(0)).find("\"nondeterministicOperations\":[\"ml.model\"]"), std::string::npos);
     EXPECT_NE(jsonOf(f).find("\"nondeterministicOperations\":[\"ml.model\"]"), std::string::npos);
+}
+
+TEST(PipelineFile, RoundTripsAnImportStageRecord) {
+    const std::string cells = "{\"name\":\"cells\"}";
+    const std::string stage = importRecord(kMaskImport);
+    const PipelineFile f = PipelineFile::fromJson(file(cells, "", stage, "").c_str());
+    ASSERT_EQ(f.stageCount(), 1);
+    EXPECT_STREQ(f.stageName(0), "mask");
+    EXPECT_EQ(std::string(f.stageRecord(0)), stage);
+    const std::string text = jsonOf(f);
+    EXPECT_NE(text.find(stage), std::string::npos) << text;
+    const PipelineFile again = PipelineFile::fromJson(text.c_str());
+    EXPECT_TRUE(f.equals(again));
+    EXPECT_EQ(jsonOf(again), text);
+
+    // Unknown keys are kept, as in a version 1 record.
+    std::string extended = stage;
+    extended.pop_back();
+    extended += ",\"note\":[\"kept\"]}";
+    EXPECT_EQ(std::string(PipelineFile::fromJson(file(cells, "", extended, "").c_str()).stageRecord(0)), extended);
+
+    // A file taken from a workspace holds the record the registry stored, and it reads back.
+    TempDirectory dir;
+    std::filesystem::create_directories(dir.path());
+    const std::filesystem::path slide = writeTestSlide(dir.path() / "slide.tif", 300, 200);
+    WorkspacePtr ws = Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0,
+                                        Configuration::defaults());
+    const LayerId layer = ws->layerLifecycle().declareSemantic("cells", ws->layers().pixelLayer());
+    StageDefinition mask("mask");
+    mask.writesLayer(layer).importsFile(ImportKind::LabelMask, "masks/cells.tif").importPolicy(ImportPolicy::Permissive);
+    mask.labelValue(10, "tumour").labelValue(2, "immune").labelValue(-1, "ignore");
+    ws->stages().declare(mask);
+    const PipelineFile taken = PipelineFile::fromWorkspace(*ws);
+    ASSERT_EQ(taken.stageCount(), 1);
+    EXPECT_EQ(std::string(taken.stageRecord(0)), stage);
+    EXPECT_TRUE(PipelineFile::fromJson(jsonOf(taken).c_str()).equals(taken));
+    ws->close();
+
+    // A malformed import is refused on reading, naming the stage.
+    for (const std::string& malformed :
+         {importRecord("null"), importRecord("{\"kind\":\"Csv\",\"path\":\"a\",\"policy\":\"Strict\",\"labelValues\":{}}"),
+          importRecord("{\"kind\":\"GeoJson\",\"policy\":\"Strict\",\"labelValues\":{}}")}) {
+        const std::string message = refusal([&] { PipelineFile::fromJson(file(cells, "", malformed, "").c_str()); });
+        EXPECT_NE(message.find("the import of stage 'mask'"), std::string::npos) << message;
+    }
+    std::string withPipeline = stage;
+    withPipeline.replace(withPipeline.find("\"pipeline\":null"), 15, "\"pipeline\":{}");
+    EXPECT_NE(refusal([&] {
+                  PipelineFile::fromJson(file(cells, "", withPipeline, "").c_str());
+              }).find("stage 'mask' has a 'pipeline' that is not null"),
+              std::string::npos);
+}
+
+TEST(PipelineFile, RefusesRecordVersionThree) {
+    std::string stage = importRecord(kMaskImport);
+    const std::string two = "\"stageRecordVersion\":2";
+    stage.replace(stage.find(two), two.size(), "\"stageRecordVersion\":3");
+    const std::string message =
+        refusal([&] { PipelineFile::fromJson(file("{\"name\":\"cells\"}", "", stage, "").c_str()); });
+    EXPECT_NE(message.find("stageRecordVersion is not 1 or 2"), std::string::npos) << message;
 }
 
 TEST(PipelineFile, DefaultsApply) {

@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-4, UR-RES-11
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-RES-11
 #pragma once
 
 /**
@@ -29,7 +29,7 @@ class Workspace;
  * `{"formatVersion":1,"requires":["module",...],
  * "layers":[{"name":"n","parent":"p","kind":"semantic"|"primitive"},...],
  * "rasters":[{"name":"r","type":"Float32","planes":1,"compression":"Deflate"},...],
- * "stages":[<stage record, stageRecordVersion 1>,...],
+ * "stages":[<stage record, stageRecordVersion 1 or 2>,...],
  * "exports":[{"kind":"csv"|"geojson"|"labelMask"|"rasterTiff","file":"f",
  * "layer":"n"|"raster":"r","measurements":["area",...]},...]}`.
  * A layer's `parent` defaults to the pixel layer and its `kind` to semantic; a raster's
@@ -37,7 +37,9 @@ class Workspace;
  * without `measurements` exports every measurement. `requires`, `layers`, `rasters`,
  * `stages` and `exports` are required members, and may be empty. A stage entry is
  * kept as the record it is, including keys this version does not read; layer names in it
- * are resolved when the file is run, not here.
+ * are resolved when the file is run, not here. A version 2 record is an import stage
+ * (StageDefinition::importsFile()): its `pipeline` is null and its `import` names the file
+ * to import, whose path SlideRun::importPath() can replace for one run.
  *
  * An export file is a plain name (see ExportSpec); names compare case-insensitively
  * for duplicates. An export may name a layer or raster the file declares or one a stage
@@ -46,7 +48,7 @@ class Workspace;
  * @par Thread-safety
  * ThreadConfined to build; const members are safe to call concurrently.
  * @par Requirements
- * UR-API-2, UR-STG-4, UR-RES-11
+ * UR-API-2, UR-STG-4, UR-STG-13, UR-RES-11
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS PipelineFile {
 public:
@@ -114,15 +116,17 @@ public:
      * or an export file name is unsafe (ExportSpec);
      * when layer, raster, stage or export-file names repeat (export files compared
      * case-insensitively); when a layer's parent is not an earlier layer; when a stage's
-     * pipeline does not parse; when a stage's record names, in readsLayers, writesLayers,
-     * annotatesLayers, restrictToLayer, readsLayersAsRaster, writesRaster or readsRasters,
-     * a layer or raster the file does not declare (the pixel layer needs no declaration);
+     * record has a stageRecordVersion other than 1 or 2; when its pipeline does not parse,
+     * or a version 2 record has a pipeline or no well-formed import; when a stage's record
+     * names, in readsLayers, writesLayers, annotatesLayers, restrictToLayer,
+     * readsLayersAsRaster, writesRaster or readsRasters, a layer or raster the file does not
+     * declare (the pixel layer needs no declaration);
      * or when an export names a layer or raster the file does not declare.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
      * @par Requirements
-     * UR-API-2, UR-STG-4
+     * UR-API-2, UR-STG-4, UR-STG-13
      */
     static PipelineFile fromJson(const char* json);
     /**
@@ -309,7 +313,7 @@ public:
      */
     const char* stageName(int32_t index) const;
     /**
-     * @brief Returns a stage's record, the stageRecordVersion 1 JSON, compact.
+     * @brief Returns a stage's record, the stageRecordVersion 1 or 2 JSON, compact.
      * @param index Position, from 0 to stageCount() - 1.
      * @return The record text; valid until the file is modified or destroyed.
      * @throws InvalidArgumentError When index is out of range.

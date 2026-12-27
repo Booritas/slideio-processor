@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13
 #include "algorithm/support/disks_operation.hpp"
 #include "run/csv_columns.hpp"
 #include "workspace/support/test_slide.hpp"
@@ -6,6 +6,7 @@
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
+#include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
@@ -15,6 +16,7 @@
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
+#include <slideio/processor/storage/stage_state_reader.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
@@ -241,6 +243,50 @@ private:
     CancellationSource& source_;
     const std::string stage_;
 };
+
+std::string jsonText(const std::string& text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        if (c == '\\' || c == '"') out += '\\';
+        out += c;
+    }
+    return out + "\"";
+}
+
+// A two-stage file: "import", a stage of `kind` reading `path` into the layer "cells" with the
+// labels given (the JSON members of "labelValues"), and "blobs", a pipeline stage.
+PipelineFile importFile(const std::string& kind, const std::string& path, const std::string& labels = "") {
+    const std::string import =
+        "{\"stageRecordVersion\":2,\"stage\":\"import\",\"readsLayers\":[],\"writesLayers\":[\"cells\"],"
+        "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+        "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,\"import\":{\"kind\":\"" + kind + "\",\"path\":" +
+        jsonText(path) + ",\"policy\":\"Permissive\",\"labelValues\":{" + labels + "}}}";
+    const std::string json = "{\"formatVersion\":1,\"requires\":[],\"layers\":[{\"name\":\"cells\"},{\"name\":\"blobs\"}],"
+                             "\"rasters\":[],\"stages\":[" + import + "," +
+                             record("blobs", "\"blobs\"", "null", "null", blobChain(128.0)) + "],\"exports\":[]}";
+    return PipelineFile::fromJson(json.c_str());
+}
+
+// A label mask of the fixture's slide size with one 10 x 10 region of value 1 per left edge given.
+std::string writeSquaresMask(const fs::path& file, const std::vector<int64_t>& lefts) {
+    ts::writeTestMask(file, 600, 600, DataType::Byte, [&lefts](int64_t x, int64_t y) -> int64_t {
+        for (const int64_t left : lefts) {
+            if (x >= left && x < left + 10 && y >= 20 && y < 30) return 1;
+        }
+        return 0;
+    });
+    return file.u8string();
+}
+
+// The left edges of a layer's objects, ascending.
+std::vector<int64_t> leftsOf(const std::string& workspace, const char* layer) {
+    const WorkspacePtr ws = Workspace::openReadOnly(workspace.c_str(), Configuration::defaults());
+    std::vector<int64_t> lefts;
+    for (const ObjectKey& key : objectsOf(*ws, layer)) lefts.push_back(std::get<1>(key));
+    ws->close();
+    std::sort(lefts.begin(), lefts.end());
+    return lefts;
+}
 
 } // namespace
 
@@ -673,4 +719,115 @@ TEST(SlideRun, InvalidPixelSizeRefused) {
     EXPECT_NE(messageOf(std::numeric_limits<double>::infinity()).find("got inf"), std::string::npos);
     // Nothing was created by the refusals.
     EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+TEST(SlideRun, ImportStageRunsFromAFile) {
+    Fixture f;
+    const fs::path geojson = f.dir.path() / "cells.geojson";
+    std::ofstream(geojson, std::ios::binary)
+        << R"({"type":"FeatureCollection","features":[)"
+           R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[10,10],[20,10],[20,20],[10,20],[10,10]]]},"properties":{}},)"
+           R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[50,10],[60,10],[60,20],[50,20],[50,10]]]},"properties":{}}]})";
+    const PipelineFile file = importFile("GeoJson", geojson.u8string());
+    const SlideRunResult first = f.run(file);
+    ASSERT_EQ(first.stageCount(), 2);
+    EXPECT_TRUE(ran(first, "import"));
+    EXPECT_EQ(first.stageObjectsImported(0), 2);
+    EXPECT_EQ(first.stageObjectsWritten(0), 2);
+    // A stage with a pipeline writes objects and imports none.
+    EXPECT_EQ(first.stageObjectsWritten(1), 9);
+    EXPECT_EQ(first.stageObjectsImported(1), 0);
+    EXPECT_THROW(first.stageObjectsImported(2), InvalidArgumentError);
+    EXPECT_EQ(leftsOf(f.workspace, "cells"), (std::vector<int64_t>{10, 50}));
+
+    const SlideRunResult second = f.run(file);
+    EXPECT_FALSE(ran(second, "import"));
+    EXPECT_EQ(second.stageObjectsImported(0), 0);
+}
+
+// One file for two slides' workspaces, each with its own mask.
+TEST(SlideRun, ImportPathOverridesTheFilesPath) {
+    Fixture f;
+    const std::string maskA = writeSquaresMask(f.dir.path() / "a.tif", {20});
+    const std::string maskB = writeSquaresMask(f.dir.path() / "b.tif", {40, 100});
+    const std::string missing = (f.dir.path() / "none.tif").u8string();
+    const PipelineFile file = importFile("LabelMask", missing, "\"1\":\"tumour\"");
+    const auto runWith = [&](const std::string& workspace, const std::string& mask) {
+        SlideRun run(file, f.slide.c_str(), 0, workspace.c_str(), f.out.c_str(), Configuration::defaults());
+        // The last call for a stage wins.
+        return run.importPath("import", missing.c_str()).importPath("import", mask.c_str()).run();
+    };
+    const std::string other = (f.dir.path() / "ws2").u8string();
+    EXPECT_EQ(runWith(f.workspace, maskA).stageObjectsImported(0), 1);
+    EXPECT_EQ(runWith(other, maskB).stageObjectsImported(0), 2);
+    EXPECT_EQ(leftsOf(f.workspace, "cells"), (std::vector<int64_t>{20}));
+    EXPECT_EQ(leftsOf(other, "cells"), (std::vector<int64_t>{40, 100}));
+
+    // The stored record is the file's with the path replaced: kind, policy and labels are kept.
+    std::string expected = file.stageRecord(0);
+    expected.replace(expected.find(jsonText(missing)), jsonText(missing).size(), jsonText(maskB));
+    EXPECT_EQ(stageRecords(other)["import"], expected);
+
+    // The same override again changes nothing; another path makes the stage run again.
+    EXPECT_FALSE(ran(runWith(f.workspace, maskA), "import"));
+    const SlideRunResult changed = runWith(f.workspace, maskB);
+    EXPECT_TRUE(ran(changed, "import"));
+    EXPECT_FALSE(ran(changed, "blobs"));
+    EXPECT_EQ(leftsOf(f.workspace, "cells"), (std::vector<int64_t>{40, 100}));
+}
+
+TEST(SlideRun, ImportPathForANonImportStageIsRefusedBeforeDeclaring) {
+    Fixture f;
+    const std::string mask = writeSquaresMask(f.dir.path() / "a.tif", {20});
+    const PipelineFile file = importFile("LabelMask", mask);
+    const auto expectRefused = [&](const char* stage) {
+        SlideRun run(file, f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
+        run.importPath("import", mask.c_str()).importPath(stage, mask.c_str());
+        try {
+            run.run();
+            ADD_FAILURE() << stage << ": no StageError";
+        } catch (const StageError& e) {
+            EXPECT_STREQ(e.stageName(), stage);
+            EXPECT_NE(std::string(e.what()).find("'" + std::string(stage) + "'"), std::string::npos) << e.what();
+        }
+    };
+    expectRefused("blobs");
+    expectRefused("no-such-stage");
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+    EXPECT_FALSE(fs::exists(fs::u8path(f.out)));
+
+    // In a workspace that exists, the declarations stay as they were.
+    f.run(file);
+    const std::map<std::string, std::string> before = stageRecords(f.workspace);
+    expectRefused("blobs");
+    EXPECT_EQ(stageRecords(f.workspace), before);
+
+    SlideRun run(file, f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(), Configuration::defaults());
+    EXPECT_THROW(run.importPath(nullptr, "a.tif"), InvalidArgumentError);
+    EXPECT_THROW(run.importPath("import", nullptr), InvalidArgumentError);
+    EXPECT_THROW(run.importPath("import", ""), InvalidArgumentError);
+}
+
+// The runner refuses a file that cannot be opened before the stage starts, so its status stays.
+TEST(SlideRun, MissingOverriddenFileFailsTheStage) {
+    Fixture f;
+    const std::string mask = writeSquaresMask(f.dir.path() / "a.tif", {20});
+    const std::string missing = (f.dir.path() / "none.tif").u8string();
+    SlideRun run(importFile("LabelMask", mask), f.slide.c_str(), 0, f.workspace.c_str(), f.out.c_str(),
+                 Configuration::defaults());
+    run.importPath("import", missing.c_str());
+    try {
+        run.run();
+        ADD_FAILURE() << "no StageError";
+    } catch (const StageError& e) {
+        EXPECT_STREQ(e.stageName(), "import");
+        EXPECT_NE(std::string(e.what()).find("import"), std::string::npos) << e.what();
+        EXPECT_NE(std::string(e.what()).find(missing), std::string::npos) << e.what();
+    }
+    const WorkspacePtr ws = Workspace::openReadOnly(f.workspace.c_str(), Configuration::defaults());
+    StageId id;
+    ASSERT_TRUE(ws->stages().find("import", id));
+    EXPECT_EQ(ws->stages().status(id), StageStatus::Pending);
+    EXPECT_STREQ(ws->store()->stageStates().outcome(id), "");
+    ws->close();
 }

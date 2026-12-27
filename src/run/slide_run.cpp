@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-SEG-11
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13, UR-SEG-11
 #include <slideio/processor/run/slide_run.hpp>
 #include <slideio/processor/run/workspace_export.hpp>
 #include "core/detail/diagnostics.hpp"
@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -65,11 +66,20 @@ void requirePath(const char* value, const char* what) {
     }
 }
 
-// The pipeline of a stage record, as PipelineSpec JSON. PipelineFile has checked that the
-// record is an object whose pipeline parses.
+// True for the record of an import stage, stageRecordVersion 2.
+bool isImport(const rapidjson::Document& record) {
+    if (record.HasParseError() || !record.IsObject()) return false;
+    const auto version = record.FindMember("stageRecordVersion");
+    return version != record.MemberEnd() && version->value.IsInt() && version->value.GetInt() == 2;
+}
+
+// The pipeline of a stage record, as PipelineSpec JSON; an import record has none, so its
+// pipeline is empty. PipelineFile has checked that the record is an object whose pipeline
+// or import parses.
 PipelineSpec pipelineOf(const char* stageName, const char* record) {
     rapidjson::Document doc;
     doc.Parse(record);
+    if (isImport(doc)) return PipelineSpec();
     if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("pipeline") || !doc["pipeline"].IsObject()) {
         refuse(std::string("the record of stage '") + stageName + "' has no pipeline");
     }
@@ -107,6 +117,26 @@ void validateOperations(const PipelineFile& file) {
     }
 }
 
+// Step 1, too: every importPath() names an import stage of the file.
+void validateImportPaths(const PipelineFile& file, const std::map<std::string, std::string>& importPaths) {
+    for (const auto& entry : importPaths) {
+        const std::string& stage = entry.first;
+        const char* why = "which the pipeline file does not have";
+        for (int32_t i = 0; i < file.stageCount(); ++i) {
+            if (stage != file.stageName(i)) continue;
+            rapidjson::Document record;
+            record.Parse(file.stageRecord(i));
+            why = isImport(record) ? nullptr : "which imports no file";
+            break;
+        }
+        if (why != nullptr) {
+            ErrorContext context;
+            context.stageName = stage.c_str();
+            throw StageError(("SlideRun: importPath names the stage '" + stage + "', " + why).c_str(), context);
+        }
+    }
+}
+
 // True when both paths name one existing file; a missing file matches nothing.
 bool sameFile(const char* a, const char* b) {
     std::error_code error;
@@ -130,6 +160,7 @@ public:
     enum class PixelSize { Workspace, Value, Slide };
     PixelSize pixelSize = PixelSize::Workspace; // keep what the workspace has, set it, or clear it
     double pixelSizeMicrons = 0.0;              // the value, when pixelSize is Value
+    std::map<std::string, std::string> importPaths; // by stage name, in place of the file's path
 
     WorkspacePtr openOrCreate() const;
     void declare(Workspace& workspace, std::vector<StageId>& stages) const;
@@ -207,7 +238,11 @@ void SlideRun::Impl::declare(Workspace& workspace, std::vector<StageId>& stages)
     }
     stages.clear();
     for (int32_t i = 0; i < file.stageCount(); ++i) {
-        const StageDefinition definition = detail::stageFromRecord(file.stageRecord(i), *workspace.store());
+        StageDefinition definition = detail::stageFromRecord(file.stageRecord(i), *workspace.store());
+        const auto path = importPaths.find(file.stageName(i));
+        if (path != importPaths.end()) { // an import stage: validateImportPaths(); its policy and labels stay
+            definition.importsFile(definition.importKind(), path->second.c_str());
+        }
         stages.push_back(workspace.stages().declare(definition));
     }
 }
@@ -223,6 +258,7 @@ void SlideRun::Impl::runStages(Workspace& workspace, const std::vector<StageId>&
     std::vector<int64_t> removed(stages.size(), 0);
     std::vector<int64_t> keptWhole(stages.size(), 0);
     std::vector<int64_t> oversize(stages.size(), 0);
+    std::vector<int64_t> imported(stages.size(), 0);
     for (;;) {
         size_t next = stages.size();
         size_t firstPending = stages.size();
@@ -272,10 +308,11 @@ void SlideRun::Impl::runStages(Workspace& workspace, const std::vector<StageId>&
         removed[next] = runner.removedObjects();
         keptWhole[next] = runner.keptWholeObjects();
         oversize[next] = runner.oversizeObjects();
+        imported[next] = runner.objectsImported();
     }
     for (size_t i = 0; i < stages.size(); ++i) {
         result.addStage(file.stageName(static_cast<int32_t>(i)), ran[i], objects[i], truncated[i], dropped[i],
-                        removed[i], keptWhole[i], oversize[i]);
+                        removed[i], keptWhole[i], oversize[i], imported[i]);
     }
 }
 
@@ -349,6 +386,13 @@ SlideRun& SlideRun::useSlidePixelSize() noexcept {
     return *this;
 }
 
+SlideRun& SlideRun::importPath(const char* stage, const char* path) {
+    requirePath(stage, "stage name of importPath");
+    requirePath(path, "path of importPath");
+    impl_->importPaths[stage] = path;
+    return *this;
+}
+
 SlideRun& SlideRun::cancellation(const CancellationToken& token) noexcept {
     impl_->token = token;
     return *this;
@@ -356,6 +400,7 @@ SlideRun& SlideRun::cancellation(const CancellationToken& token) noexcept {
 
 SlideRunResult SlideRun::run() {
     validateOperations(impl_->file);
+    validateImportPaths(impl_->file, impl_->importPaths);
     WorkspacePtr workspace = impl_->openOrCreate();
     SlideRunResult result;
     try {

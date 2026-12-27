@@ -1,6 +1,8 @@
-// Requirements: UR-API-2, UR-STG-4, UR-RES-11
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-RES-11
 #include <slideio/processor/run/pipeline_file.hpp>
 #include "core/detail/diagnostics.hpp"
+
+#include <workspace/detail/stage_record.hpp>
 
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -245,9 +247,10 @@ public:
         const std::string where = "a stage entry";
         const rapidjson::Value& object = objectEntry(entry, where);
         const rapidjson::Value& version = member(object, "stageRecordVersion", where);
-        if (!version.IsInt() || version.GetInt() != 1) {
-            fail(where + " has a stageRecordVersion other than 1");
+        if (!version.IsInt() || (version.GetInt() != 1 && version.GetInt() != 2)) {
+            fail(where + ": stageRecordVersion is not 1 or 2");
         }
+        const bool isImport = version.GetInt() == 2;
         StageEntry stage;
         stage.name = stringMember(object, "stage", where);
         if (stage.name.empty()) {
@@ -260,17 +263,28 @@ public:
             }
         }
         const rapidjson::Value& pipeline = member(object, "pipeline", named);
-        if (!pipeline.IsObject()) {
+        if (isImport && !pipeline.IsNull()) {
+            fail(named + " has a 'pipeline' that is not null beside its import");
+        }
+        if (!isImport && !pipeline.IsObject()) {
             fail(named + " has a 'pipeline' that is not an object");
         }
+        const rapidjson::Value* import = isImport ? &member(object, "import", named) : nullptr;
         try {
-            PipelineSpec::fromJson(compact(pipeline).c_str());
+            if (import != nullptr) {
+                detail::checkImportJson(compact(*import).c_str());
+            } else {
+                PipelineSpec::fromJson(compact(pipeline).c_str());
+            }
         } catch (const InvalidArgumentError& e) {
             ErrorContext context;
             const std::string causeText = detail::diagnosticText(e);
             context.cause = causeText.c_str();
             context.stageName = stage.name.c_str();
-            throw InvalidArgumentError(("PipelineFile: the pipeline of " + named + " does not parse").c_str(), context);
+            throw InvalidArgumentError(("PipelineFile: the " + std::string(isImport ? "import" : "pipeline") + " of " +
+                                        named + " does not parse")
+                                           .c_str(),
+                                       context);
         }
         // Every layer and raster the record names must be declared by the file (the pixel layer
         // is implicit): a run declares the file's layers and rasters only, so an undeclared one
