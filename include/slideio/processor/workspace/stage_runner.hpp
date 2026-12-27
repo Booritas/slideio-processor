@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-SEG-11
 #pragma once
 
 /**
@@ -44,23 +44,35 @@ namespace slideio::processor {
  * failure from the re-run preparation on leaves the stage Failed, or Cancelled for a
  * cancellation, best effort, and propagates.
  *
+ * An import stage (StageDefinition::importsFile()) runs under the same refusals, order and
+ * outcomes; in place of a pipeline, GeoJsonImporter reads its file into its written layer.
+ * The stage's import policy is the vocabulary's (VocabularyRegistry::importPolicy()) for the
+ * duration of the import, and the previous one is restored however it ends; a process that
+ * dies during the import leaves the stage's. Under ImportPolicy::Strict a label the
+ * vocabulary lacks fails the stage; under ImportPolicy::Permissive it is registered, and
+ * stays registered when the run then fails or is cancelled. The file is opened by the run,
+ * not by the refusals, so a missing one leaves the stage Failed. The provenance record the
+ * file carries is not stored. ImportKind::LabelMask is refused, as not supported.
+ *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
  * it wraps, else its message, cut to at most 4096 bytes. The stored counters
  * (StageStateReader::counters()) of a Complete stage are one JSON object of integers, its
  * keys objectsWritten, edgesAsserted, derivedEdges, truncatedObjects, droppedPixels,
- * removedObjects, keptWholeObjects and oversizeObjects, in that order: the values of the
- * accessors below. A Failed or Cancelled stage has the empty object, and a Running one
- * the empty text: setting it Running clears the previous run's counters.
+ * removedObjects, keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered and
+ * featuresSkipped, in that order: the values of the accessors below. The last three are 0
+ * for a stage with a pipeline. A Failed or Cancelled stage has the empty object, and a
+ * Running one the empty text: setting it Running clears the previous run's counters.
  *
  * Every error leaving run(), but std::bad_alloc, names the stage in the message and in
- * ErrorContext::stageName. The runner adds no slide path to any message; a wrapped
- * error's ErrorContext::cause carries the original error's text unchanged.
+ * ErrorContext::stageName; a failed import names its file in the message too. The runner
+ * adds no slide path to any message; a wrapped error's ErrorContext::cause carries the
+ * original error's text unchanged.
  * @par Thread-safety
  * ThreadConfined; one runner at a time per workspace.
  * @par Requirements
  * UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5,
- * UR-EXE-10
+ * UR-EXE-10, UR-RES-20
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageRunner {
 public:
@@ -141,7 +153,7 @@ public:
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10
+     * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20
      */
     void run();
 
@@ -264,6 +276,45 @@ public:
      * UR-STG-3, UR-SEG-11
      */
     int64_t oversizeObjects() const noexcept;
+    /**
+     * @brief The objects the last run imported from the stage's file
+     * (ImportResult::objectsImported()); 0 before run(), after a failed run and for a stage
+     * with a pipeline. objectsWritten() counts them too.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20
+     */
+    int64_t objectsImported() const noexcept;
+    /**
+     * @brief The labels the last run registered in the vocabulary
+     * (ImportResult::labelsRegistered()): always 0 under ImportPolicy::Strict, and 0 before
+     * run(), after a failed run and for a stage with a pipeline.
+     *
+     * A label an earlier run registered is known to the next, so a re-run does not count
+     * it again.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-19, UR-RES-20
+     */
+    int64_t labelsRegistered() const noexcept;
+    /**
+     * @brief The features of the stage's file the last run skipped for their geometry
+     * (ImportResult::featuresSkipped()); 0 before run(), after a failed run and for a stage
+     * with a pipeline.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20
+     */
+    int64_t featuresSkipped() const noexcept;
 
 private:
     class Impl;

@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-6, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-SEG-6, UR-SEG-11
 #include "core/detail/diagnostics.hpp"
 
 #include <slideio/processor/workspace/stage_runner.hpp>
@@ -17,12 +17,14 @@
 #include <slideio/processor/pipeline/tile_grid.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/edge_store.hpp>
+#include <slideio/processor/storage/geojson_import.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
 #include <slideio/processor/storage/stage_state_reader.hpp>
 #include <slideio/processor/storage/stage_state_writer.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/storage/vocabulary_registry.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
 
@@ -76,6 +78,40 @@ void truncateOutcome(std::string& text) {
     while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
     text.resize(end);
 }
+
+// Gives the vocabulary a stage's import policy for the duration of an import and puts the
+// previous one back. The policy is stored, so it is written only where the two differ.
+class ImportPolicyScope {
+public:
+    ImportPolicyScope(VocabularyRegistry& vocabulary, ImportPolicy policy, const std::string& stage)
+        : vocabulary_(vocabulary), stage_(stage), previous_(vocabulary.importPolicy()) {
+        if (policy == previous_) return;
+        vocabulary_.setImportPolicy(policy);
+        changed_ = true;
+    }
+    ImportPolicyScope(const ImportPolicyScope&) = delete;
+    ImportPolicyScope& operator=(const ImportPolicyScope&) = delete;
+    // The way out of a failed import: an error of its own is logged, not thrown.
+    ~ImportPolicyScope() {
+        try {
+            restore();
+        } catch (const std::exception& e) {
+            logMessage(LogLevel::Error, "StageRunner: stage \"%s\": restoring the import policy failed: %s",
+                       stage_.c_str(), e.what());
+        }
+    }
+    void restore() {
+        if (!changed_) return;
+        vocabulary_.setImportPolicy(previous_);
+        changed_ = false;
+    }
+
+private:
+    VocabularyRegistry& vocabulary_;
+    const std::string& stage_;
+    const ImportPolicy previous_;
+    bool changed_ = false;
+};
 
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
 std::atomic<bool> gFailNextRecording{false};
@@ -169,7 +205,7 @@ public:
         // binding, null for a plain one. Declared before `sources`, which borrow them.
         std::vector<std::shared_ptr<ObjectSource>> filtered;
         std::vector<TileRasterSourcePtr> sources;  // the layer-backed first, then the stored
-        std::unique_ptr<Pipeline> pipeline;
+        std::unique_ptr<Pipeline> pipeline;  // null for an import stage, which has none
     };
 
     // The last refusal (decision 6): the stage's Pipeline is built, bound to its written
@@ -185,6 +221,14 @@ public:
             prepared.definition.emplace(workspace.stages().definition(stage));
             prepared.store = workspace.store();
             const StageDefinition& definition = *prepared.definition;
+            if (definition.hasImport()) {
+                if (definition.importKind() != ImportKind::GeoJson) {
+                    throwStage(name, detail::withPath("stage \"" + name + "\" cannot run: importing a label mask is " +
+                                                          "not supported",
+                                                      definition.importPath()));
+                }
+                return prepared;
+            }
             Store& store = *prepared.store;
             const LayerRegistry& layers = workspace.layers();
             if (definition.hasLayerRestriction()) {
@@ -351,13 +395,7 @@ public:
         store.rasters().discardRasterOfStage(stage);
     }
 
-    // Decision 5, best effort: each step is tried whatever the one before did, and a step
-    // that throws is logged naming the stage. Nothing here throws, so the exception being
-    // handled stays the one that propagates. `status` is Failed or Cancelled.
-    void recordFailure(Store& store, RasterWriterPtr& rasterWriter, StageStatus status,
-                       const std::string& outcome) noexcept {
-        // A step after the pipeline (the analysis level, the status) may fail once
-        // the counts are taken; a failed run reports none of them.
+    void resetCounters() noexcept {
         objects = 0;
         edges = 0;
         derived = 0;
@@ -366,6 +404,19 @@ public:
         removed = 0;
         keptWhole = 0;
         oversize = 0;
+        imported = 0;
+        registered = 0;
+        skipped = 0;
+    }
+
+    // Decision 5, best effort: each step is tried whatever the one before did, and a step
+    // that throws is logged naming the stage. Nothing here throws, so the exception being
+    // handled stays the one that propagates. `status` is Failed or Cancelled.
+    void recordFailure(Store& store, RasterWriterPtr& rasterWriter, StageStatus status,
+                       const std::string& outcome) noexcept {
+        // A step after the pipeline (the analysis level, the status) may fail once
+        // the counts are taken; a failed run reports none of them.
+        resetCounters();
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
         injectFault = gFailNextRecording.exchange(false);
 #endif
@@ -437,6 +488,9 @@ public:
         put("removedObjects", removed);
         put("keptWholeObjects", keptWhole);
         put("oversizeObjects", oversize);
+        put("objectsImported", imported);
+        put("labelsRegistered", registered);
+        put("featuresSkipped", skipped);
         writer.EndObject();
         return std::string(buffer.GetString(), buffer.GetSize());
     }
@@ -540,6 +594,66 @@ public:
         });
     }
 
+    // The run of a stage with a pipeline: its writers wired as the sinks, the tiles, the
+    // flushes and the counts. `rasterWriter` is the caller's, whose failure path abandons it.
+    void runTiles(Prepared& prepared, RasterWriterPtr& rasterWriter) {
+        const StageDefinition& definition = *prepared.definition;
+        Store& store = *prepared.store;
+        LayerRegistry& layers = workspace.layers();
+        Pipeline& pipeline = *prepared.pipeline;
+
+        // The object, edge and annotation writers write nothing until given something.
+        // The raster writer creates the raster's directory, so it is obtained here,
+        // after the discards, and not at the gate.
+        const ObjectWriterPtr sink = store.objects().writerForStage(stage);
+        const EdgeWriterPtr edgeWriter = store.edges().writerForStage(stage);
+        const AnnotationWriterPtr notes = store.annotations().writerForStage(stage);
+        if (definition.writesAnyRaster()) {
+            rasterWriter = store.rasters().writerForStage(stage, definition.writtenRaster());
+        }
+        pipeline.edgeSink(edgeWriter.get()).annotationSink(notes.get());
+        if (rasterWriter) pipeline.rasterSink(rasterWriter.get());
+
+        pipeline.runInto(*sink, progress, cancel);
+        // A cancellation the pipeline finished too late to see still cancels the stage.
+        cancel.throwIfCancelled();
+
+        sink->flush();  // endpoints first
+        edgeWriter->flush();  // then the edges naming them
+        notes->flush();  // then the annotations naming them
+        if (rasterWriter) rasterWriter->flush();  // the raster is published last
+        objects = sink->emittedCount();
+        edges = edgeWriter->assertedCount();
+        derived = pipeline.provenanceEdgeCount();
+        truncated = pipeline.truncatedObjectCount();
+        dropped = pipeline.droppedPixelCount();
+        removed = pipeline.removedObjectCount();
+        keptWhole = pipeline.keptWholeObjectCount();
+        oversize = pipeline.oversizeObjectCount();
+
+        for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
+            layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
+        }
+    }
+
+    // The run of a stage importing GeoJSON. The layer keeps its analysis level: imported
+    // geometry is at level 0, the least there is. The file's own provenance record is not
+    // stored: it may describe another slide (ImportResult::sourceProvenance()).
+    void runImport(const Prepared& prepared) {
+        const StageDefinition& definition = *prepared.definition;
+        Store& store = *prepared.store;
+        ImportPolicyScope policy(store.vocabulary(), definition.importPolicyValue(), name);
+        GeoJsonImporter importer(store, definition.writtenLayerAt(0), stage);
+        const ImportResult result = importer.import(definition.importPath(), progress, cancel);
+        // A cancellation the importer finished too late to see still cancels the stage.
+        cancel.throwIfCancelled();
+        policy.restore();
+        objects = result.objectsImported();
+        imported = result.objectsImported();
+        registered = result.labelsRegistered();
+        skipped = result.featuresSkipped();
+    }
+
     // Everything after prepare(): the run proper, §4.4's listing from the re-run
     // preparation on. All of it is inside the guarded region, so any failure records
     // Failed, or Cancelled for a cancellation.
@@ -547,17 +661,11 @@ public:
         StageRegistry& registry = workspace.stages();
         const StageDefinition& definition = *prepared.definition;
         const StorePtr& store = prepared.store;
-        LayerRegistry& layers = workspace.layers();
-        Pipeline& pipeline = *prepared.pipeline;
-
-        objects = 0;
-        edges = 0;
-        derived = 0;
-        truncated = 0;
-        dropped = 0;
-        removed = 0;
-        keptWhole = 0;
-        oversize = 0;
+        resetCounters();
+        // How a failure completes "stage \"<name>": an import names its file.
+        const std::string failure =
+            definition.hasImport() ? detail::withPath("\" failed importing its file", definition.importPath())
+                                   : std::string("\" failed");
         RasterWriterPtr rasterWriter;  // outside the try: the failure path abandons it
         try {
             // Decision 3's order: dependents stale, then Running, then the discards, so a
@@ -572,46 +680,19 @@ public:
                 rebindSelfReads(prepared);
             }
 
-            // The object, edge and annotation writers write nothing until given something.
-            // The raster writer creates the raster's directory, so it is obtained here,
-            // after the discards, and not at the gate.
-            const ObjectWriterPtr sink = store->objects().writerForStage(stage);
-            const EdgeWriterPtr edgeWriter = store->edges().writerForStage(stage);
-            const AnnotationWriterPtr notes = store->annotations().writerForStage(stage);
-            if (definition.writesAnyRaster()) {
-                rasterWriter = store->rasters().writerForStage(stage, definition.writtenRaster());
-            }
-            pipeline.edgeSink(edgeWriter.get()).annotationSink(notes.get());
-            if (rasterWriter) pipeline.rasterSink(rasterWriter.get());
-
-            pipeline.runInto(*sink, progress, cancel);
-            // A cancellation the pipeline finished too late to see still cancels the stage.
-            cancel.throwIfCancelled();
-
-            sink->flush();  // endpoints first
-            edgeWriter->flush();  // then the edges naming them
-            notes->flush();  // then the annotations naming them
-            if (rasterWriter) rasterWriter->flush();  // the raster is published last
-            objects = sink->emittedCount();
-            edges = edgeWriter->assertedCount();
-            derived = pipeline.provenanceEdgeCount();
-            truncated = pipeline.truncatedObjectCount();
-            dropped = pipeline.droppedPixelCount();
-            removed = pipeline.removedObjectCount();
-            keptWhole = pipeline.keptWholeObjectCount();
-            oversize = pipeline.oversizeObjectCount();
-
-            for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
-                layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
+            if (definition.hasImport()) {
+                runImport(prepared);
+            } else {
+                runTiles(prepared, rasterWriter);
             }
             markComplete(*store);
             registry.clearStale(stage);
         } catch (const CancelledError&) {
             recordFailure(*store, rasterWriter, StageStatus::Cancelled, "cancelled");
-            rethrowForStage("\" failed");
+            rethrowForStage(failure.c_str());
         } catch (...) {
             recordFailure(*store, rasterWriter, StageStatus::Failed, failureOutcome());
-            rethrowForStage("\" failed");
+            rethrowForStage(failure.c_str());
         }
     }
 
@@ -632,6 +713,9 @@ public:
     int64_t removed = 0;
     int64_t keptWhole = 0;
     int64_t oversize = 0;
+    int64_t imported = 0;
+    int64_t registered = 0;
+    int64_t skipped = 0;
 };
 
 StageRunner::StageRunner(Workspace& workspace, StageId stage) : impl_(std::make_unique<Impl>(workspace, stage)) {}
@@ -681,5 +765,11 @@ int64_t StageRunner::removedObjects() const noexcept { return impl_->removed; }
 int64_t StageRunner::keptWholeObjects() const noexcept { return impl_->keptWhole; }
 
 int64_t StageRunner::oversizeObjects() const noexcept { return impl_->oversize; }
+
+int64_t StageRunner::objectsImported() const noexcept { return impl_->imported; }
+
+int64_t StageRunner::labelsRegistered() const noexcept { return impl_->registered; }
+
+int64_t StageRunner::featuresSkipped() const noexcept { return impl_->skipped; }
 
 } // namespace slideio::processor

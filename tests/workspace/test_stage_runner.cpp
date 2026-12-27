@@ -1157,13 +1157,19 @@ TEST(StageRunner, CompletionStoresTheCounters) {
         {"objectsWritten", runner.objectsWritten()},     {"edgesAsserted", runner.edgesAsserted()},
         {"derivedEdges", runner.derivedEdges()},         {"truncatedObjects", runner.truncatedObjects()},
         {"droppedPixels", runner.droppedPixels()},       {"removedObjects", runner.removedObjects()},
-        {"keptWholeObjects", runner.keptWholeObjects()}, {"oversizeObjects", runner.oversizeObjects()}};
+        {"keptWholeObjects", runner.keptWholeObjects()}, {"oversizeObjects", runner.oversizeObjects()},
+        {"objectsImported", runner.objectsImported()},   {"labelsRegistered", runner.labelsRegistered()},
+        {"featuresSkipped", runner.featuresSkipped()}};
     std::vector<std::pair<std::string, int64_t>> stored;
     for (const auto& member : counters.GetObject()) {
         ASSERT_TRUE(member.value.IsInt64()) << member.name.GetString();
         stored.emplace_back(member.name.GetString(), member.value.GetInt64());
     }
     EXPECT_EQ(stored, expected);
+    // A tile stage imports nothing.
+    EXPECT_EQ(runner.objectsImported(), 0);
+    EXPECT_EQ(runner.labelsRegistered(), 0);
+    EXPECT_EQ(runner.featuresSkipped(), 0);
 }
 
 // The cancellation comes after the pipeline finished and handed its objects to the store:
