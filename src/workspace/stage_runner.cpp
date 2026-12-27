@@ -9,6 +9,7 @@
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
+#include <slideio/processor/core/geojson.hpp>
 #include <slideio/processor/core/log.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
@@ -33,6 +34,7 @@
 
 #include <atomic>
 #include <exception>
+#include <filesystem>
 #include <ios>
 #include <memory>
 #include <new>
@@ -227,6 +229,7 @@ public:
                                                           "not supported",
                                                       definition.importPath()));
                 }
+                checkImportFile(definition.importPath());
                 return prepared;
             }
             Store& store = *prepared.store;
@@ -275,6 +278,21 @@ public:
             return prepared;
         } catch (...) {
             rethrowForStage("\" cannot run: preparing its pipeline failed");
+        }
+    }
+
+    // Refuses a file that is missing or cannot be opened, before a re-run discards what an
+    // earlier import stored. What the file holds is for the import itself to judge.
+    void checkImportFile(const char* path) const {
+        try {
+            const GeoJsonReader reader(path);  // opens the file and parses nothing
+            std::error_code ignored;
+            // Some platforms open a directory as a file.
+            if (std::filesystem::is_directory(std::filesystem::u8path(path), ignored)) {
+                throw IoError(detail::withPath("the path is a directory", path).c_str());
+            }
+        } catch (...) {
+            rethrowForStage(detail::withPath("\" cannot run: its file cannot be read", path).c_str());
         }
     }
 
@@ -531,15 +549,16 @@ public:
 
     // Decision 5 and error.hpp's exception stance, applied to the exception being
     // handled; call only from a handler. `outcome` completes "stage \"<name>" into the
-    // message. A StageError naming this stage passes through unchanged; one naming
-    // another stage (a nested runner's refusal) is wrapped like any ProcessorError.
-    [[noreturn]] void rethrowForStage(const char* outcome) const {
+    // message, and `cancelled` does for a cancellation. A StageError naming this stage
+    // passes through unchanged; one naming another stage (a nested runner's refusal) is
+    // wrapped like any ProcessorError.
+    [[noreturn]] void rethrowForStage(const char* outcome, const char* cancelled = "\" was cancelled") const {
         const std::string message = "stage \"" + name + outcome;
         try {
             throw;
         } catch (const CancelledError& e) {
             const std::string cause = causeOf(e);
-            throw CancelledError(("stage \"" + name + "\" was cancelled").c_str(), contextOf(e, cause));
+            throw CancelledError(("stage \"" + name + cancelled).c_str(), contextOf(e, cause));
         } catch (const StageError& e) {
             if (name == e.stageName()) throw;
             const std::string cause = causeOf(e);
@@ -662,10 +681,13 @@ public:
         const StageDefinition& definition = *prepared.definition;
         const StorePtr& store = prepared.store;
         resetCounters();
-        // How a failure completes "stage \"<name>": an import names its file.
-        const std::string failure =
-            definition.hasImport() ? detail::withPath("\" failed importing its file", definition.importPath())
-                                   : std::string("\" failed");
+        // How a failure and a cancellation complete "stage \"<name>": an import names its file.
+        std::string failure = "\" failed";
+        std::string cancelled = "\" was cancelled";
+        if (definition.hasImport()) {
+            failure = detail::withPath(failure + " importing its file", definition.importPath());
+            cancelled = detail::withPath(cancelled + " importing its file", definition.importPath());
+        }
         RasterWriterPtr rasterWriter;  // outside the try: the failure path abandons it
         try {
             // Decision 3's order: dependents stale, then Running, then the discards, so a
@@ -689,7 +711,7 @@ public:
             registry.clearStale(stage);
         } catch (const CancelledError&) {
             recordFailure(*store, rasterWriter, StageStatus::Cancelled, "cancelled");
-            rethrowForStage(failure.c_str());
+            rethrowForStage(failure.c_str(), cancelled.c_str());
         } catch (...) {
             recordFailure(*store, rasterWriter, StageStatus::Failed, failureOutcome());
             rethrowForStage(failure.c_str());

@@ -246,7 +246,10 @@ TEST(ImportStage, CancelLeavesNothingAndCancelled) {
         runner.run();
         FAIL() << "no CancelledError";
     } catch (const CancelledError& e) {
+        const std::string what = e.what();
         EXPECT_STREQ(e.stageName(), "import");
+        EXPECT_NE(what.find("stage \"import\" was cancelled"), std::string::npos) << what;
+        EXPECT_NE(what.find(f.geojson), std::string::npos) << what;
     }
 
     EXPECT_EQ(observer.stage, "import");
@@ -271,12 +274,44 @@ TEST(ImportStage, FailureAfterACommittedBatchLeavesNothing) {
     EXPECT_EQ(f.status(id), StageStatus::Failed);
 }
 
-TEST(ImportStage, MissingFileFailsTheStageNamingIt) {
+TEST(ImportStage, MissingFileIsRefusedOnAFirstRun) {
     Fixture f;
     const StageId id = f.declareImport();
     StageRunner runner(*f.workspace, id);
-    expectStageError(f, runner, "cause");
-    EXPECT_EQ(f.status(id), StageStatus::Failed);
+    expectStageError(f, runner, "cannot run");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+}
+
+TEST(ImportStage, AMissingFileFailsBeforeTheOldObjectsAreDiscarded) {
+    Fixture f;
+    f.write({squareFeature(10, 10), squareFeature(100, 10)});
+    const StageId id = f.declareImport();
+    StageRunner(*f.workspace, id).run();
+    const std::string counters = f.states().counters(id);
+
+    const auto expectPreviousImport = [&] {
+        StageRunner runner(*f.workspace, id);
+        expectStageError(f, runner, "cannot run");
+        EXPECT_EQ(f.status(id), StageStatus::Complete);
+        EXPECT_EQ(f.lefts(), (std::vector<int64_t>{10, 100}));
+        EXPECT_EQ(f.states().counters(id), counters);
+        EXPECT_FALSE(f.journalHolds(EventKind::StageDiscarded));
+    };
+    fs::remove(fs::u8path(f.geojson));
+    expectPreviousImport();
+    // A directory in its place opens as a file on some platforms, but cannot be read.
+    fs::create_directory(fs::u8path(f.geojson));
+    expectPreviousImport();
+}
+
+TEST(ImportStage, LabelMaskIsRefusedBeforeAnyWrite) {
+    Fixture f;
+    StageDefinition def("import");
+    def.writesLayer(f.cells).importsFile(ImportKind::LabelMask, f.geojson.c_str());
+    const StageId id = f.workspace->stages().declare(def);
+    StageRunner runner(*f.workspace, id);
+    expectStageError(f, runner, "label mask is not supported");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
 }
 
 TEST(ImportStage, ADependentTileStageMayReadTheImportedLayer) {

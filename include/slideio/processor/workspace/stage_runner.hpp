@@ -50,9 +50,11 @@ namespace slideio::processor {
  * duration of the import, and the previous one is restored however it ends; a process that
  * dies during the import leaves the stage's. Under ImportPolicy::Strict a label the
  * vocabulary lacks fails the stage; under ImportPolicy::Permissive it is registered, and
- * stays registered when the run then fails or is cancelled. The file is opened by the run,
- * not by the refusals, so a missing one leaves the stage Failed. The provenance record the
- * file carries is not stored. ImportKind::LabelMask is refused, as not supported.
+ * stays registered when the run then fails or is cancelled. A file that is missing or cannot
+ * be opened is one of the refusals (StageError naming the stage and the path), so the stage
+ * and what an earlier import stored stay as they were; a file that opens but does not import
+ * leaves the stage Failed. The provenance record the file carries is not stored.
+ * ImportKind::LabelMask is refused, as not supported.
  *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
@@ -65,8 +67,8 @@ namespace slideio::processor {
  * Running one the empty text: setting it Running clears the previous run's counters.
  *
  * Every error leaving run(), but std::bad_alloc, names the stage in the message and in
- * ErrorContext::stageName; a failed import names its file in the message too. The runner
- * adds no slide path to any message; a wrapped error's ErrorContext::cause carries the
+ * ErrorContext::stageName; a failed or cancelled import names its file in the message too.
+ * The runner adds no slide path to any message; a wrapped error's ErrorContext::cause carries the
  * original error's text unchanged.
  * @par Thread-safety
  * ThreadConfined; one runner at a time per workspace.
@@ -130,7 +132,8 @@ public:
      * @throws StageError When another runner of the workspace is inside run(), the
      * stage's record is unreadable, a dependency is not Complete or is stale, the stage
      * writes a raster another stage populated, or the stage's bound Pipeline cannot be
-     * built or fails validate(); nothing is changed, and for the last case the cause is
+     * built or fails validate(), or the stage imports a file that cannot be opened or a
+     * label mask; nothing is changed, and when the Pipeline is at fault the cause is
      * the pipeline's error, whose operation, when it names one, is copied. Also when
      * reading the stage's state fails before that (a closed workspace), with the
      * original error as the cause. Also for every ProcessorError of the run itself,
