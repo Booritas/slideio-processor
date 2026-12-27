@@ -100,7 +100,8 @@ Change: move the checks that need no write into `prepare()`:
 - Label mask: `resolveMaskLabels` splits into a read-only Strict check, called from
   `prepareMaskImport` (~356), and the Permissive registration, which stays in
   `runMaskImport`.
-- The error is the same `StageError` text as today (stage, file and label named).
+- The error is a `StageError` in the refusal form `rethrowForStage` gives ("stage \"<name>\"
+  cannot run: <cause>"), the cause naming the file and the label as today.
 - The validation walk checks the cancellation token per feature like the import pass.
   A cancellation during validation raises `CancelledError` and leaves the status and
   objects as they were (nothing was started, so no Cancelled outcome is recorded); the
@@ -132,9 +133,9 @@ and `stageFeaturesSkipped(int32_t)`, filled from `StageRunner::labelsRegistered(
 `featuresSkipped()` where `stageObjectsImported` is filled (`slide_run.cpp` ~303-316;
 `slide_run_result.cpp` Impl::Stage, accessors, `addStage`). Skipped stages report 0.
 Out-of-range index behaves as the existing accessors do. Tests in
-`tests/run/test_slide_run.cpp` next to the import assertions (~725-745). UR-API-2 (the
-accessor list) and the phase 0 design's "three counters on the stage result" sentence
-are now true.
+`tests/run/test_slide_run.cpp` next to the import assertions (~725-745). The phase 0 design's "three counters on the stage result" sentence (lines 375-376) and the
+traceability intro for `tests/run` are now true; UR-API-2 holds no accessor list and is
+not edited.
 
 **B4. Consistent catalog descriptions.** `OperationCatalog::writeParameters`
 (`operation_catalog.cpp` ~74-103), `StageRunner` (~519) and `workspace_summary.cpp`
@@ -142,7 +143,9 @@ are now true.
 A factory whose descriptor set is swapped between the calls (the Python bindings swap a
 snapshot on class redefinition) can answer with a mix of two sets or throw.
 
-Change: `OperationFactory` gains one non-pure virtual
+Change: `OperationFactory` gains one non-pure virtual, and `OperationCatalog` a by-name forwarder
+`forEachParameter(const char* operation, visit, context)` (the catalog exposes no factory
+getter):
 
 ```cpp
 virtual void forEachParameter(void (*visit)(const ParameterDescriptor&, void*),
@@ -164,8 +167,8 @@ list (the part that could throw or mix keys) is pinned. This adds a virtual to a
 whose anchor lies up to one pixel outside the layer's objects even when the layer was
 written at level 0: `stage_runner.cpp` ~258-260 sets `halfStep = scaleOfLevel(coarsest
 level) / 2`, which is 0.5 at level 0, and `layer_sources.cpp` ~131-174 dilates by
-`ceil(halfStep / levelScale)` = 1. The SDS prose (`docs/superpowers/sds/01-core.md`
-~1719-1723 and `04-workspace.md` ~1345-1347) says the radius is 0 at level 0; the SDS
+`ceil(halfStep / levelScale)` = 1. The SDS prose (`docs/superpowers/specs/sds/01-core.md`
+~1718-1724 and `04-workspace.md` ~1340-1348) says the radius is 0 at level 0; the SDS
 code sketch (`04-workspace.md` ~1106) matches the code. A probe confirmed it: a square
 ending one row above a disc's top row admits the disc.
 
