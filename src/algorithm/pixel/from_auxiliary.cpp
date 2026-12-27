@@ -21,10 +21,22 @@ namespace {
 
 constexpr const char* kName = "pixel.from_auxiliary";
 constexpr int32_t kAllPlanes = -1;
-constexpr int64_t kMaximumPlanes = std::numeric_limits<int32_t>::max();
+constexpr int64_t kMaximumPlane = std::numeric_limits<int32_t>::max() - 1;
+// Far above any stored raster's plane count; it bounds the per-plane lists a
+// run builds before its budget check.
+constexpr int64_t kMaximumPlaneCount = 4096;
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
+}
+
+void checkPlaneCount(int64_t planeCount) {
+    if (planeCount < 1) {
+        fail("parameter 'planeCount' must be from 1 to " + std::to_string(kMaximumPlaneCount));
+    }
+    if (planeCount > kMaximumPlaneCount) {
+        fail("planeCount " + std::to_string(planeCount) + " is above " + std::to_string(kMaximumPlaneCount));
+    }
 }
 
 class FromAuxiliaryOperation : public Operation {
@@ -120,13 +132,12 @@ OperationPtr fromAuxiliaryFromParameters(const OperationParameters& parameters) 
     detail::BagReader bag(kName, parameters);
     const char* auxiliaryName = bag.getString("auxiliaryName", "");
     const int64_t plane = bag.getInt("plane", kAllPlanes);
-    if (plane < kAllPlanes || plane >= kMaximumPlanes) {
+    if (plane < kAllPlanes || plane > kMaximumPlane) {
         bag.throwBadValue("plane", "must be from -1 to 2147483646");
     }
     const int64_t planeCount = bag.getInt("planeCount", 1);
-    if (planeCount < 1 || planeCount > kMaximumPlanes) {
-        bag.throwBadValue("planeCount", "must be from 1 to 2147483647");
-    }
+    // Before it is narrowed to 32 bits.
+    checkPlaneCount(planeCount);
     if (!bag.contains("outputType")) {
         bag.throwBadValue("outputType", "is required");
     }
@@ -150,12 +161,10 @@ OperationPtr makeFromAuxiliary(const char* auxiliaryName, DataType outputType, i
     if (dataTypeSizeBytes(outputType) <= 0) {
         fail("parameter 'outputType' is not a sample type");
     }
-    if (plane < kAllPlanes || plane >= kMaximumPlanes) {
+    if (plane < kAllPlanes || plane > kMaximumPlane) {
         fail("parameter 'plane' must be from -1 to 2147483646");
     }
-    if (planeCount < 1) {
-        fail("parameter 'planeCount' must be at least 1");
-    }
+    checkPlaneCount(planeCount);
     if (plane != kAllPlanes && planeCount != 1) {
         fail("parameter 'planeCount' must be 1 when parameter 'plane' names one plane");
     }
@@ -176,12 +185,12 @@ OperationFactoryPtr makeFromAuxiliaryFactory() {
              ParameterDescriptor::integer("plane")
                  .defaultInt(kAllPlanes)
                  .minimum(kAllPlanes)
-                 .maximum(static_cast<double>(kMaximumPlanes - 1))
+                 .maximum(static_cast<double>(kMaximumPlane))
                  .description("The one plane to copy, counted from 0; -1: every plane. From 0 up, planeCount must be 1"),
              ParameterDescriptor::integer("planeCount")
                  .defaultInt(1)
                  .minimum(1)
-                 .maximum(static_cast<double>(kMaximumPlanes))
+                 .maximum(static_cast<double>(kMaximumPlaneCount))
                  .description("Number of planes copied: with plane -1, the number the raster has; must be 1 when "
                               "plane is 0 or more"),
              dataTypeParameter("outputType")

@@ -46,7 +46,7 @@ namespace slideio::processor {
  * @param auxiliaryName The UTF-8 binding name; not null or empty.
  * @param outputType The raster's type; one of the eleven sample types.
  * @param plane The plane to copy, from 0, or -1 for all.
- * @param planeCount The number of planes copied; at least 1, and 1 when
+ * @param planeCount The number of planes copied; from 1 to 4096, and 1 when
  * @p plane is 0 or more.
  * @return The operation, never null.
  * @throws InvalidArgumentError When a parameter is outside the values above;

@@ -269,7 +269,10 @@ TEST(FromAuxiliary, ParametersAreValidatedAtCreation) {
     expectContains(rejection(bagOf("Byte").setInt("plane", -2)), "'plane'");
     expectContains(rejection(bagOf("Byte").setInt("plane", beyond)), "'plane'");
     expectContains(rejection(bagOf("Byte").setInt("planeCount", 0)), "'planeCount'");
-    expectContains(rejection(bagOf("Byte").setInt("planeCount", beyond)), "'planeCount'");
+    expectContains(rejection(bagOf("Byte").setInt("planeCount", beyond)), "is above 4096");
+    EXPECT_EQ(rejection(bagOf("Byte").setInt("planeCount", 4096)), "");
+    expectContains(rejection(bagOf("Byte").setInt("planeCount", 5000)),
+                   "pixel.from_auxiliary: planeCount 5000 is above 4096");
     const std::string spelling = rejection(bagOf("Float31"));
     expectContains(spelling, "'outputType'");
     EXPECT_EQ(spelling.find("Float31"), std::string::npos) << spelling;
@@ -281,5 +284,6 @@ TEST(FromAuxiliary, ParametersAreValidatedAtCreation) {
     EXPECT_THROW(makeFromAuxiliary("x", DataType::Unknown), InvalidArgumentError);
     EXPECT_THROW(makeFromAuxiliary("x", DataType::Byte, -2), InvalidArgumentError);
     EXPECT_THROW(makeFromAuxiliary("x", DataType::Byte, -1, 0), InvalidArgumentError);
+    EXPECT_THROW(makeFromAuxiliary("x", DataType::Byte, -1, 4097), InvalidArgumentError);
     EXPECT_THROW(makeFromAuxiliary("x", DataType::Byte, 0, 2), InvalidArgumentError);
 }
