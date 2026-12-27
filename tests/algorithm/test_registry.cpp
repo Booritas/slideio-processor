@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12, UR-PIX-10, UR-PIX-12
+// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12, UR-PIX-10, UR-PIX-11, UR-PIX-12
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
@@ -101,7 +101,7 @@ bool pipelineValidates(const char* name, DataType type) {
 
 TEST(Registry, RegisteredAtLoad) {
     for (const char* name :
-         {"pixel.threshold_fixed", "pixel.convert_type", "pixel.from_auxiliary", "pixel.math",
+         {"pixel.threshold_fixed", "pixel.convert_type", "pixel.from_auxiliary", "pixel.math", "pixel.rescale",
           "pixel.colour_convert", "pixel.stain_deconvolution",
           "pixel.threshold_otsu", "pixel.threshold_percentile", "pixel.threshold_multi_otsu",
           "pixel.threshold_adaptive",

@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-5, UR-QA-3, UR-IMG-2
+// Requirements: UR-PIX-5, UR-QA-3, UR-IMG-2, UR-PIX-11
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/reduction.hpp>
@@ -233,6 +233,103 @@ TEST(Histogram64, RoundUpIsClampedToTheLastBin) {
     h.accumulate(viewOf({planeOf(const_cast<double*>(&v), DataType::Float64, 1)}, 1, 1), 0);
     EXPECT_EQ(h.bin(n - 1), 1);
     EXPECT_EQ(h.totalCount(), 1);
+}
+
+TEST(Reduction, MinMaxOverTypesSkipsNaNAndCombines) {
+    const auto rangeOf = [](void* data, DataType type, int64_t count) {
+        MinMax m;
+        m.accumulate(viewOf({planeOf(data, type, count)}, count, 1), 0);
+        return std::vector<double>{m.minimum(), m.maximum()};
+    };
+    using Range = std::vector<double>;
+    uint8_t u8[] = {7, 255, 3};
+    int8_t i8[] = {7, -128, 3};
+    uint16_t u16[] = {7, 65535, 3};
+    int16_t i16[] = {7, -32768, 3};
+    uint32_t u32[] = {7, 4294967295u, 3};
+    int32_t i32[] = {7, std::numeric_limits<int32_t>::min(), 3};
+    uint64_t u64[] = {7, std::numeric_limits<uint64_t>::max(), 3};
+    int64_t i64[] = {7, std::numeric_limits<int64_t>::min(), 3};
+    uint16_t half[] = {0x3C00, 0x7E00, 0xC500}; // 1, NaN, -5
+    float f32[] = {kNaN, 0.5f, -2.5f};
+    double f64[] = {1e300, static_cast<double>(kNaN), -std::numeric_limits<double>::infinity()};
+    EXPECT_EQ(rangeOf(u8, DataType::Byte, 3), (Range{3, 255}));
+    EXPECT_EQ(rangeOf(i8, DataType::Int8, 3), (Range{-128, 7}));
+    EXPECT_EQ(rangeOf(u16, DataType::UInt16, 3), (Range{3, 65535}));
+    EXPECT_EQ(rangeOf(i16, DataType::Int16, 3), (Range{-32768, 7}));
+    EXPECT_EQ(rangeOf(u32, DataType::UInt32, 3), (Range{3, 4294967295.0}));
+    EXPECT_EQ(rangeOf(i32, DataType::Int32, 3), (Range{-2147483648.0, 7}));
+    EXPECT_EQ(rangeOf(u64, DataType::UInt64, 3), (Range{3, 0x1p64}));
+    EXPECT_EQ(rangeOf(i64, DataType::Int64, 3), (Range{-0x1p63, 7}));
+    EXPECT_EQ(rangeOf(half, DataType::Float16, 3), (Range{-5, 1}));
+    EXPECT_EQ(rangeOf(f32, DataType::Float32, 3), (Range{-2.5, 0.5}));
+    EXPECT_EQ(rangeOf(f64, DataType::Float64, 3), (Range{-std::numeric_limits<double>::infinity(), 1e300}));
+
+    // Empty until a sample that is not NaN arrives.
+    MinMax m;
+    EXPECT_TRUE(m.isOrderIndependent());
+    EXPECT_TRUE(m.isEmpty());
+    EXPECT_THROW(m.minimum(), InvalidArgumentError);
+    EXPECT_THROW(m.maximum(), InvalidArgumentError);
+    m.accumulate(viewOf({planeOf(f32, DataType::Float32, 1)}, 1, 1), 0);
+    EXPECT_TRUE(m.isEmpty());
+    EXPECT_THROW(m.accumulate(BlockView(), 0), InvalidArgumentError);
+
+    // Plane 0 only, and no padding: 99 is in a second plane and beyond each row.
+    uint8_t padded[] = {4, 5, 99, 6, 7, 99};
+    uint8_t other[] = {99, 99, 99, 99, 99, 99};
+    m.accumulate(viewOf({BlockPlane{padded, DataType::Byte, 3, 0}, BlockPlane{other, DataType::Byte, 3, 1}}, 2, 2), 1);
+    EXPECT_FALSE(m.isEmpty());
+    EXPECT_EQ(m.minimum(), 4.0);
+    EXPECT_EQ(m.maximum(), 7.0);
+
+    // Combining takes the wider range either way round; an empty one adds nothing.
+    MinMax low;
+    low.accumulate(viewOf({planeOf(i8, DataType::Int8, 3)}, 3, 1), 0);
+    MinMax a(m);
+    a.combine(low);
+    MinMax b(low);
+    b.combine(m);
+    a.combine(MinMax());
+    EXPECT_EQ((Range{a.minimum(), a.maximum()}), (Range{-128, 7}));
+    EXPECT_EQ((Range{b.minimum(), b.maximum()}), (Range{-128, 7}));
+    EXPECT_EQ(m.minimum(), 4.0); // the copy is independent, the argument untouched
+    EXPECT_THROW(a.combine(Histogram64(2, 0, 1)), InvalidArgumentError);
+
+    // Zero has one sign, whichever of -0 and 0 comes first.
+    double zeros[] = {-0.0, 0.0};
+    EXPECT_FALSE(std::signbit(rangeOf(zeros, DataType::Float64, 2)[0]));
+
+    MinMax moved(std::move(a));
+    EXPECT_EQ(moved.maximum(), 7.0);
+    EXPECT_TRUE(a.isEmpty()); // NOLINT: moved-from is specified
+    EXPECT_THROW(a.minimum(), InvalidArgumentError);
+    EXPECT_THROW(moved.combine(a), InvalidArgumentError);
+    a = moved;
+    EXPECT_EQ(a.minimum(), -128.0);
+}
+
+TEST(Reduction, MinMaxConcurrentAccumulateEqualsSequential) {
+    std::vector<float> samples(64 * 256);
+    for (size_t i = 0; i < samples.size(); ++i) {
+        samples[i] = static_cast<float>((i * 7919) % 10007) - 5000.f;
+    }
+    MinMax sequential;
+    sequential.accumulate(viewOf({planeOf(samples.data(), DataType::Float32, 256)}, 256, 64), 0);
+    MinMax parallel;
+    std::vector<std::thread> threads;
+    for (int w = 0; w < 8; ++w) {
+        threads.emplace_back([&, w] {
+            for (int row = w; row < 64; row += 8) {
+                parallel.accumulate(viewOf({planeOf(samples.data() + row * 256, DataType::Float32, 256)}, 256, 1), row);
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    EXPECT_EQ(parallel.minimum(), sequential.minimum());
+    EXPECT_EQ(parallel.maximum(), sequential.maximum());
 }
 
 TEST(HalfToDouble, CoversEveryClass) {

@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-5, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
+// Requirements: UR-PIX-5, UR-PIX-11, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
 #include "histogram_threshold.hpp"
 
 #include <slideio/processor/core/error.hpp>
@@ -61,6 +61,30 @@ HistogramRange readHistogramRange(BagReader& bag, const OperationParameters& par
     }
     range.given = hasMinimum;
     return range;
+}
+
+void requireValidHistogramRange(const HistogramRange& range, const char* operationName) {
+    if (!range.given) {
+        return;
+    }
+    const auto fail = [operationName](const char* problem) {
+        throw InvalidArgumentError((std::string(operationName) + ": " + problem).c_str());
+    };
+    if (!std::isfinite(range.minimum)) {
+        fail("parameter 'histogramMinimum' must be finite");
+    }
+    if (!std::isfinite(range.maximum)) {
+        fail("parameter 'histogramMaximum' must be finite");
+    }
+    if (!(range.minimum < range.maximum)) {
+        fail("parameter 'histogramMinimum' must be less than 'histogramMaximum'");
+    }
+    if (!std::isfinite(range.maximum - range.minimum)) {
+        fail("parameters 'histogramMinimum' and 'histogramMaximum' span more than a double can hold");
+    }
+    if (range.binCount < kMinimumBinCount || range.binCount > kMaximumBinCount) {
+        fail("parameter 'binCount' must be from 2 to 1048576");
+    }
 }
 
 // Otsu over bin indices. Counts are exact 64-bit integers; the class sums are
@@ -243,21 +267,7 @@ HistogramThresholdOperation::HistogramThresholdOperation(const char* name, Thres
     }
     parameters_.setString("direction", kThresholdDirectionSpellings[static_cast<int32_t>(direction)]);
     if (range.given) {
-        if (!std::isfinite(range.minimum)) {
-            fail("parameter 'histogramMinimum' must be finite");
-        }
-        if (!std::isfinite(range.maximum)) {
-            fail("parameter 'histogramMaximum' must be finite");
-        }
-        if (!(range.minimum < range.maximum)) {
-            fail("parameter 'histogramMinimum' must be less than 'histogramMaximum'");
-        }
-        if (!std::isfinite(range.maximum - range.minimum)) {
-            fail("parameters 'histogramMinimum' and 'histogramMaximum' span more than a double can hold");
-        }
-        if (range.binCount < kMinimumBinCount || range.binCount > kMaximumBinCount) {
-            fail("parameter 'binCount' must be from 2 to 1048576");
-        }
+        requireValidHistogramRange(range, name_);
         binCount_ = static_cast<int32_t>(range.binCount);
         parameters_.setDouble("histogramMinimum", range.minimum)
             .setDouble("histogramMaximum", range.maximum)
@@ -333,7 +343,7 @@ void HistogramThresholdOperation::accumulate(const OperationContext& context) {
     for (int32_t plane = 0; plane < in.planeCount(); ++plane) {
         ChannelState& state = stateFor(in.planeSourceChannel(plane), in.planeType(plane));
         state.countedInTile = tileSerial_;
-        accumulatePlane(in, plane, tile, haloRect, mask, state);
+        accumulateAdmitted(in, plane, tile, haloRect, mask, *state.histogram);
     }
 }
 
@@ -439,18 +449,18 @@ ChannelState& HistogramThresholdOperation::stateFor(int32_t channel, DataType ty
     }
     ChannelState state;
     state.type = type;
-    state.shape = shapeFor(type);
+    state.shape = binShapeFor(type, HistogramRange{hasRange_, minimum_, maximum_, binCount_}, name_);
     state.histogram =
         std::make_unique<Histogram64>(state.shape.binCount, state.shape.minValue, state.shape.maxValue);
     return channels_.emplace(channel, std::move(state)).first->second;
 }
 
-BinShape HistogramThresholdOperation::shapeFor(DataType type) const {
+BinShape binShapeFor(DataType type, const HistogramRange& range, const char* operationName) {
     BinShape shape;
-    if (hasRange_) {
-        shape.binCount = binCount_;
-        shape.minValue = minimum_;
-        shape.maxValue = maximum_;
+    if (range.given) {
+        shape.binCount = static_cast<int32_t>(range.binCount);
+        shape.minValue = range.minimum;
+        shape.maxValue = range.maximum;
         return shape;
     }
     int64_t typeMinimum = 0;
@@ -461,9 +471,11 @@ BinShape HistogramThresholdOperation::shapeFor(DataType type) const {
     case DataType::UInt16: bins = 65536; typeMinimum = 0; break;
     case DataType::Int16: bins = 65536; typeMinimum = -32768; break;
     default:
-        fail(std::string("a ") + dataTypeName(type) +
+        throw InvalidArgumentError(
+            (std::string(operationName) + ": a " + dataTypeName(type) +
              " input needs the parameters 'histogramMinimum' and 'histogramMaximum'; only Byte, Int8, UInt16 "
-             "and Int16 are binned one bin per value without them");
+             "and Int16 are binned one bin per value without them")
+                .c_str());
     }
     shape.perValue = true;
     shape.typeMinimum = typeMinimum;
@@ -473,11 +485,10 @@ BinShape HistogramThresholdOperation::shapeFor(DataType type) const {
     return shape;
 }
 
-// Packs the samples of the tile rect that the mask admits into one row and
-// lets the channel's Histogram64 bin them.
-void HistogramThresholdOperation::accumulatePlane(const BlockView& in, int32_t plane, const Rect64& tile,
-                                                  const Rect64& haloRect, const RasterMask* mask,
-                                                  ChannelState& state) {
+// Packs the samples of the tile rect that the mask admits into one row, which
+// the reduction reads as a plane.
+void accumulateAdmitted(const BlockView& in, int32_t plane, const Rect64& tile, const Rect64& haloRect,
+                        const RasterMask* mask, Reduction& reduction) {
     const DataType type = in.planeType(plane);
     const int64_t size = dataTypeSizeBytes(type);
     const int64_t offsetX = tile.x - haloRect.x;
@@ -503,7 +514,7 @@ void HistogramThresholdOperation::accumulatePlane(const BlockView& in, int32_t p
     }
     BlockPlane packedPlane{packed.data(), type, count * size, in.planeSourceChannel(plane)};
     const BlockView view(count, 1, Rect64{0, 0, count, 1}, 0, &packedPlane, 1);
-    state.histogram->accumulate(view, 0);
+    reduction.accumulate(view, 0);
 }
 
 // The channel's counts as exact 64-bit integers, then the subclass's rule.

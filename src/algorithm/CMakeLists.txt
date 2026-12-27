@@ -29,6 +29,7 @@ add_library(slideio-processor-algorithm OBJECT
     pixel/from_auxiliary.cpp
     pixel/math.cpp
     pixel/remove_large_objects.cpp
+    pixel/rescale.cpp
     pixel/gaussian_blur.cpp
     pixel/median_blur.cpp
     pixel/morphology.cpp

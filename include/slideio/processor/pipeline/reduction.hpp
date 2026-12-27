@@ -1,9 +1,9 @@
-// Requirements: UR-PIX-5, UR-QA-3, UR-IMG-2
+// Requirements: UR-PIX-5, UR-PIX-11, UR-QA-3, UR-IMG-2
 #pragma once
 
 /**
  * @file reduction.hpp
- * @brief Reduction and Histogram64: whole-slide accumulators fed tile by tile.
+ * @brief Reduction, Histogram64 and MinMax: whole-slide accumulators fed tile by tile.
  */
 
 #include <slideio/processor/core/block_view.hpp>
@@ -199,6 +199,134 @@ public:
      * UR-IMG-2
      */
     int64_t totalCount() const;
+
+private:
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief The smallest and largest sample of one plane, accumulated across
+ * threads.
+ *
+ * Plane 0 of every accumulated view is read, each sample as a double by its
+ * DataType: exact but for a 64-bit integer beyond 2^53, which is taken as the
+ * nearest double. NaN is skipped, an infinity counts, and negative zero counts
+ * as zero. The minimum and maximum of a set of doubles do not depend on the
+ * order they are met in, so neither thread count nor order affects the result.
+ * Copies copy the range. A moved-from object is empty and may only be asked
+ * isEmpty(), destroyed or assigned to; every other call throws
+ * InvalidArgumentError.
+ * @par Thread-safety
+ * accumulate() is ThreadSafe. Readers need the accumulation to have finished.
+ * combine() and assignment need exclusive access to the target.
+ * @par Requirements
+ * UR-PIX-11, UR-QA-3
+ */
+class SLIDEIO_PROCESSOR_ENGINE_EXPORTS MinMax : public Reduction {
+public:
+    /**
+     * @brief Creates an empty range.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-PIX-11
+     */
+    MinMax();
+    /**
+     * @brief Copies a range.
+     * @param other The range to copy; not being accumulated into.
+     * @throws std::bad_alloc When memory is exhausted.
+     */
+    MinMax(const MinMax& other);
+    /**
+     * @brief Moves a range; the source is left empty, destroyable and assignable only.
+     * @param other The range to move from.
+     * @throws Nothing.
+     */
+    MinMax(MinMax&& other) noexcept;
+    /**
+     * @brief Copy-assigns a range.
+     * @param other The range to copy.
+     * @return This object.
+     * @throws std::bad_alloc When memory is exhausted; this object is unchanged.
+     */
+    MinMax& operator=(const MinMax& other);
+    /**
+     * @brief Move-assigns a range; the source is left empty, destroyable and assignable only.
+     * @param other The range to move from.
+     * @return This object.
+     * @throws Nothing.
+     */
+    MinMax& operator=(MinMax&& other) noexcept;
+    /** @brief Destroys the range. */
+    ~MinMax() override;
+
+    /**
+     * @brief Widens the range by every sample of plane 0 of @p block that is not NaN.
+     * @param block The tile's pixels.
+     * @param tileIndex Unused.
+     * @throws InvalidArgumentError When @p block is null or its plane 0 is of
+     * an unsupported type.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-PIX-11
+     */
+    void accumulate(const BlockView& block, int64_t tileIndex) override;
+    /**
+     * @brief Widens this range by another; an empty one changes nothing.
+     * @param other A MinMax.
+     * @throws InvalidArgumentError When @p other is not a MinMax.
+     * @par Thread-safety
+     * Requires exclusive access to this object.
+     * @par Requirements
+     * UR-PIX-11
+     */
+    void combine(const Reduction& other) override;
+    /**
+     * @brief Tells whether combination order cannot change the result.
+     * @return Always true: nothing is summed.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-QA-3
+     */
+    bool isOrderIndependent() const override;
+
+    /**
+     * @brief Tells whether no sample has been counted.
+     * @return True before the first sample that is not NaN, and for a
+     * moved-from object.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Safe once accumulation has finished.
+     * @par Requirements
+     * UR-PIX-11
+     */
+    bool isEmpty() const noexcept;
+    /**
+     * @brief Returns the smallest sample.
+     * @return The minimum, as a double.
+     * @throws InvalidArgumentError When the range is empty.
+     * @par Thread-safety
+     * Safe once accumulation has finished.
+     * @par Requirements
+     * UR-PIX-11
+     */
+    double minimum() const;
+    /**
+     * @brief Returns the largest sample.
+     * @return The maximum, as a double.
+     * @throws InvalidArgumentError When the range is empty.
+     * @par Thread-safety
+     * Safe once accumulation has finished.
+     * @par Requirements
+     * UR-PIX-11
+     */
+    double maximum() const;
 
 private:
     class Impl;

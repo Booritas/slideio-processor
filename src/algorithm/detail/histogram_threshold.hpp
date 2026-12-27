@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-5, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
+// Requirements: UR-PIX-5, UR-PIX-11, UR-QA-3, UR-EXE-1, UR-ALG-6, UR-ALG-8
 #pragma once
 
 #include <slideio/processor/algorithm/pixel/threshold.hpp>
@@ -39,6 +39,11 @@ inline constexpr const char* const kThresholdDirectionSpellings[2] = {"Above", "
 /// Reads the three range keys. Refuses a range given by halves, or a binCount
 /// without a range, by naming the key. Call it before bag.finish().
 HistogramRange readHistogramRange(BagReader& bag, const OperationParameters& parameters);
+
+/// Throws InvalidArgumentError "<operationName>: parameter ..." when a given
+/// range is not finite, not ascending or too wide, or its binCount is out of
+/// bounds. A range not given is valid.
+void requireValidHistogramRange(const HistogramRange& range, const char* operationName);
 
 /// Otsu's rule over bin counts: the smallest k maximising w0*w1*(m0-m1)^2, else
 /// the highest non-empty bin. Call it only when the total count is above 0.
@@ -104,6 +109,19 @@ struct BinShape {
     }
 };
 
+/// The bins a plane of @p type is counted in: @p range when it is given,
+/// otherwise one bin per value of an 8- or 16-bit integer type. Any other type
+/// without a range throws InvalidArgumentError, prefixed by @p operationName
+/// and naming 'histogramMinimum' and 'histogramMaximum'.
+BinShape binShapeFor(DataType type, const HistogramRange& range, const char* operationName);
+
+/// Feeds @p reduction the samples of one plane of @p in that lie in @p tile,
+/// not its halo, and that @p mask admits (all of them when it is null), as one
+/// single-plane view; nothing when there are none. @p haloRect is the rect
+/// @p in covers. Allocates one buffer of the plane's sample size per tile pixel.
+void accumulateAdmitted(const BlockView& in, int32_t plane, const Rect64& tile, const Rect64& haloRect,
+                        const RasterMask* mask, Reduction& reduction);
+
 /// One source channel's histogram and, once finalised, its threshold bin.
 struct ChannelState {
     DataType type = DataType::Byte;
@@ -167,9 +185,6 @@ private:
     [[noreturn]] void failRepeatedChannel(int32_t channel) const;
     void requireDistinctChannels(const BlockView& in) const;
     ChannelState& stateFor(int32_t channel, DataType type);
-    BinShape shapeFor(DataType type) const;
-    static void accumulatePlane(const BlockView& in, int32_t plane, const Rect64& tile, const Rect64& haloRect,
-                                const RasterMask* mask, ChannelState& state);
     void finalizeChannel(ChannelState& state) const;
     bool isForeground(const ChannelState& state, const Sample& sample) const;
 

@@ -1,4 +1,4 @@
-// Requirements: UR-PIX-5, UR-QA-3, UR-IMG-2
+// Requirements: UR-PIX-5, UR-PIX-11, UR-QA-3, UR-IMG-2
 #include <slideio/processor/pipeline/reduction.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -8,7 +8,9 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace slideio::processor {
@@ -206,6 +208,119 @@ int64_t Histogram64::totalCount() const {
         total += impl_->bins[i].load(std::memory_order_relaxed);
     }
     return total;
+}
+
+// Empty is the inverted range [infinity, -infinity], which any sample, an
+// infinite one included, turns into one with lowest <= highest.
+class MinMax::Impl {
+public:
+    Impl() = default;
+    Impl(const Impl& o)
+        : lowest(o.lowest.load(std::memory_order_relaxed)), highest(o.highest.load(std::memory_order_relaxed)) {}
+
+    void widen(double low, double high) {
+        double seen = lowest.load(std::memory_order_relaxed);
+        while (low < seen && !lowest.compare_exchange_weak(seen, low, std::memory_order_relaxed)) {
+        }
+        seen = highest.load(std::memory_order_relaxed);
+        while (high > seen && !highest.compare_exchange_weak(seen, high, std::memory_order_relaxed)) {
+        }
+    }
+
+    std::atomic<double> lowest{std::numeric_limits<double>::infinity()};
+    std::atomic<double> highest{-std::numeric_limits<double>::infinity()};
+};
+
+MinMax::MinMax() : impl_(std::make_unique<Impl>()) {}
+
+MinMax::MinMax(const MinMax& other)
+    : Reduction(other), impl_(other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr) {}
+
+MinMax::MinMax(MinMax&& other) noexcept : Reduction(other), impl_(std::move(other.impl_)) {}
+
+MinMax& MinMax::operator=(const MinMax& other) {
+    if (this != &other) {
+        auto copy = other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr;
+        impl_ = std::move(copy);
+    }
+    return *this;
+}
+
+MinMax& MinMax::operator=(MinMax&& other) noexcept {
+    if (this != &other) {
+        impl_ = std::move(other.impl_);
+    }
+    return *this;
+}
+
+MinMax::~MinMax() = default;
+
+void MinMax::accumulate(const BlockView& block, int64_t /*tileIndex*/) {
+    if (!impl_) {
+        fail("MinMax::accumulate: the range was moved from");
+    }
+    if (block.isNull()) {
+        fail("MinMax::accumulate: the block is null");
+    }
+    const DataType type = block.planeType(0);
+    const Loader read = loaderFor(type);
+    if (read == nullptr) {
+        fail(std::string("MinMax::accumulate: unsupported plane type ") + dataTypeName(type));
+    }
+    const auto* base = static_cast<const unsigned char*>(block.planeData(0));
+    const int64_t stride = block.planeRowStrideBytes(0);
+    const int64_t size = dataTypeSizeBytes(type);
+    // The tile's own range first, so the shared atomics see one update per call.
+    double low = std::numeric_limits<double>::infinity();
+    double high = -std::numeric_limits<double>::infinity();
+    for (int64_t y = 0; y < block.height(); ++y) {
+        const unsigned char* p = base + y * stride;
+        for (int64_t x = 0; x < block.width(); ++x, p += size) {
+            const double v = read(p);
+            // Both comparisons are false for NaN.
+            if (v < low) {
+                low = v;
+            }
+            if (v > high) {
+                high = v;
+            }
+        }
+    }
+    // -0 + 0 is 0: which of the two equal zeros came first must not show.
+    impl_->widen(low + 0.0, high + 0.0);
+}
+
+void MinMax::combine(const Reduction& other) {
+    const auto* o = dynamic_cast<const MinMax*>(&other);
+    if (o == nullptr) {
+        fail("MinMax::combine: the other reduction is not a MinMax");
+    }
+    if (!impl_ || !o->impl_) {
+        fail("MinMax::combine: a range was moved from");
+    }
+    impl_->widen(o->impl_->lowest.load(std::memory_order_relaxed), o->impl_->highest.load(std::memory_order_relaxed));
+}
+
+bool MinMax::isOrderIndependent() const {
+    return true;
+}
+
+bool MinMax::isEmpty() const noexcept {
+    return !impl_ || impl_->lowest.load(std::memory_order_relaxed) > impl_->highest.load(std::memory_order_relaxed);
+}
+
+double MinMax::minimum() const {
+    if (isEmpty()) {
+        fail("MinMax::minimum: no sample has been counted");
+    }
+    return impl_->lowest.load(std::memory_order_relaxed);
+}
+
+double MinMax::maximum() const {
+    if (isEmpty()) {
+        fail("MinMax::maximum: no sample has been counted");
+    }
+    return impl_->highest.load(std::memory_order_relaxed);
 }
 
 } // namespace slideio::processor

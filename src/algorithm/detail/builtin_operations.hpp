@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11, UR-PIX-10, UR-PIX-12
+// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11, UR-PIX-10, UR-PIX-11, UR-PIX-12
 #pragma once
 
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -34,6 +34,9 @@ OperationFactoryPtr makeFromAuxiliaryFactory();
 
 /// pixel.math
 OperationFactoryPtr makeMathFactory();
+
+/// pixel.rescale
+OperationFactoryPtr makeRescaleFactory();
 
 /// pixel.stain_deconvolution
 OperationFactoryPtr makeStainDeconvolutionFactory();

@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-10, UR-PIX-12
+// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-10, UR-PIX-11, UR-PIX-12
 #include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/convert.hpp>
 #include <slideio/processor/algorithm/pixel/from_auxiliary.hpp>
@@ -359,5 +359,48 @@ TEST(Math, WorkingSetIsDeclared) {
                 }
             }
         }
+    }
+}
+
+// Both passes' calls and what an instance holds between them stay within the
+// declarations; Fixed has no pass and allocates nothing.
+TEST(Rescale, AccumulatedStateIsDeclared) {
+    const auto modeBag = [](const char* mode) { return OperationParameters().setString("mode", mode); };
+    const auto percentileRange = [](int64_t binCount) {
+        return otsuRange(binCount).setString("mode", "Percentile");
+    };
+    for (const DataType type : kAllDataTypes) {
+        expectGlobalBounded("rescale MinMax", [] { return create("pixel.rescale", OperationParameters()); }, {type});
+        expectGlobalBounded("rescale 1048576 bins",
+                            [percentileRange] { return create("pixel.rescale", percentileRange(1048576)); }, {type});
+        const auto makeFixed = [modeBag] {
+            return create("pixel.rescale", modeBag("Fixed").setDouble("inputLow", 0.0).setDouble("inputHigh", 9.0));
+        };
+        EXPECT_EQ(declaredWorkingSet(*makeFixed(), 64, 64), 0);
+        EXPECT_EQ(makeFixed()->accumulatedStateBytes(3), 0);
+        expectApplyBounded("rescale Fixed", makeFixed, {type});
+    }
+    for (const DataType type : {DataType::Byte, DataType::Int8, DataType::UInt16, DataType::Int16}) {
+        expectGlobalBounded("rescale Percentile", [modeBag] { return create("pixel.rescale", modeBag("Percentile")); },
+                            {type});
+    }
+    expectGlobalBounded("rescale 64 channels, 2 bins",
+                        [percentileRange] { return create("pixel.rescale", percentileRange(2)); },
+                        std::vector<DataType>(64, DataType::Float64));
+
+    expectOtsuStateBounded("pixel.rescale", "MinMax, Byte, 1 plane", DataType::Byte, 1, OperationParameters());
+    expectOtsuStateBounded("pixel.rescale", "MinMax, Float32, 64 planes", DataType::Float32, 64,
+                           OperationParameters());
+    expectOtsuStateBounded("pixel.rescale", "Percentile, UInt16, 3 planes", DataType::UInt16, 3,
+                           modeBag("Percentile"));
+    expectOtsuStateBounded("pixel.rescale", "Percentile, Float32, 64 planes, 2 bins", DataType::Float32, 64,
+                           percentileRange(2));
+    expectOtsuStateBounded("pixel.rescale", "Percentile, Float32, 2 planes, 1048576 bins", DataType::Float32, 2,
+                           percentileRange(1048576));
+
+    const OperationPtr instance = create("pixel.rescale", OperationParameters());
+    for (const int32_t planes : {1, 2, 4}) {
+        EXPECT_EQ(OperationCatalog::instance().accumulatedStateBytes("pixel.rescale", planes),
+                  instance->accumulatedStateBytes(planes));
     }
 }
