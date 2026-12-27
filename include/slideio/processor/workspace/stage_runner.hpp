@@ -52,10 +52,13 @@ namespace slideio::processor {
  * duration of the import, and the previous one is restored however it ends; a process that
  * dies during the import leaves the stage's. Under ImportPolicy::Strict a label the
  * vocabulary lacks fails the stage; under ImportPolicy::Permissive it is registered, and
- * stays registered when the run then fails or is cancelled. A file that is missing or cannot
- * be opened is one of the refusals (StageError naming the stage and the path), so the stage
- * and what an earlier import stored stay as they were; a file that opens but does not import
- * leaves the stage Failed. The provenance record the file carries is not stored.
+ * stays registered when the run then fails or is cancelled. A file that is missing, cannot
+ * be opened or does not parse, and under ImportPolicy::Strict one holding a label the
+ * vocabulary lacks, is one of the refusals (StageError naming the stage and the path), so the
+ * stage and what an earlier import stored stay as they were; the whole file is read for this
+ * check (GeoJsonImporter::validate()). A file that passes it but still does not import, for
+ * an object the store refuses or an anchor collision, leaves the stage Failed. The provenance
+ * record the file carries is not stored.
  *
  * For ImportKind::LabelMask, scene 0 of the file is traced tile by tile, without reading a
  * slide pixel: each 4-connected region of one non-zero value becomes one object, whatever the
@@ -143,8 +146,8 @@ public:
      * @throws StageError When another runner of the workspace is inside run(), the
      * stage's record is unreadable, a dependency is not Complete or is stale, the stage
      * writes a raster another stage populated, or the stage's bound Pipeline cannot be
-     * built or fails validate(), or the stage imports a file that cannot be opened or an
-     * unusable label mask; nothing is changed, and when the Pipeline is at fault the cause is
+     * built or fails validate(), or the stage imports a GeoJSON file that is refused (above)
+     * or an unusable label mask; nothing is changed, and when the Pipeline is at fault the cause is
      * the pipeline's error, whose operation, when it names one, is copied. Also when
      * reading the stage's state fails before that (a closed workspace), with the
      * original error as the cause. Also for every ProcessorError of the run itself,

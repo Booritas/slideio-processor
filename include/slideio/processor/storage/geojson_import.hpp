@@ -151,7 +151,7 @@ private:
  * @par Thread-safety
  * ThreadConfined.
  * @par Requirements
- * UR-RES-8, UR-RES-13, UR-RES-19
+ * UR-RES-8, UR-RES-13, UR-RES-19, UR-RES-20
  */
 class SLIDEIO_PROCESSOR_DATA_EXPORTS GeoJsonImporter {
 public:
@@ -171,6 +171,28 @@ public:
     ~GeoJsonImporter();
     GeoJsonImporter(const GeoJsonImporter&) = delete;             ///< Not copyable.
     GeoJsonImporter& operator=(const GeoJsonImporter&) = delete;  ///< Not copyable.
+
+    /**
+     * @brief Checks that a file would pass import()'s first pass, writing nothing.
+     *
+     * Reads the whole file: it must parse and, under ImportPolicy::Strict, every
+     * classification must be in the vocabulary. No label is registered. A caller that
+     * replaces an earlier import runs this before discarding it (UR-RES-20). It does
+     * not find what only writing does: an object the store refuses, or an anchor
+     * collision. Cancellation is checked before each feature.
+     * @param store The store whose vocabulary is consulted.
+     * @param path UTF-8 path of the GeoJSON file.
+     * @param policy The policy to check under; the store's stored one is not consulted.
+     * @param token Cancels the check.
+     * @throws InvalidArgumentError When path is null; when the file is not GeoJSON
+     * (GeoJsonReader::next()); under ImportPolicy::Strict, when a classification is not
+     * in the vocabulary (the message names the label and the feature index).
+     * @throws CancelledError When the token is cancelled.
+     * @throws IoError When the file cannot be opened or read.
+     * @throws InternalError When the parser fails for any other reason.
+     * @throws std::bad_alloc When memory is exhausted.
+     */
+    static void validate(const Store& store, const char* path, ImportPolicy policy, const CancellationToken& token);
 
     /**
      * @brief Imports a file, without progress reporting or cancellation.

@@ -248,6 +248,7 @@ public:
                     prepareMaskImport(prepared);
                 } else {
                     checkImportFile(definition.importPath());
+                    checkGeoJsonContent(*prepared.store, definition);
                 }
                 return prepared;
             }
@@ -411,7 +412,7 @@ public:
     }
 
     // Refuses a file that is missing or cannot be opened, before a re-run discards what an
-    // earlier import stored. What the file holds is for the import itself to judge.
+    // earlier import stored.
     void checkImportFile(const char* path) const {
         try {
             const GeoJsonReader reader(path);  // opens the file and parses nothing
@@ -422,6 +423,19 @@ public:
             }
         } catch (...) {
             rethrowForStage(detail::withPath("\" cannot run: its file cannot be read", path).c_str());
+        }
+    }
+
+    // Refuses a GeoJSON file that does not parse, or under the stage's Strict holds a label
+    // the vocabulary lacks, before a re-run discards what an earlier import stored. Writes
+    // nothing. What only writing finds is for the import itself to judge.
+    void checkGeoJsonContent(const Store& store, const StageDefinition& definition) const {
+        const char* path = definition.importPath();
+        try {
+            GeoJsonImporter::validate(store, path, definition.importPolicyValue(), cancel);
+        } catch (...) {
+            rethrowForStage(detail::withPath("\" cannot run: its file cannot be imported", path).c_str(),
+                            detail::withPath("\" was cancelled importing its file", path).c_str());
         }
     }
 

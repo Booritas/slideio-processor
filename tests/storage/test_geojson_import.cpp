@@ -228,6 +228,59 @@ TEST_F(GeoJsonImport, StrictRejectsNamingTheLabelAndWritesNothing) {  // Review 
     EXPECT_EQ(store().events().newestSequence(), sequence);
 }
 
+TEST_F(GeoJsonImport, ValidateAcceptsAFileWhoseLabelsTheVocabularyHolds) {  // UR-RES-19
+    const GeoJsonFile file(collection({squareFeature(0, 0, qupathClass("Tumor")), pointFeature(),
+                                       squareFeature(100, 0)}));
+    const int32_t labels = store().vocabulary().count();
+
+    EXPECT_NO_THROW(
+        GeoJsonImporter::validate(store(), file.utf8().c_str(), ImportPolicy::Strict, CancellationToken()));
+
+    EXPECT_EQ(store().vocabulary().count(), labels);
+    EXPECT_EQ(store().objects().totalObjectCount(), 0);
+}
+
+TEST_F(GeoJsonImport, ValidateRefusesAnUnknownLabelUnderStrictAndRegistersNothing) {  // UR-RES-19
+    store().vocabulary().setImportPolicy(ImportPolicy::Permissive);  // the argument decides, not this
+    const GeoJsonFile file(collection({squareFeature(0, 0, qupathClass("Tumor")),
+                                       squareFeature(100, 0, qupathClass("my-weird-class"))}));
+    const int32_t labels = store().vocabulary().count();
+    const int64_t sequence = store().events().newestSequence();
+    try {
+        GeoJsonImporter::validate(store(), file.utf8().c_str(), ImportPolicy::Strict, CancellationToken());
+        FAIL() << "a label outside the vocabulary was accepted under Strict";
+    } catch (const InvalidArgumentError& e) {
+        const std::string message = e.what();
+        EXPECT_NE(message.find("feature 1 of the file"), std::string::npos) << message;
+        EXPECT_NE(message.find("the label 'my-weird-class'"), std::string::npos) << message;
+        EXPECT_NE(message.find("(import policy Strict)"), std::string::npos) << message;
+    }
+    EXPECT_EQ(store().vocabulary().count(), labels);
+    EXPECT_EQ(store().events().newestSequence(), sequence);
+}
+
+TEST_F(GeoJsonImport, ValidateUnderPermissiveIgnoresLabelsButRefusesAParseError) {  // UR-RES-19
+    const GeoJsonFile unknown(collection({squareFeature(0, 0, qupathClass("my-weird-class"))}));
+    const GeoJsonFile truncated(R"({"type":"FeatureCollection","features":[{)");
+    const int32_t labels = store().vocabulary().count();
+
+    EXPECT_NO_THROW(
+        GeoJsonImporter::validate(store(), unknown.utf8().c_str(), ImportPolicy::Permissive, CancellationToken()));
+    EXPECT_THROW(
+        GeoJsonImporter::validate(store(), truncated.utf8().c_str(), ImportPolicy::Permissive, CancellationToken()),
+        InvalidArgumentError);
+
+    EXPECT_EQ(store().vocabulary().count(), labels);
+}
+
+TEST_F(GeoJsonImport, ValidateStopsOnACancelledToken) {
+    const GeoJsonFile file(collection({squareFeature(0, 0)}));
+    CancellationSource source;
+    source.cancel();
+    EXPECT_THROW(GeoJsonImporter::validate(store(), file.utf8().c_str(), ImportPolicy::Strict, source.token()),
+                 CancelledError);
+}
+
 TEST_F(GeoJsonImport, PermissiveRegistersImportedLabels) {  // UR-RES-19 acceptance
     store().vocabulary().setImportPolicy(ImportPolicy::Permissive);
     const GeoJsonFile file(weirdLastFile());

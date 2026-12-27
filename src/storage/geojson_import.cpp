@@ -101,6 +101,40 @@ std::string featureText(int64_t index, const std::string& path) {
     return detail::withPath(std::string(kImport) + ": feature " + std::to_string(index) + " of the file", path);
 }
 
+// The label `classification` names, through `labels` first, where a found one is kept;
+// false when the vocabulary does not hold it.
+bool findLabel(const Store& store, const char* classification, std::map<std::string, LabelId>& labels,
+               LabelId& out) {
+    const auto cached = labels.find(classification);
+    if (cached != labels.end()) {
+        out = cached->second;
+        return true;
+    }
+    if (!store.vocabulary().find(classification, out)) return false;
+    labels.emplace(classification, out);
+    return true;
+}
+
+[[noreturn]] void throwUnknownLabel(const char* classification, int64_t index, const std::string& path) {
+    detail::throwInvalid(kImport, detail::withPath("feature " + std::to_string(index) + " of the file", path) +
+                                      " has the label '" + classification +
+                                      "', which the vocabulary does not hold (import policy Strict)");
+}
+
+// Walks `walk` to the end of its file, writing and registering nothing; under Strict,
+// throws at the first classification the vocabulary does not hold.
+void checkFeatures(FeatureWalk& walk, const Store& store, ImportPolicy policy, const CancellationToken& token,
+                   std::map<std::string, LabelId>& labels) {
+    while (walk.next(token, nullptr)) {
+        const char* classification = walk.reader().classification();
+        if (policy != ImportPolicy::Strict || *classification == '\0') continue;
+        LabelId label;
+        if (!findLabel(store, classification, labels, label)) {
+            throwUnknownLabel(classification, walk.index(), walk.path());
+        }
+    }
+}
+
 void report(ProgressObserver* observer, const std::string& stageName, int64_t done, int64_t total) {
     if (observer == nullptr) return;
     const double fraction = total > 0 ? std::min(1.0, static_cast<double>(done) / static_cast<double>(total)) : 1.0;
@@ -163,23 +197,14 @@ public:
     // `path` is the file's, for the error.
     LabelId resolve(const char* classification, int64_t index, ImportPolicy policy,
                     std::map<std::string, LabelId>& labels, int32_t& registered, const std::string& path) {
-        const auto cached = labels.find(classification);
-        if (cached != labels.end()) return cached->second;
         LabelId label;
-        if (!store.vocabulary().find(classification, label)) {
-            if (policy == ImportPolicy::Strict) throwUnknownLabel(classification, index, path);
-            bool added = false;
-            label = detail::registerImportedLabel(detail::storeImplOf(store), classification, added);
-            if (added) ++registered;
-        }
+        if (findLabel(store, classification, labels, label)) return label;
+        if (policy == ImportPolicy::Strict) throwUnknownLabel(classification, index, path);
+        bool added = false;
+        label = detail::registerImportedLabel(detail::storeImplOf(store), classification, added);
+        if (added) ++registered;
         labels.emplace(classification, label);
         return label;
-    }
-
-    [[noreturn]] static void throwUnknownLabel(const char* classification, int64_t index, const std::string& path) {
-        detail::throwInvalid(kImport, detail::withPath("feature " + std::to_string(index) + " of the file", path) +
-                                          " has the label '" + classification +
-                                          "', which the vocabulary does not hold (import policy Strict)");
     }
 
     Store& store;
@@ -215,6 +240,14 @@ GeoJsonImporter::GeoJsonImporter(Store& store, LayerId targetLayer, StageId asse
 
 GeoJsonImporter::~GeoJsonImporter() = default;
 
+void GeoJsonImporter::validate(const Store& store, const char* path, ImportPolicy policy,
+                               const CancellationToken& token) {
+    if (path == nullptr) detail::throwInvalid("GeoJsonImporter::validate", "path must not be null");
+    std::map<std::string, LabelId> labels;
+    FeatureWalk walk(path, false);
+    checkFeatures(walk, store, policy, token, labels);
+}
+
 ImportResult GeoJsonImporter::import(const char* path) { return import(path, nullptr, CancellationToken()); }
 
 ImportResult GeoJsonImporter::import(const char* path, ProgressObserver* observer, const CancellationToken& token) {
@@ -229,12 +262,7 @@ ImportResult GeoJsonImporter::import(const char* path, ProgressObserver* observe
     int64_t total = 0;
     {
         FeatureWalk walk(path, false);
-        while (walk.next(token, nullptr)) {
-            const char* classification = walk.reader().classification();
-            if (out.policy == ImportPolicy::Strict && *classification != '\0') {
-                impl_->resolve(classification, walk.index(), out.policy, labels, out.labelsRegistered, walk.path());
-            }
-        }
+        checkFeatures(walk, impl_->store, out.policy, token, labels);
         total = walk.processed();
         out.hasProvenance = walk.reader().provenance(out.provenance);
     }

@@ -343,18 +343,15 @@ TEST(ImportStage, StrictUnknownLabelFailsTheStageNamingIt) {
     f.write({squareFeature(10, 10, qupathClass("Tumor")), squareFeature(100, 10, qupathClass("my-weird-class"))});
     const StageId id = f.declareImport();
     StageRunner runner(*f.workspace, id);
-    expectStageError(f, runner, "my-weird-class");
+    expectStageError(f, runner, "'my-weird-class'");  // refused before the run
 
-    EXPECT_EQ(f.status(id), StageStatus::Failed);
-    const std::string outcome = f.states().outcome(id);
-    EXPECT_NE(outcome.find("my-weird-class"), std::string::npos) << outcome;
-    EXPECT_NE(outcome.find(f.geojson), std::string::npos) << outcome;
-    EXPECT_STREQ(f.states().counters(id), "{}");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+    EXPECT_STREQ(f.states().outcome(id), "");
     EXPECT_EQ(f.storedObjects(), 0);
     EXPECT_EQ(runner.objectsImported(), 0);
     LabelId label;
     EXPECT_FALSE(f.vocabulary().find("my-weird-class", label));
-    EXPECT_EQ(f.vocabulary().importPolicy(), ImportPolicy::Permissive) << "the policy was not restored";
+    EXPECT_EQ(f.vocabulary().importPolicy(), ImportPolicy::Permissive) << "the stored policy changed";
 }
 
 // ImportPolicy::Permissive as the importer defines it (UR-RES-19): the label is registered
@@ -447,6 +444,52 @@ TEST(ImportStage, AMissingFileFailsBeforeTheOldObjectsAreDiscarded) {
     // A directory in its place opens as a file on some platforms, but cannot be read.
     fs::create_directory(fs::u8path(f.geojson));
     expectPreviousImport();
+}
+
+// Imports the file as written, then runs the stage again over `broken`, which must be refused
+// with an error holding `text`, leaving the first import and its stage as they were.
+void expectRerunRefused(Fixture& f, ImportPolicy policy, const std::string& broken, const std::string& text) {
+    const StageId id = f.declareImport(policy);
+    StageRunner(*f.workspace, id).run();
+    ASSERT_EQ(f.status(id), StageStatus::Complete);
+    const std::vector<int64_t> lefts = f.lefts();
+    const std::string outcome = f.states().outcome(id);
+    const std::string counters = f.states().counters(id);
+    const int32_t labels = f.vocabulary().count();
+
+    writeFile(fs::u8path(f.geojson), broken);
+    StageRunner runner(*f.workspace, id);
+    expectStageError(f, runner, "cannot run");
+    expectStageError(f, runner, text);
+
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    EXPECT_EQ(f.lefts(), lefts);
+    EXPECT_EQ(f.storedObjects(), static_cast<int64_t>(lefts.size()));
+    EXPECT_EQ(f.states().outcome(id), outcome);
+    EXPECT_EQ(f.states().counters(id), counters);
+    EXPECT_EQ(f.vocabulary().count(), labels);
+    EXPECT_FALSE(f.journalHolds(EventKind::StageDiscarded));
+}
+
+const char* const kTruncatedCollection = R"({"type":"FeatureCollection","features":[{)";
+
+TEST(ImportStage, RerunOnAMalformedFileKeepsTheObjectsAndTheStatus) {
+    Fixture f;
+    f.write({squareFeature(10, 10), squareFeature(100, 10)});
+    expectRerunRefused(f, ImportPolicy::Strict, kTruncatedCollection, "its file cannot be imported");
+}
+
+TEST(ImportStage, RerunWithANewUnknownStrictLabelKeepsTheObjectsAndTheStatus) {
+    Fixture f;
+    f.write({squareFeature(10, 10)});
+    expectRerunRefused(f, ImportPolicy::Strict,
+                       collection({squareFeature(10, 10, qupathClass("my-weird-class"))}), "'my-weird-class'");
+}
+
+TEST(ImportStage, PermissiveRerunOnAMalformedFileKeepsTheObjects) {
+    Fixture f;
+    f.write({squareFeature(10, 10), squareFeature(100, 10)});
+    expectRerunRefused(f, ImportPolicy::Permissive, kTruncatedCollection, "its file cannot be imported");
 }
 
 TEST(ImportStage, ADependentTileStageMayReadTheImportedLayer) {
