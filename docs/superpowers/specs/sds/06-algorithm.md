@@ -51,11 +51,9 @@ that throws can leave `std::call_once` hung on some standard libraries, and
 idempotence per name makes a flag unnecessary.
 
 `registerSegmentationOperations()` and `registerMeasurementOperations()` exist
-so a build can ship a subset. The first registers the four `segment.*`
-operations of 6.7. The second registers nothing: the segmentation operations
-measure their own objects (6.8), so the catalog has no measurement operation,
-and the function stays so that a later one has a place to go without a change
-to the API; its documentation says so.
+so a build can ship a subset. The first registers the seven `segment.*`
+operations of 6.7. The second registers `measure.intensity` (6.8), the one
+operation that measures objects it did not produce.
 
 **Build.** The module is the OBJECT library `slideio-processor-algorithm`,
 linked into `slideio-processor-engine` (`05-pipeline.md` 5.11). Its include
@@ -143,6 +141,25 @@ the operation and the parameter.
 | `pixel.median_blur` | `kernelSize` | int | 3 | odd, 3 to 255 |
 | `pixel.distance_transform` | `maximumDistancePx` | int | 32 | 1 to 4096 |
 | `pixel.distance_weight` | `maximumDistancePx` | int | 64 | 1 to 4096 |
+| `pixel.math` | `operation` | string | required | `"Add"`, `"Subtract"`, `"Multiply"`, `"Divide"`, `"Minimum"`, `"Maximum"`, `"Invert"`, `"Log"`, `"Exp"`, `"Abs"`, `"Clip"`, `"Scale"` |
+| | `operand` | string | `"Constant"` | `"Constant"`, `"Plane"`, `"Auxiliary"`: the second operand of the first six operations; the others ignore it |
+| | `constant` | double | 0.0 | the constant operand; for `"Clip"` the lower bound, for `"Scale"` the multiplier |
+| | `constant2` | double | 0.0 | for `"Clip"` the upper bound, not below `constant`; for `"Scale"` the offset |
+| | `plane` | int | 0 | at least 0: the input plane that is the operand with `"Plane"` |
+| | `auxiliaryName` | string | `""` | the binding of the raster that is the operand; not empty with `"Auxiliary"` and a two-operand operation |
+| | `auxiliaryPlane` | int | 0 | at least 0: the plane of that raster |
+| | `outputType` | string | `"Same"` | `"Same"`, `"Float32"`, `"Float64"` |
+| `pixel.rescale` | `mode` | string | `"MinMax"` | `"MinMax"`, `"Percentile"`, `"Fixed"` |
+| | `lowPercentile`, `highPercentile` | double | 1.0, 99.0 | 0 to 100, the low one less than the high one |
+| | `inputLow`, `inputHigh` | double | absent | finite, `inputLow` not above `inputHigh`; both required with `"Fixed"` |
+| | `outputLow`, `outputHigh` | double | 0.0, 1.0 | finite; `outputHigh` below `outputLow` inverts the plane |
+| | `outputType` | string | `"Float32"` | `"Same"`, `"Float32"`, `"Float64"` |
+| | `clip` | bool | true | false lets the map continue beyond the output range |
+| | `histogramMinimum`, `histogramMaximum`, `binCount` | | | as for `pixel.threshold_otsu`; needed with `"Percentile"` for every type but `Byte`, `Int8`, `UInt16` and `Int16` |
+| `pixel.from_auxiliary` | `auxiliaryName` | string | required | not empty: the name of a bound raster |
+| | `outputType` | string | required | a `dataTypeName()` spelling: the raster's own type; nothing is converted |
+| | `plane` | int | −1: every plane | −1 or more |
+| | `planeCount` | int | 1 | 1 to 4096: the number of planes copied; 1 when `plane` is 0 or more |
 | `pixel.fill_holes` | `maximumHoleSizePx` | int | 32 | 1 to 4096 |
 | | `maximumHoleAreaPx` | int | absent (no area limit) | at least 1 when given |
 | `pixel.remove_large_objects` | `maximumObjectSizePx` | int | 32 | 1 to 4096 |
@@ -168,6 +185,8 @@ the operation and the parameter.
 | | `measurements` | string | the standard selection: every kind but `PlaneMean` | `MeasurementKind` spellings separated by commas, without spaces (`"Area,Perimeter"`); empty selects none |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.contours` | `includeHoles` | bool | true | |
+| | `valueMode` | string | absent: `"Distinct"` | a `ValueMode` spelling; recorded only when `"Foreground"`, so a bag recorded before the key existed keeps its meaning |
+| | `valueMeasurement` | string | absent: no such measurement | a measurement name other than `area`, `area.um2`, `perimeter` and `perimeter.um`; used only with `"Distinct"` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.watershed` | `markers` | string | `"LocalMaxima"` | a `WatershedMarkers` spelling |
 | | `auxiliaryName` | string | `""` | with `"AuxiliaryRaster"`, not empty: the name of a bound raster |
@@ -214,6 +233,10 @@ the operation and the parameter.
 | | `containsEdges` | bool | true | the run asserts a parent edge from each nucleus to its cell; false emits the cells with no edge, for a cell layer that is not a proper ancestor of the nucleus layer |
 | | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components`; the compartment measurements of 6.7 are set whatever it says |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
+| `measure.intensity` | `objects` | string | required | not empty: the binding of the measured layer's `ObjectAnchor` raster, one `Int64` plane |
+| | `measurements` | string | `"IntensityMean,IntensityStdDev,IntensityMin,IntensityMax"` | those four spellings and `"PlaneMean"`, as `segment.connected_components` spells a selection; a geometric kind is refused |
+| | `maximumObjectSizePx` | int | 256 | 1 to 4096: the declared size, analysis-level pixels; the halo is this plus 1 |
+| | `prefix` | string | `""`: none | put before every name, with a dot between unless it ends in one |
 
 An action of `segment.refine_objects` is one element of the `actions` array:
 
@@ -280,13 +303,16 @@ beside it saying which buffers it counts:
 | `pixel.median_blur` | one sort key per pixel on the module's own path; the backend's destination and bordered copy on the `Byte` path | the larger of the window's copy (grows with the kernel's area) and the backend's per-column histograms on the `Byte` path |
 | `pixel.distance_transform` | the module's own two passes, all metered: the column distances of the tile's rows as `uint16`, at most 2 bytes per pixel of the halo'd rect, and two rows of the rect's width (the running column distances, `uint16`, and the envelope's columns, `int64`), at most 10 / (2 · `maximumDistancePx` + 1) bytes per pixel; no backend buffer | the three vectors' allocator blocks |
 | `pixel.distance_weight` | the distance transform's figure (the row above) plus one `float` per pixel (4) as headroom, the distance being written into the output plane and weighed in place; so 2 + ⌈10 / (2 · `maximumDistancePx` + 1)⌉ + 4 | the three vectors' allocator blocks |
+| `pixel.math`, `pixel.from_auxiliary` | nothing: every sample is computed or copied into the output plane | nothing |
+| `pixel.rescale` | with a pass, `accumulate()` packs the tile's admitted samples into one row, at most 8 bytes per pixel; nothing with `"Fixed"` | with a pass, one channel's histogram and its local copy (16 bytes per bin; without a range 65,536 bins; no bins with `"MinMax"`) and bookkeeping; nothing with `"Fixed"` |
 | `pixel.fill_holes` | the module's own labelling, all metered: per pixel of the halo'd rect the `Byte` state mask (1) and the queue of one component's pixel indices as `int32` (4), 5 bytes; no backend buffer | the two vectors' allocator blocks |
 | `pixel.remove_large_objects` | the module's own labelling, all metered: per pixel of the halo'd rect the `Byte` state mask (1) and the queue of one component's pixel indices as `int32` (4), 5 bytes; no backend buffer | the two vectors' allocator blocks |
 | `pixel.bilateral_filter` | the plane as doubles and the tile's values | the allocator's overhead on those buffers |
 | `pixel.canny` | the edge and suppression maps, the derivatives of every row, the one stack of edge pixels and the backend's magnitude and Sobel rows, all from the backend's single stripe of rows | the kernel-sized parts of the magnitude rows and of Sobel's filter, the kernels and bookkeeping, whatever the tile |
 | `pixel.morph_erode`, `pixel.morph_dilate`, `pixel.morph_open`, `pixel.morph_close` | the larger of the float path's two copies of the plane and the integer path's ring buffer, rows and the backend's destination | the larger of the float path's element offsets and the integer path's filter engine (grows with the element's size) |
 | `segment.connected_components` | 192: the union-find parents, the traced rings, the region table and the objects emitted inside the call (the tile filter's and the finisher's copies included), one intensity partial per object and measured plane for at most three measured planes; with `PlaneMean` selected, 96 more, one more partial (48) per object and input plane, up to four, at most N / 2 objects | 16384: one object's record and its finished copy with every measurement, and the small arrays of a tile with few objects |
-| `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096 |
+| `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096, and 4 bytes per character of `valueMeasurement` |
+| `measure.intensity` | 120 per pixel of the halo'd tile (`maximumObjectSizePx` + 1 on every side): the map of the owned objects' statistics, in the worst case of one object per pixel; the planes are measured one after the other in the same map, so their number does not count | 1536 for the empty map and the five measurement names, and 16 per byte of the prefix |
 | `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail). With `PlaneMean` selected, 192 more: one more partial (48) per basin and input plane, up to four, every tile pixel its own basin at worst | 16384 |
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
 | `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells. With `PlaneMean` selected, 192 more, as for `segment.watershed` | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
@@ -1050,7 +1076,9 @@ the result is bitwise independent of the tiling (UR-QA-2). It accepts every
 type except `Int64` and `UInt64`, whose window sums are not exact in double;
 every other type's samples are exact in double, so its integer comparisons stay exact.
 
-## 6.6 Type conversion — `algorithm/pixel/convert.hpp`
+## 6.6 Type conversion, arithmetic and bound rasters
+
+### Type conversion — `algorithm/pixel/convert.hpp`
 
 ```cpp
 enum class RoundingMode   : int32_t { Nearest, TowardZero, Floor, Ceil };
@@ -1096,6 +1124,106 @@ once (`"… 4 samples of Int16, Int32 do not fit Int8"`). The
 with rounding to nearest, ties to even, so the eleven types convert among
 themselves without passing through a lossy intermediate (UR-IMG-10).
 
+### Arithmetic on planes: `pixel.math`
+
+Created by name only; it has no typed factory. **Requirements:** UR-PIX-10.
+
+`pixel.math` applies one operation to every pixel of every input plane and writes
+one output plane per input plane. It is Joint with no halo and accepts every
+sample type, but the planes of one call must share a type; mixed planes are
+refused. Planes of different types are brought together with `pixel.convert_type`
+first.
+
+| `operation` | Result for a sample x and an operand y |
+|---|---|
+| `Add`, `Subtract`, `Multiply` | x + y, x − y, x · y |
+| `Divide` | x / y; 0 where y is 0 |
+| `Minimum`, `Maximum` | the smaller, the larger of x and y |
+| `Invert` | the type's largest value − x for an integer type, 1 − x for a floating one |
+| `Log` | the natural logarithm of the larger of x and the smallest positive normal `double` |
+| `Exp`, `Abs` | eˣ, the absolute value of x |
+| `Clip` | x limited to `constant` … `constant2` |
+| `Scale` | x · `constant` + `constant2` |
+
+The operand of the first six is `constant`, the input plane `plane`, or the plane
+`auxiliaryPlane` of the bound raster `auxiliaryName` (`05-pipeline.md` 5.5), which
+is how a plane is combined with one an earlier stage stored. The operand raster
+may have any type. A raster that is not bound, or a plane beyond the input's or
+the raster's, fails the run on its first tile with `InvalidArgumentError` naming
+the parameter.
+
+**One rule for every number.** Each sample is read as a `double`, the operation is
+computed in `double`, and the result is written by the output type's rule:
+
+- An integral output is rounded half away from zero and saturated. NaN becomes 0.
+- A floating output takes the nearest representable value. A finite result beyond
+  the type's range becomes its largest finite value with the result's sign, and
+  NaN stays NaN.
+
+A 64-bit integer beyond 2⁵³ therefore passes through its nearest `double`.
+`outputType` `"Same"` keeps the input's type. `Log` and `Exp` with an integral
+output are refused, because the rounded result would mean nothing; the refusal
+comes with the first tile, where the input's type is known. This is the
+deliberate saturation UR-IMG-11 allows, stated here and in the operation's
+parameter descriptions.
+
+### Rescaling: `pixel.rescale`
+
+Created by name only. **Requirements:** UR-PIX-11.
+
+`pixel.rescale` maps each plane from an input range [a, b] to
+[`outputLow`, `outputHigh`]:
+
+```
+y = outputLow + (x − a) · (outputHigh − outputLow) / (b − a)
+```
+
+It is PerChannel with no halo and accepts every type. `mode` says where the range
+comes from:
+
+- **`"MinMax"`** — the smallest and largest finite sample of the plane over the
+  whole slide, collected with the `MinMax` reduction (`05-pipeline.md` 5.8).
+- **`"Percentile"`** — `lowPercentile` and `highPercentile` of the plane's
+  whole-slide histogram. The bins and the target count are those of
+  `pixel.threshold_percentile` (6.5), and the value is the lower edge of the bin.
+  A type without one bin per value needs `histogramMinimum` and
+  `histogramMaximum`, and is refused on the first tile of the pass without them.
+- **`"Fixed"`** — `inputLow` and `inputHigh`. No pass runs, so
+  `needsGlobalContext()` is false.
+
+The first two accumulate per source channel, over the samples the restriction
+admits. They refuse planes that share a source channel, as the histogram
+thresholds do and for the same reason (6.5).
+
+A plane whose range is empty, or a single value, has no slope: every one of its
+samples becomes `outputLow`. With `clip` a result is limited to the output range;
+without it the map continues beyond. The result is written by the rule of
+`pixel.math` above.
+
+### A bound raster as the planes: `pixel.from_auxiliary` — `algorithm/pixel/from_auxiliary.hpp`
+
+```cpp
+/// pixel.from_auxiliary — Joint, halo none, every type, reads no scene input.
+OperationPtr makeFromAuxiliary(const char* auxiliaryName, DataType outputType,
+                               int32_t plane = -1, int32_t planeCount = 1);
+```
+
+**Requirements:** UR-PIX-12.
+
+`pixel.from_auxiliary` discards its input and writes the planes of the bound
+raster `auxiliaryName`: all of them, `planeCount` in number, or the single plane
+`plane`. The raster may be a stored raster, a rasterised layer or an image file
+(`makeSceneRasterSource`, `08-class-diagrams.md` D.8.1). The samples are copied
+bit for bit. `outputType` and `planeCount` must state the raster's own type and
+plane count, because a chain's types and arity are checked before any raster is
+read; a difference fails the first tile with `InvalidArgumentError` naming the
+binding.
+
+Its `readsSceneInput()` is false (`05-pipeline.md` 5.1). As the first operation of
+a chain it makes the run decode no pixel of the slide, and the run refuses a later
+segmenter that selects an intensity kind (`05-pipeline.md` 5.5). Later in a chain
+it only replaces the planes.
+
 ## 6.7 Segmentation — `algorithm/segment/segment.hpp`
 
 ```cpp
@@ -1115,12 +1243,20 @@ public:
 };
 OperationPtr makeConnectedComponents(const ConnectedComponentsParameters&);
 
+/// What a region of a label raster is.
+enum class ValueMode : int32_t {
+    Distinct,     // each connected set of one equal value
+    Foreground    // each connected set of pixels neither 0 nor NaN
+};
+
 /// segment.contours — PerChannel, halo none, integers up to 32 bits and Float32,
 /// one Int32 plane per input plane, writes objects. Traces a label raster.
 class ContourParameters {
 public:
     ContourParameters();
     ContourParameters& includeHoles(bool);                           // true
+    ContourParameters& valueMode(ValueMode);                         // Distinct
+    ContourParameters& valueMeasurement(const char* name);           // "" = none
     ContourParameters& targetLayer(const char*);
 };
 OperationPtr makeContourExtraction(const ContourParameters&);
@@ -1335,7 +1471,9 @@ measurements computed as if the slide had been processed as one image
 touch: `segment.connected_components` and `segment.tissue_detect` use 0,
 since their regions are separated by background (or, for 8-connected
 components, joined anyway); `segment.contours` uses the region's sample value,
-its bit pattern as an `int64_t` for `Float32`; `segment.watershed` uses its
+its bit pattern as an `int64_t` for `Float32`, the bit pattern of the value as a
+`double` when `valueMeasurement` is set, and one key for every region under
+`ValueMode::Foreground`; `segment.watershed` uses its
 basin's identity (below); `segment.multiresolution` its merged region's key.
 
 **Finishing.** Every object, whole or merged, passes through its operation's
@@ -1379,7 +1517,7 @@ Derived planes, such as stain densities or HSV, are therefore never measured
 in the chain that derives them: to measure them, derive them in an inner
 pipeline and run the segmenter over its `Pipeline::asScene()` (`05-pipeline.md` 5.5), whose
 samples they then are.
-`segment.contours` is **PerChannel** and measures nothing; it runs on exactly
+`segment.contours` is **PerChannel** and measures no intensity; it runs on exactly
 one channel, the label raster: per channel over several, every region would
 be stored once per channel under one id, so validation refuses a run giving
 it more than one plane (`05-pipeline.md` 5.5).
@@ -1407,16 +1545,25 @@ these is refused (`05-pipeline.md` 5.5).
 **`segment.connected_components`** labels the foreground of plane 0 under
 `connectivity`, `EightConnected` by default because nuclei touch at corners
 (UR-SEG-8); `objectsAreEightConnected()` follows it, so the merger joins
-diagonal contacts across seams too. Halo 1. Holes are kept by default
+diagonal contacts across seams too. No halo. Holes are kept by default
 (`extractHoles`).
 
 **`segment.contours`** turns a label raster into objects: every region of one
 value becomes an object with its rings, and regions of different values may
 touch, sharing the edges between them. Its regions are 4-connected
 (`objectsAreEightConnected()` is false): two regions of one value touching
-only at a corner are two objects. Halo 1. It accepts every integer type up to
+only at a corner are two objects. No halo. It accepts every integer type up to
 32 bits and `Float32`, whose values it compares exactly. Holes are kept by
 default (`includeHoles`).
+
+That is `ValueMode::Distinct`, the default. Under `ValueMode::Foreground` every
+pixel that is neither 0 nor NaN belongs to one foreground, so regions of different
+values that share an edge are one object, inside a tile and across seams
+(UR-SEG-13). `valueMeasurement` names a measurement that carries the region's
+value, exactly and as `Dimensionless`; the merged object of a seam carries it
+too, since its fragments share the value. A `Foreground` object may hold several
+values and gets none. Neither key is recorded at its default, so a stage recorded
+before they existed replays unchanged.
 
 **`segment.watershed`** separates touching objects (UR-SEG-8); the next
 subsection describes it.
@@ -2752,7 +2899,7 @@ Measurements live in `algorithm` rather than in their own module: they are
 computed per object during extraction, share the catalog's declaration
 machinery, and have no consumer that does not also use the catalog.
 
-**The segmenters measure; there is no measurement operation.** A selection is
+**The segmenters measure their own objects.** A selection is
 a parameter of the operations that produce objects with intensity —
 `segment.connected_components`, `segment.watershed`, `segment.multiresolution`,
 `segment.refine_objects` and `segment.expand_cells`, bag key `measurements` (6.2), `standard()` by default — and their objects are measured
@@ -2771,6 +2918,10 @@ whatever earlier steps of the chain did to the planes (6.7).
 selection is pimpl'd under C-2 and an empty one holds nothing, so filling one
 allocates and may throw `std::bad_alloc`. `add` refuses a value that is not an
 enumerator with `InvalidArgumentError`. A moved-from selection is empty.
+
+`measure.intensity` (below) does not contradict this. It measures the objects of a
+layer an earlier *stage* completed, which it reads as a raster, not objects its
+own chain produces.
 
 **Names and units.** Every geometric measurement is in level-0 pixels,
 whatever the analysis level:
@@ -2854,6 +3005,86 @@ rule as the run (`pixelSizeMicronsFromResolution`, `01-core.md` 1.5), so a
 caller can tell before running what the objects will carry; a null scene, or
 one whose resolution cannot be read, gives false and 0.
 
+### `measure.intensity` — `algorithm/measure/measure_intensity.hpp`
+
+```cpp
+/// measure.intensity — Joint, uniform types, halo maximumObjectSizePx + 1.
+/// Output: its input, unchanged. Writes no objects; asserts measurements.
+class MeasureIntensityParameters {
+public:
+    MeasureIntensityParameters();
+    MeasureIntensityParameters& objects(const char* auxiliaryName);          // required
+    MeasureIntensityParameters& measurements(const MeasurementSelection&);   // the four intensity kinds
+    MeasureIntensityParameters& maximumObjectSizePx(int32_t);                // 256
+    MeasureIntensityParameters& prefix(const char*);                         // ""
+};
+OperationPtr makeMeasureIntensity(const MeasureIntensityParameters&);
+```
+
+**Requirements:** UR-SEG-14.
+
+It measures the planes of its own chain under the objects of another layer, and
+attaches the results to those objects. Two uses need it: a marker measured in a
+stain plane under nuclei segmented from another channel, and imported objects,
+which no segmenter of this library measured. The stage declares the layer twice:
+
+```cpp
+StageDefinition measure("marker");
+measure.readsLayerAsRaster("objects", nuclei, LayerRasterContent::ObjectAnchor)
+       .annotatesLayer(nuclei)
+       .pipeline(PipelineSpec()
+           .operation("pixel.stain_deconvolution", stains)
+           .then(makeMeasureIntensity(
+               MeasureIntensityParameters().objects("objects").prefix("dab"))));
+```
+
+**What it stores.** For each plane p of its input it sets
+`intensity.<p>.mean`, `.stddev` (population), `.min` and `.max` as selected, and
+`plane.<p>.mean` for `PlaneMean`, each after the prefix: `dab.intensity.0.mean`.
+Here p is the index of the *chain's plane*, not of a scene channel as in the
+segmenters' names above, and the prefix is what keeps the two apart. Without one,
+a layer whose segmenter already stored `intensity.0.mean` would hold two
+measurements of one name, one produced and one asserted. The unit is `Intensity`.
+NaN samples are skipped, an object without a sample gets nothing for that plane,
+and a figure that is not finite is left out. The geometric kinds are refused when
+the operation is created, because the pixels a tile sees do not carry the object's
+exact geometry.
+
+The measurements are assertions of the stage (`03-storage.md` 3.7). The layer's
+objects, and the stage that produced them, are unchanged, and re-running the
+measuring stage replaces its own figures only.
+
+**Which tile measures an object.** The raster gives every pixel the anchor of the
+object covering it, and of overlapping objects the one with the smallest id. The
+tile whose core holds the anchor, and only that one, measures the object, over
+every pixel of its halo'd rectangle that carries the anchor. An anchor on or
+beyond the level's right or bottom edge is judged at the last column or row. Under
+a restriction the object is measured where the restriction admits its anchor
+(`05-pipeline.md` 5.5). The halo is `maximumObjectSizePx` + 1 on every side, the
+extra pixel because an anchor may lie one pixel beyond the object's own pixels. So
+an object no larger than the declared size is measured whole, once, and equally at
+every tile size.
+
+**An object larger than the declared size.** When the pixels of an owned object
+reach a side of the halo'd rectangle that lies inside the level, the object may
+continue beyond it. It is not measured, and it is counted through
+`reportTruncated`, so the stage's `truncatedObjects` shows it.
+
+> **Limit.** The operation sees the raster, not the geometry, so it cannot
+> recognise every oversize object. An object with parts farther apart than the
+> declared size, or whose pixels at the halo's side lie under an object with a
+> smaller id, is measured over the pixels that are visible and is **not** counted
+> truncated. Its figures describe a part of the object. When a later operation of
+> the chain has a halo, the tiles overlap and can find different figures for such
+> an object; the annotation writer refuses the second, and the stage fails.
+> `maximumObjectSizePx` must cover the largest object of the layer. The
+> foundations design (§6.6) asked for every oversize object to be skipped, which
+> needs the object's bounding box in the operation.
+
+It measures the planes at the analysis level of the run. A chain that starts with
+`pixel.from_auxiliary` is accepted: the operation measures the chain's planes,
+never `sourceInput()` (`05-pipeline.md` 5.5).
+
 ## 6.9 Correctness references
 
 UR-ALG-6 requires each algorithm to carry a documented correctness reference
@@ -2875,6 +3106,9 @@ that the result is right.
 | Connected components | Synthetic objects of known count and shape |
 | Contours | Synthetic label rasters of known regions, touching and nested |
 | Measurements | Analytic values for synthetic objects of known dimensions |
+| Plane arithmetic, rescaling | Analytic: the same formula in double precision, sample by sample |
+| Bound raster as planes | Identity with the bound raster |
+| Intensity under another layer's objects | Analytic: per-object sums in double precision over the pixels the anchor raster assigns |
 | Tissue detect | Labelled test corpus, area within documented tolerance; in v1 analytic on synthetic tissue and glass (below) |
 | Watershed | Synthetic touching discs of known centres and radii; recovered count, area and centroid within tolerance |
 | Multiresolution segmentation | Published fusion-factor definition applied to a supplied partition, on a synthetic mosaic of known regions; region count and per-region area exact |
@@ -2893,6 +3127,9 @@ The operations that exist state their reference through
 | `pixel.threshold_multi_otsu` | Liao, Chen, Chung, *J Inf Sci Eng* 17:713–727 (2001); a brute force over every boundary set of a small histogram; the Otsu rule itself for two classes | Exact: with 2 classes the threshold bin equals `pixel.threshold_otsu`'s on random histograms, including above 1,024 bins; the brute force gives the same bin on random histograms of up to 64 bins and 2 to 5 classes, ties included; a trimodal image gives the boundaries between its modes; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
 | `pixel.threshold_percentile` | The empirical quantile: the smallest bin whose cumulative count reaches ⌈percentile · count / 100⌉, by hand on small histograms | Exact: the bin at 0, 25, 50, 99.9 and 100 on small histograms, the target exact at every total to a resolution of 1e-6 percent, percentile 7 of 100 counts giving 7, 32.2 of 500 giving 161 and 99.999 of 17,179,899,999 giving 17,179,728,201; the streamed whole slide equals a full in-memory histogram, and tiled output equals one tile |
 | `pixel.threshold_adaptive` | Analytic: window mean (or Gaussian-weighted mean) minus the offset, against a direct per-pixel computation | Exact: a `Mean` step edge analytically, `Gaussian` on random `Float32` against the direct computation; tiled output bitwise equal to one tile for both methods on `Float32` and `UInt16` |
+| `pixel.math` | Analytic: the documented formula per pixel in `double` | Equal to the reference for every operation, every sample type and each kind of operand; division by zero 0; `Invert` per type family; the logarithm of 0 and an overflowing exponential saturated; tiled output equal to one tile |
+| `pixel.rescale` | Analytic: the affine map in `double`; the range by a scan of the whole image | Equal to the reference on every type, integral output included, at tile sizes 64 and 37; non-finite samples not widening the range; the range under a restriction that of the admitted pixels; a percentile the lower edge of its bin; a constant plane at `outputLow` |
+| `pixel.from_auxiliary` | Identity: output equals the bound raster | Exact, for all planes of a stored raster, for one plane, and for a rasterised layer |
 | `pixel.convert_type` | Analytic: the documented rounding and overflow rules at each type's minimum, maximum and overflow | Exact bit patterns, including ties to even and the `Float16` limit |
 | `pixel.gaussian_blur` | Analytic: a normalised Gaussian kernel's response to constant, linear and impulse images | A constant image unchanged exactly and a linear ramp reproduced within 10⁻⁹, away from the level's edge; an impulse gives the outer product of the 1-D kernel within 10⁻¹⁵; random `Float64` equal bit for bit to a direct per-pixel computation in the stated order; size 1 the identity; tiled output bitwise equal to one tile on `Float32` and `UInt16` |
 | `pixel.sobel`, `pixel.scharr`, `pixel.laplacian` | Analytic: responses to polynomial images; the coefficients of OpenCV's `getDerivKernels` (Scharr [3 10 3] × [−1 0 1]) | Exact: Sobel 8 on x, y and x², Sobel of size 1 2 on x, Scharr 32 on x, Laplacian of size 1 4 on x² + y² and of size 3 8 on x²; the impulse response equals the coefficients' outer product, which equals OpenCV's `Sobel`, `Scharr` and `Laplacian` exactly, for every order and size; tiled output bitwise equal to one tile |
@@ -2911,6 +3148,7 @@ The operations that exist state their reference through
 | `pixel.distance_weight` | Published definition: the exact Euclidean distance (Felzenszwalb and Huttenlocher, as `pixel.distance_transform`) times the sample; brute force over all background pixels | Equal to the brute force, clamped at the maximum (8), within a relative 10⁻⁵ on random `Byte` and `Float32` planes with a block of foreground that reaches the clamp; a NaN sample gives 0 and a negative sample keeps its sign, the level's edge counting as background; tiled output bitwise equal to one tile at tile sizes 64, 100 and 257 on `Byte` and `Float32` with a solid block across the seams |
 | `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, also with the raw layer segmented at a finer level than the run's and a raw anchor on a neighbour's pixel corner, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it |
 | `segment.expand_cells` | Synthetic nuclei of known discs on a level; the rule of 6.7 applied in one block (the whole-image reference); the labelled distance by brute force over every seed pixel | Two distant discs growing a cell of exactly the radius and two close ones sharing the pixels between them along the bisector; the limit stopping growth, a NaN in it blocking like 0, and a nucleus outside it keeping its own pixels as its cell; an oversize nucleus growing no cell, counted once and never grown into, also when cut by the halo's edge; ties going to the smaller column, then row; compartment areas, fraction and plane means equal to hand sums, a plane mean absent where its compartment has no sample that is not NaN; objects, measurements and parent edges identical to the whole-image reference at tile sizes 64, 100 and 257, and a restriction admitting a cell exactly where it admits its nucleus |
+| `measure.intensity` | Analytic: per-object sums in `double` over the pixels the anchor raster assigns | Synthetic discs equal to the reference; the same at tile sizes 16, 37 and 256; an object beyond the declared size skipped and counted; one of exactly that size, and one anchored on the level's right edge, measured; overlaps going to the smaller id; imported mask objects measured in a deconvolved plane within 10⁻⁹ of sums over that plane |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
 Exact agreement is asserted wherever the computation is defined in a fixed
@@ -2930,7 +3168,7 @@ open item; until it is done UR-SEG-1 is covered only analytically.
 
 ## 6.10 Scope of v1 — the catalog, closed
 
-**The v1 catalog is thirty operations.** This resolves open question 7 in
+**The v1 catalog is thirty-four operations.** This resolves open question 7 in
 `requirements.md`, which the requirements call the choice that decides the size
 of v1 more than any other. It was closed at twenty-two; the twenty-second,
 `measure.object_measurements`, left it when the segmentation operations took
@@ -2938,7 +3176,7 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 `pixel.distance_transform` (UR-PIX-7), for the watershed's input, and
 `pixel.fill_holes` (UR-PIX-8), for cleaning masks, which makes it twenty-three.
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
-stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty.
+stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty. Requirements 0.26 added UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 and with them `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, which makes it thirty-four.
 
 | Name | Section | Arity | Halo |
 |---|---|---|---|
@@ -2965,13 +3203,17 @@ stained areas too large to be nuclei, which makes it twenty-four. Requirements 0
 | `pixel.threshold_percentile` | 6.5 | PerChannel, global context | none |
 | `pixel.threshold_adaptive` | 6.5 | PerChannel | blockSize/2 |
 | `pixel.convert_type` | 6.6 | PerChannel | none |
+| `pixel.math` | 6.6 | Joint, uniform types | none |
+| `pixel.rescale` | 6.6 | PerChannel, global context unless `"Fixed"` | none |
+| `pixel.from_auxiliary` | 6.6 | Joint; reads no scene input; the planes are an auxiliary raster | none |
 | `segment.tissue_detect` | 6.7 | Joint, planes of one type: three (RGB) in brightfield mode, one or more in fluorescence mode; global context with the triangle method | 2 · `closingRadiusPx` + 1 |
-| `segment.connected_components` | 6.7 | Joint: plane 0 segmented, up to three planes measured | 1 |
+| `segment.connected_components` | 6.7 | Joint: plane 0 segmented, up to three planes measured | none |
 | `segment.watershed` | 6.7 | Joint: plane 0 flooded, up to three planes measured | 2 · `maximumMarkerSpacingPx` + 1; 4 · `maximumMarkerSpacingPx` + 1 with `unreachedForeground` `"Drop"` |
-| `segment.contours` | 6.7 | PerChannel | 1 |
+| `segment.contours` | 6.7 | PerChannel | none |
 | `segment.multiresolution` | 6.7 | Joint, uniform types, one to four planes, global context | 2 · `maximumMarkerSpacingPx` + 2; 1 with `AuxiliaryRaster` |
 | `segment.refine_objects` | 6.7 | Joint, uniform types, one to three planes; the raw objects and each selection are auxiliary rasters | `maximumObjectSizePx` + the largest action chain's halo |
 | `segment.expand_cells` | 6.7 | Joint, uniform types, one to three planes; the nuclei and the optional limit are auxiliary rasters | 2 · `maximumNucleusSizePx` + 2 · `radiusPx` |
+| `measure.intensity` | 6.8 | Joint, uniform types; the objects are an auxiliary raster | `maximumObjectSizePx` + 1 |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per
 object as it was emitted, the objects an earlier operation produced. A chain
@@ -2983,6 +3225,9 @@ whole or merged, passes once: its producer's finishing step (`05-pipeline.md`
 5.1). So the segmenters that see intensity, `segment.connected_components` and
 `segment.watershed`, take a `MeasurementSelection` and measure their own
 input planes besides the one they segment (6.7), and the requirement it answered now maps to them (6.8).
+`measure.intensity` is not that operation come back. It measures the objects of a
+completed layer, read as a raster and annotated through the stage, so no object
+passes between steps of one chain.
 
 Ten of those names are assigned here for the first time — the filter and
 morphology entries of 6.4, which the earlier drafts gave typed factories but no
@@ -3008,6 +3253,9 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-PIX-7 distance transform for the watershed's input | `pixel.distance_transform` |
 | UR-PIX-8 filling of holes in a binary mask | `pixel.fill_holes` |
 | UR-PIX-9 removal of objects larger than a declared size from a binary mask | `pixel.remove_large_objects` |
+| UR-PIX-10 per-pixel arithmetic on planes | `pixel.math` |
+| UR-PIX-11 rescaling against a whole-slide range | `pixel.rescale`, with the `MinMax` reduction (`05-pipeline.md` 5.8) |
+| UR-PIX-12 a bound raster as the planes of a chain | `pixel.from_auxiliary`; the run without decoding is a framework mechanism (`05-pipeline.md` 5.5) |
 | UR-IMG-13 explicit type conversion | `pixel.convert_type` |
 | UR-SEG-1 tissue versus background | `segment.tissue_detect` |
 | UR-SEG-2 connected components | `segment.connected_components` |
@@ -3020,6 +3268,8 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-9 scale-controlled region segmentation | `segment.multiresolution` |
 | UR-SEG-11 refinement of stored objects | `segment.refine_objects`, with `pixel.distance_weight` as the surface an action's watershed floods; the selection by query and the derived-from relation are framework mechanisms (`04-workspace.md` 4.2, `05-pipeline.md` 5.5) |
 | UR-SEG-12 growth of objects into cells | `segment.expand_cells`; the parent edge from a nucleus to its cell and the admission of a cell at its nucleus's anchor are framework mechanisms (`05-pipeline.md` 5.1, 5.5; `04-workspace.md` 4.4) |
+| UR-SEG-13 contours of values or of a foreground | `valueMode` and `valueMeasurement` of `segment.contours` |
+| UR-SEG-14 intensity under another layer's objects | `measure.intensity`; the raster of the layer and the annotation are framework mechanisms (`04-workspace.md` 4.2) |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already

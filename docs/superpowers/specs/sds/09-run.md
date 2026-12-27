@@ -41,7 +41,7 @@ A versioned JSON document describing one slide run completely, naming no slide.
   "layers":  [ { "name": "tissue" },
                { "name": "nuclei", "parent": "tissue", "kind": "semantic" } ],
   "rasters": [ { "name": "prob", "type": "Float32", "planes": 1, "compression": "Deflate" } ],
-  "stages":  [ <stage record, the stageRecordVersion 1 form of SDS 04 §4.2> ],
+  "stages":  [ <stage record of SDS 04 §4.2, stageRecordVersion 1 or 2> ],
   "exports": [ { "kind": "csv", "file": "nuclei.csv", "layer": "nuclei", "measurements": ["area"] },
                { "kind": "geojson", "file": "nuclei.geojson", "layer": "nuclei" },
                { "kind": "labelMask", "file": "nuclei-mask.ome.tif", "layer": "nuclei" },
@@ -64,6 +64,14 @@ A versioned JSON document describing one slide run completely, naming no slide.
   the file's layers and rasters (9.3 step 3), so an undeclared name would
   otherwise fail after the workspace was created. The names are resolved to ids
   when the file is run.
+- **An import stage** (UR-STG-13) is a record of version 2: `pipeline` is null and
+  `import` names the kind, path, label policy and label values (SDS 04 §4.2). The
+  file's own `formatVersion` stays 1. Its path is a default that
+  `SlideRun::importPath` replaces per run (9.3), so one file still serves many
+  slides. `fromWorkspace` copies the path the workspace's stage was declared with.
+  Such a path can carry a patient identifier in its file name (PHI under HIPAA,
+  personal data under GDPR), so review it before sharing a pipeline file taken
+  from a workspace.
 
 `class PipelineFile` (copyable, pimpl): `fromJson(const char*)`,
 `load(const char* path)`, `toJson(char*, int32_t)` sized as
@@ -83,8 +91,10 @@ measurements by count and index; built through a named constructor per kind
 **Refused by `fromJson`** with `InvalidArgumentError`: a wrong `formatVersion`;
 a missing, mistyped or unknown member; an unknown export kind; duplicate layer,
 raster, stage or export-file names (export files compared case-insensitively);
-a layer parent that is not an earlier layer; a stage whose `pipeline` does not
-parse with `PipelineSpec::fromJson`; an export `file` that is empty, `.` or
+a layer parent that is not an earlier layer; a stage record whose version is not
+1 or 2; a stage whose `pipeline` does not
+parse with `PipelineSpec::fromJson`; an import stage whose `pipeline` is not null
+or whose `import` is malformed (the message names the member); an export `file` that is empty, `.` or
 `..`, contains `/`, `\`, `:` or a control character, ends in `.`, a space or
 `.partial` (any case: the writers' temporary name), or is a Windows device name
 (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, any case, with or without an
@@ -110,6 +120,7 @@ public:
     SlideRun& slideId(const char* id);                 // default ""
     SlideRun& pixelSizeMicrons(double micrometres);   // level-0 pixel size; finite, above 0
     SlideRun& useSlidePixelSize() noexcept;           // clear the override; last call wins
+    SlideRun& importPath(const char* stage, const char* path);  // the file one import stage reads
     SlideRunResult run();
 };
 ```
@@ -133,6 +144,15 @@ step 2 of `run()`, before the file's layers and stages are declared (step 3). A 
 example a declaration that conflicts with the workspace) therefore leaves the change stored and
 the stages stale; the next run re-runs them.
 
+**The import path (UR-STG-13).** `importPath(stage, path)` replaces the path of one
+import stage for this run; the kind, the label policy and the label values stay the
+file's. It is callable once per stage, and a later call for the same stage
+replaces the path. A null or empty argument is an `InvalidArgumentError` at the
+call. The names are checked in step 1 and the paths applied in step 3. The path is
+part of the stage's declaration, so a run with another path than the workspace
+holds marks the stage and its dependents stale, and step 4 re-runs them. So does a
+later run without the call, which declares the file's own path again.
+
 The slide, the scene index, the workspace directory and the export directory
 are run arguments; the file names none of them. The constructor opens nothing
 and refuses only null or empty paths and a negative scene index.
@@ -147,6 +167,8 @@ and refuses only null or empty paths and a negative scene index.
    directory. Validation must come before declaration (step 3): an operation
    unregistered when its stage is declared counts as deterministic, so its
    stage record would lack the `nondeterministicOperations` key (SDS 04).
+   An import stage has no operations to validate. Every `importPath()` must name
+   an import stage of the file; another name is a `StageError` naming it.
 2. **Open or create the workspace.** The workspace exists when its directory
    holds a store file, `<workspace>/workspace.store`, which is what
    `Workspace::open` requires (Workspace's fixed layout, SDS 04 §4.1). For an
@@ -178,7 +200,8 @@ and refuses only null or empty paths and a negative scene index.
    same kind and, for a semantic layer, the same parent, and refused otherwise
    with an `InvalidArgumentError` naming it. Each raster likewise, compared by
    plane type and plane count. Then every stage is built with
-   `detail::stageFromRecord` and declared with `StageRegistry::declare`. An
+   `detail::stageFromRecord`, an import stage with its `importPath()` when the run
+   has one, and declared with `StageRegistry::declare`. An
    identical declaration changes nothing; a changed one rewrites the record and
    marks the stage and its dependents stale, by the existing rules (SDS 04 §4.3).
 4. **Run stages.** Repeatedly, the first stage in file order that is not
@@ -187,6 +210,8 @@ and refuses only null or empty paths and a negative scene index.
    with a `StageError` naming it and its `RunBlocker` (the unresolved or blocking
    dependency's name included). Workspace stages the file does not name are left
    alone. The staleness graph is acyclic, so the loop ends.
+   An import stage runs like any other. Its file is opened only here, so a missing
+   one is the `StageError` of SDS 04 §4.4, after the stages before it have run.
 5. **Write exports.** The export directory is made when missing. Each export is
    written to `<file>.partial` in it and renamed onto `<file>` only once
    complete; the writers own that protocol (SDS 07 §7.3, §7.6), so `SlideRun`
@@ -287,7 +312,10 @@ Copyable, pimpl, count-and-index accessors:
   `stageKeptWholeObjects` and `stageOversizeObjects` (`StageRunner::removedObjects()`,
   `keptWholeObjects()` and `oversizeObjects()`; 0 when it did not run) are what a
   `segment.refine_objects` stage removed, left whole and found oversize, each
-  object counted once, so independent of the tile size (SDS 05, 5.5);
+  object counted once, so independent of the tile size (SDS 05, 5.5).
+  `stageObjectsImported` (`StageRunner::objectsImported()`) is the number of
+  objects an import stage stored, equal to its `stageObjectsWritten`, and 0 for a
+  stage with a pipeline or one that did not run;
 - per export, in file order: `exportFile` (the plain name of the file) and
   `exportBytes` (`ExportResult::bytesWritten()`, the file's size).
 

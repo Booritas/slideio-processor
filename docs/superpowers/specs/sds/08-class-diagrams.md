@@ -69,6 +69,7 @@ flowchart TB
     workspace --> config
     workspace --> pipeline
     workspace --> storage
+    workspace --> masks
     masks --> core
     masks --> config
     masks --> storage
@@ -81,6 +82,10 @@ flowchart TB
     run --> workspace
     run --> masks
 ```
+
+`workspace` reaches `masks` for one function, `makeSceneRasterSource` (D.8.1),
+which reads an imported label mask as a raster (`04-workspace.md` 4.4). `masks`
+does not depend on `workspace`, so there is no cycle.
 
 `run` (D.10, SDS 09) sits on top: it drives `workspace`, `masks` and
 `reporting` for a whole slide and, like `workspace`, reaches `algorithm` only by
@@ -1121,6 +1126,9 @@ classDiagram
         +dependsOn(cstr stageName) StageDefinition
         +pipeline(PipelineSpec) StageDefinition
         +restrictToLayer(LayerId) StageDefinition
+        +importsFile(ImportKind, cstr path) StageDefinition
+        +importPolicy(ImportPolicy) StageDefinition
+        +labelValue(int64_t, cstr label) StageDefinition
         +name() cstr
         +pipeline() PipelineSpec
         +readLayerCount() int32_t
@@ -1143,6 +1151,19 @@ classDiagram
         +explicitDependencyAt(int32_t) cstr
         +hasLayerRestriction() bool
         +layerRestriction() LayerId
+        +hasImport() bool
+        +importKind() ImportKind
+        +importPath() cstr
+        +importPolicyValue() ImportPolicy
+        +labelValueCount() int32_t
+        +labelValueAt(int32_t) int64_t
+        +labelNameAt(int32_t) cstr
+    }
+
+    class ImportKind {
+        <<enumeration, storage>>
+        GeoJson
+        LabelMask
     }
 
     class StageRegistry {
@@ -1181,6 +1202,14 @@ classDiagram
         +objectsWritten() int64_t
         +edgesAsserted() int64_t
         +derivedEdges() int64_t
+        +truncatedObjects() int64_t
+        +droppedPixels() int64_t
+        +removedObjects() int64_t
+        +keptWholeObjects() int64_t
+        +oversizeObjects() int64_t
+        +objectsImported() int64_t
+        +labelsRegistered() int64_t
+        +featuresSkipped() int64_t
     }
 
     class StalenessGraph {
@@ -1235,6 +1264,7 @@ classDiagram
     Workspace o-- Store : holds, hands out
     Workspace o-- MemoryBudget : one instance, shared with pipeline and storage
     StageDefinition *-- PipelineSpec : what to compute
+    StageDefinition ..> ImportKind : or which file to import
     StageRegistry ..> StageDefinition : declare, derives the graph
     CoarseToFineSpec ..> StageDefinition : declareCoarseToFine builds two
     CoarseToFineSpec ..> StageRegistry : and declares them
@@ -1245,7 +1275,8 @@ classDiagram
     StageRunner ..> EdgeWriter : then flush second
     StageRunner ..> AnnotationWriter : then flush third
     StageRunner ..> TileMaskSource : makeLayerMaskSource, binds
-    StageRunner ..> TileRasterSource : makeLayerRasterSource, binds
+    StageRunner ..> TileRasterSource : makeLayerRasterSource, or makeSceneRasterSource for a label mask, binds
+    StageRunner ..> GeoJsonImporter : an import stage's GeoJSON file
     StageRunner ..> RasterWriter : writerForStage, flush last, abandon on failure
     StageRunner ..> StageRegistry : markAffectedStale along the staleness graph on re-run, clearStale on success
     StageRunner ..> ObjectStore : discardStage on re-run and on failure
@@ -1262,6 +1293,10 @@ The composition arrow is the whole of that split: the spec is *what to
 compute*, a value needing no workspace; `StageDefinition` adds the durable
 identity — a name, layer declarations, a layer restriction, explicit ordering —
 and every one of those needs a store to mean anything.
+
+An import stage has a file in place of the spec: `importsFile` with its policy and
+label values. It writes one layer and takes no input, and `StageRunner` runs it
+under the same gate, re-run and failure rules (`04-workspace.md` 4.2, 4.4).
 
 **The dependency graph is derived, not declared.** `StageRegistry` computes it
 `annotatesLayer` adds no edge of its own: it implies `readsLayer`, so a stage
@@ -1362,6 +1397,7 @@ classDiagram
         +finishesObjects() bool
         +provenanceBinding() cstr or null
         +provenanceEdge() EmitEdge
+        +readsSceneInput() bool
     }
 
     class EmitEdge {
@@ -1739,6 +1775,13 @@ classDiagram
         +totalCount() int64_t
     }
 
+    class MinMax {
+        +MinMax()
+        +isEmpty() bool
+        +minimum() double
+        +maximum() double
+    }
+
     class WorkerPool {
         <<ThreadSafe>>
         +WorkerPool(int32_t workerCount, MemoryBudgetPtr)
@@ -1780,6 +1823,7 @@ classDiagram
     }
 
     Reduction <|-- Histogram64
+    Reduction <|-- MinMax
     Pipeline *-- PipelineSpec : copied at construction
     Pipeline o-- MemoryBudget : shared with storage
     Pipeline ..> TileGrid : lays out at the analysis level
@@ -2093,6 +2137,24 @@ classDiagram
         +makeTypeConvert(DataType, RoundingMode, OverflowMode) OperationPtr
     }
 
+    class fromAuxiliaryFactory {
+        <<free functions>>
+        +makeFromAuxiliary(cstr auxiliaryName, DataType, int32_t plane, int32_t planeCount) OperationPtr
+    }
+
+    class measureFactories {
+        <<free functions>>
+        +makeMeasureIntensity(MeasureIntensityParameters) OperationPtr
+    }
+
+    class MeasureIntensityParameters {
+        <<ThreadCompatible>>
+        +objects(cstr auxiliaryName) MeasureIntensityParameters
+        +measurements(MeasurementSelection) MeasureIntensityParameters
+        +maximumObjectSizePx(int32_t) MeasureIntensityParameters
+        +prefix(cstr) MeasureIntensityParameters
+    }
+
     class RoundingMode {
         <<enumeration>>
         Nearest
@@ -2136,7 +2198,15 @@ classDiagram
     class ContourParameters {
         <<ThreadCompatible>>
         +includeHoles(bool) ContourParameters
+        +valueMode(ValueMode) ContourParameters
+        +valueMeasurement(cstr) ContourParameters
         +targetLayer(cstr) ContourParameters
+    }
+
+    class ValueMode {
+        <<enumeration>>
+        Distinct
+        Foreground
     }
 
     class WatershedMarkers {
@@ -2288,6 +2358,11 @@ classDiagram
     StructuringElement ..> StructuringShape
     segmentFactories ..> ConnectedComponentsParameters
     segmentFactories ..> ContourParameters
+    ContourParameters ..> ValueMode
+    fromAuxiliaryFactory ..> Operation
+    measureFactories ..> Operation
+    measureFactories ..> MeasureIntensityParameters
+    MeasureIntensityParameters ..> MeasurementSelection : the intensity kinds and PlaneMean only
     segmentFactories ..> WatershedParameters
     segmentFactories ..> TissueDetectParameters
     segmentFactories ..> MultiresolutionParameters
@@ -2317,18 +2392,22 @@ library.
 **What exists so far.** `registry`, `colourFactories` with `ColourSpace` and
 `StainVectors`, `filterFactories` with `BorderMode`, `StructuringShape` and
 `StructuringElement`, `thresholdFactories` with `ThresholdDirection` and
-`AdaptiveMethod`, and `convertFactories` with `RoundingMode` and
-`OverflowMode` are built, in `registry.hpp`, `pixel/colour.hpp`,
-`pixel/filter.hpp`, `pixel/threshold.hpp` and `pixel/convert.hpp`;
-`registerPixelOperations()` registers their twenty-three operations. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
-`segmentFactories` with `Connectivity`, `WatershedMarkers`, `WatershedUnreached`,
+`AdaptiveMethod`, `convertFactories` with `RoundingMode` and
+`OverflowMode`, and `fromAuxiliaryFactory` are built, in `registry.hpp`, `pixel/colour.hpp`,
+`pixel/filter.hpp`, `pixel/threshold.hpp`, `pixel/convert.hpp` and
+`pixel/from_auxiliary.hpp`; `registerPixelOperations()` registers the twenty-six
+`pixel.*` operations, `pixel.math` and `pixel.rescale` among them, which have no
+typed factory and are created by name. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
+`segmentFactories` with `Connectivity`, `ValueMode`, `WatershedMarkers`, `WatershedUnreached`,
 `PartitionSource`, `OversizeObjects`, `RefineAction` and the seven parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the seven `segment.*` operations,
-and the catalog closes at thirty (`06-algorithm.md` 6.10). There is no
-measurement factory: the segmenters that see intensity take a
-`MeasurementSelection` and measure their own objects as each is finished, so
-`registerMeasurementOperations()` registers nothing (`06-algorithm.md` 6.8).
+and the catalog closes at thirty-four (`06-algorithm.md` 6.10). The segmenters that
+see intensity take a `MeasurementSelection` and measure their own objects as each
+is finished. `measureFactories` with `MeasureIntensityParameters`, in
+`measure/measure_intensity.hpp`, makes the one operation that measures the objects
+of another layer, and `registerMeasurementOperations()` registers it
+(`06-algorithm.md` 6.8).
 The parameters classes are pimpl'd with the full copy and move set, and a
 moved-from one is refused by every setter and factory. `MeasurementSelection`
 is pimpl'd too, which is why `standard()`, `geometryOnly()` and `addAll()`,
@@ -2537,6 +2616,8 @@ classDiagram
     class masksFunctions {
         <<free functions>>
         +rasteriseLabels(Store, ObjectQuery, Rect64 regionLevel0) shared_ptr~Scene~
+        +makeSceneRasterSource(shared_ptr~Scene~, int32_t channel) TileRasterSourcePtr
+        +makeSceneRasterSource(shared_ptr~Scene~, int32_t channel, double level0Scale) TileRasterSourcePtr
     }
 
     class RasterTiffWriter {
@@ -2552,8 +2633,15 @@ classDiagram
     MaskWriter ..> RasterTiffWriter : writes the scene at scale 1
     MaskWriter ..> Scene : readResampledBlock per tile
     masksFunctions ..> makeLabelMaskSource : one source per read
-    masksFunctions ..> Scene : slideio::makeScene
+    masksFunctions ..> Scene : slideio::makeScene, and block reads of a bound image
 ```
+
+`makeSceneRasterSource` is the opposite direction (UR-RES-21): it presents one
+channel of an image file as a one-plane `TileRasterSource`, so a run can bind the
+file as an auxiliary raster. `level0Scale`, 1 or more, is the number of level-0
+pixels one image pixel spans. A read must fall on a level of the image, nothing is
+resampled, pixels outside the image read as 0, and z and time are 0. It is
+ThreadSafe. The import of a label mask is its user (`04-workspace.md` 4.4).
 
 `MaskWriter::write` takes a SlideIO scene rather than a `Pipeline`, so `masks`
 needs no `pipeline` dependency while still persisting a lazy pipeline scene from
@@ -2648,6 +2736,7 @@ classDiagram
     MemoryBudget <|.. budgetImpl
     TileMaskSource <|.. layerMaskImpl
     TileRasterSource <|.. layerRasterImpl
+    TileRasterSource <|.. sceneRasterImpl
     ObjectSource <|.. filteredSourceImpl
     layerMaskImpl ..> ObjectSource : queries per tile
     layerRasterImpl ..> ObjectSource : queries per tile
@@ -2663,7 +2752,7 @@ classDiagram
     StageRunner ..> RasterWriter
     StageRunner ..> MemoryBudget : one instance for both sides
     StageRunner ..> TileMaskSource : binds the restriction
-    StageRunner ..> TileRasterSource : binds the coarse input
+    StageRunner ..> TileRasterSource : binds the coarse input, or an imported mask
     CsvWriter ..> Cursor : streams
 ```
 
@@ -2754,6 +2843,7 @@ classDiagram
         +slideId(cstr) SlideRun
         +pixelSizeMicrons(double) SlideRun
         +useSlidePixelSize() SlideRun
+        +importPath(cstr stage, cstr path) SlideRun
         +run() SlideRunResult
     }
 
@@ -2767,6 +2857,7 @@ classDiagram
         +stageRemovedObjects(int32_t) int64_t
         +stageKeptWholeObjects(int32_t) int64_t
         +stageOversizeObjects(int32_t) int64_t
+        +stageObjectsImported(int32_t) int64_t
         +exportFile(int32_t) cstr
         +exportBytes(int32_t) int64_t
     }
@@ -2807,6 +2898,7 @@ classDiagram
 ```
 
 The file is a value: it names no slide, so one file runs unchanged over many
-slides. `SlideRun` holds the slide, scene, workspace and export directory, and
+slides. An import stage in it names a file to import, which `importPath` replaces
+for one run. `SlideRun` holds the slide, scene, workspace and export directory, and
 is the only class here that touches a store. Every writer it calls owns the
 `<file>.partial` and rename protocol, which is what makes an export atomic.

@@ -70,7 +70,8 @@ public:
     /// chain: the same halo rect as input(), one plane per selected channel
     /// whatever the arity. input() itself when the run supplied none, as a
     /// call outside a chain does. Segmenters measure intensities here
-    /// (`06-algorithm.md` 6.7).
+    /// (`06-algorithm.md` 6.7). All zeros when the chain's first operation
+    /// reads no scene input (`Operation::readsSceneInput`).
     const BlockView& sourceInput() const noexcept;
     BlockView&       output() noexcept;
 
@@ -267,6 +268,10 @@ public:
     // read when provenanceBinding() is not null. Constant for the life of
     // the operation.
     virtual EmitEdge provenanceEdge() const;                          // DerivedFrom
+
+    // False for an operation that ignores input(). Consulted for the chain's
+    // first operation only: the run then decodes nothing (5.5).
+    virtual bool readsSceneInput() const;                             // true
 };
 
 // The edge a producer's provenance tags assert. A tag is the packed anchor of
@@ -284,7 +289,7 @@ called concurrently on different tiles, and `finishObject` concurrently from
 the threads evaluating tiles and merging fragments. `OperationContext` is
 ThreadConfined, one per tile. **Requirements:** UR-EXT-1 to UR-EXT-4,
 UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-EXE-2, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-10,
-UR-SEG-11.
+UR-SEG-11, UR-PIX-12.
 
 This is the public extension interface, and built-in operations use it with no
 privileged access to internals (UR-EXT-2). Its acceptance criterion is that at
@@ -1277,7 +1282,8 @@ mis-specified stage fails in seconds rather than hours. Each failure is an
    input's plane count, and what it throws refuses the run: a segmenter that
    measures intensity throws `InvalidArgumentError` for more than three
    measured planes besides the one it segments, and tissue detection
-   `ChannelArityError` for other than three (`06-algorithm.md` 6.7).
+   `ChannelArityError` for other than three (`06-algorithm.md` 6.7). The
+   intensity check of a chain that reads no scene follows (below).
 8. Target layers (below), then the layout of objects (below), then provenance
    bindings (below).
 9. Every bound auxiliary raster declares at least one plane of a type with a
@@ -1295,6 +1301,18 @@ the grid, the operations as they resolved themselves) are cached until the next 
 `run` and `runInto` call `validate()` first, and `analysisLevel()` and
 `resolvedParameters()` before a successful `validate()` throw
 `InvalidArgumentError`.
+
+**A chain that reads no scene measures no scene intensity.** When the first
+operation's `readsSceneInput()` (5.1) is false, `sourceInput()` is all zeros, and
+a segmenter measuring intensity from it would store zeros for a real channel. The
+chain is therefore refused when a later operation that produces objects selects
+`IntensityMean`, `IntensityStdDev`, `IntensityMin` or `IntensityMax` in its
+`measurements` parameter; the message names both operations. `PlaneMean` is
+accepted, because it measures the chain's planes. So is an operation that produces
+no objects: `measure.intensity` measures the chain's planes too
+(`06-algorithm.md` 6.8). The default selection of the segmenters includes the
+intensity kinds, so a segmenter after `pixel.from_auxiliary` must be given another
+one.
 
 **Target layers.** For an operation whose `producesObjects()` (5.1) is true,
 the `"targetLayer"` string parameter must name a layer bound with `bindLayer`.
@@ -1543,6 +1561,13 @@ zeroes the part of each intermediate that lies outside the level as well. An
 operation near the level border therefore sees the same neighbourhood in a tiled
 run as in a whole-level pass, so a tiled run equals the whole-level pass at the
 level border too (UR-IMG-5, UR-SEG-3).
+
+**A chain may read no scene at all.** When the first operation's
+`readsSceneInput()` is false the evaluator makes no `SceneReader` call. The source
+planes are allocated with the selected channels' types and stay zero, and the
+chain runs over them as usual, so the tile's reservation is unchanged.
+`pixel.from_auxiliary` is the one built-in that declares it; the import of a label
+mask is built on it (`04-workspace.md` 4.4).
 
 **Auxiliary rasters** are filled once per tile over the first operation's input
 rect, and each operation sees a view over its own input (halo) rect.
@@ -2542,10 +2567,22 @@ public:
     int64_t bin(int32_t index) const;
     int64_t totalCount() const;           // int64: UR-IMG-2
 };
+
+class MinMax : public Reduction {         // copyable and movable
+public:
+    MinMax();
+    void accumulate(const BlockView& block, int64_t tileIndex) override;
+    void combine(const Reduction& other) override;
+    bool isOrderIndependent() const override;   // true
+
+    bool   isEmpty() const noexcept;
+    double minimum() const;               // throws when empty
+    double maximum() const;
+};
 ```
 
 **Thread-safety:** ThreadSafe for `accumulate`; `combine` requires exclusive
-access to the target. **Requirements:** UR-PIX-5, UR-QA-3, UR-IMG-2.
+access to the target. **Requirements:** UR-PIX-5, UR-PIX-11, UR-QA-3, UR-IMG-2.
 
 Integer accumulators — histogram bins, pixel counts, areas — combine
 order-independently, so worker count cannot affect them, and
@@ -2621,6 +2658,16 @@ adds the bins. `bin(i)` out of range throws `InvalidArgumentError`, and
 `totalCount()` is the sum of the bins. Copies copy the bin values. A moved-from
 histogram may only be destroyed or assigned to; every other call on it throws
 `InvalidArgumentError`.
+
+**`MinMax`, exactly.** The smallest and largest finite sample of plane 0 of every
+accumulated view, each read as a `double`: exact but for a 64-bit integer beyond
+2⁵³, taken as the nearest `double`. NaN and both infinities are skipped, so the
+range is always finite, and negative zero counts as zero. The minimum and maximum
+of a set do not depend on the order they are met in, so neither thread count nor
+tile order affects the result. A range no sample reached is empty, and its
+`minimum()` and `maximum()` throw `InvalidArgumentError`. `combine` with another
+kind of reduction throws the same. `pixel.rescale` is its user
+(`06-algorithm.md` 6.6).
 
 ## 5.9 Worker pool and execution — `pipeline/executor.hpp`
 

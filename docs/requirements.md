@@ -4,9 +4,23 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.25 (draft) |
+| **Version** | 0.26 (draft) |
 | **Date** | 2026-12-27 |
 | **Status** | For review |
+
+**Changes in 0.26** — **UR-PIX-10, UR-PIX-11, UR-PIX-12, UR-SEG-13, UR-SEG-14,
+UR-RES-20, UR-RES-21 and UR-STG-13 added**, the second part of the foundations
+for a server that an agent drives: arithmetic on planes, rescaling against a
+whole-slide range, a bound raster as the planes of a chain, contours of a
+foreground beside contours of values, intensity measured under the objects of
+another layer, and the import of a GeoJSON file or a label mask as a stage. The
+v1 catalog grew by four operations, from thirty to thirty-four: `pixel.math`,
+`pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity` (SDS
+`06-algorithm.md` §6.10). **UR-EXE-10 amended**: it names the keys of a stage's
+counters, eleven with the three an import counts. §15 says how the result of
+external inference enters. Design
+`superpowers/specs/2026-12-26-phase0-mcp-foundations-design.md` §6.4 to §6.6.
+No requirement was renumbered.
 
 **Changes in 0.25** — **UR-ALG-9, UR-EXE-10 and UR-API-8 added**, the first part
 of the foundations for a server that an agent drives: every registered operation
@@ -605,6 +619,44 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   *Acceptance:* removes synthetic objects above the bound, keeps those within
   it, and is identical at three tile sizes.
 
+- **UR-PIX-10 (Must)** — The library shall provide **per-pixel arithmetic on
+  planes**: add, subtract, multiply, divide, minimum and maximum of every plane
+  with a constant, with one plane of the input or with one plane of a bound
+  raster; and invert, natural logarithm, exponential, absolute value, clip and
+  scale of every plane alone. The arithmetic is in double precision. An integral
+  output is rounded half away from zero and saturated; a finite result beyond
+  the output type's range is saturated; division by zero gives 0. Planes of
+  different types shall be refused, as shall a logarithm or an exponential of
+  integral samples without a floating output type.
+  *Acceptance:* every operation equals a double-precision reference on every
+  sample type, with each kind of operand, and tiled output equals untiled output
+  (`tests/algorithm/test_math.cpp`).
+
+- **UR-PIX-11 (Must)** — The library shall provide the **rescaling of each plane
+  from an input range to an output range**, the input range being the plane's
+  smallest and largest finite sample over the whole slide, two percentiles of
+  its whole-slide histogram, or two values the caller gives. Under a restriction
+  the range is that of the admitted pixels. A plane whose range is empty or a
+  single value maps to the low end of the output range. Percentiles of any type
+  but the 8- and 16-bit integers need a declared histogram range.
+  *Acceptance:* on every sample type the output equals a double-precision
+  reference of the affine map, whose range is the exact minimum and maximum or
+  the lower edge of the percentile's histogram bin; the output does not depend
+  on the tile size; non-finite samples do not widen the range
+  (`tests/algorithm/test_rescale.cpp`).
+
+- **UR-PIX-12 (Must)** — A pipeline shall be able to **take its planes from a
+  raster bound to the run** in place of the scene's channels: a stored raster, a
+  rasterised layer or an image file. A pipeline whose first operation reads no
+  scene input shall decode no pixel of the slide, and shall refuse a later
+  operation that would measure the scene's intensity.
+  *Acceptance:* the planes equal the bound raster bit for bit; a raster whose
+  type or plane count differs from the declared one is refused naming the
+  binding; the run reads no block of the scene; and a segmentation that selects
+  an intensity measurement after it is refused before any pixel is computed
+  (`tests/algorithm/test_from_auxiliary.cpp`,
+  `tests/pipeline/test_tile_evaluator.cpp`).
+
 ## 8. Segmentation and object extraction
 
 - **UR-SEG-1 (Must)** — The library shall provide tissue-versus-background
@@ -841,6 +893,43 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > declared size of UR-SEG-11 does. Cells are not partitions of the tissue: a
   > cell reaches at most the radius from its nucleus.
 
+- **UR-SEG-13 (Must)** — Contour extraction from a label raster shall let the
+  caller choose what a region is: each connected set of **one equal value**, so
+  that touching regions of different values are different objects, or each
+  connected set of **pixels that are not background**, so that they are one. With
+  regions of one value, the caller shall be able to store that value on each
+  object as a named measurement. A stage recorded before the choice existed shall
+  keep the first meaning.
+  *Acceptance:* two touching regions of different values are two objects under
+  the first choice and one under the second, whole and across tile seams; the
+  stored value equals the region's label exactly; a recorded parameter set
+  without the choice replays unchanged (`tests/algorithm/test_contours.cpp`).
+
+- **UR-SEG-14 (Must)** — A stage shall be able to **measure intensity under the
+  objects of another layer**, whoever wrote them, in the planes its own chain
+  computes, and to attach the results to those objects without changing the
+  layer: the mean, standard deviation, minimum and maximum of each plane over the
+  object's pixels, under names a caller-given prefix keeps apart. The caller
+  declares the largest object size. An object seen to continue beyond what its
+  tile can see shall be counted and not measured. Geometric measurements shall
+  be refused.
+  *Acceptance:* the figures equal a per-object double-precision reference and
+  are the same at different tile sizes; an object larger than the declared size
+  is skipped and counted; objects imported from a label mask are measured in a
+  stain plane (`tests/algorithm/test_measure_intensity.cpp`,
+  `tests/workspace/test_measure_stage.cpp`).
+
+  > **Limit: the declared size must cover the largest object.** An object with
+  > parts farther apart than the declared size, or whose pixels at the edge of
+  > the visible area lie under another object with a smaller identifier, is
+  > measured over the pixels that are visible and is not counted as truncated,
+  > because the raster of the layer does not show that it continues. Its figures
+  > then describe a part of the object. When a later operation of the same chain
+  > has a halo, two tiles can find different figures for such an object, and the
+  > stage fails instead of storing either. The design asked for every oversize
+  > object to be skipped (§6.6 there); the operation has no access to the
+  > object's geometry, so it cannot detect these cases.
+
 ## 9. Results, storage and interoperability
 
 Objects are held in a persistent store and read through streaming queries. No
@@ -1000,6 +1089,42 @@ objects of a stage at once.
   *Acceptance:* importing a QuPath annotation classified `my-weird-class` fails
   under strict with the label named, and under permissive adds it as
   workspace-local, marked as import-registered.
+
+- **UR-RES-20 (Must)** — The import of a GeoJSON file (UR-RES-8) shall be
+  available **as a stage**: it writes one layer, depends on nothing in the
+  workspace, is recorded, re-run, cancelled and discarded as any other stage is,
+  and can be read by later stages. The label policy (UR-RES-19) is the stage's
+  own, strict unless declared otherwise. A file that is missing or cannot be
+  opened shall be refused before the objects of an earlier import are discarded.
+  The numbers of objects imported, labels registered and features skipped shall
+  be recorded with the stage.
+  *Acceptance:* the imported objects land in the layer as the stage's; a re-run
+  replaces them; an unknown label fails a strict stage with the stage, the file
+  and the label named, and is registered by a permissive one; a cancelled or
+  failed import leaves no object; a missing file leaves the stage's status and
+  its earlier objects as they were (`tests/workspace/test_import_stage.cpp`).
+
+  > A label a permissive import registered stays in the vocabulary when the
+  > import then fails or is cancelled. The provenance the file itself carries is
+  > not stored; the stage's record names the path.
+
+- **UR-RES-21 (Must)** — The import of a **label mask**, an image whose pixel
+  values identify regions with 0 as background, shall be available as a stage on
+  the terms of UR-RES-20. Each connected region of one value becomes one object,
+  whatever the tile size, carrying that value as a measurement, and carrying a
+  class label where the stage maps the value to one. The mask shall have one
+  channel of integers and exactly the size of one level of the slide; any other
+  mask shall be refused before anything is written. The import shall decode no
+  pixel of the slide.
+  *Acceptance:* the regions of masks of 8, 16 and 32 bits become objects with
+  their values; a region across several tiles is one object, identical at two
+  tile sizes; mapped values carry their label and others none; a mask that fits
+  no level is refused naming the levels' sizes; a mask at level 1 gives objects
+  in level-0 coordinates (`tests/workspace/test_import_stage.cpp`).
+
+  > **Limit: sample types.** SlideIO opens no TIFF of `UInt32` or 64-bit
+  > integers, so such a mask is refused. `Byte`, `Int8`, `UInt16`, `Int16` and
+  > `Int32` masks work.
 
 ## 9a. Observation
 
@@ -1225,6 +1350,22 @@ will contain.
   reference object count leaves every semantic layer complete and queryable, and
   the workspace reports that layer as dropped rather than as never run.
 
+- **UR-STG-13 (Must)** — A stage shall be able to **declare an imported file in
+  place of a pipeline**: the kind of file, its path, the label policy and, for a
+  label mask, the labels its values map to. Such a stage writes exactly one layer
+  and has no pipeline, no input from the workspace, no written raster and no
+  restriction. The declaration is part of the stage's record, so another path is
+  a changed stage and marks it and its dependents stale. A pipeline file shall
+  carry such a stage, and a run shall be able to replace the path for one stage,
+  so that one file serves many slides.
+  *Acceptance:* the record round-trips and is legible from the store alone; a
+  declaration that mixes an import with any of the above is refused naming the
+  stage; redeclaring with another path marks the stage stale; a slide run imports
+  from the file's path or from the path given for the run, and refuses a path for
+  a stage that imports nothing before it creates or declares anything
+  (`tests/workspace/test_stage_registry.cpp`,
+  `tests/run/test_pipeline_file.cpp`, `tests/run/test_slide_run.cpp`).
+
 ## 11. Execution and resources
 
 - **UR-EXE-1 (Must)** — The library shall offer two execution modes:
@@ -1322,6 +1463,11 @@ will contain.
   completed by this library version or later; a stage completed before the
   migration to format version 3 has no counters. A failed or cancelled one has
   the empty object, and a stage set running again has none.
+  The counters are integers under the keys `objectsWritten`, `edgesAsserted`,
+  `derivedEdges`, `truncatedObjects`, `droppedPixels`, `removedObjects`,
+  `keptWholeObjects`, `oversizeObjects`, `objectsImported`, `labelsRegistered`
+  and `featuresSkipped`; the last three are 0 for a stage with a pipeline. A
+  stage completed before the import counters existed keeps the first eight.
   `Cancelled` behaves as `Failed` for dependents and for re-running. Status,
   outcome and counters are part of the store format (version 3), and a writable
   open of an older store migrates it.
@@ -1518,7 +1664,7 @@ that they are added, if ever, by decision rather than by drift.
 |---|---|
 | **Tile-level checkpointing within a stage** | Deferred, but the format and execution model must accommodate it without a breaking change (UR-STG-7). |
 | **Tiling / dataset generation for ML** | Valuable, but a distinct concern with its own requirements. Revisit after the core is stable. |
-| **ML model inference** (ONNX, OpenVINO, libtorch) | Large dependency surface, and would raise EU AI Act considerations for any downstream clinical integrator. |
+| **ML model inference** (ONNX, OpenVINO, libtorch) | Large dependency surface, and would raise EU AI Act considerations for any downstream clinical integrator. The result of external inference enters through the import of a label mask (UR-RES-21) or of GeoJSON (UR-RES-20). |
 | **Distributed or multi-machine execution** | Single-machine scale is sufficient for the stated targets; the workspace format should not preclude it. |
 | **Concurrent writers to one workspace** | One writer at a time. Concurrent *readers* alongside a writer are **required** — see UR-OBS-1. |
 | **Image viewing or GUI** | Belongs in `slideio-view` or QuPath. |
@@ -1592,7 +1738,7 @@ issued keeps its number here as a gap and appears in the table below — questio
 | Conditions on question 3's closure | The direction holds **only if** three things are done, and the closure should be reopened if any is refused. **(1)** The scene-source plan lands in SlideIO. **Delivered**: merged as SlideIO PR #86 on 2026-10-17. **(2)** `CVScene::initializeSceneBlock` is fixed upstream: it sizes a block from channel **0**'s type regardless of which channels were asked for, so a mixed-type scene silently returns a mis-sized block, and for a source-backed scene that is a buffer overrun rather than a wrong answer. **Partly met in the same PR**: a block is now typed by the first channel requested (`CVScene::blockDataType`), for every driver, so a same-type request on a channel other than 0 is correct. A request mixing types is rejected only by the computed-scene adapter; every other driver still returns a block typed by the first channel. **Open**: filed as SlideIO #90. **(3)** `makeTransformationCopy`'s undiagnosed downcast is fixed: a public abstract class whose misuse is silent undefined behaviour must either reject unknown subclasses or stop being public. **Open**: filed as SlideIO #89. **Amended in 0.12:** the closure stands while (2) and (3) are open, and is reopened only if either fix is refused. Neither gap reaches `slideio-processor`: computed scenes already reject mixed-type requests, and the library never subclasses `Transformation`. |
 | OME-TIFF and mixed channel types (was question 16) | **Not accepted.** One OME-XML `Pixels` element states one type for every channel it holds, so `convertScene` raises `slideio::RuntimeError` for an OME-TIFF channel range of mixed types (SlideIO PR #86; before it, such a file was written and its metadata contradicted its pixels). A computed scene with mixed output types exports to OME-TIFF one same-type channel range per file through `ConverterParameters::setChannelRange`. SVS is stricter: it checks every channel of the scene and ignores the channel range, so a mixed-type scene cannot be exported to SVS at all. UR-IMG-9 is unaffected: it constrains what the library carries, not what one file format can hold. |
 | Mixed channel types are read one channel per call | Not a loss, and worth recording because it looks like one. `cv::Mat` carries one depth for all its channels, so no single `readBlock` can deliver a block spanning `Byte` and `Float32` — a restriction of every SlideIO scene, not of computed ones. Each channel reads back losslessly on its own call, `SceneMetadata::channelDataTypes` declares the mix so a consumer can group its requests, and `core::BlockView` is planar with a `DataType` per plane for exactly this reason (SDS 01 §1.8, SDS 05). |
-| The v1 algorithm catalog (was question 7) | **Amended 2026-12-11 (0.24):** thirty operations; UR-SEG-12 is answered by `segment.expand_cells`, which grows each nucleus of a layer into a cell by a radius, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.23):** twenty-nine operations; UR-SEG-11 is answered by `segment.refine_objects`, which revisits query-selected objects and replaces each by what a chain segments inside it, and `pixel.distance_weight`, the surface that chain's watershed floods, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-06 (0.21):** twenty-seven operations; UR-SEG-9 is answered by `segment.multiresolution`, partition-seeded Baatz & Schäpe region merging, so the two columns of SDS `06-algorithm.md` §6.10 exhaust each other again and the closure is a derivation once more, not only a decision. **Amended 2026-12-03 (0.19):** twenty-six operations; UR-PIX-5 now covers multi-class Otsu and percentile thresholding, and `pixel.threshold_multi_otsu` and `pixel.threshold_percentile` were added, histogram thresholds like `pixel.threshold_otsu` that take the cut-off from the slide's own histogram. **Amended 2026-11-26 (0.16):** twenty-four operations; UR-PIX-9 added `pixel.remove_large_objects`, which drops stained areas too large to be nuclei before `segment.watershed`. **Amended 2026-11-25 (0.14):** twenty-three operations; UR-PIX-7 and UR-PIX-8 added `pixel.distance_transform` and `pixel.fill_holes`, which `segment.watershed` and the mask-cleaning pipelines need. The counts and the requirement ranges in the older entries below are as they stood then. **Amended 2026-11-19 (0.13):** twenty-one operations; `measure.object_measurements` was withdrawn because the segmenters measure their own objects, and UR-SEG-5 now maps to their measurement selection; see SDS `06-algorithm.md` §6.10. As first resolved: closed at twenty-two operations, enumerated with arity and halo in SDS `06-algorithm.md` §6.10. The list is UR-PIX-1..6, UR-IMG-13 and UR-SEG-1..7 exhausted rather than a selection from them — every entry answers a Must or Should, and every Must and Should has an entry or a framework mechanism. Ten filter and morphology operations received catalog names for the first time, which is durable contract because a stage records the name and replays it (UR-STG-4). **Amended in 0.11:** UR-SEG-9 was added after this resolution was taken, and v1 ships no operation for it, so the two columns no longer exhaust each other. The catalog remains closed at twenty-two; what changed is that the closure is now a decision rather than a derivation, and SDS 06 §6.10 records it as such. |
+| The v1 algorithm catalog (was question 7) | **Amended 2026-12-27 (0.26):** thirty-four operations; UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 are answered by `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, and UR-SEG-13 by two parameters of `segment.contours`, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.24):** thirty operations; UR-SEG-12 is answered by `segment.expand_cells`, which grows each nucleus of a layer into a cell by a radius, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.23):** twenty-nine operations; UR-SEG-11 is answered by `segment.refine_objects`, which revisits query-selected objects and replaces each by what a chain segments inside it, and `pixel.distance_weight`, the surface that chain's watershed floods, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-06 (0.21):** twenty-seven operations; UR-SEG-9 is answered by `segment.multiresolution`, partition-seeded Baatz & Schäpe region merging, so the two columns of SDS `06-algorithm.md` §6.10 exhaust each other again and the closure is a derivation once more, not only a decision. **Amended 2026-12-03 (0.19):** twenty-six operations; UR-PIX-5 now covers multi-class Otsu and percentile thresholding, and `pixel.threshold_multi_otsu` and `pixel.threshold_percentile` were added, histogram thresholds like `pixel.threshold_otsu` that take the cut-off from the slide's own histogram. **Amended 2026-11-26 (0.16):** twenty-four operations; UR-PIX-9 added `pixel.remove_large_objects`, which drops stained areas too large to be nuclei before `segment.watershed`. **Amended 2026-11-25 (0.14):** twenty-three operations; UR-PIX-7 and UR-PIX-8 added `pixel.distance_transform` and `pixel.fill_holes`, which `segment.watershed` and the mask-cleaning pipelines need. The counts and the requirement ranges in the older entries below are as they stood then. **Amended 2026-11-19 (0.13):** twenty-one operations; `measure.object_measurements` was withdrawn because the segmenters measure their own objects, and UR-SEG-5 now maps to their measurement selection; see SDS `06-algorithm.md` §6.10. As first resolved: closed at twenty-two operations, enumerated with arity and halo in SDS `06-algorithm.md` §6.10. The list is UR-PIX-1..6, UR-IMG-13 and UR-SEG-1..7 exhausted rather than a selection from them — every entry answers a Must or Should, and every Must and Should has an entry or a framework mechanism. Ten filter and morphology operations received catalog names for the first time, which is durable contract because a stage records the name and replays it (UR-STG-4). **Amended in 0.11:** UR-SEG-9 was added after this resolution was taken, and v1 ships no operation for it, so the two columns no longer exhaust each other. The catalog remains closed at twenty-two; what changed is that the closure is now a decision rather than a derivation, and SDS 06 §6.10 records it as such. |
 | Watershed in v1 (was question 7) | **Marker-controlled watershed is in v1**; unseeded watershed is not. The earlier exclusion rested on basin reach being unbounded, which is true only of the unseeded variant. With markers, a basin grows until it meets a neighbour, so reach is bounded by marker spacing (~28 px for nuclei at 0.25 µm/px) rather than by component size — a clump inside a fifty-tile sheet is still a local decision. `maximumMarkerSpacingPx` derives the halo and is enforced: a pixel further than that from any marker in context throws, which keeps UR-QA-2 exact rather than letting the result depend on tile position. Unseeded watershed stays out, and not as a deferral — it needs a post-merge pass the design does not have. |
 | Multi-resolution coarse-to-fine (arising from question 7) | A supported pattern, not a user-assembled workaround. A coarse stage runs at a level where the whole slide fits (10⁸ px at level 3–4) and writes regions; a fine stage binds those regions as an auxiliary **raster** — pixels, not a go/no-go mask — and segments detail the coarse level could not resolve. New `core::TileRasterSource` and `makeLayerRasterSource`, `Pipeline::auxiliaryRaster`, `OperationContext::auxiliary`, `StageDefinition::readsLayerAsRaster`. Per-tile and lazy, like the restriction mask it sits beside. The two halves are correct for different reasons — the coarse because the slide fits, the fine because marker flooding is local — and neither inherits the other's argument. Topology is fixed by the coarse pass: refinement moves boundaries, never adds or removes them. |
 | Persisted rasters have no parent requirement | Open action. UR-RES-7 requires label and probability maps be *obtainable* as a multi-resolution raster — a lazy scene or a pyramidal TIFF — and the design satisfies it. It does not require them to be **stored as stage products**, with attribution, discard-on-re-run and derived staleness, which is what SDS §3.8 adds. The capability exists because products without a contour — a distance transform, a probability surface, a background estimate — cannot be expressed as objects and so had no way to cross a stage boundary at all. Two consequences need requirement-level decisions rather than design ones: **UR-STG-9's archivable unit changes** from one `.store` file to the workspace directory, and **there is no disk budget anywhere** to bound what rasters may consume, against UR-EXE-2's memory ceiling. |

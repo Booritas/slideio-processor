@@ -117,7 +117,7 @@ therefore spatial scan order, which an observing viewer gets for free.
 | `pipeline` | core, config | **OpenCV**, behind a backend adapter |
 | `storage` | core, config | **SQLite** with R\*Tree |
 | `algorithm` | core, config, pipeline | **OpenCV**, privately, for its kernels |
-| `workspace` | core, config, pipeline, storage | — |
+| `workspace` | core, config, pipeline, storage, masks | **SlideIO**'s library: it opens the slide, and a label mask to import. `masks` gives it the scene-backed raster source of that import |
 | `reporting` | core, config, storage | Parquet writer (deferred). Rasters go through `storage`'s lossless TIFF writer |
 | `masks` | core, config, storage, reporting | **SlideIO**'s library: `slideio::makeScene` and scene reads |
 | `run` | core, config, pipeline, storage, reporting, workspace, masks | — (the pipeline file and, with SlideRun, the whole-slide run; never `algorithm`) |
@@ -508,6 +508,7 @@ SlideIO — never on `pipeline`, `algorithm` or `workspace`.
 |---|---|---|
 | `rasteriseLabels` | A lazy label-mask scene over a region, readable at any resolution. | UR-RES-7 |
 | `MaskWriter` | A label mask or processing map, as a SlideIO scene (`rasteriseLabels`' or a lazy pipeline scene), to a lossless OME-TIFF, through `RasterTiffWriter`. Whole-slide image conversion stays with slideio-converter. | UR-RES-7 |
+| `makeSceneRasterSource` | One channel of an image file as a bindable raster, which `workspace` reads to import a label mask. | UR-RES-21 |
 
 ### 6.9 `run`
 

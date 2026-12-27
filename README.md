@@ -117,8 +117,14 @@ The project builds two shared libraries:
   scene) and the `algorithm` module (the operation catalog and its registry:
   so far the fixed, Otsu, multi-class Otsu, percentile and adaptive thresholds, type conversion, colour
   conversion, stain deconvolution, the Gaussian, median, Sobel, Scharr,
-  Laplacian, Canny and bilateral filters, and erode, dilate, open and close,
-  registered when the library loads), with `workspace` to join it later. It
+  Laplacian, Canny and bilateral filters, erode, dilate, open and close,
+  arithmetic on planes (`pixel.math`), rescaling against a whole-slide range
+  (`pixel.rescale`), a bound raster as the chain's planes
+  (`pixel.from_auxiliary`), contours of a label raster (`segment.contours`, whose
+  `valueMode` keeps touching values apart or joins them and whose
+  `valueMeasurement` stores each region's value), and intensity measured under
+  the objects of another layer (`measure.intensity`), registered when the library
+  loads), with `workspace` to join it later. It
   links `slideio-processor-data` and
   `slideio::slideio` **publicly**, because its public headers name their types
   (`slideio::Scene` among them), and `opencv_core` and `opencv_imgproc`
@@ -135,6 +141,11 @@ library and SlideIO with it.
 For tools that read the library rather than its headers, `OperationCatalog::describe`
 writes an operation and the JSON Schema of its parameters as JSON, and
 `describeWorkspace` writes what a workspace holds and the state of its stages.
+
+A stage can import a file instead of running a pipeline:
+`StageDefinition::importsFile` declares a GeoJSON file or a label mask whose
+objects fill the stage's layer. A pipeline file carries such stages, and
+`SlideRun::importPath` names each slide's own file at run time.
 
 ## Data library only
 

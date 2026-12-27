@@ -148,7 +148,7 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
   regions touching across a seam stay apart. The segmenters measure at most
   three channels besides the one they segment. The catalog closes at
   twenty-four operations (it grew by two in requirements 0.14: the distance
-  transform and hole filling; it has since grown to thirty, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
+  transform and hole filling; it has since grown to thirty-four, `06-algorithm.md` 6.10). Segmenters measure the scene's samples
   (`OperationContext::sourceInput()`), not planes earlier steps transformed.
   **Delivered** as PR #15 (merged 2026-11-19).
 - **Plan C review follow-up** — the PR #15 review findings deferred to one PR
@@ -578,7 +578,10 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
     one nucleus (SDS 06 §6.10).
 - [Phase 0 foundations for an agent-driven server](superpowers/specs/2026-12-26-phase0-mcp-foundations-design.md)
   — a cancelled stage is recorded as such, operations and workspaces describe
-  themselves as JSON (UR-EXE-10, UR-ALG-9, UR-API-8).
+  themselves as JSON (UR-EXE-10, UR-ALG-9, UR-API-8); arithmetic on planes,
+  imports as stages and intensity measured under another layer's objects
+  (UR-PIX-10 to UR-PIX-12, UR-SEG-13, UR-SEG-14, UR-RES-20, UR-RES-21,
+  UR-STG-13).
   - **Resolved (cancellation outcome): a cancelled stage was recorded as
     failed, and the store did not say how a run ended.** **Effect on stored
     workspaces (QA/regulatory):** store format version 3. A version 2 store, and
@@ -592,6 +595,27 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
     it at its version, and reports an empty outcome and no counters. Archive a
     copy of an older store before opening it writable if it must stay readable
     by an older release.
+  - **Resolved (imports as stages): an import had no stage definition, so it
+    could not be declared, replayed or carried by a pipeline file.** **Effect on
+    stored workspaces (QA/regulatory):** stage record version 2. A stage that
+    imports a file is recorded with `stageRecordVersion` 2, a null `pipeline` and
+    an `import` member that names the kind, the path, the label policy and the
+    label values. Every other stage is still recorded as version 1, unchanged.
+    This library reads both versions. The store format stays version 3 and
+    nothing is migrated. A library that reads only version 1 opens such a store,
+    but keeps the import stage by name only and cannot run it; it refuses a
+    pipeline file that holds one. The counters of a stage completed by this
+    library have three more keys, `objectsImported`, `labelsRegistered` and
+    `featuresSkipped`; counters already stored keep their eight.
+  - **Known limit: label masks of `UInt32` or 64-bit integers.** SlideIO opens no
+    TIFF of those types, so the import refuses such a mask. Reading `UInt32`
+    needs a change in SlideIO.
+  - **Known limit: `measure.intensity` and the declared object size.** An object
+    with parts farther apart than `maximumObjectSizePx`, or whose pixels at the
+    halo's side lie under an object with a smaller id, is measured over the
+    visible pixels and not counted truncated (SDS 06 §6.8).
+  - **Follow-up: provenance of an imported file.** The stage records the path and
+    the counts. The provenance a GeoJSON file carries is not stored.
 - [Label rasters as geometry](superpowers/specs/2026-10-11-label-raster-geometry.md)
   — whether objects should be stored as an id-filled raster in HDF5 instead of
   polygons. Yes as a persisted companion to the object table: the anchor raster

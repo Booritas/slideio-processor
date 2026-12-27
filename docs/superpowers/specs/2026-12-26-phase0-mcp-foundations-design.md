@@ -513,6 +513,15 @@ calls:
 - `segment.contours`' current behaviour is `Distinct`; it stays the default (6.5).
 - The bindings checkout is named in §7.
 - `targetLayer` is optional with default `""`; a parameter whose fallback depends on another parameter is declared without a default (6.1).
+- `measure.intensity` as delivered (6.6): it reads the layer through the existing
+  `ObjectAnchor` raster, where overlapping pixels go to the object with the smallest
+  id. The halo is `maximumObjectSizePx` + 1 pixels, since an anchor may lie one pixel
+  beyond its object. An oversize object is skipped and counted only when its visible
+  pixels reach the halo's side. One with parts farther apart, or hidden there under
+  a smaller id, is measured over its visible pixels, because the operation cannot see
+  the object's bounding box. SDS 06 §6.8 and UR-SEG-14 state the limit.
+- An imported GeoJSON file's own provenance is not stored, only the path and the
+  counts (6.5); a follow-up.
 
 Two questions were the user's, decided with the approval (2026-12-26): import
 stages may appear in a pipeline file and in `SlideRun`, with a per-run path override

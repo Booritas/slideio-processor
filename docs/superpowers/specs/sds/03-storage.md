@@ -69,6 +69,7 @@ enum class OpenMode : int32_t {
 enum class LayerKind     : int32_t { Semantic, Primitive };
 enum class LabelOrigin   : int32_t { Standard, WorkspaceLocal, ImportRegistered };
 enum class ImportPolicy  : int32_t { Strict, Permissive };
+enum class ImportKind    : int32_t { GeoJson, LabelMask };   // an import stage's file (04 4.2)
 enum class StageStatus   : int32_t { Pending, Running, Complete, Failed, Cancelled };
 
 enum class EventKind : int32_t {
@@ -502,7 +503,10 @@ the label id, in the same transaction. A null or empty name throws
 is what lets a label added after the `nuclei` stage completed be applied by a
 later stage with the existing nuclei unchanged (UR-RES-18).
 
-`ImportPolicy` governs GeoJSON import only (3.11). It defaults to `Strict`,
+The stored `ImportPolicy` governs GeoJSON import only (3.11). An import stage has
+a policy of its own: the runner stores it here for the length of a GeoJSON import
+and then restores the previous one, and a label-mask import neither reads nor
+changes the stored one (`04-workspace.md` 4.4). It defaults to `Strict`,
 persists in `meta`, and is read from the store on every call, so a change made
 through another handle is seen. Both the policy in force and its outcome are
 recoverable from the store, per UR-RES-19.

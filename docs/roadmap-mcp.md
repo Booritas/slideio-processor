@@ -57,7 +57,7 @@ how the item stays exact under tiling, since every operation here must
 ### Phase 0: framework prerequisites for an agent-driven server
 
 Designed in `docs/superpowers/specs/2026-12-26-phase0-mcp-foundations-design.md`
-(approved 2026-12-26). Items 0.1 to 0.3 are done in the library; their Python
+(approved 2026-12-26). Items 0.1 to 0.6 are done in the library; their Python
 bindings are separate work.
 
 | # | Item | Why | Tiling | Size |
@@ -65,9 +65,9 @@ bindings are separate work.
 | 0.1 | *Done (library).* **Operation catalog as JSON Schema.** Each operation's metadata and its parameters as JSON Schema, with types, defaults, ranges, enumerations and units; measurement kinds appear only as the declaration of the `measurements` parameter. Emitted from the registry. | Tool descriptions are generated from it; an agent cannot use what it cannot read. | n/a | S–M |
 | 0.2 | *Done (library).* **Workspace summary.** Layers, stages and their state, object counts, measurement names, pixel size, rasters, provenance of each stage, as JSON. | The agent orients itself before asking questions. | n/a | S |
 | 0.3 | *Done (library).* **Cancellation of a running stage** with the stage left in a known state. | MCP calls time out; an agent abandons runs. | n/a | M |
-| 0.4 | **Image math and rescale.** Add, subtract, multiply, divide, min, max, invert, log, clip between planes; rescale against whole-slide statistics via a reduction. Verify an operation can read a raster stored by an earlier stage as a second input. | CellProfiler ImageMath and RescaleIntensity; several later items compose two images. | Per pixel; statistics by reduction. | M |
-| 0.5 | **Import of external objects** from GeoJSON or a label mask into a layer. | ML results and annotations become first-class store objects. | n/a | M |
-| 0.6 | **Measure-only stage** over an existing layer: intensity, shape, compartments on any image. | Imported objects get the same measurements as native ones. | Per object with halo. | M |
+| 0.4 | *Done (library).* **Image math and rescale.** `pixel.math`: add, subtract, multiply, divide, minimum and maximum with a constant, a plane or a bound raster; invert, log, exp, abs, clip and scale. `pixel.rescale`: against the whole-slide minimum and maximum, whole-slide percentiles or a given range. `pixel.from_auxiliary`: a raster stored by an earlier stage as the chain's planes. | CellProfiler ImageMath and RescaleIntensity; several later items compose two images. | Per pixel; statistics by reduction. | M |
+| 0.5 | *Done (library).* **Import of external objects** from GeoJSON or a label mask into a layer, as a stage; a pipeline file carries it and a run can name another file. | ML results and annotations become first-class store objects. | n/a | M |
+| 0.6 | *Done (library).* **Measure-only stage** over an existing layer: `measure.intensity` measures intensity in any plane a chain computes. Shape and compartments of an existing layer are not part of it. | Imported objects get the same measurements as native ones. | Per object with halo. | M |
 
 ### Phase 1: core quantification (IHC and fluorescence scoring)
 

@@ -1,6 +1,6 @@
 # SDS 04 — `workspace`
 
-**Module:** `workspace` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `pipeline`, `storage`
+**Module:** `workspace` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `pipeline`, `storage`, `masks` (the raster source of a label-mask import, 4.4)
 
 Stage semantics: declaration, execution, re-run, staleness, layer lifecycle.
 Holds no schema of its own — everything durable goes through `storage`.
@@ -346,6 +346,16 @@ public:
     /// Implies `readsLayer` for that layer.
     StageDefinition& restrictToLayer(LayerId);
 
+    /// Makes this an import stage: its objects come from a file, not from a
+    /// pipeline. Exclusive with `pipeline` and every input, checked by
+    /// `StageRegistry::declare`. A later call replaces the kind and the path.
+    StageDefinition& importsFile(ImportKind, const char* path);
+    /// How the import treats labels the vocabulary lacks. Default Strict.
+    StageDefinition& importPolicy(ImportPolicy);
+    /// LabelMask only: objects of this pixel value get this label. Callable
+    /// more than once; the same value twice keeps the last label.
+    StageDefinition& labelValue(int64_t value, const char* label);
+
     const char* name() const noexcept;
 
     const PipelineSpec& pipeline() const noexcept;
@@ -370,11 +380,19 @@ public:
     const char* explicitDependencyAt(int32_t index) const;
     bool    hasLayerRestriction() const noexcept;
     LayerId layerRestriction() const noexcept;
+
+    bool         hasImport() const noexcept;
+    ImportKind   importKind() const;            // throws without an import
+    const char*  importPath() const;            // throws without an import
+    ImportPolicy importPolicyValue() const noexcept;
+    int32_t      labelValueCount() const noexcept;
+    int64_t      labelValueAt(int32_t index) const;    // ascending values
+    const char*  labelNameAt(int32_t index) const;
 };
 ```
 
 **Thread-safety:** ThreadConfined. **Requirements:** UR-STG-2, UR-STG-3,
-UR-STG-4, UR-STG-10, UR-IMG-5, UR-SEG-11.
+UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20, UR-SEG-11.
 
 **A stage is a `PipelineSpec` plus the things only a workspace can supply.**
 An earlier draft gave `StageDefinition` its own builder — `operation`,
@@ -449,6 +467,18 @@ annotator among the layer's writers and fold its analysis level into the
 layer's stated precision, and `StageRunner`'s re-run path would call
 `discardStage` on a stage that wrote no objects there — deleting, at best,
 nothing it owned. An annotator is a reader that leaves a note.
+
+**An import stage has a file in place of a pipeline (UR-STG-13).**
+`importsFile` names the kind, `ImportKind::GeoJson` or `ImportKind::LabelMask`,
+and the path, which is copied as given and not opened. `declare` refuses, with an
+`InvalidArgumentError` naming the stage, an import stage that has a pipeline, does
+not write exactly one layer, writes a raster, reads or annotates a layer, binds a
+raster input, is restricted to a layer, has an empty path, or maps label values
+on a GeoJSON import. The path is part of the declaration, so another path is a
+changed stage and goes stale with its dependents (4.3). The content of the file
+is not: a file that changes under the same path does not make the stage stale. A
+later stage reads the imported layer as it reads any other, and depends on the
+import stage through it.
 
 **Dependencies are declared as data, not as stage names.** An earlier draft had
 `dependsOn("background")` alongside `restrictToLayer(tissue)` — the same fact
@@ -536,12 +566,37 @@ workspace-level fields around it:
 only the explicit `readsLayer` calls: the reads that `annotatesLayer`,
 `restrictToLayer` and `readsLayersAsRaster` imply are derived again when the
 record is loaded, so a restriction alone yields `"readsLayers": []`. A
-`stageRecordVersion` other than 1, a malformed record or a name the store does
+`stageRecordVersion` other than 1 or 2, a malformed record or a name the store does
 not hold is an `InvalidArgumentError` on load. Two definitions declare the same
-stage when their names, pipelines (`PipelineSpec::equals`) and every declaration
+stage when their names, pipelines (`PipelineSpec::equals`), imports and every declaration
 list and optional are equal, each list compared without regard to order; that
 comparison, not the record's text, is what decides whether a redeclaration is a
 reconfiguration, so formatting and ordering never mark a stage stale.
+
+**The `import` member: record version 2.** An import stage, and only one, is
+recorded with `stageRecordVersion` 2. Its `pipeline` is `null` and an `import`
+object follows it:
+
+```json
+{ "stageRecordVersion": 2,
+  "stage": "external_nuclei",
+  "readsLayers": [],
+  "writesLayers": ["nuclei"],
+  …
+  "pipeline": null,
+  "import": { "kind": "LabelMask", "path": "D:/masks/nuclei.tif",
+              "policy": "Strict",
+              "labelValues": { "1": "tumour", "2": "stroma" } } }
+```
+
+`kind` is `"GeoJson"` or `"LabelMask"`, `policy` is `"Strict"` or
+`"Permissive"`, and `labelValues` maps the decimal pixel value to its label in
+ascending numeric order, empty when nothing is mapped. All four members are
+always written. Every stage with a pipeline is still recorded as version 1, byte
+for byte as before, so no stored record changes. The reader accepts both
+versions. It refuses, with an `InvalidArgumentError` naming the member, a version 2 record without a
+well-formed `import`. A library that knows only version 1 keeps such a stage by
+name only, unreadable and never runnable (4.3).
 
 **The `query` key.** A `readsLayersAsRaster` entry written for a binding
 declared with a query carries `"query"`, an object holding only the filters
@@ -1022,12 +1077,15 @@ public:
     int64_t removedObjects() const noexcept;   // what a refinement counted (SDS 05, 5.5)
     int64_t keptWholeObjects() const noexcept;
     int64_t oversizeObjects() const noexcept;
+    int64_t objectsImported() const noexcept;    // an import stage's; else 0
+    int64_t labelsRegistered() const noexcept;
+    int64_t featuresSkipped() const noexcept;
 };
 ```
 
 **Thread-safety:** ThreadConfined; one runner at a time per workspace.
 **Requirements:** UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1,
-UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-SEG-11.
+UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11.
 
 `run()` binds the definition's layer restriction to a mask source, constructs
 a `Pipeline` from the definition's `PipelineSpec`, binds the stage's declared
@@ -1257,10 +1315,12 @@ when the original carries one. The stage is left as it was: no status change,
 no discard, no stale marking. The runner keeps no copy of the resolution, so
 the two cannot disagree.
 
-**Annotation targets are not checked here yet.** No operation in the catalog
-names an annotation target layer today, and `storage` refuses an undeclared
-layer at emit, which is where the invariant lives. The runner check arrives with
-the first operation that takes such a parameter.
+**Annotation targets are not checked here.** `measure.intensity`
+(`06-algorithm.md` 6.8) asserts on the objects of the layer its raster was bound
+from, and has no parameter that names a layer. A stage that uses it declares that
+layer with `annotatesLayer` as well as `readsLayerAsRaster`; the declaration is
+what records which stages annotated a layer, and nothing verifies at run time that
+it was made.
 
 **The mask source outlives the run.** `makeLayerMaskSource` borrows the object
 store, and the `Pipeline` borrows the mask source, so the runner holds it in
@@ -1353,6 +1413,8 @@ message, in six cases, checked in this order:
    among others): the `cause` is the original error, the pipeline's naming the
    operation and the layer, and `ErrorContext.operationName` is copied when the
    original carries it (`validate()` sets it on every refusal of one operation).
+   For an import stage this case is the check of its file ("Import stages" below):
+   a file that is missing or cannot be opened, or an unusable label mask.
 
 An error of the reads the gate makes (the stage's status, its record, its
 dependencies, on a closed workspace say) is raised the same way, as a
@@ -1367,7 +1429,8 @@ fails fast instead of interleaving two runs' writers. The slot is taken before
 the dependency check, so a re-run of a dependency cannot slip in between the
 check and this run. Every refusal leaves the stage exactly as it was: no
 status change, no discard, no stale marking. The messages name the stage, the
-dependency and the operation; the runner adds no slide path to any message,
+dependency and the operation, and for an import stage its file; the runner adds
+no slide path to any message,
 and a `StageError` that wraps another error carries the original's text
 unchanged in its `cause` (UR-STG-10).
 
@@ -1533,6 +1596,86 @@ skip completed units. No schema is added for it now.
 Cancellation takes effect promptly, at the next tile boundary, and leaves the
 workspace in the state UR-STG-5 requires.
 
+### Import stages (UR-RES-20, UR-RES-21)
+
+A stage declared with `importsFile` (4.2) runs under the same gate, the same
+re-run preparation and the same recording of success, failure and cancellation as
+a tile stage. Only what stands between them differs.
+
+**The order of an import run.**
+
+1. The refusals of the gate, in their order. The last one checks the file. For
+   GeoJSON it opens the file and parses nothing; a directory is refused. For a
+   label mask it opens the image, checks it and builds and validates the pipeline
+   that traces it. A refusal is a `StageError` naming the stage and the path. It
+   changes nothing: the status stays as it was, and so do the objects of an
+   earlier import.
+2. The re-run preparation (above): dependents stale, `Running`, the discards. This
+   order, the file before the discards, is why a mistyped path never costs the
+   objects already imported.
+3. The import.
+4. The counters, `Complete` and the cleared stale flag.
+
+A failure or cancellation from step 2 on discards what the import stored and
+records `Failed` or `Cancelled`. Its message names the file. A GeoJSON file that
+opens but does not parse is found in step 3, so it fails the stage and the
+earlier objects are gone.
+
+**GeoJSON.** `GeoJsonImporter` (`03-storage.md` 3.11) reads the file into the
+written layer in place of a pipeline. The stage's policy is stored as the
+vocabulary's for the length of the import, only where the two differ, and the
+previous one is restored however the import ends. The layer records no analysis
+level, because imported geometry is at level 0.
+
+**Label mask.** Scene 0 of the file is read through SlideIO. The mask must have
+
+- one channel,
+- samples of an integer type of at most 32 bits, and
+- exactly the size of one level of the slide, which becomes the analysis level of
+  the run and of the layer. The refusal lists the levels' sizes. Nothing is
+  resampled.
+
+The runner binds the mask as the raster `mask` through `makeSceneRasterSource`
+(`masks`, `08-class-diagrams.md` D.8.1) and runs this pipeline over it, with the
+stage's written layer as target:
+
+```
+pixel.from_auxiliary { auxiliaryName: "mask", plane: 0, outputType: <the mask's> }
+segment.contours     { valueMode: "Distinct", valueMeasurement: "maskValue" }
+```
+
+The first operation reads no scene input, so no slide pixel is decoded
+(`05-pipeline.md` 5.5). Each 4-connected region of one non-zero value becomes one
+object, whatever the tile size, with the value as its measurement `maskValue`.
+After the objects are flushed the stage asserts the label of each `labelValue` on
+its own objects of that value. Objects of other values stay unlabelled. The labels
+are resolved before the mask is traced, so a label the policy refuses fails the
+stage early, whether or not the mask holds its value.
+
+SlideIO opens no TIFF of `UInt32` or 64-bit integers, so such a mask is refused as
+a file that cannot be opened. `Byte`, `Int8`, `UInt16`, `Int16` and `Int32` masks
+work. The runner's own refusal of 64-bit samples is for a driver that reports
+them.
+
+**What an import leaves behind.**
+
+- A label registered under `ImportPolicy::Permissive` stays in the vocabulary when
+  the run then fails or is cancelled. Labels are never removed, and another stage
+  may already use it.
+- A process that dies during a GeoJSON import leaves the stage's policy in force
+  as the store's, because the restore never ran. The next import stage sets and
+  restores its own; a caller who uses `GeoJsonImporter` directly should set the
+  policy.
+- The provenance record a GeoJSON file carries is not stored: it may describe
+  another slide. The store keeps the path, in the stage record, and the counts.
+  Keeping the file's provenance is a follow-up.
+
+**The dependency on `masks`.** `makeSceneRasterSource` is the one thing the
+workspace takes from `masks`. It is resolved inside the engine library, and
+`masks` does not depend on `workspace`, so there is no cycle. `segment.contours`
+and `pixel.from_auxiliary` are reached by name through the catalog, as every
+operation is, so the workspace still does not link `algorithm`.
+
 ### Outcome and counters (UR-EXE-10)
 
 The store keeps, beside each stage's status, how its last run ended
@@ -1548,8 +1691,15 @@ The store keeps, beside each stage's status, how its last run ended
 
 The counters of a `Complete` stage are one JSON object of integers with the keys
 `objectsWritten`, `edgesAsserted`, `derivedEdges`, `truncatedObjects`,
-`droppedPixels`, `removedObjects`, `keptWholeObjects` and `oversizeObjects`, in
-that order: the values of the runner's accessors. Recording a failure is best
+`droppedPixels`, `removedObjects`, `keptWholeObjects`, `oversizeObjects`,
+`objectsImported`, `labelsRegistered` and `featuresSkipped`, in that order: the
+values of the runner's accessors. The last three are 0 for a stage with a
+pipeline. For an import `objectsWritten` equals `objectsImported`;
+`labelsRegistered` counts the labels this run added to the vocabulary, so a re-run
+does not count them again; and `featuresSkipped` is the features GeoJSON's
+importer skipped for their geometry, or for a label mask `truncatedObjects`. A
+stage completed before the import counters existed has the first eight keys.
+Recording a failure is best
 effort, as above.
 
 `Cancelled` is treated exactly as `Failed` wherever a status is consulted. It is
