@@ -35,6 +35,7 @@
 #include <slideio/slideio/scene.hpp>
 
 #include <gtest/gtest.h>
+#include <tiffio.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -267,6 +268,31 @@ std::vector<std::vector<std::pair<int64_t, int64_t>>> ringsOf(const Polygon& pol
     return out;
 }
 
+// A one-strip 8-bit greyscale TIFF without a SamplesPerPixel tag, whose default is one
+// channel: 7 in the square [10, 20) x [10, 20), 0 elsewhere. writeTestMask sets the tag.
+void writeMaskWithoutSamplesPerPixel(const fs::path& file, int32_t width, int32_t height) {
+#ifdef _WIN32
+    std::unique_ptr<TIFF, decltype(&TIFFClose)> tif(TIFFOpenW(file.wstring().c_str(), "w"), &TIFFClose);
+#else
+    std::unique_ptr<TIFF, decltype(&TIFFClose)> tif(TIFFOpen(file.c_str(), "w"), &TIFFClose);
+#endif
+    ASSERT_NE(tif, nullptr);
+    TIFF* t = tif.get();
+    TIFFSetField(t, TIFFTAG_IMAGEWIDTH, static_cast<uint32_t>(width));
+    TIFFSetField(t, TIFFTAG_IMAGELENGTH, static_cast<uint32_t>(height));
+    TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, static_cast<uint16_t>(8));
+    TIFFSetField(t, TIFFTAG_PHOTOMETRIC, static_cast<uint16_t>(PHOTOMETRIC_MINISBLACK));
+    TIFFSetField(t, TIFFTAG_PLANARCONFIG, static_cast<uint16_t>(PLANARCONFIG_CONTIG));
+    TIFFSetField(t, TIFFTAG_COMPRESSION, static_cast<uint16_t>(COMPRESSION_NONE));
+    TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, static_cast<uint32_t>(height));
+    std::vector<uint8_t> pixels(static_cast<size_t>(width) * static_cast<size_t>(height), 0);
+    for (int32_t y = 10; y < 20; ++y) {
+        std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(y) * width + 10, 10, static_cast<uint8_t>(7));
+    }
+    const auto size = static_cast<tmsize_t>(pixels.size());
+    ASSERT_EQ(TIFFWriteEncodedStrip(t, 0, pixels.data(), size), size);
+}
+
 } // namespace
 
 TEST(ImportStage, GeoJsonLandsInTheLayerAsAStage) {
@@ -473,6 +499,18 @@ TEST(ImportStage, LabelMaskRegionsBecomeObjectsWithMaskValue) {
                      R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"objectsImported":3,)"
                      R"("labelsRegistered":0,"featuresSkipped":0})");
     }
+}
+
+TEST(ImportStage, MaskWithoutSamplesPerPixelTagImportsAsOneChannel) {
+    MaskFixture f;
+    writeMaskWithoutSamplesPerPixel(fs::u8path(f.mask), MaskFixture::kWidth, MaskFixture::kHeight);
+    const StageId id = f.declare({{7, "Tumor"}});
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    EXPECT_EQ(runner.objectsImported(), 1);
+    EXPECT_EQ(f.regions(), (std::vector<Region>{{10, 10, 10, 10, 7.0}}));
 }
 
 TEST(ImportStage, RegionSpanningThreeTilesIsOneObject) {

@@ -4,9 +4,14 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.26 (draft) |
+| **Version** | 0.27 (draft) |
 | **Date** | 2026-12-27 |
 | **Status** | For review |
+
+**Changes in 0.27** — **UR-RES-21 amended**, a TIFF without `SamplesPerPixel`
+is read as a one-channel label mask (SlideIO 7c8be4d). Design
+`superpowers/specs/2026-12-27-phase0-followups-design.md` §B1. No requirement
+was renumbered.
 
 **Changes in 0.26** — **UR-PIX-10, UR-PIX-11, UR-PIX-12, UR-SEG-13, UR-SEG-14,
 UR-RES-20, UR-RES-21 and UR-STG-13 added**, the second part of the foundations
@@ -1124,7 +1129,8 @@ objects of a stage at once.
 
   > **Limit: sample types.** SlideIO opens no TIFF of `UInt32` or 64-bit
   > integers, so such a mask is refused. `Byte`, `Int8`, `UInt16`, `Int16` and
-  > `Int32` masks work.
+  > `Int32` masks work. A TIFF that lacks the `SamplesPerPixel` tag is read as
+  > one channel, the TIFF default, from SlideIO 7c8be4d on.
 
 ## 9a. Observation
 
