@@ -41,6 +41,35 @@ int64_t mulSat(int64_t a, int64_t b) noexcept {
     return a > kInt64Max / b ? kInt64Max : a * b;
 }
 
+// Whether a `measurements` text (comma-separated MeasurementKind spellings) selects a kind measured
+// from the scene's samples. PlaneMean is not one: it measures the chain's plane. Spelled out here
+// because the kinds belong to the algorithm module, which this one does not depend on.
+bool selectsSceneIntensity(const char* measurements) {
+    const std::string list = "," + std::string(measurements) + ",";
+    for (const char* kind : {",IntensityMean,", ",IntensityStdDev,", ",IntensityMin,", ",IntensityMax,"}) {
+        if (list.find(kind) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A chain whose first operation reads no scene input leaves sourceInput() all zeros, so a later
+// operation measuring intensity from it would store zeros for a real channel.
+void checkNoSceneIntensity(const std::vector<OperationPtr>& operations) {
+    if (operations.empty() || operations.front()->readsSceneInput()) {
+        return;
+    }
+    for (size_t k = 1; k < operations.size(); ++k) {
+        const char* measurements = operations[k]->parameters().getString("measurements", nullptr);
+        if (measurements != nullptr && selectsSceneIntensity(measurements)) {
+            invalid(operations[k]->name(), "operation " + std::to_string(k + 1) + " '" + operations[k]->name() +
+                    "' measures intensity from the scene, but the first operation '" + operations.front()->name() +
+                    "' reads no scene input");
+        }
+    }
+}
+
 int64_t planeBytes(const std::vector<DataType>& types) {
     int64_t total = 0;
     for (DataType type : types) {
@@ -365,6 +394,7 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
         sourceTypes.push_back(channelTypes[static_cast<size_t>(c)]);
     }
     std::vector<std::vector<DataType>> planeTypes = walkTypes(operations, sourceTypes, channels);
+    checkNoSceneIntensity(operations);
 
     // (h) Target layers.
     std::vector<LayerId> targetLayers = resolveTargetLayers(operations, spec, *inputs.layers);

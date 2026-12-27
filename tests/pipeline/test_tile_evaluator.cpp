@@ -403,6 +403,48 @@ TEST(TileEvaluator, FirstOperationThatReadsNoSceneInputSkipsTheDecode) {
     EXPECT_EQ(source->readCount(), 4);
 }
 
+// test.no_scene, a threshold back to a Byte mask of ones, then a producer selecting `measurements`.
+PipelineSpec noSceneProducer(const std::string& measurements) {
+    OperationParameters threshold;
+    threshold.setDouble("level", 1.0);
+    OperationParameters components;
+    components.setString("measurements", measurements.c_str());
+    PipelineSpec spec;
+    spec.operation("test.no_scene", OperationParameters())
+        .operation("test.threshold", threshold)
+        .operation("test.components", components);
+    return spec;
+}
+
+TEST(TileEvaluator, ChainReadingNoSceneInputRefusesSceneIntensity) {
+    ts::registerTestOperations();
+    auto scene = ts::makeSyntheticScene({{128, 128, 0, 0}}, {slideio::DataType::DT_Byte}, texture);
+
+    for (const char* kind : {"IntensityMean", "IntensityStdDev", "IntensityMin", "IntensityMax"}) {
+        ts::CollectingObjectSink sink;
+        try {
+            Pipeline p(scene, config(64, 64), noSceneProducer(std::string("Area,") + kind));
+            p.bindLayer("objects", LayerId(7));
+            p.runInto(sink, nullptr, CancellationToken());
+            ADD_FAILURE() << kind << " was accepted";
+        } catch (const InvalidArgumentError& error) {
+            EXPECT_NE(std::string(error.what()).find(
+                          "operation 3 'test.components' measures intensity from the scene, but the first "
+                          "operation 'test.no_scene' reads no scene input"),
+                      std::string::npos)
+                << error.what();
+        }
+        EXPECT_TRUE(sink.records().empty());
+    }
+
+    // Geometry, and PlaneMean, which measures the chain's plane, are not from the scene.
+    ts::CollectingObjectSink sink;
+    Pipeline p(scene, config(64, 64), noSceneProducer("Area,Perimeter,PlaneMean"));
+    p.bindLayer("objects", LayerId(7));
+    p.runInto(sink, nullptr, CancellationToken());
+    EXPECT_EQ(sink.records().size(), 4u);
+}
+
 TEST(TileEvaluator, ThreeOperationChainHoldsNoIntermediateOnDisk) {
     ts::registerTestOperations();
     // The configuration's scratch directory is where a directly-constructed

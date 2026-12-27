@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12
+// Requirements: UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-IMG-2, UR-SEG-11, UR-SEG-12, UR-PIX-12
 #pragma once
 
 #include "detail/region_trace.hpp"
@@ -75,7 +75,9 @@ void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t 
 /// context.input(): for each, the first plane of context.sourceInput() with
 /// the same source channel, each channel once, so `intensity.<c>.*` measures
 /// channel c as read, whatever the earlier operations of the chain did to it,
-/// and planes carrying a channel already measured add nothing. Same geometry as
+/// and planes carrying a channel already measured add nothing. All zeros when the
+/// chain's first operation reads no scene input (Operation::readsSceneInput()):
+/// the run refuses intensity measurement then. Same geometry as
 /// context.input(); a null view when there is no plane from @p first on.
 /// Throws InternalError naming @p operation when sourceInput() differs from
 /// input() in size or holds no plane of one of the channels.

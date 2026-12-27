@@ -221,13 +221,15 @@ public:
      * arity, each typed and labelled with its scene channel. An operation
      * measuring the scene's samples under regions it finds in input() reads
      * them here: input() holds what the earlier operations made of them.
+     * All zeros when the chain's first operation reads no scene input
+     * (Operation::readsSceneInput()): there are then no samples to measure.
      * @return The view; input() itself when the run supplied none, as a call
      * outside a chain does.
      * @throws Nothing.
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-SEG-5
+     * UR-SEG-5, UR-PIX-12
      */
     const BlockView& sourceInput() const noexcept;
     /**
@@ -937,20 +939,6 @@ public:
      */
     virtual bool needsGlobalContext() const;
     /**
-     * @brief Tells whether the operation reads the scene's pixels.
-     *
-     * False for an operation that ignores input(). Consulted for the chain's
-     * first operation only; the run then allocates a zero-filled input block
-     * and decodes nothing. sourceInput() is that block.
-     * @return True by default.
-     * @throws Nothing.
-     * @par Thread-safety
-     * Must be safe to call concurrently.
-     * @par Requirements
-     * UR-PIX-12
-     */
-    virtual bool readsSceneInput() const;
-    /**
      * @brief Accumulates one tile into this operation's state.
      * Does nothing by default.
      *
@@ -1251,6 +1239,21 @@ public:
      * UR-SEG-11
      */
     virtual EmitEdge provenanceEdge() const;
+    /**
+     * @brief Tells whether the operation reads the scene's pixels.
+     *
+     * False for an operation that ignores input(). Consulted for the chain's
+     * first operation only; the run then allocates a zero-filled input block
+     * and decodes nothing. sourceInput() is that block, so such a run refuses a
+     * later operation whose `measurements` parameter selects an intensity kind.
+     * @return True by default.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-PIX-12
+     */
+    virtual bool readsSceneInput() const;
 };
 /** @brief Shared ownership of an operation, as the catalog and pipeline hold it. */
 using OperationPtr = std::shared_ptr<Operation>;
