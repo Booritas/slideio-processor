@@ -1,4 +1,4 @@
-// Requirements: UR-STG-1, UR-SEG-11
+// Requirements: UR-STG-1, UR-SEG-11, UR-RES-21
 #include "workspace/support/test_slide.hpp"
 
 #include "common/temp_path.hpp"
@@ -6,6 +6,7 @@
 #include <tiffio.h>
 
 #include <algorithm>
+#include <cstring>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -87,6 +88,38 @@ std::filesystem::path writeSlide(const char* caller, const std::filesystem::path
         }
     }
     return file;
+}
+
+// Appends `value` as a sample of type T.
+template <typename T>
+void appendSample(std::vector<uint8_t>& row, int64_t value) {
+    const T sample = static_cast<T>(value);
+    const size_t at = row.size();
+    row.resize(at + sizeof(T));
+    std::memcpy(&row[at], &sample, sizeof(T));
+}
+
+void appendSample(std::vector<uint8_t>& row, DataType type, int64_t value) {
+    switch (type) {
+    case DataType::Byte: appendSample<uint8_t>(row, value); return;
+    case DataType::Int8: appendSample<int8_t>(row, value); return;
+    case DataType::UInt16: appendSample<uint16_t>(row, value); return;
+    case DataType::Int16: appendSample<int16_t>(row, value); return;
+    case DataType::UInt32: appendSample<uint32_t>(row, value); return;
+    case DataType::Int32: appendSample<int32_t>(row, value); return;
+    case DataType::UInt64: appendSample<uint64_t>(row, value); return;
+    case DataType::Int64: appendSample<int64_t>(row, value); return;
+    case DataType::Float32: appendSample<float>(row, value); return;
+    case DataType::Float64: appendSample<double>(row, value); return;
+    default: throw std::runtime_error("writeTestMask: unsupported type");
+    }
+}
+
+uint16_t sampleFormatOf(DataType type) {
+    if (type == DataType::Float32 || type == DataType::Float64) return SAMPLEFORMAT_IEEEFP;
+    const bool isSigned = type == DataType::Int8 || type == DataType::Int16 || type == DataType::Int32 ||
+                          type == DataType::Int64;
+    return isSigned ? SAMPLEFORMAT_INT : SAMPLEFORMAT_UINT;
 }
 
 constexpr int64_t kRadius = 20;
@@ -179,6 +212,38 @@ std::filesystem::path writeClumpSlide(const std::filesystem::path& file, int32_t
         }
         px[0] = px[1] = px[2] = grey;
     });
+}
+
+std::filesystem::path writeTestMask(const std::filesystem::path& file, int32_t width, int32_t height, DataType type,
+                                    const std::function<int64_t(int64_t, int64_t)>& value, int32_t channels) {
+#ifdef _WIN32
+    std::unique_ptr<TIFF, TiffCloser> tif(TIFFOpenW(file.wstring().c_str(), "w"));
+#else
+    std::unique_ptr<TIFF, TiffCloser> tif(TIFFOpen(file.c_str(), "w"));
+#endif
+    if (!tif) throw std::runtime_error("writeTestMask: libtiff cannot create " + file.u8string());
+    TIFF* t = tif.get();
+    TIFFSetField(t, TIFFTAG_IMAGEWIDTH, static_cast<uint32_t>(width));
+    TIFFSetField(t, TIFFTAG_IMAGELENGTH, static_cast<uint32_t>(height));
+    TIFFSetField(t, TIFFTAG_SAMPLESPERPIXEL, static_cast<uint16_t>(channels));
+    TIFFSetField(t, TIFFTAG_BITSPERSAMPLE, static_cast<uint16_t>(8 * dataTypeSizeBytes(type)));
+    TIFFSetField(t, TIFFTAG_SAMPLEFORMAT, sampleFormatOf(type));
+    TIFFSetField(t, TIFFTAG_PHOTOMETRIC,
+                 static_cast<uint16_t>(channels == 3 ? PHOTOMETRIC_RGB : PHOTOMETRIC_MINISBLACK));
+    TIFFSetField(t, TIFFTAG_PLANARCONFIG, static_cast<uint16_t>(PLANARCONFIG_CONTIG));
+    TIFFSetField(t, TIFFTAG_COMPRESSION, static_cast<uint16_t>(COMPRESSION_NONE));
+    TIFFSetField(t, TIFFTAG_ROWSPERSTRIP, static_cast<uint32_t>(16));
+    std::vector<uint8_t> row;
+    for (int32_t y = 0; y < height; ++y) {
+        row.clear();
+        for (int32_t x = 0; x < width; ++x) {
+            for (int32_t c = 0; c < channels; ++c) appendSample(row, type, value(x, y));
+        }
+        if (TIFFWriteScanline(t, row.data(), static_cast<uint32_t>(y), 0) < 0) {
+            throw std::runtime_error("writeTestMask: libtiff cannot write a row of " + file.u8string());
+        }
+    }
+    return file;
 }
 
 TempDirectory::TempDirectory() : path_(uniqueTempPath("workspace_test", "")) {}

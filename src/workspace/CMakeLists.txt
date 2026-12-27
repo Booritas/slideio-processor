@@ -13,7 +13,8 @@ add_library(slideio-processor-workspace OBJECT
 set_target_properties(slideio-processor-workspace PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The sources are compiled here, so the export switch is defined here.
 target_compile_definitions(slideio-processor-workspace PRIVATE SLIDEIO_PROCESSOR_ENGINE_API)
-# The workspace depends on core, config, storage and pipeline only; it never links
+# The workspace depends on core, config, storage, pipeline and, for the raster source of a
+# label-mask import, the masks module's public header, all resolved in the engine; it never links
 # algorithm, whose operations it resolves by name through OperationCatalog.
 target_link_libraries(slideio-processor-workspace
     PUBLIC slideio-processor-data slideio::slideio

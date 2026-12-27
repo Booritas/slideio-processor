@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-SEG-6, UR-SEG-11
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-6, UR-SEG-11
 #include "core/detail/diagnostics.hpp"
 
 #include <slideio/processor/workspace/stage_runner.hpp>
@@ -7,13 +7,19 @@
 #include <workspace/detail/run_slot.hpp>
 #include <workspace/detail/stage_record.hpp>
 
+#include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/geojson.hpp>
 #include <slideio/processor/core/log.hpp>
+#include <slideio/processor/core/object_query.hpp>
+#include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/masks/scene_raster_source.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
+#include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <pipeline/detail/level_table.hpp>
 #include <pipeline/detail/pipeline_impl.hpp>
 #include <slideio/processor/pipeline/tile_grid.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
@@ -26,8 +32,13 @@
 #include <slideio/processor/storage/stage_state_writer.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/storage/vocabulary_registry.hpp>
+#include <storage/detail/vocabulary_import.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
+
+#include <slideio/slideio/scene.hpp>
+#include <slideio/slideio/slide.hpp>
+#include <slideio/slideio/slideio.hpp>
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -41,6 +52,8 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace slideio::processor {
@@ -69,6 +82,11 @@ namespace {
     context.stageName = stage.c_str();
     throw StageError(message.c_str(), context);
 }
+
+// The binding of a label mask in the pipeline that imports it, and the measurement that holds
+// an object's mask value.
+constexpr const char* kMaskBinding = "mask";
+constexpr const char* kMaskValue = "maskValue";
 
 // The longest outcome text stored, in bytes.
 constexpr size_t kMaxOutcomeBytes = 4096;
@@ -206,8 +224,8 @@ public:
         // One per layer-raster binding: the filtering object source of a query-bound
         // binding, null for a plain one. Declared before `sources`, which borrow them.
         std::vector<std::shared_ptr<ObjectSource>> filtered;
-        std::vector<TileRasterSourcePtr> sources;  // the layer-backed first, then the stored
-        std::unique_ptr<Pipeline> pipeline;  // null for an import stage, which has none
+        std::vector<TileRasterSourcePtr> sources;  // the layer-backed first, then the stored; or a label mask
+        std::unique_ptr<Pipeline> pipeline;  // null for a GeoJSON import, which has none
     };
 
     // The last refusal (decision 6): the stage's Pipeline is built, bound to its written
@@ -224,12 +242,11 @@ public:
             prepared.store = workspace.store();
             const StageDefinition& definition = *prepared.definition;
             if (definition.hasImport()) {
-                if (definition.importKind() != ImportKind::GeoJson) {
-                    throwStage(name, detail::withPath("stage \"" + name + "\" cannot run: importing a label mask is " +
-                                                          "not supported",
-                                                      definition.importPath()));
+                if (definition.importKind() == ImportKind::LabelMask) {
+                    prepareMaskImport(prepared);
+                } else {
+                    checkImportFile(definition.importPath());
                 }
-                checkImportFile(definition.importPath());
                 return prepared;
             }
             Store& store = *prepared.store;
@@ -256,15 +273,7 @@ public:
             for (int32_t i = 0; i < definition.readRasterCount(); ++i) {
                 prepared.sources.push_back(store.rasters().sourceFor(definition.readRasterAt(i)));
             }
-            prepared.pipeline = std::make_unique<Pipeline>(workspace.scene(), workspace.scratchConfiguration(),
-                                                           definition.pipeline());
-            Pipeline& pipeline = *prepared.pipeline;
-            pipeline.memoryBudget(workspace.memoryBudget()).stageName(name.c_str()).maskSource(prepared.mask.get());
-            // Only a stored override: without one the pipeline keeps the scene's own value.
-            if (workspace.pixelSizeOverridden()) pipeline.pixelSizeMicrons(workspace.pixelSizeMicrons());
-            for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
-                pipeline.bindLayer(layers.name(definition.writtenLayerAt(i)), definition.writtenLayerAt(i));
-            }
+            Pipeline& pipeline = makePipeline(prepared, definition.pipeline());
             size_t next = 0;
             for (int32_t i = 0; i < definition.rasterLayerCount(); ++i) {
                 pipeline.auxiliaryRaster(definition.rasterBindingAt(i), prepared.sources[next++].get(),
@@ -278,6 +287,123 @@ public:
             return prepared;
         } catch (...) {
             rethrowForStage("\" cannot run: preparing its pipeline failed");
+        }
+    }
+
+    // Builds prepared.pipeline from `spec`, bound to the stage's mask and written layers; the
+    // auxiliary rasters are the caller's to bind.
+    Pipeline& makePipeline(Prepared& prepared, const PipelineSpec& spec) const {
+        const StageDefinition& definition = *prepared.definition;
+        const LayerRegistry& layers = workspace.layers();
+        prepared.pipeline = std::make_unique<Pipeline>(workspace.scene(), workspace.scratchConfiguration(), spec);
+        Pipeline& pipeline = *prepared.pipeline;
+        pipeline.memoryBudget(workspace.memoryBudget()).stageName(name.c_str()).maskSource(prepared.mask.get());
+        // Only a stored override: without one the pipeline keeps the scene's own value.
+        if (workspace.pixelSizeOverridden()) pipeline.pixelSizeMicrons(workspace.pixelSizeMicrons());
+        for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
+            pipeline.bindLayer(layers.name(definition.writtenLayerAt(i)), definition.writtenLayerAt(i));
+        }
+        return pipeline;
+    }
+
+    // A label mask as its file describes it.
+    struct MaskImage {
+        std::shared_ptr<slideio::Scene> scene;
+        int64_t width = 0;
+        int64_t height = 0;
+        int32_t channels = 0;
+        DataType type = DataType::Unknown;  // of channel 0
+    };
+
+    // Opens scene 0 of a label mask's file. Any failure is a refusal with SlideIO's text as
+    // its cause.
+    MaskImage openMask(const char* path) const {
+        try {
+            MaskImage mask;
+            const std::shared_ptr<slideio::Slide> file = slideio::openSlide(path, "");
+            if (file && file->getNumScenes() > 0) mask.scene = file->getScene(0);
+            if (!mask.scene) refuseMask("its label mask holds no image", path);
+            const std::tuple<int, int, int, int> rect = mask.scene->getRect();
+            mask.width = std::get<2>(rect);
+            mask.height = std::get<3>(rect);
+            mask.channels = mask.scene->getNumChannels();
+            if (mask.channels > 0) {
+                mask.type = dataTypeFromSlideio(static_cast<int32_t>(mask.scene->getChannelDataType(0)));
+            }
+            return mask;
+        } catch (const ProcessorError&) {
+            throw;
+        } catch (const std::bad_alloc&) {
+            throw;
+        } catch (const std::exception& e) {
+            const std::string cause = detail::diagnosticText(e);
+            throw StageError(
+                detail::withPath("stage \"" + name + "\" cannot run: its label mask cannot be opened", path).c_str(),
+                contextOf(cause.c_str()));
+        }
+    }
+
+    [[noreturn]] void refuseMask(const std::string& problem, const char* path) const {
+        throwStage(name, detail::withPath("stage \"" + name + "\" cannot run: " + problem, path));
+    }
+
+    // Opens and checks the stage's label mask and builds the pipeline that traces it: at the
+    // slide level whose size the mask has, the mask's samples in place of the slide's, one
+    // object for each connected region of one value. No slide pixel is read.
+    void prepareMaskImport(Prepared& prepared) const {
+        const StageDefinition& definition = *prepared.definition;
+        const char* path = definition.importPath();
+        try {
+            MaskImage mask = openMask(path);
+            if (mask.channels != 1) {
+                refuseMask("its label mask has " + std::to_string(mask.channels) + " channels; it must have one", path);
+            }
+            if (mask.type == DataType::Int64 || mask.type == DataType::UInt64) {
+                refuseMask(std::string("its label mask has type ") + dataTypeName(mask.type) +
+                               "; 64-bit label samples are not supported",
+                           path);
+            }
+            if (!DataTypeSet::integerTypes().contains(mask.type)) {
+                refuseMask(std::string("its label mask has type ") + dataTypeName(mask.type) +
+                               "; the samples must be integers",
+                           path);
+            }
+            const std::vector<detail::LevelDims> levels = detail::levelTable(*workspace.scene());
+            const auto sizeText = [](int64_t width, int64_t height) {
+                return std::to_string(width) + " x " + std::to_string(height);
+            };
+            int32_t level = -1;
+            std::string sizes;
+            for (size_t i = 0; i < levels.size(); ++i) {
+                if (level < 0 && levels[i].width == mask.width && levels[i].height == mask.height) {
+                    level = static_cast<int32_t>(i);
+                }
+                sizes += (i == 0 ? "" : ", ") + sizeText(levels[i].width, levels[i].height);
+            }
+            if (level < 0) {
+                refuseMask("its label mask is " + sizeText(mask.width, mask.height) +
+                               " pixels, the size of no level of the slide (" + sizes + ")",
+                           path);
+            }
+            PipelineSpec spec;
+            spec.analysisLevel(level)
+                .operation("pixel.from_auxiliary", OperationParameters()
+                                                       .setString("auxiliaryName", kMaskBinding)
+                                                       .setInt("plane", 0)
+                                                       .setString("outputType", dataTypeName(mask.type)))
+                .operation("segment.contours",
+                           OperationParameters()
+                               .setString("valueMode", "Distinct")
+                               .setString("valueMeasurement", kMaskValue)
+                               .setString("targetLayer", workspace.layers().name(definition.writtenLayerAt(0))));
+            prepared.sources.push_back(
+                makeSceneRasterSource(std::move(mask.scene), 0, detail::scaleOfLevel(levels, level)));
+            Pipeline& pipeline = makePipeline(prepared, spec);
+            pipeline.auxiliaryRaster(kMaskBinding, prepared.sources.back().get());
+            pipeline.validate();
+        } catch (...) {
+            rethrowForStage(
+                detail::withPath("\" cannot run: preparing the import of its label mask failed", path).c_str());
         }
     }
 
@@ -673,6 +799,66 @@ public:
         skipped = result.featuresSkipped();
     }
 
+    // The run of a stage importing a label mask: its pipeline as any other's, then the labels
+    // its values map to. The labels are resolved first, so one the policy refuses fails the
+    // stage before the mask is traced.
+    void runMaskImport(Prepared& prepared, RasterWriterPtr& rasterWriter) {
+        const StageDefinition& definition = *prepared.definition;
+        Store& store = *prepared.store;
+        int64_t added = 0;
+        const std::vector<LabelId> labels = resolveMaskLabels(store, definition, added);
+        runTiles(prepared, rasterWriter);
+        assertMaskLabels(store, definition, labels);
+        imported = objects;
+        registered = added;
+        skipped = truncated;
+    }
+
+    // The label of each labelValue() of the definition, in order. One the vocabulary lacks is
+    // registered under ImportPolicy::Permissive, counted in `added`, and refused under Strict.
+    // The stage's own policy decides; the vocabulary's stored one is not consulted.
+    static std::vector<LabelId> resolveMaskLabels(Store& store, const StageDefinition& definition, int64_t& added) {
+        std::vector<LabelId> labels;
+        for (int32_t i = 0; i < definition.labelValueCount(); ++i) {
+            const char* labelName = definition.labelNameAt(i);
+            LabelId label;
+            if (!store.vocabulary().find(labelName, label)) {
+                if (definition.importPolicyValue() == ImportPolicy::Strict) {
+                    const std::string message = "the label '" + std::string(labelName) + "' of mask value " +
+                                                std::to_string(definition.labelValueAt(i)) +
+                                                " is not in the vocabulary (import policy Strict)";
+                    throw InvalidArgumentError(detail::withPath(message, definition.importPath()).c_str());
+                }
+                bool isNew = false;
+                label = detail::registerImportedLabel(store, "StageRunner::run", labelName, isNew);
+                if (isNew) ++added;
+            }
+            labels.push_back(label);
+        }
+        return labels;
+    }
+
+    // Asserts labels[i] on every object of this stage whose mask value is labelValueAt(i).
+    // The objects are committed, but their stage is still Running.
+    void assertMaskLabels(Store& store, const StageDefinition& definition, const std::vector<LabelId>& labels) const {
+        const AnnotationWriterPtr notes = store.annotations().writerForStage(stage);
+        for (size_t i = 0; i < labels.size(); ++i) {
+            const double value = static_cast<double>(definition.labelValueAt(static_cast<int32_t>(i)));
+            const CursorPtr cursor = store.objects().query(ObjectQuery()
+                                                               .layer(definition.writtenLayerAt(0))
+                                                               .stage(stage)
+                                                               .measurementAtLeast(kMaskValue, value)
+                                                               .measurementAtMost(kMaskValue, value)
+                                                               .visibility(StageVisibility::IncludeInFlight));
+            while (cursor->next()) {
+                cancel.throwIfCancelled();
+                notes->assertLabel(cursor->current().id(), labels[i]);
+            }
+        }
+        cancel.throwIfCancelled();
+        notes->flush();
+    }
+
     // Everything after prepare(): the run proper, §4.4's listing from the re-run
     // preparation on. All of it is inside the guarded region, so any failure records
     // Failed, or Cancelled for a cancellation.
@@ -702,7 +888,9 @@ public:
                 rebindSelfReads(prepared);
             }
 
-            if (definition.hasImport()) {
+            if (definition.hasImport() && definition.importKind() == ImportKind::LabelMask) {
+                runMaskImport(prepared, rasterWriter);
+            } else if (definition.hasImport()) {
                 runImport(prepared);
             } else {
                 runTiles(prepared, rasterWriter);

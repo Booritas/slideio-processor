@@ -45,7 +45,8 @@ namespace slideio::processor {
  * cancellation, best effort, and propagates.
  *
  * An import stage (StageDefinition::importsFile()) runs under the same refusals, order and
- * outcomes; in place of a pipeline, GeoJsonImporter reads its file into its written layer.
+ * outcomes. For ImportKind::GeoJson, GeoJsonImporter, in place of a pipeline, reads its file
+ * into its written layer.
  * The stage's import policy is the vocabulary's (VocabularyRegistry::importPolicy()) for the
  * duration of the import, and the previous one is restored however it ends; a process that
  * dies during the import leaves the stage's. Under ImportPolicy::Strict a label the
@@ -54,7 +55,16 @@ namespace slideio::processor {
  * be opened is one of the refusals (StageError naming the stage and the path), so the stage
  * and what an earlier import stored stay as they were; a file that opens but does not import
  * leaves the stage Failed. The provenance record the file carries is not stored.
- * ImportKind::LabelMask is refused, as not supported.
+ *
+ * For ImportKind::LabelMask, scene 0 of the file is traced tile by tile, without reading a
+ * slide pixel: each 4-connected region of one non-zero value becomes one object, whatever the
+ * tile size, with the value as its measurement "maskValue". The mask must have one channel of
+ * an integer type of at most 32 bits and exactly the size of a level of the slide, which is
+ * the run's analysis level; any other mask, or a file SlideIO cannot open, is one of the
+ * refusals. The stage then asserts the label of each StageDefinition::labelValue() on its
+ * objects of that value; objects of other values stay unlabelled. A label the vocabulary lacks
+ * is treated as above, whether or not the mask has its value; the vocabulary's own policy is
+ * neither consulted nor changed.
  *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
@@ -74,7 +84,7 @@ namespace slideio::processor {
  * ThreadConfined; one runner at a time per workspace.
  * @par Requirements
  * UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5,
- * UR-EXE-10, UR-RES-20
+ * UR-EXE-10, UR-RES-20, UR-RES-21
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageRunner {
 public:
@@ -132,8 +142,8 @@ public:
      * @throws StageError When another runner of the workspace is inside run(), the
      * stage's record is unreadable, a dependency is not Complete or is stale, the stage
      * writes a raster another stage populated, or the stage's bound Pipeline cannot be
-     * built or fails validate(), or the stage imports a file that cannot be opened or a
-     * label mask; nothing is changed, and when the Pipeline is at fault the cause is
+     * built or fails validate(), or the stage imports a file that cannot be opened or an
+     * unusable label mask; nothing is changed, and when the Pipeline is at fault the cause is
      * the pipeline's error, whose operation, when it names one, is copied. Also when
      * reading the stage's state fails before that (a closed workspace), with the
      * original error as the cause. Also for every ProcessorError of the run itself,
@@ -144,7 +154,8 @@ public:
      * wrapped.
      * @throws CancelledError When the run's token is cancelled before the flushes; it
      * names the stage and the stage is left Cancelled (best effort). A cancellation that
-     * arrives once the flushes have begun is not seen and the stage completes.
+     * arrives once the flushes have begun is not seen and the stage completes, except that a
+     * label-mask import sees it until its labels are flushed.
      * @throws IoError When a std::system_error (std::filesystem::filesystem_error
      * included) or a std::ios_base::failure that is not a ProcessorError escapes the run,
      * with its text as the cause; the stage is left Failed, or, at the gate, unchanged.
@@ -156,7 +167,8 @@ public:
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20
+     * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20,
+     * UR-RES-21
      */
     void run();
 
@@ -281,8 +293,8 @@ public:
     int64_t oversizeObjects() const noexcept;
     /**
      * @brief The objects the last run imported from the stage's file
-     * (ImportResult::objectsImported()); 0 before run(), after a failed run and for a stage
-     * with a pipeline. objectsWritten() counts them too.
+     * (ImportResult::objectsImported(), or the regions of a label mask); 0 before run(),
+     * after a failed run and for a stage with a pipeline. objectsWritten() counts them too.
      * @return The count; each run reports its own, not a sum.
      * @throws Nothing.
      * @par Thread-safety
@@ -308,8 +320,8 @@ public:
     int64_t labelsRegistered() const noexcept;
     /**
      * @brief The features of the stage's file the last run skipped for their geometry
-     * (ImportResult::featuresSkipped()); 0 before run(), after a failed run and for a stage
-     * with a pipeline.
+     * (ImportResult::featuresSkipped()), or for a label mask truncatedObjects(); 0 before
+     * run(), after a failed run and for a stage with a pipeline.
      * @return The count; each run reports its own, not a sum.
      * @throws Nothing.
      * @par Thread-safety

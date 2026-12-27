@@ -1,18 +1,25 @@
-// Requirements: UR-RES-20, UR-RES-19, UR-STG-6, UR-STG-13, UR-EXE-4, UR-EXE-10
+// Requirements: UR-RES-20, UR-RES-21, UR-RES-19, UR-STG-6, UR-STG-13, UR-EXE-4, UR-EXE-10
 // An import stage run by StageRunner: a GeoJSON file's features become the objects of the
-// stage's layer, under the transitions, counters and failure handling of a tile stage.
+// stage's layer, or a label mask's regions do, under the transitions, counters and failure
+// handling of a tile stage.
 #include "common/temp_path.hpp"
+#include "pipeline/test_support/synthetic_scene.hpp"
 #include "workspace/support/aux_probe.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
+#include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
+#include <slideio/processor/core/geometry.hpp>
+#include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/masks/masks.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/event_journal.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
@@ -25,12 +32,18 @@
 #include <slideio/processor/workspace/stage_runner.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
 
+#include <slideio/slideio/scene.hpp>
+
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <string>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace slideio::processor;
@@ -120,8 +133,8 @@ struct Fixture {
 };
 
 // Runs the runner, expecting a StageError of the stage "import" whose text names the stage,
-// the file and `text`.
-void expectStageError(Fixture& f, StageRunner& runner, const std::string& text) {
+// the file at `path` and `text`.
+void expectStageError(const std::string& path, StageRunner& runner, const std::string& text) {
     try {
         runner.run();
         FAIL() << "no StageError";
@@ -129,9 +142,13 @@ void expectStageError(Fixture& f, StageRunner& runner, const std::string& text) 
         const std::string what = e.what();
         EXPECT_STREQ(e.stageName(), "import");
         EXPECT_NE(what.find("stage \"import\""), std::string::npos) << what;
-        EXPECT_NE(what.find(f.geojson), std::string::npos) << what;
+        EXPECT_NE(what.find(path), std::string::npos) << what;
         EXPECT_NE(what.find(text), std::string::npos) << what;
     }
+}
+
+void expectStageError(Fixture& f, StageRunner& runner, const std::string& text) {
+    expectStageError(f.geojson, runner, text);
 }
 
 // Cancels the source on the first progress report and keeps the stage it named.
@@ -147,6 +164,108 @@ public:
 private:
     CancellationSource& source_;
 };
+
+using MaskValue = std::function<int64_t(int64_t, int64_t)>;
+
+bool inRect(int64_t x, int64_t y, const Rect64& r) {
+    return x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height;
+}
+
+Configuration tiles(int32_t size) {
+    return ConfigurationBuilder(Configuration::defaults()).tileSize(size, size).tileSizeFromSlide(false).build();
+}
+
+// An imported object: its box and its mask value.
+using Region = std::tuple<int64_t, int64_t, int64_t, int64_t, double>;
+
+// A 256 x 192 slide of `levels` levels in a workspace with one layer to import a mask into.
+struct MaskFixture {
+    static constexpr int32_t kWidth = 256;
+    static constexpr int32_t kHeight = 192;
+
+    explicit MaskFixture(int32_t levels = 1, const Configuration& config = tiles(64)) {
+        const fs::path slide = testing_support::writeBlobSlide(
+            prepareDirectory() / (levels > 1 ? "slide.svs" : "slide.tif"), kWidth, kHeight, levels);
+        workspace = Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
+        declareLayer();
+    }
+    // The slide's file is `slide`, but its pixels come from `scene`.
+    MaskFixture(const std::function<std::shared_ptr<slideio::Scene>(const std::string&)>& sceneOfFile,
+                const Configuration& config) {
+        const fs::path slide = testing_support::writeBlobSlide(prepareDirectory() / "slide.tif", kWidth, kHeight, 1);
+        workspace = Workspace::create((dir.path() / "ws").u8string().c_str(), sceneOfFile(slide.u8string()),
+                                      slide.u8string().c_str(), 0, config);
+        declareLayer();
+    }
+    ~MaskFixture() { workspace->close(); }
+
+    const fs::path& prepareDirectory() {
+        fs::create_directories(dir.path());
+        mask = (dir.path() / "mask.tif").u8string();
+        return dir.path();
+    }
+    void declareLayer() {
+        cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
+    }
+
+    void write(const MaskValue& value, DataType type = DataType::UInt16, int32_t width = kWidth,
+               int32_t height = kHeight, int32_t channels = 1) {
+        testing_support::writeTestMask(fs::u8path(mask), width, height, type, value, channels);
+    }
+
+    StageId declare(const std::vector<std::pair<int64_t, std::string>>& labels = {},
+                    ImportPolicy policy = ImportPolicy::Strict) {
+        StageDefinition def("import");
+        def.writesLayer(cells).importsFile(ImportKind::LabelMask, mask.c_str()).importPolicy(policy);
+        for (const auto& label : labels) def.labelValue(label.first, label.second.c_str());
+        return workspace->stages().declare(def);
+    }
+
+    StageStatus status(StageId stage) { return workspace->stages().status(stage); }
+    const StageStateReader& states() { return workspace->store()->stageStates(); }
+    VocabularyRegistry& vocabulary() { return workspace->store()->vocabulary(); }
+    int64_t storedObjects() {
+        return workspace->store()->objects().count(
+            ObjectQuery().layer(cells).visibility(StageVisibility::IncludeInFlight));
+    }
+
+    std::vector<ObjectRecord> objects() {
+        std::vector<ObjectRecord> out;
+        const CursorPtr cursor = workspace->store()->objects().query(ObjectQuery().layer(cells));
+        while (cursor->next()) out.push_back(cursor->current());
+        return out;
+    }
+
+    // The visible objects, ascending by box.
+    std::vector<Region> regions() {
+        std::vector<Region> out;
+        for (const ObjectRecord& object : objects()) {
+            Measurement value;
+            EXPECT_TRUE(object.measurements().find("maskValue", value));
+            const Rect64 box = object.boundingBox();
+            out.emplace_back(box.x, box.y, box.width, box.height, value.value());
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    TempDirectory dir;
+    std::string mask;
+    WorkspacePtr workspace;
+    LayerId cells;
+};
+
+// The rings of a polygon, in order.
+std::vector<std::vector<std::pair<int64_t, int64_t>>> ringsOf(const Polygon& polygon) {
+    std::vector<std::vector<std::pair<int64_t, int64_t>>> out;
+    for (int32_t r = 0; r < polygon.ringCount(); ++r) {
+        std::vector<Point64> points(static_cast<size_t>(polygon.ringPointCount(r)));
+        polygon.ringPoints(r, points.data(), static_cast<int64_t>(points.size()));
+        out.emplace_back();
+        for (const Point64& p : points) out.back().emplace_back(p.x, p.y);
+    }
+    return out;
+}
 
 } // namespace
 
@@ -304,16 +423,6 @@ TEST(ImportStage, AMissingFileFailsBeforeTheOldObjectsAreDiscarded) {
     expectPreviousImport();
 }
 
-TEST(ImportStage, LabelMaskIsRefusedBeforeAnyWrite) {
-    Fixture f;
-    StageDefinition def("import");
-    def.writesLayer(f.cells).importsFile(ImportKind::LabelMask, f.geojson.c_str());
-    const StageId id = f.workspace->stages().declare(def);
-    StageRunner runner(*f.workspace, id);
-    expectStageError(f, runner, "label mask is not supported");
-    EXPECT_EQ(f.status(id), StageStatus::Pending);
-}
-
 TEST(ImportStage, ADependentTileStageMayReadTheImportedLayer) {
     testing_support::registerAuxProbe();
     testing_support::resetAuxProbe();
@@ -336,4 +445,212 @@ TEST(ImportStage, ADependentTileStageMayReadTheImportedLayer) {
 
     StageRunner(*f.workspace, imported).run();
     EXPECT_TRUE(f.workspace->stages().isStale(reader));
+}
+
+TEST(ImportStage, LabelMaskRegionsBecomeObjectsWithMaskValue) {
+    // Two touching regions of different values, and a second region of the first's value.
+    const MaskValue value = [](int64_t x, int64_t y) -> int64_t {
+        if (inRect(x, y, {10, 10, 20, 15})) return 7;
+        if (inRect(x, y, {30, 10, 12, 15})) return 100;
+        if (inRect(x, y, {200, 150, 56, 42})) return 7;
+        return 0;
+    };
+    const std::vector<Region> expected{{10, 10, 20, 15, 7.0}, {30, 10, 12, 15, 100.0}, {200, 150, 56, 42, 7.0}};
+    for (const DataType type : {DataType::Byte, DataType::UInt16, DataType::Int16, DataType::Int32}) {
+        SCOPED_TRACE(dataTypeName(type));
+        MaskFixture f;
+        f.write(value, type);
+        const StageId id = f.declare();
+        StageRunner runner(*f.workspace, id);
+        runner.run();
+
+        EXPECT_EQ(f.status(id), StageStatus::Complete);
+        EXPECT_EQ(f.regions(), expected);
+        EXPECT_EQ(f.workspace->layers().coarsestAnalysisLevel(f.cells), 0);
+        EXPECT_EQ(runner.objectsImported(), 3);
+        EXPECT_STREQ(f.states().counters(id),
+                     R"({"objectsWritten":3,"edgesAsserted":0,"derivedEdges":0,"truncatedObjects":0,"droppedPixels":0,)"
+                     R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"objectsImported":3,)"
+                     R"("labelsRegistered":0,"featuresSkipped":0})");
+    }
+}
+
+TEST(ImportStage, RegionSpanningThreeTilesIsOneObject) {
+    // 100 x 40 pixels with a hole and a step, over several tiles of 32.
+    const MaskValue value = [](int64_t x, int64_t y) -> int64_t {
+        if (inRect(x, y, {60, 40, 10, 5})) return 0;
+        if (inRect(x, y, {20, 25, 100, 30}) || inRect(x, y, {20, 55, 37, 10})) return 70000;
+        return 0;
+    };
+    std::vector<std::vector<std::pair<int64_t, int64_t>>> rings[2];
+    const int32_t sizes[] = {32, 256};
+    for (int i = 0; i < 2; ++i) {
+        MaskFixture f(1, tiles(sizes[i]));
+        f.write(value, DataType::Int32);
+        StageRunner(*f.workspace, f.declare()).run();
+        ASSERT_EQ(f.regions(), (std::vector<Region>{{20, 25, 100, 40, 70000.0}})) << "tile size " << sizes[i];
+        rings[i] = ringsOf(f.objects().front().geometry());
+        EXPECT_EQ(rings[i].size(), 2u);
+    }
+    EXPECT_EQ(rings[0], rings[1]);
+}
+
+TEST(ImportStage, LabelValuesBecomeLabelsAndUnmappedStayUnlabelled) {
+    MaskFixture f;
+    f.write([](int64_t x, int64_t y) -> int64_t { return y < 20 && x < 200 && x % 40 < 20 ? x / 40 + 1 : 0; });
+    // Values 1 to 5 are in the mask; 3 and 5 have no mapping, 9 no pixel.
+    const StageId id =
+        f.declare({{1, "Tumor"}, {2, "my-class"}, {4, "my-class"}, {9, "tumour"}}, ImportPolicy::Permissive);
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+
+    LabelId tumour, mine;
+    ASSERT_TRUE(f.vocabulary().find("tumour", tumour));
+    ASSERT_TRUE(f.vocabulary().find("my-class", mine));
+    EXPECT_EQ(f.vocabulary().origin(mine), LabelOrigin::ImportRegistered);
+    EXPECT_EQ(f.vocabulary().importPolicy(), ImportPolicy::Strict);
+    EXPECT_EQ(runner.objectsImported(), 5);
+    EXPECT_EQ(runner.labelsRegistered(), 1);
+
+    const AnnotationStore& notes = f.workspace->store()->annotations();
+    std::vector<std::pair<int64_t, int32_t>> labels;  // mask value and label, 0 for none
+    for (const ObjectRecord& object : f.objects()) {
+        Measurement value;
+        ASSERT_TRUE(object.measurements().find("maskValue", value));
+        const int32_t count = notes.labelCount(object.id());
+        ASSERT_LE(count, 1);
+        labels.emplace_back(static_cast<int64_t>(value.value()),
+                            count == 0 ? 0 : notes.labelAt(object.id(), 0).value());
+        if (count == 1) {
+            EXPECT_EQ(notes.labelAssertedBy(object.id(), 0), id);
+        }
+    }
+    std::sort(labels.begin(), labels.end());
+    EXPECT_EQ(labels, (std::vector<std::pair<int64_t, int32_t>>{
+                          {1, tumour.value()}, {2, mine.value()}, {3, 0}, {4, mine.value()}, {5, 0}}));
+
+    // A re-run replaces the objects and the labels, and finds the label registered.
+    StageRunner again(*f.workspace, id);
+    again.run();
+    EXPECT_EQ(again.labelsRegistered(), 0);
+    EXPECT_EQ(f.storedObjects(), 5);
+    EXPECT_EQ(notes.labelAnnotationCount(), 3);
+}
+
+TEST(ImportStage, StrictUnknownMaskLabelFailsTheStageNamingIt) {
+    MaskFixture f;
+    f.vocabulary().setImportPolicy(ImportPolicy::Permissive);  // the stage's Strict decides, not this
+    f.write([](int64_t x, int64_t) -> int64_t { return x < 50 ? 1 : 0; });
+    const StageId id = f.declare({{1, "my-weird-class"}});
+    StageRunner runner(*f.workspace, id);
+    expectStageError(f.mask, runner, "my-weird-class");
+    EXPECT_EQ(f.status(id), StageStatus::Failed);
+    const std::string outcome = f.states().outcome(id);
+    EXPECT_NE(outcome.find("my-weird-class"), std::string::npos) << outcome;
+    EXPECT_NE(outcome.find(f.mask), std::string::npos) << outcome;
+    EXPECT_EQ(f.storedObjects(), 0);
+    LabelId label;
+    EXPECT_FALSE(f.vocabulary().find("my-weird-class", label));
+}
+
+TEST(ImportStage, MaskOfNoLevelSizeIsRefusedNamingTheLevels) {
+    MaskFixture f(2);
+    const MaskValue value = [](int64_t x, int64_t) -> int64_t { return x < 50 ? 1 : 0; };
+    f.write(value);
+    const StageId id = f.declare();
+    StageRunner(*f.workspace, id).run();
+    ASSERT_EQ(f.regions().size(), 1u);
+
+    // The refusal of a re-run leaves the previous import as it was.
+    f.write(value, DataType::UInt16, 128, 95);
+    for (const char* text : {"128 x 95", "256 x 192", "128 x 96"}) {
+        StageRunner runner(*f.workspace, id);
+        expectStageError(f.mask, runner, text);
+    }
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    EXPECT_EQ(f.regions().size(), 1u);
+}
+
+TEST(ImportStage, UnusableMasksAreRefusedBeforeAnyWrite) {
+    MaskFixture f;
+    const StageId id = f.declare();
+    const auto expectRefusal = [&](const char* text) {
+        SCOPED_TRACE(text);
+        StageRunner runner(*f.workspace, id);
+        expectStageError(f.mask, runner, "cannot run");
+        expectStageError(f.mask, runner, text);
+        EXPECT_EQ(f.status(id), StageStatus::Pending);
+    };
+    const MaskValue one = [](int64_t, int64_t) -> int64_t { return 1; };
+    expectRefusal("cannot be opened");  // no file
+    writeFile(fs::u8path(f.mask), "not an image");
+    expectRefusal("cannot be opened");
+    f.write(one, DataType::Byte, MaskFixture::kWidth, MaskFixture::kHeight, 3);
+    expectRefusal("3 channels");
+    f.write(one, DataType::Float32);
+    expectRefusal("Float32");
+    // SlideIO itself refuses a TIFF of 64-bit integers. The runner's own refusal is for the
+    // drivers that report such samples.
+    f.write(one, DataType::Int64);
+    expectRefusal("cannot be opened");
+    f.write(one, DataType::UInt64);
+    expectRefusal("cannot be opened");
+}
+
+// The library's own mask file, a pyramidal OME-TIFF, is a mask to import.
+TEST(ImportStage, AMaskWrittenByMaskWriterIsImported) {
+    MaskFixture f;
+    f.mask = (f.dir.path() / "mask.ome.tif").u8string();
+    const auto scene = testing_support::makeSyntheticScene(
+        {{MaskFixture::kWidth, MaskFixture::kHeight, 0, 0}}, {slideio::DataType::DT_Int32},
+        [](int, int64_t x, int64_t y) { return inRect(x, y, {30, 50, 90, 60}) ? 100000.0 : 0.0; });
+    MaskWriter(f.mask.c_str()).write(scene, nullptr, CancellationToken());
+    StageRunner(*f.workspace, f.declare()).run();
+    EXPECT_EQ(f.regions(), (std::vector<Region>{{30, 50, 90, 60, 100000.0}}));
+}
+
+TEST(ImportStage, MaskAtLevelOneRunsAtLevelOne) {
+    MaskFixture f(2, tiles(32));
+    f.write([](int64_t x, int64_t y) -> int64_t { return inRect(x, y, {10, 20, 70, 30}) ? 3 : 0; }, DataType::UInt16,
+            128, 96);
+    const StageId id = f.declare();
+    StageRunner(*f.workspace, id).run();
+    EXPECT_EQ(f.regions(), (std::vector<Region>{{20, 40, 140, 60, 3.0}}));
+    EXPECT_EQ(f.workspace->layers().coarsestAnalysisLevel(f.cells), 1);
+}
+
+TEST(ImportStage, LabelMaskRunDecodesNoSlidePixels) {
+    std::shared_ptr<testing_support::SyntheticSource> source;
+    MaskFixture f(
+        [&source](const std::string& file) {
+            source = std::make_shared<testing_support::SyntheticSource>(
+                std::vector<testing_support::SyntheticLevel>{{MaskFixture::kWidth, MaskFixture::kHeight, 64, 64}},
+                std::vector<slideio::DataType>(3, slideio::DataType::DT_Byte),
+                [](int, int64_t, int64_t) { return 1.0; });
+            slideio::SceneMetadata metadata = source->metadata();
+            metadata.reportedFilePath = file;
+            return slideio::makeScene(source, metadata);
+        },
+        tiles(64));
+    f.write([](int64_t x, int64_t) -> int64_t { return x < 100 ? 1 : 0; });
+    const int64_t before = source->readCount();
+    StageRunner(*f.workspace, f.declare()).run();
+    EXPECT_EQ(f.regions().size(), 1u);
+    EXPECT_EQ(source->readCount(), before);
+}
+
+TEST(ImportStage, CancelledMaskImportLeavesNothing) {
+    MaskFixture f;
+    f.write([](int64_t x, int64_t) -> int64_t { return x % 20 < 10 ? 1 : 0; });
+    const StageId id = f.declare({{1, "tumour"}});
+    CancellationSource source;
+    CancelOnFirst observer(source);
+    StageRunner runner(*f.workspace, id);
+    runner.progress(&observer).cancellation(source.token());
+    EXPECT_THROW(runner.run(), CancelledError);
+    EXPECT_EQ(observer.stage, "import");
+    EXPECT_EQ(f.status(id), StageStatus::Cancelled);
+    EXPECT_EQ(f.storedObjects(), 0);
+    EXPECT_EQ(f.workspace->store()->annotations().labelAnnotationCount(), 0);
+    EXPECT_EQ(runner.objectsImported(), 0);
 }

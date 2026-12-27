@@ -10,6 +10,7 @@
 
 #include <slideio/processor/config/standard_vocabulary.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/storage/store.hpp>
 
 #include <algorithm>
 #include <deque>
@@ -171,6 +172,10 @@ LabelId VocabularyRegistry::addLocal(const char* name) {
 
 LabelId detail::registerImportedLabel(StoreImpl& store, const char* name, bool& added) {
     return addLabel(store, "GeoJsonImporter::import", name, LabelOrigin::ImportRegistered, added);
+}
+
+LabelId detail::registerImportedLabel(Store& store, const char* operation, const char* name, bool& added) {
+    return addLabel(storeImplOf(store), operation, name, LabelOrigin::ImportRegistered, added);
 }
 
 bool VocabularyRegistry::find(const char* name, LabelId& out) const noexcept {

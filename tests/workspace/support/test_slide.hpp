@@ -1,9 +1,12 @@
-// Requirements: UR-STG-1, UR-SEG-11
+// Requirements: UR-STG-1, UR-SEG-11, UR-RES-21
 // Test-only: a slide file SlideIO opens, and a temporary directory that removes itself.
 #pragma once
 
+#include <slideio/processor/core/data_type.hpp>
+
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 
 namespace slideio::processor::testing_support {
@@ -65,6 +68,12 @@ std::filesystem::path writeStripSlide(const std::filesystem::path& file, int32_t
 // or pale disc has an area of about 450, a clump about 830, and plane.0.mean is the disc's grey.
 // The width and height must be at least 400.
 std::filesystem::path writeClumpSlide(const std::filesystem::path& file, int32_t width, int32_t height);
+
+// Writes an uncompressed one-page TIFF of `channels` equal channels of `type` (an integer type,
+// or Float32 or Float64) whose sample at (x, y) is value(x, y); returns `file`. Name it `*.tif`.
+// Throws std::runtime_error for another type or when libtiff cannot write the file.
+std::filesystem::path writeTestMask(const std::filesystem::path& file, int32_t width, int32_t height, DataType type,
+                                    const std::function<int64_t(int64_t, int64_t)>& value, int32_t channels = 1);
 
 // A unique path in the temp directory, not created; remove_all on destruction, so a
 // failing test leaves nothing behind.

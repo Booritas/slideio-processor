@@ -31,10 +31,10 @@ enum class LayerKind : int32_t {
 enum class LabelOrigin : int32_t {
     Standard,          ///< The library's standard vocabulary.
     WorkspaceLocal,    ///< Added to this workspace only.
-    ImportRegistered   ///< Registered by a GeoJSON import.
+    ImportRegistered   ///< Registered by an import.
 };
 
-/** @brief How a GeoJSON import treats labels the vocabulary lacks. */
+/** @brief How an import treats labels the vocabulary lacks. */
 enum class ImportPolicy : int32_t {
     Strict,      ///< Unknown labels are rejected.
     Permissive   ///< Unknown labels are registered.
