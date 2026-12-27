@@ -12,7 +12,7 @@
  * never does.
  *
  * Thread-safety: not applicable (declarations only).
- * Requirements: UR-RES-7.
+ * Requirements: UR-RES-7, UR-RES-21.
  */
 
 #include <slideio/processor/masks/label_scene.hpp>

@@ -24,13 +24,13 @@ struct StageDefinitionAccess {
     static LayerId explicitReadAt(const StageDefinition& definition, int32_t index);
 };
 
-// The record, stageRecordVersion 1, naming every layer, raster, stage and label through the
-// store's registries. A layer raster whose query filters more than its layer carries a "query"
-// object right after its "content": "stage" and "label" by name, "labelFilter" and
-// "attachment" when not Any, "intersecting" as [x, y, w, h], "within" as {"predicate", "rings"}
-// with rings as {"hole", "points"}, and "atLeast" and "atMost" as arrays of {"name", "value"}
-// in the order the query holds them (an array, so a name repeated with one direction keeps
-// every bound). A plain binding has no "query", so such records are unchanged.
+// The record, stageRecordVersion 1 (2 for an import stage, below), naming every layer, raster,
+// stage and label through the store's registries. A layer raster whose query filters more than
+// its layer carries a "query" object right after its "content": "stage" and "label" by name,
+// "labelFilter" and "attachment" when not Any, "intersecting" as [x, y, w, h], "within" as
+// {"predicate", "rings"} with rings as {"hole", "points"}, and "atLeast" and "atMost" as arrays
+// of {"name", "value"} in the order the query holds them (an array, so a name repeated with one
+// direction keeps every bound). A plain binding has no "query", so such records are unchanged.
 // An import stage, and only one, is written as stageRecordVersion 2: its "pipeline" is null and
 // "import" follows it, {"kind", "path", "policy", "labelValues"}, with labelValues an object
 // from the decimal pixel value to its label in ascending numeric order. The import form is
