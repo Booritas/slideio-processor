@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1
+// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-PIX-12
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
@@ -379,6 +379,28 @@ TEST(TileEvaluator, ContextGeometryAtEachChainPosition) {
         EXPECT_EQ(firstOp.outputWidth, tile.width + 6);
         EXPECT_EQ(firstOp.outputHeight, tile.height + 6);
     }
+}
+
+TEST(TileEvaluator, FirstOperationThatReadsNoSceneInputSkipsTheDecode) {
+    ts::registerTestOperations();
+    auto source = std::make_shared<ts::SyntheticSource>(
+        std::vector<ts::SyntheticLevel>{{128, 128, 0, 0}},
+        std::vector<slideio::DataType>{slideio::DataType::DT_Byte}, texture);
+    auto scene = ts::makeSyntheticScene(source);
+
+    PipelineSpec first;
+    first.operation("test.no_scene", OperationParameters());
+    const auto sink = runRaster(scene, first, 64, 64, 128, 128);
+    EXPECT_EQ(source->readCount(), 0);
+    EXPECT_EQ(sink->tilesWritten(), 4);
+    // Exactly 7 everywhere: the block standing for the scene is zero.
+    EXPECT_EQ(sink->pixels(), std::vector<float>(128 * 128, 7.0f));
+
+    // Only the chain's first operation is asked.
+    PipelineSpec second;
+    second.operation("test.threshold", OperationParameters()).operation("test.no_scene", OperationParameters());
+    runRaster(scene, second, 64, 64, 128, 128);
+    EXPECT_EQ(source->readCount(), 4);
 }
 
 TEST(TileEvaluator, ThreeOperationChainHoldsNoIntermediateOnDisk) {

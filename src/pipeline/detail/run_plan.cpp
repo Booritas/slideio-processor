@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-3, UR-SEG-11
+// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-3, UR-SEG-11, UR-PIX-12
 #include <pipeline/detail/run_plan.hpp>
 
 #include <pipeline/detail/type_contract.hpp>
@@ -662,6 +662,8 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                 " bytes");
     }
 
+    const bool readsSceneInput = operations.empty() || operations.front()->readsSceneInput();
+
     return RunPlan{level,
                    selector.scaleOfLevel(level),
                    std::move(grid),
@@ -680,7 +682,8 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
                    std::move(provenanceLayers),
                    std::move(provenanceEdges),
                    std::move(admitAtTag),
-                   std::move(auxiliaryLayers)};
+                   std::move(auxiliaryLayers),
+                   readsSceneInput};
 }
 
 } // namespace slideio::processor::detail

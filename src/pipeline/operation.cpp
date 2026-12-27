@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11, UR-PIX-12
 #include <slideio/processor/pipeline/operation.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -27,6 +27,10 @@ Operation::~Operation() = default;
 
 bool Operation::needsGlobalContext() const {
     return false;
+}
+
+bool Operation::readsSceneInput() const {
+    return true;
 }
 
 void Operation::accumulate(const OperationContext&) {}

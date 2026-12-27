@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-11
+// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-11, UR-PIX-12
 #pragma once
 
 #include <pipeline/detail/level_table.hpp>
@@ -77,6 +77,9 @@ struct RunPlan {
     /// bindings made with a valid layer, names unique. What
     /// OperationContext::auxiliaryLayer() reads.
     std::vector<std::pair<std::string, LayerId>> auxiliaryLayers;
+    /// The first operation's readsSceneInput(): when false, the evaluator decodes
+    /// no scene block and the chain starts from zeros.
+    bool readsSceneInput;
 };
 
 /// What buildRunPlan validates against. Every pointer and reference is borrowed

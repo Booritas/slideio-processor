@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4, UR-SEG-11
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4, UR-SEG-11, UR-PIX-12
 #include <pipeline/test_support/test_operations.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -578,6 +578,32 @@ void ThreePlanesOperation::apply(OperationContext& context) {
     copyTileAsFloat(context, 1);
 }
 
+// --- NoSceneOperation -------------------------------------------------------------
+
+NoSceneOperation::NoSceneOperation(const OperationParameters& parameters) : parameters_(parameters) {}
+
+const char* NoSceneOperation::name() const { return "test.no_scene"; }
+ChannelArity NoSceneOperation::arity() const { return ChannelArity::PerChannel; }
+bool NoSceneOperation::requiresUniformTypes() const { return false; }
+DataTypeSet NoSceneOperation::supportedTypes() const { return DataTypeSet().add(DataType::Byte); }
+Halo NoSceneOperation::halo() const { return Halo::none(); }
+DataType NoSceneOperation::outputType(DataType) const { return DataType::Float32; }
+const OperationParameters& NoSceneOperation::parameters() const { return parameters_; }
+bool NoSceneOperation::readsSceneInput() const { return false; }
+
+void NoSceneOperation::apply(OperationContext& context) {
+    const BlockView& source = context.sourceInput();
+    const BlockView& out = context.output();
+    const Point64 offset = tileOffset(context);
+    for (int64_t y = 0; y < out.height(); ++y) {
+        unsigned char* row = mutableRowOf(out, 0, y);
+        for (int64_t x = 0; x < out.width(); ++x) {
+            const auto value = static_cast<float>(7.0 + sampleAt(source, 0, offset.x + x, offset.y + y));
+            std::memcpy(row + x * 4, &value, sizeof value);
+        }
+    }
+}
+
 // --- TaggingOperation ------------------------------------------------------------
 
 TaggingOperation::TaggingOperation(const OperationParameters& parameters) : parameters_(parameters) {
@@ -821,6 +847,12 @@ OperationFactoryPtr makeThreePlanesFactory() {
         "Analytic: out = plane 0 of in, as Float32", "O(n) in the number of samples");
 }
 
+OperationFactoryPtr makeNoSceneFactory() {
+    return std::make_shared<PrototypeFactory>(
+        [](const OperationParameters& p) -> OperationPtr { return std::make_shared<NoSceneOperation>(p); },
+        "Analytic: out = 7 + the scene block, which is zero when first", "O(n) in the number of samples");
+}
+
 OperationFactoryPtr makePixelSizeProbeFactory() {
     return std::make_shared<PrototypeFactory>(
         [](const OperationParameters& p) -> OperationPtr { return std::make_shared<PixelSizeProbeOperation>(p); },
@@ -838,7 +870,7 @@ void registerTestOperations() {
     for (const OperationFactoryPtr& factory :
          {makeThresholdFactory(), makeBoxMeanFactory(), makeComponentsFactory(), makeWholeLevelFactory(),
           makeJointUniformFactory(), makeFloatOnlyFactory(), makeWorkingSetFactory(), makePixelSizeProbeFactory(),
-          makeTaggingFactory(), makeThreePlanesFactory()}) {
+          makeTaggingFactory(), makeThreePlanesFactory(), makeNoSceneFactory()}) {
         if (!catalog.isRegistered(factory->name())) {
             catalog.registerFactory(factory);
         }

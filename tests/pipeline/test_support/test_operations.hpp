@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4, UR-SEG-11
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-SEG-3, UR-SEG-4, UR-SEG-11, UR-PIX-12
 #pragma once
 
 // Operations the pipeline tests run, written against the public headers only,
@@ -337,6 +337,26 @@ private:
     EmitEdge edge_ = EmitEdge::DerivedFrom;
 };
 
+/// "test.no_scene": PerChannel, Byte, halo 0, output Float32, readsSceneInput()
+/// false: writes 7 plus the sourceInput() sample, so exactly 7 where that block is
+/// zero, as it is when the operation is the chain's first.
+class NoSceneOperation : public Operation {
+public:
+    explicit NoSceneOperation(const OperationParameters& parameters);
+    const char* name() const override;
+    ChannelArity arity() const override;
+    bool requiresUniformTypes() const override;
+    DataTypeSet supportedTypes() const override;
+    Halo halo() const override;
+    DataType outputType(DataType inputType) const override;
+    const OperationParameters& parameters() const override;
+    void apply(OperationContext& context) override;
+    bool readsSceneInput() const override;
+
+private:
+    OperationParameters parameters_;
+};
+
 /// A factory whose declarations are read from a prototype operation built from
 /// default parameters, so they describe the operation create() returns for
 /// default parameters. The catalog's create() compares only the
@@ -380,6 +400,7 @@ OperationFactoryPtr makeFloatOnlyFactory();
 OperationFactoryPtr makeThreePlanesFactory();
 OperationFactoryPtr makeWorkingSetFactory();
 OperationFactoryPtr makeTaggingFactory();
+OperationFactoryPtr makeNoSceneFactory();
 /// Registers the factories above, skipping any already registered.
 void registerTestOperations();
 

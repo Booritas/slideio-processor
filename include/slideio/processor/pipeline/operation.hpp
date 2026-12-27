@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11
+// Requirements: UR-EXT-1, UR-EXT-2, UR-EXT-3, UR-EXT-4, UR-ALG-3, UR-ALG-4, UR-IMG-11, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-SEG-11, UR-PIX-12
 #pragma once
 
 /**
@@ -936,6 +936,20 @@ public:
      * UR-EXT-4
      */
     virtual bool needsGlobalContext() const;
+    /**
+     * @brief Tells whether the operation reads the scene's pixels.
+     *
+     * False for an operation that ignores input(). Consulted for the chain's
+     * first operation only; the run then allocates a zero-filled input block
+     * and decodes nothing. sourceInput() is that block.
+     * @return True by default.
+     * @throws Nothing.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-PIX-12
+     */
+    virtual bool readsSceneInput() const;
     /**
      * @brief Accumulates one tile into this operation's state.
      * Does nothing by default.

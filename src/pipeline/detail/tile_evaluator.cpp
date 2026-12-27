@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-3, UR-SEG-11
+// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-3, UR-SEG-11, UR-PIX-12
 #include <pipeline/detail/tile_evaluator.hpp>
 
 #include <pipeline/detail/chain_step.hpp>
@@ -217,7 +217,10 @@ TileOutcome TileEvaluator::evaluate(int64_t tileIndex, const CancellationToken& 
     // buffers at once, so keeping them stays within it.
     PlaneBuffers source(sourceRect.width, sourceRect.height, plan_.planeTypes[0], plan_.channels);
     bytes += source.bytes();
-    reader_.read(plan_.level, sourceRect, plan_.channels, source);
+    // A chain whose first operation reads no scene input keeps the zeros the buffers start with.
+    if (plan_.readsSceneInput) {
+        reader_.read(plan_.level, sourceRect, plan_.channels, source);
+    }
     std::optional<PlaneBuffers> transformed;
     PlaneBuffers* current = &source;
     Rect64 currentRect = sourceRect;
