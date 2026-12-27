@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12, UR-PIX-12
+// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12, UR-PIX-10, UR-PIX-12
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
@@ -53,7 +53,7 @@ std::vector<std::string> splitCsv(const std::string& line) {
 // segment.refine_objects needs the binding of its raw objects; without
 // derived-from edges, validation does not ask for the binding's layer.
 // segment.expand_cells needs its nucleus binding and both sizes, and
-// pixel.from_auxiliary its binding and output type.
+// pixel.from_auxiliary its binding and output type; pixel.math its operation.
 OperationParameters parametersFor(const std::string& name) {
     OperationParameters parameters;
     if (name == "segment.refine_objects") {
@@ -64,6 +64,9 @@ OperationParameters parametersFor(const std::string& name) {
     }
     if (name == "pixel.from_auxiliary") {
         parameters.setString("auxiliaryName", "raster").setString("outputType", "Float32");
+    }
+    if (name == "pixel.math") {
+        parameters.setString("operation", "Add");
     }
     return parameters;
 }
@@ -98,8 +101,8 @@ bool pipelineValidates(const char* name, DataType type) {
 
 TEST(Registry, RegisteredAtLoad) {
     for (const char* name :
-         {"pixel.threshold_fixed", "pixel.convert_type", "pixel.from_auxiliary", "pixel.colour_convert",
-          "pixel.stain_deconvolution",
+         {"pixel.threshold_fixed", "pixel.convert_type", "pixel.from_auxiliary", "pixel.math",
+          "pixel.colour_convert", "pixel.stain_deconvolution",
           "pixel.threshold_otsu", "pixel.threshold_percentile", "pixel.threshold_multi_otsu",
           "pixel.threshold_adaptive",
           "pixel.gaussian_blur", "pixel.median_blur",

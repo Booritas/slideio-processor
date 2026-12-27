@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-12
+// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-10, UR-PIX-12
 #include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/convert.hpp>
 #include <slideio/processor/algorithm/pixel/from_auxiliary.hpp>
@@ -319,6 +319,45 @@ TEST(FromAuxiliary, WorkingSetIsZero) {
             EXPECT_EQ(ts::measureWorkingSetPeakOn(*op, {DataType::Byte}, {std::vector<uint8_t>(samples)}, tile, tile,
                                                   ts::WorkingSetCall::Apply, &raster),
                       0);
+        }
+    }
+}
+
+// Every operation, operand and output type computes sample by sample, straight
+// from the input and the operand to the output: nothing is allocated, a long
+// binding name included.
+TEST(Math, WorkingSetIsDeclared) {
+    const std::string name = "a binding name longer than any inline buffer";
+    for (const char* operation : {"Add", "Subtract", "Multiply", "Divide", "Minimum", "Maximum", "Invert", "Log",
+                                  "Exp", "Abs", "Clip", "Scale"}) {
+        for (const char* operand : {"Constant", "Plane", "Auxiliary"}) {
+            for (const char* outputType : {"Same", "Float32", "Float64"}) {
+                for (const DataType type : kAllDataTypes) {
+                    const bool floatingInput =
+                        type == DataType::Float16 || type == DataType::Float32 || type == DataType::Float64;
+                    const bool needsFloating = std::string(operation) == "Log" || std::string(operation) == "Exp";
+                    if (needsFloating && !floatingInput && std::string(outputType) == "Same") {
+                        continue; // refused
+                    }
+                    for (const int64_t tile : ts::kWorkingSetTileSizes) {
+                        SCOPED_TRACE(std::string(operation) + ", " + operand + ", " + outputType + ", " +
+                                     dataTypeName(type) + ", tile " + std::to_string(tile));
+                        OperationParameters p;
+                        p.setString("operation", operation).setString("operand", operand);
+                        p.setString("auxiliaryName", name.c_str()).setString("outputType", outputType);
+                        const OperationPtr op = create("pixel.math", p);
+                        const size_t samples = static_cast<size_t>(tile * tile);
+                        const std::vector<uint8_t> plane(samples * static_cast<size_t>(dataTypeSizeBytes(type)),
+                                                         uint8_t{1});
+                        const ts::WorkingSetAuxiliary raster{name, DataType::Byte,
+                                                             std::vector<uint8_t>(samples, uint8_t{1})};
+                        EXPECT_EQ(declaredWorkingSet(*op, tile, tile), 0);
+                        EXPECT_EQ(ts::measureWorkingSetPeakOn(*op, {type, type}, {plane, plane}, tile, tile,
+                                                              ts::WorkingSetCall::Apply, &raster),
+                                  0);
+                    }
+                }
+            }
         }
     }
 }
