@@ -6,12 +6,12 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/common_parameters.hpp"
 #include "detail/sample_codec.hpp"
 
 #include <cstring>
 #include <memory>
 #include <string>
-#include <vector>
 
 namespace slideio::processor {
 
@@ -159,15 +159,10 @@ OperationPtr makeTypeConvert(DataType target, RoundingMode rounding, OverflowMod
 namespace detail {
 
 OperationFactoryPtr makeTypeConvertFactory() {
-    std::vector<const char*> targetSpellings;
-    for (int32_t i = 0; i < static_cast<int32_t>(DataType::Unknown); ++i) {
-        targetSpellings.push_back(dataTypeName(static_cast<DataType>(i)));
-    }
     return std::make_shared<BuiltinFactory>(
         BuiltinDescription{
             "Converts samples to another data type, with explicit rounding and overflow rules.",
-            {ParameterDescriptor::enumeration("target", targetSpellings.data(),
-                                               static_cast<int32_t>(targetSpellings.size()))
+            {dataTypeParameter("target")
                  .defaultText("Float32")
                  .description("The data type of the output"),
              ParameterDescriptor::enumeration("rounding", kRoundingSpellings, 4)

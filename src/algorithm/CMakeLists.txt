@@ -26,6 +26,7 @@ add_library(slideio-processor-algorithm OBJECT
     pixel/distance_transform.cpp
     pixel/distance_weight.cpp
     pixel/fill_holes.cpp
+    pixel/from_auxiliary.cpp
     pixel/remove_large_objects.cpp
     pixel/gaussian_blur.cpp
     pixel/median_blur.cpp

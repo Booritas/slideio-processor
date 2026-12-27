@@ -1,6 +1,7 @@
-// Requirements: UR-EXE-2, UR-ALG-8
+// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-12
 #include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/convert.hpp>
+#include <slideio/processor/algorithm/pixel/from_auxiliary.hpp>
 #include <slideio/processor/algorithm/pixel/threshold.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -300,4 +301,24 @@ TEST(WorkingSetPixel, OtsuRefusedWhenItsBinsDoNotFit) {
     fits.memoryBudget(makeMemoryBudget(tileBytes + 2 * otsu->accumulatedStateBytes(1)));
     EXPECT_NO_THROW(fits.validate());
     EXPECT_EQ(source->readCount(), 0);
+}
+
+// Copying a bound raster takes no memory of its own: nothing is allocated, at
+// any type and tile size, under a binding name too long for a string's inline
+// buffer.
+TEST(FromAuxiliary, WorkingSetIsZero) {
+    const std::string name = "a binding name longer than any inline buffer";
+    for (const DataType type : kAllDataTypes) {
+        for (const int64_t tile : ts::kWorkingSetTileSizes) {
+            SCOPED_TRACE(std::string(dataTypeName(type)) + ", tile " + std::to_string(tile));
+            const OperationPtr op = makeFromAuxiliary(name.c_str(), type);
+            const size_t samples = static_cast<size_t>(tile * tile);
+            const ts::WorkingSetAuxiliary raster{
+                name, type, std::vector<uint8_t>(samples * static_cast<size_t>(dataTypeSizeBytes(type)), uint8_t{1})};
+            EXPECT_EQ(declaredWorkingSet(*op, tile, tile), 0);
+            EXPECT_EQ(ts::measureWorkingSetPeakOn(*op, {DataType::Byte}, {std::vector<uint8_t>(samples)}, tile, tile,
+                                                  ts::WorkingSetCall::Apply, &raster),
+                      0);
+        }
+    }
 }

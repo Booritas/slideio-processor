@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11
+// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11, UR-PIX-12
 #pragma once
 
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -28,6 +28,9 @@ OperationFactoryPtr makeColourConvertFactory();
 
 /// pixel.convert_type
 OperationFactoryPtr makeTypeConvertFactory();
+
+/// pixel.from_auxiliary
+OperationFactoryPtr makeFromAuxiliaryFactory();
 
 /// pixel.stain_deconvolution
 OperationFactoryPtr makeStainDeconvolutionFactory();

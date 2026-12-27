@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-SEG-11
+// Requirements: UR-EXT-5, UR-IMG-12, UR-SEG-11, UR-PIX-12
 #include <slideio/processor/algorithm/registry.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -65,6 +65,7 @@ void registerPixelOperations() {
     registerOne("pixel.threshold_multi_otsu", &detail::makeMultiOtsuThresholdFactory);
     registerOne("pixel.threshold_adaptive", &detail::makeAdaptiveThresholdFactory);
     registerOne("pixel.convert_type", &detail::makeTypeConvertFactory);
+    registerOne("pixel.from_auxiliary", &detail::makeFromAuxiliaryFactory);
     registerOne("pixel.colour_convert", &detail::makeColourConvertFactory);
     registerOne("pixel.stain_deconvolution", &detail::makeStainDeconvolutionFactory);
     registerOne("pixel.gaussian_blur", &detail::makeGaussianBlurFactory);

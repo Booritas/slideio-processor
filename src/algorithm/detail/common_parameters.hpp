@@ -14,6 +14,10 @@ ParameterDescriptor targetLayerParameter();
 /// @p defaultSelection is what its parser takes when the key is absent.
 ParameterDescriptor measurementsParameter(const char* defaultSelection);
 
+/// An enumeration named @p name of the sample types' dataTypeName() spellings,
+/// which dataTypeFromName() reads; no default and no description yet.
+ParameterDescriptor dataTypeParameter(const char* name);
+
 /// Appends the three keys readHistogramRange() reads: 'histogramMinimum',
 /// 'histogramMaximum' and 'binCount'.
 void appendHistogramRange(std::vector<ParameterDescriptor>& parameters);

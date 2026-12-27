@@ -1,7 +1,11 @@
 // Requirements: UR-ALG-9
 #include "detail/common_parameters.hpp"
 
+#include <slideio/processor/core/data_type.hpp>
+
 #include "detail/histogram_threshold.hpp"
+
+#include <cstdint>
 
 namespace slideio::processor::detail {
 
@@ -15,6 +19,14 @@ ParameterDescriptor measurementsParameter(const char* defaultSelection) {
     return ParameterDescriptor::measurementSelection("measurements")
         .defaultText(defaultSelection)
         .description("The measurements recorded for each object");
+}
+
+ParameterDescriptor dataTypeParameter(const char* name) {
+    std::vector<const char*> spellings;
+    for (int32_t i = 0; i < static_cast<int32_t>(DataType::Unknown); ++i) {
+        spellings.push_back(dataTypeName(static_cast<DataType>(i)));
+    }
+    return ParameterDescriptor::enumeration(name, spellings.data(), static_cast<int32_t>(spellings.size()));
 }
 
 void appendHistogramRange(std::vector<ParameterDescriptor>& parameters) {
