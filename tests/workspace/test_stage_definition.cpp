@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-RES-11, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-RES-11, UR-RES-20, UR-SEG-11, UR-STG-13
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/stage_record.hpp>
@@ -12,6 +12,7 @@
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/storage/types.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 
 #include <gtest/gtest.h>
@@ -589,4 +590,96 @@ TEST(StageDefinition, LayerRasterQueryRefusesNonFiniteBound) {
         EXPECT_TRUE(contains(message, "'area'")) << message;
         EXPECT_EQ(def.rasterLayerCount(), 0);
     }
+}
+
+TEST(StageDefinition, ImportAccessorsAndDefaults) {
+    StageDefinition def("import");
+    EXPECT_FALSE(def.hasImport());
+    EXPECT_THROW(def.importKind(), InvalidArgumentError);
+    EXPECT_THROW(def.importPath(), InvalidArgumentError);
+    EXPECT_EQ(def.importPolicyValue(), ImportPolicy::Strict);
+    EXPECT_EQ(def.labelValueCount(), 0);
+
+    std::string path = "masks/nuclei.tif";
+    EXPECT_EQ(&def.importsFile(ImportKind::LabelMask, path.c_str()), &def);
+    path = "changed";
+    EXPECT_TRUE(def.hasImport());
+    EXPECT_EQ(def.importKind(), ImportKind::LabelMask);
+    EXPECT_STREQ(def.importPath(), "masks/nuclei.tif");
+    EXPECT_EQ(def.importPolicyValue(), ImportPolicy::Strict);
+    EXPECT_TRUE(def.pipeline().equals(PipelineSpec()));
+
+    // Ascending by value whatever the call order; the same value twice keeps the last label.
+    def.importPolicy(ImportPolicy::Permissive).labelValue(10, "stroma").labelValue(-1, "ignore");
+    def.labelValue(2, "immune").labelValue(10, "tumour");
+    EXPECT_EQ(def.importPolicyValue(), ImportPolicy::Permissive);
+    ASSERT_EQ(def.labelValueCount(), 3);
+    EXPECT_EQ(def.labelValueAt(0), -1);
+    EXPECT_STREQ(def.labelNameAt(0), "ignore");
+    EXPECT_EQ(def.labelValueAt(1), 2);
+    EXPECT_STREQ(def.labelNameAt(1), "immune");
+    EXPECT_EQ(def.labelValueAt(2), 10);
+    EXPECT_STREQ(def.labelNameAt(2), "tumour");
+    EXPECT_THROW(def.labelValueAt(-1), InvalidArgumentError);
+    EXPECT_THROW(def.labelValueAt(3), InvalidArgumentError);
+    EXPECT_THROW(def.labelNameAt(3), InvalidArgumentError);
+
+    EXPECT_THROW(def.importsFile(ImportKind::GeoJson, nullptr), InvalidArgumentError);
+    EXPECT_THROW(def.labelValue(1, nullptr), InvalidArgumentError);
+    EXPECT_THROW(def.labelValue(1, ""), InvalidArgumentError);
+    EXPECT_EQ(def.importKind(), ImportKind::LabelMask);
+    EXPECT_EQ(def.labelValueCount(), 3);
+
+    StageDefinition copy(def);
+    copy.importsFile(ImportKind::GeoJson, "cells.geojson");
+    EXPECT_EQ(copy.importKind(), ImportKind::GeoJson);
+    EXPECT_STREQ(copy.importPath(), "cells.geojson");
+    EXPECT_STREQ(def.importPath(), "masks/nuclei.tif");
+}
+
+TEST(StageRecord, SameDeclarationComparesTheImport) {
+    StageDefinition base("s");
+    base.importsFile(ImportKind::LabelMask, "a.tif").labelValue(1, "tumour");
+    const auto same = [&](const std::function<void(StageDefinition&)>& change) {
+        StageDefinition d = base;
+        change(d);
+        return detail::sameDeclaration(base, d);
+    };
+    EXPECT_TRUE(same([](StageDefinition&) {}));
+    EXPECT_TRUE(same([](StageDefinition& d) { d.labelValue(1, "stroma").labelValue(1, "tumour"); }));
+    EXPECT_FALSE(same([](StageDefinition& d) { d.importsFile(ImportKind::LabelMask, "b.tif"); }));
+    EXPECT_FALSE(same([](StageDefinition& d) { d.importsFile(ImportKind::GeoJson, "a.tif"); }));
+    EXPECT_FALSE(same([](StageDefinition& d) { d.importPolicy(ImportPolicy::Permissive); }));
+    EXPECT_FALSE(same([](StageDefinition& d) { d.labelValue(1, "stroma"); }));
+    EXPECT_FALSE(same([](StageDefinition& d) { d.labelValue(2, "stroma"); }));
+    EXPECT_FALSE(detail::sameDeclaration(base, StageDefinition("s")));
+}
+
+TEST(StageRecord, MalformedImportNamesTheMember) {
+    Fixture f;
+    StageDefinition def("s");
+    def.writesLayer(f.nuclei).importsFile(ImportKind::LabelMask, "a.tif").labelValue(1, "tumour");
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    ASSERT_NO_THROW(detail::stageFromRecord(json.c_str(), *f.store));
+    const auto expectNames = [&](const std::string& from, const std::string& to, const char* named) {
+        const std::string bad = replaced(json, from, to);
+        ASSERT_NE(bad, json) << from;
+        EXPECT_THROW(detail::stageFromRecord(bad.c_str(), *f.store), InvalidArgumentError) << bad;
+        const std::string message = messageOf([&] { detail::stageFromRecord(bad.c_str(), *f.store); });
+        EXPECT_TRUE(contains(message, named)) << message;
+    };
+    expectNames("\"stageRecordVersion\":2", "\"stageRecordVersion\":3", "stageRecordVersion is not 1 or 2");
+    expectNames("\"import\":", "\"other\":", "'import'");
+    expectNames("\"import\":{", "\"import\":7,\"other\":{", "'import'");
+    expectNames("\"pipeline\":null", "\"pipeline\":{}", "'pipeline'");
+    expectNames("\"kind\":\"LabelMask\"", "\"kind\":\"Bogus\"", "'kind'");
+    expectNames("\"kind\":\"LabelMask\",", "", "'kind'");
+    expectNames("\"path\":\"a.tif\"", "\"path\":5", "'path'");
+    expectNames("\"policy\":\"Strict\"", "\"policy\":\"Bogus\"", "'policy'");
+    expectNames("\"labelValues\":{\"1\":\"tumour\"}", "\"labelValues\":[]", "'labelValues'");
+    for (const char* key : {"", "x", "1x", " 1", "+1", "01", "-0", "-", "9223372036854775808"}) {
+        expectNames("{\"1\":", std::string("{\"") + key + "\":", "'labelValues'");
+    }
+    expectNames("\"1\":\"tumour\"", "\"1\":3", "'labelValues'");
+    expectNames("\"1\":\"tumour\"", "\"1\":\"\"", "'labelValues'");
 }

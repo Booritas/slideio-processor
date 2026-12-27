@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-RES-11, UR-SEG-11
+// Requirements: UR-STG-4, UR-STG-13, UR-RES-11, UR-RES-20, UR-SEG-11
 #include <workspace/detail/stage_record.hpp>
 
 #include "core/detail/diagnostics.hpp"
@@ -13,11 +13,13 @@
 #include <rapidjson/writer.h>
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
 #include <new>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -51,6 +53,12 @@ bool contentFromName(const std::string& name, LayerRasterContent& out) {
         }
     }
     return false;
+}
+
+const char* importKindName(ImportKind kind) { return kind == ImportKind::LabelMask ? "LabelMask" : "GeoJson"; }
+
+const char* importPolicyName(ImportPolicy policy) {
+    return policy == ImportPolicy::Permissive ? "Permissive" : "Strict";
 }
 
 // Names the registries give, so an id they do not hold is reported against the stage.
@@ -368,6 +376,83 @@ const rapidjson::Value& arrayMember(const rapidjson::Value& object, const char* 
     return v;
 }
 
+void writeImport(Writer& w, const StageDefinition& d) {
+    w.StartObject();
+    w.Key("kind");
+    w.String(importKindName(d.importKind()));
+    w.Key("path");
+    w.String(d.importPath());
+    w.Key("policy");
+    w.String(importPolicyName(d.importPolicyValue()));
+    w.Key("labelValues");
+    w.StartObject();
+    for (int32_t i = 0; i < d.labelValueCount(); ++i) { // ascending by value
+        w.Key(std::to_string(d.labelValueAt(i)).c_str());
+        w.String(d.labelNameAt(i));
+    }
+    w.EndObject();
+    w.EndObject();
+}
+
+// A 'labelValues' key: the decimal text of an int64 exactly as writeImport gives it.
+int64_t labelValueOf(const std::string& key) {
+    int64_t value = 0;
+    const char* end = key.data() + key.size();
+    const std::from_chars_result parsed = std::from_chars(key.data(), end, value);
+    if (parsed.ec != std::errc() || parsed.ptr != end || std::to_string(value) != key) {
+        fail("the import's 'labelValues' key '" + key + "' is not a decimal integer");
+    }
+    return value;
+}
+
+void readImport(const rapidjson::Value& import, StageDefinition& def) {
+    if (!import.IsObject()) {
+        fail("'import' is not an object");
+    }
+    const std::string kindText = stringOf(member(import, "kind", "the 'import'"), "the import's 'kind'");
+    ImportKind kind = ImportKind::GeoJson;
+    if (kindText == importKindName(ImportKind::LabelMask)) {
+        kind = ImportKind::LabelMask;
+    } else if (kindText != importKindName(ImportKind::GeoJson)) {
+        fail("the import's 'kind' '" + kindText + "' is not an import kind");
+    }
+    def.importsFile(kind, stringOf(member(import, "path", "the 'import'"), "the import's 'path'").c_str());
+    const std::string policyText = stringOf(member(import, "policy", "the 'import'"), "the import's 'policy'");
+    if (policyText == importPolicyName(ImportPolicy::Permissive)) {
+        def.importPolicy(ImportPolicy::Permissive);
+    } else if (policyText != importPolicyName(ImportPolicy::Strict)) {
+        fail("the import's 'policy' '" + policyText + "' is not an import policy");
+    }
+    const rapidjson::Value& labels = member(import, "labelValues", "the 'import'");
+    if (!labels.IsObject()) {
+        fail("the import's 'labelValues' is not an object");
+    }
+    for (const auto& entry : labels.GetObject()) {
+        const int64_t value = labelValueOf(std::string(entry.name.GetString(), entry.name.GetStringLength()));
+        const std::string label = stringOf(entry.value, "a label of the import's 'labelValues'");
+        if (label.empty()) {
+            fail("a label of the import's 'labelValues' is empty");
+        }
+        def.labelValue(value, label.c_str());
+    }
+}
+
+// The import of two definitions; a policy or label values without an import declare nothing.
+bool sameImport(const StageDefinition& a, const StageDefinition& b) {
+    if (a.hasImport() != b.hasImport()) return false;
+    if (!a.hasImport()) return true;
+    if (a.importKind() != b.importKind() || std::strcmp(a.importPath(), b.importPath()) != 0 ||
+        a.importPolicyValue() != b.importPolicyValue() || a.labelValueCount() != b.labelValueCount()) {
+        return false;
+    }
+    for (int32_t i = 0; i < a.labelValueCount(); ++i) {
+        if (a.labelValueAt(i) != b.labelValueAt(i) || std::strcmp(a.labelNameAt(i), b.labelNameAt(i)) != 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A sorted copy of a definition's declarations, for order-insensitive comparison.
 struct Declaration {
     std::vector<int32_t> explicitReads, writes, annotates;
@@ -483,7 +568,7 @@ std::string stageRecordJson(const StageDefinition& definition, const Store& stor
     Writer w(sb);
     w.StartObject();
     w.Key("stageRecordVersion");
-    w.Int(1);
+    w.Int(d.hasImport() ? 2 : 1); // a record without an import stays version 1, byte for byte
     w.Key("stage");
     w.String(d.name());
     w.Key("readsLayers");
@@ -534,6 +619,13 @@ std::string stageRecordJson(const StageDefinition& definition, const Store& stor
     for (int32_t i = 0; i < d.explicitDependencyCount(); ++i) w.String(d.explicitDependencyAt(i));
     w.EndArray();
     w.Key("pipeline");
+    if (d.hasImport()) {
+        w.Null();
+        w.Key("import");
+        writeImport(w, d);
+        w.EndObject();
+        return std::string(sb.GetString(), sb.GetSize());
+    }
     w.RawValue(pipelineJson.data(), pipelineJson.size(), rapidjson::kObjectType);
     // Operations that may vary between runs, in pipeline order; an unregistered one counts as
     // deterministic. Written only when there are some, so other records stay byte-identical.
@@ -595,8 +687,8 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
             fail("the JSON is not an object");
         }
         const rapidjson::Value& version = member(doc, "stageRecordVersion", "the record");
-        if (!version.IsInt() || version.GetInt() != 1) {
-            fail("stageRecordVersion is not 1");
+        if (!version.IsInt() || (version.GetInt() != 1 && version.GetInt() != 2)) {
+            fail("stageRecordVersion is not 1 or 2");
         }
         StageDefinition def(stringOf(member(doc, "stage", "the record"), "'stage'").c_str());
 
@@ -642,6 +734,13 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
             def.dependsOn(stringOf(v, "a 'dependsOn' entry").c_str());
         }
         const rapidjson::Value& pipeline = member(doc, "pipeline", "the record");
+        if (version.GetInt() == 2) {
+            readImport(member(doc, "import", "the record"), def);
+            if (!pipeline.IsNull()) {
+                fail("'pipeline' of an import record is not null");
+            }
+            return def;
+        }
         if (!pipeline.IsObject()) {
             fail("'pipeline' is not an object");
         }
@@ -663,7 +762,7 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
 }
 
 bool sameDeclaration(const StageDefinition& a, const StageDefinition& b) {
-    if (std::strcmp(a.name(), b.name()) != 0 || !a.pipeline().equals(b.pipeline())) {
+    if (std::strcmp(a.name(), b.name()) != 0 || !a.pipeline().equals(b.pipeline()) || !sameImport(a, b)) {
         return false;
     }
     if (a.hasLayerRestriction() != b.hasLayerRestriction() ||

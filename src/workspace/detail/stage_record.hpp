@@ -1,4 +1,4 @@
-// Requirements: UR-STG-4, UR-RES-11, UR-SEG-11
+// Requirements: UR-STG-4, UR-STG-13, UR-RES-11, UR-RES-20, UR-SEG-11
 #pragma once
 
 // The durable record of a stage definition (SDS 04 4.2), shared by the stage registry
@@ -31,12 +31,17 @@ struct StageDefinitionAccess {
 // with rings as {"hole", "points"}, and "atLeast" and "atMost" as arrays of {"name", "value"}
 // in the order the query holds them (an array, so a name repeated with one direction keeps
 // every bound). A plain binding has no "query", so such records are unchanged.
+// An import stage, and only one, is written as stageRecordVersion 2: its "pipeline" is null and
+// "import" follows it, {"kind", "path", "policy", "labelValues"}, with labelValues an object
+// from the decimal pixel value to its label in ascending numeric order. The import form is
+// exclusive with a pipeline, which StageRegistry::declare() checks; the record does not hold one.
 // Throws InvalidArgumentError naming the stage when an id is unknown to the store.
 SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS std::string stageRecordJson(const StageDefinition& definition,
                                                                    const Store& store);
 
 // The inverse. Throws InvalidArgumentError on text that does not parse, a missing or
-// mistyped member, a stageRecordVersion other than 1, or a layer, raster, stage or label the
+// mistyped member, a stageRecordVersion other than 1 or 2, a version 2 record without a
+// well-formed "import" (the message names the member), or a layer, raster, stage or label the
 // store does not hold (the message names it). A "query" with every key absent is the plain
 // binding.
 SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS StageDefinition stageFromRecord(const char* json, const Store& store);
@@ -47,7 +52,7 @@ SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS StageDefinition stageFromRecord(const char
 // selection within a layer; an unfiltered query gives the empty string.
 SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS std::string canonicalQueryText(const ObjectQuery& query);
 
-// True when the two declare the same stage: name, pipeline (PipelineSpec::equals) and
+// True when the two declare the same stage: name, pipeline (PipelineSpec::equals), import and
 // every declaration list and optional, each list compared without regard to order.
 SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS bool sameDeclaration(const StageDefinition& a, const StageDefinition& b);
 

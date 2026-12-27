@@ -40,6 +40,12 @@ enum class ImportPolicy : int32_t {
     Permissive   ///< Unknown labels are registered.
 };
 
+/** @brief What kind of file an import stage reads its objects from. */
+enum class ImportKind : int32_t {
+    GeoJson,    ///< A GeoJSON feature collection.
+    LabelMask   ///< An image whose pixel values are object ids; zero is background.
+};
+
 /** @brief The lifecycle state of a stage. */
 enum class StageStatus : int32_t {
     Pending,    ///< Declared, not started.

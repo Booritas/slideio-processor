@@ -1,16 +1,17 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20, UR-SEG-11
 #pragma once
 
 /**
  * @file stage_definition.hpp
- * @brief StageDefinition: the durable identity of a stage, a PipelineSpec plus the
- * layers, rasters and stage names only a workspace can supply.
+ * @brief StageDefinition: the durable identity of a stage, a PipelineSpec or an imported
+ * file plus the layers, rasters and stage names only a workspace can supply.
  */
 
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/ids.hpp>
 #include <slideio/processor/pipeline/export.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <slideio/processor/storage/types.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -22,7 +23,7 @@ struct StageDefinitionAccess;
 }
 
 /**
- * @brief A named stage: what it computes (a PipelineSpec) and what it reads, writes,
+ * @brief A named stage: what it computes (a PipelineSpec) or imports (a file), and what it reads, writes,
  * annotates and depends on, declared in the vocabulary of one workspace's store.
  *
  * Builder members return the definition so calls chain. Nothing is validated against a
@@ -34,7 +35,7 @@ struct StageDefinitionAccess;
  * @par Thread-safety
  * ThreadConfined.
  * @par Requirements
- * UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5
+ * UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageDefinition {
 public:
@@ -227,6 +228,55 @@ public:
      * UR-STG-3
      */
     StageDefinition& restrictToLayer(LayerId layer);
+
+    /**
+     * @brief Makes this an import stage: its objects come from a file, not from a pipeline.
+     *
+     * An import stage writes one layer and declares no pipeline, no layer or raster input,
+     * no written raster and no restriction; StageRegistry::declare() refuses anything else,
+     * and an empty path. The file is not opened here. The path is part of the declaration,
+     * so another path is a changed stage.
+     * @param kind What the file holds.
+     * @param path UTF-8 path of the file; copied as given.
+     * @return This definition. A later call replaces the kind and the path.
+     * @throws InvalidArgumentError When the path is null.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    StageDefinition& importsFile(ImportKind kind, const char* path);
+
+    /**
+     * @brief Sets how the import treats labels the vocabulary lacks. Has no effect on a
+     * stage without importsFile().
+     * @param policy The policy; ImportPolicy::Strict until this is called.
+     * @return This definition.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    StageDefinition& importPolicy(ImportPolicy policy);
+
+    /**
+     * @brief Maps a pixel value of a label mask to a vocabulary label. Callable more than
+     * once; the same value twice keeps the last label. For ImportKind::LabelMask only:
+     * StageRegistry::declare() refuses it on a GeoJSON import. Has no effect on a stage
+     * without importsFile().
+     * @param value The pixel value.
+     * @param label UTF-8 label name; copied.
+     * @return This definition.
+     * @throws InvalidArgumentError When the label is null or empty.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    StageDefinition& labelValue(int64_t value, const char* label);
 
     /**
      * @brief Returns the stage name.
@@ -471,6 +521,81 @@ public:
      * UR-STG-3
      */
     LayerId layerRestriction() const noexcept;
+
+    /**
+     * @brief Tells whether this is an import stage.
+     * @return True after importsFile().
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    bool hasImport() const noexcept;
+    /**
+     * @brief Returns what the imported file holds.
+     * @return The kind.
+     * @throws InvalidArgumentError When hasImport() is false.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    ImportKind importKind() const;
+    /**
+     * @brief Returns the path of the imported file, as given.
+     * @return A UTF-8 string valid until the next importsFile() call, or until the
+     * definition is assigned to or destroyed.
+     * @throws InvalidArgumentError When hasImport() is false.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    const char* importPath() const;
+    /**
+     * @brief Returns how the import treats labels the vocabulary lacks.
+     * @return The policy; ImportPolicy::Strict unless importPolicy() set another.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    ImportPolicy importPolicyValue() const noexcept;
+    /**
+     * @brief Counts the pixel values mapped to labels.
+     * @return The count of distinct values.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    int32_t labelValueCount() const noexcept;
+    /**
+     * @brief Returns a mapped pixel value, in ascending order.
+     * @param index Position, 0 to labelValueCount() - 1.
+     * @return The pixel value.
+     * @throws InvalidArgumentError When the index is out of range.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    int64_t labelValueAt(int32_t index) const;
+    /**
+     * @brief Returns the label a pixel value is mapped to.
+     * @param index Position, 0 to labelValueCount() - 1.
+     * @return A UTF-8 string valid until the next labelValue() call, or until the
+     * definition is assigned to or destroyed.
+     * @throws InvalidArgumentError When the index is out of range.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-20, UR-STG-13
+     */
+    const char* labelNameAt(int32_t index) const;
 
 private:
     friend struct detail::StageDefinitionAccess;

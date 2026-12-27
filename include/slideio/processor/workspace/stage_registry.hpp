@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-STG-13, UR-OBS-1, UR-RES-20
 #pragma once
 
 /**
@@ -110,7 +110,11 @@ public:
      * @param definition The stage; copied.
      * @return The stage's id; the existing id for a redeclaration.
      * @throws InvalidArgumentError When a layer or raster the definition names is
-     * unknown, or it writes the pixel layer.
+     * unknown, or it writes the pixel layer; when an import stage
+     * (StageDefinition::importsFile()) has a pipeline, does not write exactly one layer,
+     * writes a raster, reads or annotates a layer, binds a raster input, is restricted to
+     * a layer, has an empty path, or maps label values on a GeoJSON import. The message
+     * names the stage.
      * @throws StageError When an explicit dependency names an unknown stage (the message
      * names both stages) or the stage itself, or the effective graph would contain a
      * cycle (the message names the stages in it).
@@ -259,7 +263,8 @@ public:
      */
     bool isStale(StageId stage) const;
     /**
-     * @brief Returns the stage record JSON (stageRecordVersion 1).
+     * @brief Returns the stage record JSON: stageRecordVersion 2 for an import stage, 1 for
+     * any other.
      * @param stage The stage.
      * @return A null-terminated UTF-8 string, valid while the workspace lives.
      * @throws InvalidArgumentError When the stage is unknown.

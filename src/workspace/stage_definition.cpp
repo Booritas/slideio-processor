@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20, UR-SEG-11
 #include <slideio/processor/workspace/stage_definition.hpp>
 
 #include <workspace/detail/stage_record.hpp>
@@ -58,6 +58,15 @@ public:
         bool operator==(const RasterRead& o) const { return binding == o.binding && raster == o.raster; }
     };
 
+    struct LabelValue {
+        int64_t value;
+        std::string label;
+    };
+
+    void requireImport(const char* method) const {
+        if (!hasImport) fail(std::string(method) + ": stage '" + name + "' imports no file");
+    }
+
     // Adds to the union of everything read, which keeps first-declaration order.
     void noteRead(LayerId layer) { addOnce(allReads, layer); }
 
@@ -89,6 +98,11 @@ public:
     LayerId restriction;
     bool hasWrittenRaster = false;
     RasterId writtenRaster;
+    bool hasImport = false;
+    ImportKind importKind = ImportKind::GeoJson;
+    std::string importPath;
+    ImportPolicy importPolicy = ImportPolicy::Strict;
+    std::vector<LabelValue> labelValues; // ascending by value, each value once
 };
 
 StageDefinition::StageDefinition(const char* name) : impl_(new Impl) {
@@ -202,6 +216,34 @@ StageDefinition& StageDefinition::restrictToLayer(LayerId layer) {
     return *this;
 }
 
+StageDefinition& StageDefinition::importsFile(ImportKind kind, const char* path) {
+    if (path == nullptr) {
+        fail("importsFile: stage '" + impl_->name + "': the path is null");
+    }
+    impl_->importPath = path; // may throw: assigned before the rest changes
+    impl_->importKind = kind;
+    impl_->hasImport = true;
+    return *this;
+}
+
+StageDefinition& StageDefinition::importPolicy(ImportPolicy policy) {
+    impl_->importPolicy = policy;
+    return *this;
+}
+
+StageDefinition& StageDefinition::labelValue(int64_t value, const char* label) {
+    requireText(label, "a label name");
+    std::vector<Impl::LabelValue>& values = impl_->labelValues;
+    const auto at = std::lower_bound(values.begin(), values.end(), value,
+                                     [](const Impl::LabelValue& entry, int64_t v) { return entry.value < v; });
+    if (at != values.end() && at->value == value) {
+        at->label = label;
+    } else {
+        values.insert(at, Impl::LabelValue{value, label});
+    }
+    return *this;
+}
+
 const char* StageDefinition::name() const noexcept { return impl_->name.c_str(); }
 
 const PipelineSpec& StageDefinition::pipeline() const noexcept { return impl_->spec; }
@@ -279,6 +321,32 @@ const char* StageDefinition::explicitDependencyAt(int32_t index) const {
 bool StageDefinition::hasLayerRestriction() const noexcept { return impl_->hasRestriction; }
 
 LayerId StageDefinition::layerRestriction() const noexcept { return impl_->restriction; }
+
+bool StageDefinition::hasImport() const noexcept { return impl_->hasImport; }
+
+ImportKind StageDefinition::importKind() const {
+    impl_->requireImport("importKind");
+    return impl_->importKind;
+}
+
+const char* StageDefinition::importPath() const {
+    impl_->requireImport("importPath");
+    return impl_->importPath.c_str();
+}
+
+ImportPolicy StageDefinition::importPolicyValue() const noexcept { return impl_->importPolicy; }
+
+int32_t StageDefinition::labelValueCount() const noexcept { return static_cast<int32_t>(impl_->labelValues.size()); }
+
+int64_t StageDefinition::labelValueAt(int32_t index) const {
+    requireIndex(index, impl_->labelValues.size(), "labelValueAt");
+    return impl_->labelValues[static_cast<size_t>(index)].value;
+}
+
+const char* StageDefinition::labelNameAt(int32_t index) const {
+    requireIndex(index, impl_->labelValues.size(), "labelNameAt");
+    return impl_->labelValues[static_cast<size_t>(index)].label.c_str();
+}
 
 namespace detail {
 

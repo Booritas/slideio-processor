@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-STG-13, UR-OBS-1, UR-RES-20, UR-SEG-11
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -274,6 +274,30 @@ public:
         };
         if (def.writesAnyRaster()) requireRaster(def.writtenRaster(), "writes");
         for (int32_t i = 0; i < def.readRasterCount(); ++i) requireRaster(def.readRasterAt(i), "reads");
+        if (def.hasImport()) validateImport(def);
+    }
+
+    // An import stage fills one layer from a file: it computes nothing and has no input in
+    // the workspace, and the record keeps no pipeline for it.
+    static void validateImport(const StageDefinition& def) {
+        const auto refuse = [&](const std::string& why) {
+            throw InvalidArgumentError(("stage " + quoted(def.name()) + " imports a file and " + why).c_str());
+        };
+        if (!def.pipeline().equals(PipelineSpec())) refuse("has a pipeline; an import stage has none");
+        if (def.writtenLayerCount() != 1) {
+            refuse("writes " + std::to_string(def.writtenLayerCount()) + " layers; an import stage writes one");
+        }
+        if (def.writesAnyRaster()) refuse("writes a raster; an import stage writes one layer only");
+        if (def.readRasterCount() != 0 || def.rasterLayerCount() != 0) {
+            refuse("binds a raster input; an import stage reads only its file");
+        }
+        if (def.hasLayerRestriction()) refuse("is restricted to a layer; an import stage reads only its file");
+        // Annotated layers are reads too.
+        if (def.readLayerCount() != 0) refuse("reads a layer; an import stage reads only its file");
+        if (def.importPath()[0] == '\0') refuse("has an empty path");
+        if (def.importKind() == ImportKind::GeoJson && def.labelValueCount() != 0) {
+            refuse("maps a label value; label values apply to a label mask, not to GeoJSON");
+        }
     }
 
     // What a declare derives from its candidate stages and pins, aside, and adopts once its

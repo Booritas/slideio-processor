@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11, UR-EXE-10
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11, UR-EXE-10, UR-RES-20, UR-STG-13
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/declare_fault.hpp>
@@ -17,6 +17,7 @@
 #include <slideio/processor/storage/stage_state_reader.hpp>
 #include <slideio/processor/storage/stage_state_writer.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/storage/types.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
@@ -26,6 +27,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -1428,4 +1430,118 @@ TEST(OperationOrigin, NotPartOfDeclaration) {
     EXPECT_EQ(f.stages().declare(model), id);
     EXPECT_FALSE(f.stages().isStale(id));
     originText() = "lab.models:Seg 1.0";
+}
+
+TEST(StageDefinition, ImportIsExclusiveWithPipelineAtDeclare) {
+    Fixture f;
+    StageDefinition both("import");
+    both.writesLayer(f.nuclei).importsFile(ImportKind::GeoJson, "cells.geojson").pipeline(blurSpec(1.0));
+    EXPECT_THROW(f.stages().declare(both), InvalidArgumentError);
+    const std::string message = messageOf([&] { f.stages().declare(both); });
+    EXPECT_NE(message.find("\"import\""), std::string::npos) << message;
+    EXPECT_NE(message.find("pipeline"), std::string::npos) << message;
+    // Channels alone make a pipeline too: the record could not keep them.
+    StageDefinition level("import");
+    level.writesLayer(f.nuclei).importsFile(ImportKind::GeoJson, "cells.geojson");
+    level.pipeline(PipelineSpec().analysisLevel(1));
+    EXPECT_THROW(f.stages().declare(level), InvalidArgumentError);
+    EXPECT_EQ(f.stages().count(), 0);
+    // Clearing the pipeline makes the same definition declarable.
+    both.pipeline(PipelineSpec());
+    EXPECT_TRUE(f.stages().declare(both).isValid());
+}
+
+TEST(StageRegistry, ImportRecordRoundTripsAtVersionTwo) {
+    Fixture f;
+    const int64_t lowest = std::numeric_limits<int64_t>::min();
+    StageDefinition mask("mask");
+    mask.writesLayer(f.nuclei).importsFile(ImportKind::LabelMask, "masks/nuclei.tif");
+    mask.labelValue(10, "stroma").labelValue(2, "immune").labelValue(lowest, "ignore").labelValue(10, "tumour");
+    const StageId id = f.stages().declare(mask);
+    const std::string expected =
+        "{\"stageRecordVersion\":2,\"stage\":\"mask\",\"readsLayers\":[],\"writesLayers\":[\"nuclei\"],"
+        "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+        "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,"
+        "\"import\":{\"kind\":\"LabelMask\",\"path\":\"masks/nuclei.tif\",\"policy\":\"Strict\","
+        "\"labelValues\":{\"-9223372036854775808\":\"ignore\",\"2\":\"immune\",\"10\":\"tumour\"}}}";
+    EXPECT_EQ(std::string(f.stages().configuration(id)), expected);
+    const Store& store = *f.workspace->store();
+    const StageDefinition back = detail::stageFromRecord(expected.c_str(), store);
+    EXPECT_TRUE(detail::sameDeclaration(mask, back));
+    EXPECT_EQ(detail::stageRecordJson(back, store), expected);
+
+    StageDefinition geo("geo");
+    geo.writesLayer(f.x).importsFile(ImportKind::GeoJson, "cells.geojson").importPolicy(ImportPolicy::Permissive);
+    const std::string geoRecord = f.stages().configuration(f.stages().declare(geo));
+    EXPECT_NE(geoRecord.find("\"import\":{\"kind\":\"GeoJson\",\"path\":\"cells.geojson\","
+                             "\"policy\":\"Permissive\",\"labelValues\":{}}"),
+              std::string::npos)
+        << geoRecord;
+    EXPECT_TRUE(detail::sameDeclaration(geo, detail::stageFromRecord(geoRecord.c_str(), store)));
+
+    // A stage without an import keeps the version 1 record, byte for byte.
+    const StageId plain = f.stages().declare(writer("plain", f.y));
+    const std::string emptyPipeline = [] {
+        const PipelineSpec spec;
+        std::string text(static_cast<size_t>(spec.toJson(nullptr, 0)) + 1, '\0');
+        spec.toJson(&text[0], static_cast<int32_t>(text.size()));
+        text.pop_back();
+        return text;
+    }();
+    EXPECT_EQ(std::string(f.stages().configuration(plain)),
+              "{\"stageRecordVersion\":1,\"stage\":\"plain\",\"readsLayers\":[],\"writesLayers\":[\"y\"],"
+              "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+              "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":" +
+                  emptyPipeline + "}");
+}
+
+TEST(StageRegistry, RedeclaringWithAnotherPathIsAChangedStage) {
+    Fixture f;
+    const auto importOf = [&](const char* path) {
+        StageDefinition def("import");
+        def.writesLayer(f.nuclei).importsFile(ImportKind::GeoJson, path);
+        return def;
+    };
+    const StageId id = f.stages().declare(importOf("a.geojson"));
+    StageDefinition reader("reader");
+    reader.readsLayer(f.nuclei).writesLayer(f.x);
+    const StageId dependent = f.stages().declare(reader);
+
+    EXPECT_EQ(f.stages().declare(importOf("a.geojson")), id);
+    EXPECT_FALSE(f.stages().isStale(id));
+    EXPECT_FALSE(f.stages().isStale(dependent));
+
+    EXPECT_EQ(f.stages().declare(importOf("b.geojson")), id);
+    EXPECT_EQ(f.stages().count(), 2);
+    EXPECT_TRUE(f.stages().isStale(id));
+    EXPECT_TRUE(f.stages().isStale(dependent));
+    EXPECT_STREQ(f.stages().definition(id).importPath(), "b.geojson");
+    EXPECT_NE(std::string(f.stages().configuration(id)).find("b.geojson"), std::string::npos);
+}
+
+TEST(StageRegistry, ImportDeclareRefusals) {
+    Fixture f;
+    const auto refused = [&](const std::function<void(StageDefinition&)>& change, const char* reason) {
+        StageDefinition def("the_import");
+        def.writesLayer(f.nuclei).importsFile(ImportKind::GeoJson, "cells.geojson");
+        change(def);
+        EXPECT_THROW(f.stages().declare(def), InvalidArgumentError) << reason;
+        const std::string message = messageOf([&] { f.stages().declare(def); });
+        EXPECT_NE(message.find("\"the_import\""), std::string::npos) << message;
+        EXPECT_NE(message.find(reason), std::string::npos) << message;
+        EXPECT_EQ(f.stages().count(), 0);
+    };
+    refused([](StageDefinition& d) { d.pipeline(blurSpec(1.0)); }, "has a pipeline");
+    refused([](StageDefinition& d) { d = StageDefinition("the_import").importsFile(ImportKind::GeoJson, "a"); },
+            "writes 0 layers");
+    refused([&](StageDefinition& d) { d.writesLayer(f.x); }, "writes 2 layers");
+    refused([&](StageDefinition& d) { d.readsLayer(f.tissue); }, "reads a layer");
+    refused([&](StageDefinition& d) { d.annotatesLayer(f.tissue); }, "reads a layer");
+    refused([&](StageDefinition& d) { d.readsLayerAsRaster("b", f.tissue, LayerRasterContent::Label); },
+            "binds a raster");
+    refused([&](StageDefinition& d) { d.readsRaster("b", f.probability); }, "binds a raster");
+    refused([&](StageDefinition& d) { d.writesRaster(f.probability); }, "writes a raster");
+    refused([&](StageDefinition& d) { d.restrictToLayer(f.tissue); }, "is restricted to a layer");
+    refused([](StageDefinition& d) { d.importsFile(ImportKind::GeoJson, ""); }, "empty path");
+    refused([](StageDefinition& d) { d.labelValue(1, "tumour"); }, "label value");
 }
