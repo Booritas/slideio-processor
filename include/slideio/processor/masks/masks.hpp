@@ -1,4 +1,4 @@
-// Requirements: UR-RES-7
+// Requirements: UR-RES-7, UR-RES-21
 #pragma once
 
 /**
@@ -7,7 +7,8 @@
  *
  * The masks module is part of the engine library: it presents label masks as SlideIO
  * scenes (label_scene.hpp) and writes label masks and processing maps, given as SlideIO
- * scenes, as lossless OME-TIFF (mask_writer.hpp). It links SlideIO, which the data library
+ * scenes, as lossless OME-TIFF (mask_writer.hpp); it also reads a scene channel as a
+ * tile raster source (scene_raster_source.hpp). It links SlideIO, which the data library
  * never does.
  *
  * Thread-safety: not applicable (declarations only).
@@ -16,3 +17,4 @@
 
 #include <slideio/processor/masks/label_scene.hpp>
 #include <slideio/processor/masks/mask_writer.hpp>
+#include <slideio/processor/masks/scene_raster_source.hpp>

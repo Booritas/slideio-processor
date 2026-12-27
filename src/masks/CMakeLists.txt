@@ -1,6 +1,7 @@
 add_library(slideio-processor-masks OBJECT
     label_scene.cpp
     mask_writer.cpp
+    scene_raster_source.cpp
 )
 set_target_properties(slideio-processor-masks PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The sources are compiled here, so the export switch is defined here.
