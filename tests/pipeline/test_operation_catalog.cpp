@@ -616,7 +616,7 @@ class SwappingFactory : public StubFactory {
 public:
     explicit SwappingFactory(StubSpec spec) : StubFactory(std::move(spec)) {
         parameters_.push_back(ParameterDescriptor::integer("a").defaultInt(1));
-        parameters_.push_back(ParameterDescriptor::text("b").defaultText(""));
+        parameters_.push_back(ParameterDescriptor::text("b").required());
     }
     int32_t parameterCount() const override { return calls_++ == 0 ? 2 : 0; }
     const ParameterDescriptor& parameterAt(int32_t) const override {
@@ -651,8 +651,9 @@ TEST(OperationCatalog, DescribeReadsAFactoryThroughOneVisit) {
     ASSERT_EQ(properties.MemberCount(), 2u);
     EXPECT_STREQ(properties.MemberBegin()->name.GetString(), "a");
     EXPECT_STREQ((properties.MemberBegin() + 1)->name.GetString(), "b");
-    EXPECT_TRUE(schema["required"].IsArray());
-    EXPECT_EQ(schema["required"].Size(), 0u);
+    ASSERT_TRUE(schema["required"].IsArray());
+    ASSERT_EQ(schema["required"].Size(), 1u);
+    EXPECT_STREQ(schema["required"][0].GetString(), "b");
 }
 
 TEST(OperationCatalog, ForEachParameterByNameVisitsInIndexOrder) {

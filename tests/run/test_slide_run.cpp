@@ -751,16 +751,17 @@ TEST(SlideRun, ImportStageRunsFromAFile) {
     EXPECT_FALSE(ran(second, "import"));
     EXPECT_EQ(second.stageObjectsImported(0), 0);
 
-    // A point is skipped; the Permissive stage registers the square's new class.
+    // Two points are skipped; the Permissive stage registers the square's new class.
     const fs::path mixed = f.dir.path() / "mixed.geojson";
     std::ofstream(mixed, std::ios::binary)
         << R"({"type":"FeatureCollection","features":[)"
            R"({"type":"Feature","geometry":{"type":"Point","coordinates":[5,5]},"properties":{}},)"
+           R"({"type":"Feature","geometry":{"type":"Point","coordinates":[6,6]},"properties":{}},)"
            R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[10,10],[20,10],[20,20],[10,20],[10,10]]]},"properties":{"classification":{"name":"unseen class"}}}]})";
     const SlideRunResult third =
         f.run(importFile("GeoJson", mixed.u8string()), (f.dir.path() / "ws-mixed").u8string(), f.out);
     EXPECT_EQ(third.stageObjectsImported(0), 1);
-    EXPECT_EQ(third.stageFeaturesSkipped(0), 1);
+    EXPECT_EQ(third.stageFeaturesSkipped(0), 2);
     EXPECT_EQ(third.stageLabelsRegistered(0), 1);
     EXPECT_EQ(third.stageFeaturesSkipped(1), 0);
     EXPECT_EQ(third.stageLabelsRegistered(1), 0);

@@ -2073,6 +2073,9 @@ public:
     GeoJsonImporter(const GeoJsonImporter&) = delete;
     GeoJsonImporter& operator=(const GeoJsonImporter&) = delete;
 
+    static void validate(const Store& store, const char* path,
+                         ImportPolicy policy, const CancellationToken& token);
+
     ImportResult import(const char* path);
     ImportResult import(const char* path,
                         ProgressObserver* observer,
@@ -2084,8 +2087,12 @@ public:
 Polygon importRoiPolygon(const char* path);
 ```
 
+`validate` reads the whole file and checks that it parses and, under `Strict`,
+that the vocabulary holds every classification; it writes and registers nothing
+(UR-RES-20).
+
 **Thread-safety:** ThreadConfined. **Requirements:** UR-RES-8, UR-RES-13,
-UR-RES-19, UR-IMG-5, decision 3.
+UR-RES-19, UR-RES-20, UR-IMG-5, decision 3.
 
 Import lives here rather than in `reporting` because it is an input, not a
 report, and because UR-RES-19's policy has to run next to the vocabulary

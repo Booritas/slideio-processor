@@ -339,7 +339,7 @@ TEST(ImportStage, RerunReplacesTheObjects) {
     EXPECT_EQ(f.storedObjects(), 3);
 }
 
-TEST(ImportStage, StrictUnknownLabelFailsTheStageNamingIt) {
+TEST(ImportStage, StrictUnknownLabelIsRefusedNamingIt) {
     Fixture f;
     f.vocabulary().setImportPolicy(ImportPolicy::Permissive);  // the stage's Strict decides, not this
     f.write({squareFeature(10, 10, qupathClass("Tumor")), squareFeature(100, 10, qupathClass("my-weird-class"))});
@@ -507,7 +507,9 @@ TEST(ImportStage, ACancelledTokenRefusesTheRunBeforeAnythingChanges) {
             const std::string what = e.what();
             EXPECT_STREQ(e.stageName(), "import");
             EXPECT_NE(what.find("stage \"import\" was cancelled importing its file"), std::string::npos) << what;
-            EXPECT_NE(what.find(path), std::string::npos) << what;
+            const size_t at = what.find(path);
+            ASSERT_NE(at, std::string::npos) << what;
+            EXPECT_EQ(what.find(path, at + path.size()), std::string::npos) << "the path repeats: " << what;
         }
         EXPECT_EQ(workspace.stages().status(id), StageStatus::Complete);
         EXPECT_FALSE(journalHolds(workspace, EventKind::StageDiscarded));
@@ -671,7 +673,7 @@ TEST(ImportStage, LabelValuesBecomeLabelsAndUnmappedStayUnlabelled) {
     EXPECT_EQ(notes.labelAnnotationCount(), 3);
 }
 
-TEST(ImportStage, StrictUnknownMaskLabelFailsTheStageNamingIt) {
+TEST(ImportStage, StrictUnknownMaskLabelIsRefusedNamingIt) {
     MaskFixture f;
     f.vocabulary().setImportPolicy(ImportPolicy::Permissive);  // the stage's Strict decides, not this
     f.write([](int64_t x, int64_t) -> int64_t { return x < 50 ? 1 : 0; });

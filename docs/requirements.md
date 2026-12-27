@@ -8,15 +8,17 @@
 | **Date** | 2026-12-27 |
 | **Status** | For review |
 
-**Changes in 0.27** — **UR-RES-20, UR-RES-21, UR-STG-3 and UR-ALG-9 amended**, an
+**Changes in 0.27** — **UR-RES-20, UR-RES-21, UR-STG-3, UR-ALG-9 and UR-EXE-10
+amended**, an
 import file is validated (opened, parsed, and its labels checked under a strict
 policy) before an earlier import's objects are discarded, and a cancellation
-before the run starts changes nothing (UR-RES-20), a TIFF without
+before the run starts changes nothing (UR-RES-20, UR-EXE-10), a TIFF without
 `SamplesPerPixel` is read as a one-channel label mask (SlideIO 7c8be4d;
 UR-RES-21), a level-0 restriction layer is no longer dilated, so a stage
 restricted to it admits exactly the objects whose anchor pixel the layer's objects
 cover under the fill rule, which for outlines along pixel lines means exactly the
-anchors inside them (edge objects one pixel outside were admitted before;
+anchors inside them (edge objects one pixel of the run's level outside were
+admitted before;
 UR-STG-3), and a factory's parameters are described through one visit
 (`OperationFactory::forEachParameter`, a new virtual on an exported class, an ABI
 change; UR-ALG-9). Design
@@ -1487,7 +1489,10 @@ will contain.
   stage has an empty outcome and the run's counters, one JSON object, when it was
   completed by this library version or later; a stage completed before the
   migration to format version 3 has no counters. A failed or cancelled one has
-  the empty object, and a stage set running again has none.
+  the empty object, and a stage set running again has none. A cancellation seen
+  before the run starts (the token already cancelled, or cancelled while the
+  run's preparations are checked) leaves any stage as it was, with
+  `CancelledError`; a cancellation after the run starts leaves it `Cancelled`.
   The counters are integers under the keys `objectsWritten`, `edgesAsserted`,
   `derivedEdges`, `truncatedObjects`, `droppedPixels`, `removedObjects`,
   `keptWholeObjects`, `oversizeObjects`, `objectsImported`, `labelsRegistered`

@@ -1420,7 +1420,16 @@ message, in six cases, checked in this order:
    operation and the layer, and `ErrorContext.operationName` is copied when the
    original carries it (`validate()` sets it on every refusal of one operation).
    For an import stage this case is the check of its file ("Import stages" below):
-   a file that is missing or cannot be opened, or an unusable label mask.
+   a file that is missing, cannot be opened or cannot be parsed; under
+   `ImportPolicy::Strict`, a label the vocabulary lacks, whether a GeoJSON
+   classification or a label mask's `labelValue`; or an unusable label mask.
+
+The cancellation token is checked after these refusals, before the preparations
+of case 6, and again after them. A token found cancelled at either check, or by
+the GeoJSON file check while it reads, ends `run()` with a `CancelledError` and
+nothing changed, for every kind of stage. A preparation that fails is reported as
+its refusal. A cancellation that arrives after the last check ends the run as a
+cancelled one (UR-STG-5, UR-EXE-10).
 
 An error of the reads the gate makes (the stage's status, its record, its
 dependencies, on a closed workspace say) is raised the same way, as a
@@ -1611,11 +1620,14 @@ a tile stage. Only what stands between them differs.
 **The order of an import run.**
 
 1. The refusals of the gate, in their order. The last one checks the file. For
-   GeoJSON it opens the file and parses nothing; a directory is refused. For a
-   label mask it opens the image, checks it and builds and validates the pipeline
-   that traces it. A refusal is a `StageError` naming the stage and the path. It
-   changes nothing: the status stays as it was, and so do the objects of an
-   earlier import.
+   GeoJSON it opens the file and walks it once, read-only
+   (`GeoJsonImporter::validate`, `03-storage.md` 3.11): a directory, a parse
+   error and, under `Strict`, a label the vocabulary lacks are refused. For a
+   label mask it opens the image, checks it, builds and validates the pipeline
+   that traces it and, under `Strict`, checks every declared label: a wrong
+   type, channel count or size and a label the vocabulary lacks are refused. A
+   refusal is a `StageError` naming the stage and the path. It changes nothing:
+   the status stays as it was, and so do the objects of an earlier import.
 2. The re-run preparation (above): dependents stale, `Running`, the discards. This
    order, the file before the discards, is why a mistyped path never costs the
    objects already imported.
@@ -1623,9 +1635,11 @@ a tile stage. Only what stands between them differs.
 4. The counters, `Complete` and the cleared stale flag.
 
 A failure or cancellation from step 2 on discards what the import stored and
-records `Failed` or `Cancelled`. Its message names the file. A GeoJSON file that
-opens but does not parse is found in step 3, so it fails the stage and the
-earlier objects are gone.
+records `Failed` or `Cancelled`. Its message names the file. A file that does not
+parse refuses the run in step 1, before any discard. Only a file changed since
+that check, mask pixels that cannot be read, a writer fault, an object the store
+refuses or an anchor collision fails the stage in step 3, after the earlier
+objects are gone.
 
 **GeoJSON.** `GeoJsonImporter` (`03-storage.md` 3.11) reads the file into the
 written layer in place of a pipeline. The stage's policy is stored as the
@@ -1654,9 +1668,10 @@ The first operation reads no scene input, so no slide pixel is decoded
 (`05-pipeline.md` 5.5). Each 4-connected region of one non-zero value becomes one
 object, whatever the tile size, with the value as its measurement `maskValue`.
 After the objects are flushed the stage asserts the label of each `labelValue` on
-its own objects of that value. Objects of other values stay unlabelled. The labels
-are resolved before the mask is traced, so a label the policy refuses fails the
-stage early, whether or not the mask holds its value.
+its own objects of that value. Objects of other values stay unlabelled. A label
+`Strict` does not accept is refused at the gate, whether or not the mask holds its
+value, and the stage's status is unchanged. Under `Permissive` the labels are
+registered before the mask is traced.
 
 SlideIO opens no TIFF of `UInt32` or 64-bit integers, so such a mask is refused as
 a file that cannot be opened. `Byte`, `Int8`, `UInt16`, `Int16` and `Int32` masks

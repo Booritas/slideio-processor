@@ -206,10 +206,12 @@ public:
      * the workspace does not hold, or a raster no stage has written.
      * @throws StageError When importPath() names a stage the file does not have or one that
      * imports no file (the message names the stage), before anything is created or declared;
-     * when an import stage's file is missing or cannot be read (naming the stage and the
-     * path), leaving the stage's status as it was; when stages still need to run but none can
+     * when an import stage's file is missing, cannot be read or parsed, or names a label
+     * that a Strict stage does not accept (naming the stage and the path), which refuses the
+     * stage's run and leaves its status as it was; when stages still need to run but none can
      * (the message names the first and why); or as StageRunner::run().
-     * @throws CancelledError When the token is cancelled; no partial file is left.
+     * @throws CancelledError When the token is cancelled; no partial file is left. A
+     * cancellation seen before a stage's run starts leaves that stage as it was.
      * @throws IoError When the workspace exists and the slide given does not ("the slide
      * cannot be found", naming the slide's path); as Workspace::create() and
      * Workspace::open(); when the export directory cannot be made (naming it); or as the

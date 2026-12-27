@@ -301,6 +301,10 @@ public:
             checkAnnotatedLayer(prepared);
             cancel.throwIfCancelled();  // one that arrived during the preparations
             return prepared;
+        } catch (const CancelledError& e) {
+            // The GeoJSON file check has already named this stage and its file.
+            if (name == e.stageName()) throw;
+            rethrowForStage("\" cannot run: preparing its pipeline failed", cancelled.c_str());
         } catch (...) {
             rethrowForStage("\" cannot run: preparing its pipeline failed", cancelled.c_str());
         }

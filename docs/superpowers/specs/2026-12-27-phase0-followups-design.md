@@ -164,7 +164,7 @@ list (the part that could throw or mix keys) is pinned. This adds a virtual to a
 "Changes in" entry; the library has no ABI promise before 1.0.
 
 **B5. Restriction dilation at level 0.** A stage restricted to a layer admits objects
-whose anchor lies up to one pixel outside the layer's objects even when the layer was
+whose anchor lies up to one pixel of the run's level outside the layer's objects even when the layer was
 written at level 0: `stage_runner.cpp` ~258-260 sets `halfStep = scaleOfLevel(coarsest
 level) / 2`, which is 0.5 at level 0, and `layer_sources.cpp` ~131-174 dilates by
 `ceil(halfStep / levelScale)` = 1. The SDS prose (`docs/superpowers/specs/sds/01-core.md`
