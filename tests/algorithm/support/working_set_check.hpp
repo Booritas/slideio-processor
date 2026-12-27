@@ -7,6 +7,7 @@
 // the operation's halo, one call per plane for a PerChannel operation.
 
 #include <slideio/processor/core/data_type.hpp>
+#include <slideio/processor/core/ids.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 
@@ -45,7 +46,8 @@ enum class WorkingSetPlacement {
 /// meter starts.
 /// An operation producing objects emits each object through the run's own tile
 /// filter and finishing sink, as within apply() in a run, into a sink that drops
-/// it, and each seam fragment to a callback that drops it.
+/// it, and each seam fragment to a callback that drops it. What an operation
+/// asserts through the annotation sink is dropped too.
 int64_t measureWorkingSetPeak(Operation& op, const std::vector<DataType>& types, int64_t width, int64_t height,
                               WorkingSetCall call, WorkingSetPlacement placement = WorkingSetPlacement::LevelUnknown);
 
@@ -56,6 +58,7 @@ struct WorkingSetAuxiliary {
     std::string name;
     DataType type = DataType::Unknown;
     std::vector<uint8_t> bytes;
+    LayerId layer = LayerId(); ///< The layer it is bound with; invalid: none.
 };
 
 /// As measureWorkingSetPeak, on the given input: one plane per type, tightly

@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12, UR-PIX-10, UR-PIX-11, UR-PIX-12
+// Requirements: UR-EXT-5, UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-STG-4, UR-SEG-11, UR-SEG-12, UR-SEG-14, UR-PIX-10, UR-PIX-11, UR-PIX-12
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
@@ -53,7 +53,8 @@ std::vector<std::string> splitCsv(const std::string& line) {
 // segment.refine_objects needs the binding of its raw objects; without
 // derived-from edges, validation does not ask for the binding's layer.
 // segment.expand_cells needs its nucleus binding and both sizes, and
-// pixel.from_auxiliary its binding and output type; pixel.math its operation.
+// pixel.from_auxiliary its binding and output type; pixel.math its operation;
+// measure.intensity the binding of the objects it measures.
 OperationParameters parametersFor(const std::string& name) {
     OperationParameters parameters;
     if (name == "segment.refine_objects") {
@@ -67,6 +68,9 @@ OperationParameters parametersFor(const std::string& name) {
     }
     if (name == "pixel.math") {
         parameters.setString("operation", "Add");
+    }
+    if (name == "measure.intensity") {
+        parameters.setString("objects", "objects");
     }
     return parameters;
 }
@@ -110,7 +114,8 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.distance_weight", "pixel.fill_holes", "pixel.remove_large_objects",
           "segment.connected_components", "segment.contours", "segment.watershed", "segment.multiresolution",
-          "segment.tissue_detect", "segment.refine_objects", "segment.expand_cells"}) {
+          "segment.tissue_detect", "segment.refine_objects", "segment.expand_cells",
+          "measure.intensity"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;
     }
 }

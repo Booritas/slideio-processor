@@ -1,0 +1,185 @@
+// Requirements: UR-SEG-14, UR-RES-21
+// measure.intensity through the workspace: a stage measures the objects an import stage
+// wrote over a stain-separated chain and asserts the figures on them.
+#include "workspace/support/test_slide.hpp"
+
+#include <slideio/processor/algorithm/measure/measure_intensity.hpp>
+#include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/block_view.hpp>
+#include <slideio/processor/core/control.hpp>
+#include <slideio/processor/core/data_type.hpp>
+#include <slideio/processor/core/flow.hpp>
+#include <slideio/processor/core/geometry.hpp>
+#include <slideio/processor/core/measurement.hpp>
+#include <slideio/processor/core/object_query.hpp>
+#include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/pipeline.hpp>
+#include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <slideio/processor/storage/annotation_store.hpp>
+#include <slideio/processor/storage/layer_registry.hpp>
+#include <slideio/processor/storage/object_store.hpp>
+#include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/workspace/layer_lifecycle.hpp>
+#include <slideio/processor/workspace/stage_definition.hpp>
+#include <slideio/processor/workspace/stage_registry.hpp>
+#include <slideio/processor/workspace/stage_runner.hpp>
+#include <slideio/processor/workspace/workspace.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <limits>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace slideio::processor;
+using testing_support::TempDirectory;
+
+namespace fs = std::filesystem;
+
+namespace {
+
+constexpr int32_t kWidth = 256;
+constexpr int32_t kHeight = 192;
+
+// The mask's regions, over several tiles of 64.
+const std::vector<Rect64>& regions() {
+    static const std::vector<Rect64> all{{10, 10, 20, 15}, {50, 40, 100, 30}, {200, 150, 56, 42}};
+    return all;
+}
+
+// The Float32 planes of a run at level 0, as doubles.
+class PlaneSink : public RasterSink {
+public:
+    void writeTile(const BlockView& tile) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        ++tiles_;
+        planes.resize(static_cast<size_t>(tile.planeCount()), std::vector<double>(size_t{kWidth} * kHeight));
+        const Rect64 rect = tile.slideRect();
+        for (int32_t p = 0; p < tile.planeCount(); ++p) {
+            ASSERT_EQ(tile.planeType(p), DataType::Float32);
+            for (int64_t y = 0; y < tile.height(); ++y) {
+                const auto* row = static_cast<const uint8_t*>(tile.planeData(p)) + y * tile.planeRowStrideBytes(p);
+                for (int64_t x = 0; x < tile.width(); ++x) {
+                    float v = 0.0f;
+                    std::memcpy(&v, row + x * 4, 4);
+                    planes[static_cast<size_t>(p)][static_cast<size_t>((rect.y + y) * kWidth + rect.x + x)] = v;
+                }
+            }
+        }
+    }
+    void flush() override {}
+    int64_t tilesWritten() const override { return tiles_; }
+
+    std::vector<std::vector<double>> planes;
+
+private:
+    std::mutex mutex_;
+    int64_t tiles_ = 0;
+};
+
+} // namespace
+
+TEST(MeasureStage, ImportedObjectsMeasuredInADeconvolvedPlane) {
+    TempDirectory dir;
+    fs::create_directories(dir.path());
+    const fs::path slide = testing_support::writeTestSlide(dir.path() / "slide.tif", kWidth, kHeight);
+    const std::string mask = (dir.path() / "mask.tif").u8string();
+    testing_support::writeTestMask(fs::u8path(mask), kWidth, kHeight, DataType::UInt16, [](int64_t x, int64_t y) {
+        for (size_t i = 0; i < regions().size(); ++i) {
+            if (regions()[i].contains(Point64{x, y})) return static_cast<int64_t>(i) + 1;
+        }
+        return int64_t{0};
+    });
+    const Configuration config =
+        ConfigurationBuilder(Configuration::defaults()).tileSize(64, 64).tileSizeFromSlide(false).build();
+    const WorkspacePtr workspace =
+        Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
+    const LayerId cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
+
+    StageDefinition importing("import");
+    importing.writesLayer(cells).importsFile(ImportKind::LabelMask, mask.c_str());
+    StageRunner(*workspace, workspace->stages().declare(importing)).run();
+
+    PipelineSpec stains;
+    stains.operation("pixel.stain_deconvolution", OperationParameters());
+    PipelineSpec chain = stains;
+    chain.operation("measure.intensity",
+                    makeMeasureIntensity(
+                        MeasureIntensityParameters().objects("objects").maximumObjectSizePx(100).prefix("stain"))
+                        ->parameters());
+    // A second measurement of the passed-through planes: its halo makes the tiles of the
+    // first overlap, whose repeated, equal assertions the store takes as one.
+    chain.operation("measure.intensity",
+                    makeMeasureIntensity(
+                        MeasureIntensityParameters().objects("objects").maximumObjectSizePx(100).prefix("then"))
+                        ->parameters());
+    StageDefinition measure("measure");
+    measure.readsLayerAsRaster("objects", cells, LayerRasterContent::ObjectAnchor).annotatesLayer(cells).pipeline(chain);
+    const StageId stage = workspace->stages().declare(measure);
+    StageRunner runner(*workspace, stage);
+    runner.run();
+    EXPECT_EQ(workspace->stages().status(stage), StageStatus::Complete);
+    EXPECT_EQ(runner.objectsWritten(), 0);
+
+    // The stain planes themselves, from a run of the first operation alone.
+    PlaneSink reference;
+    Pipeline pipeline(workspace->scene(), config, stains);
+    pipeline.rasterSink(&reference);
+    pipeline.run(nullptr, CancellationToken());
+    ASSERT_EQ(reference.planes.size(), 2u);
+
+    const AnnotationStore& notes = workspace->store()->annotations();
+    int32_t objects = 0;
+    const CursorPtr cursor = workspace->store()->objects().query(ObjectQuery().layer(cells));
+    while (cursor->next()) {
+        const ObjectRecord& object = cursor->current();
+        const Rect64 box = object.boundingBox();
+        ASSERT_NE(std::find(regions().begin(), regions().end(), box), regions().end());
+        ++objects;
+        ASSERT_EQ(notes.assertedMeasurementCount(object.id()), 16);
+        for (int32_t p = 0; p < 2; ++p) {
+            double sum = 0.0, squares = 0.0;
+            double minimum = std::numeric_limits<double>::infinity();
+            double maximum = -minimum;
+            for (int64_t y = box.y; y < box.bottom(); ++y) {
+                for (int64_t x = box.x; x < box.right(); ++x) {
+                    const double v = reference.planes[static_cast<size_t>(p)][static_cast<size_t>(y * kWidth + x)];
+                    sum += v;
+                    squares += v * v;
+                    minimum = std::min(minimum, v);
+                    maximum = std::max(maximum, v);
+                }
+            }
+            const auto n = static_cast<double>(box.width * box.height);
+            const double mean = sum / n;
+            ASSERT_LT(minimum, maximum);
+            // In name order: max, mean, min, stddev.
+            const std::string name = "stain.intensity." + std::to_string(p);
+            const std::pair<std::string, double> want[] = {
+                {name + ".max", maximum},
+                {name + ".mean", mean},
+                {name + ".min", minimum},
+                {name + ".stddev", std::sqrt(std::max(0.0, squares / n - mean * mean))}};
+            for (int32_t i = 0; i < 4; ++i) {
+                const Measurement got = notes.assertedMeasurementAt(object.id(), p * 4 + i);
+                EXPECT_STREQ(got.name(), want[i].first.c_str());
+                EXPECT_NEAR(got.value(), want[i].second, 1e-9) << want[i].first;
+                EXPECT_EQ(got.unit(), MeasurementUnit::Intensity);
+                EXPECT_EQ(notes.measurementAssertedBy(object.id(), p * 4 + i), stage);
+                const Measurement again = notes.assertedMeasurementAt(object.id(), 8 + p * 4 + i);
+                EXPECT_EQ(again.name(), "then" + want[i].first.substr(5));
+                EXPECT_EQ(again.value(), got.value());
+            }
+        }
+    }
+    EXPECT_EQ(objects, 3);
+    workspace->close();
+}

@@ -1,5 +1,6 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14
 #include <slideio/processor/algorithm/measure/measure.hpp>
+#include <slideio/processor/algorithm/measure/measure_intensity.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -21,6 +22,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace slideio::processor;
@@ -1246,4 +1248,53 @@ TEST(WorkingSetSegment, CatalogMirrorsExpandCells) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("segment.expand_cells"), op->workingSetBytesPerLevelPixel());
     EXPECT_EQ(catalog.workingSetBytesPerTile("segment.expand_cells"), op->workingSetBytesPerTile());
+}
+
+// measure.intensity on the most objects a tile can own, every pixel one of its
+// own, and on few; the planes are measured one after the other, so three take
+// what one takes; a long prefix lengthens every name.
+TEST(MeasureIntensity, WorkingSetIsDeclared) {
+    const std::vector<std::pair<const char*, std::function<int64_t(int64_t, int64_t)>>> inputs = {
+        {"every pixel its own object", [](int64_t x, int64_t y) { return packedPixel(x, y); }},
+        {"one-pixel objects on a checkerboard",
+         [](int64_t x, int64_t y) { return (x + y) % 2 == 0 ? packedPixel(x, y) : int64_t{-1}; }},
+        {"no object", [](int64_t, int64_t) { return int64_t{-1}; }}};
+    for (const std::string& prefix : {std::string(), std::string(1000, 'p')}) {
+        for (const int64_t tile : {int64_t{1}, ts::kWorkingSetTileSizes[0], ts::kWorkingSetTileSizes[1]}) {
+            for (const auto& input : inputs) {
+                for (const int32_t extraPlanes : {0, 2}) {
+                    const OperationPtr op = makeMeasureIntensity(MeasureIntensityParameters()
+                                                                     .objects("anchors")
+                                                                     .maximumObjectSizePx(1)
+                                                                     .prefix(prefix.c_str())
+                                                                     .measurements(MeasurementSelection()
+                                                                                       .add(MeasurementKind::IntensityMean)
+                                                                                       .add(MeasurementKind::PlaneMean)));
+                    const int64_t side = tile + 2;
+                    ts::WorkingSetAuxiliary anchors = anchorsOf(input.second, side, side);
+                    anchors.layer = LayerId(2);
+                    const std::vector<DataType> types(1 + static_cast<size_t>(extraPlanes), DataType::Float64);
+                    const std::vector<std::vector<uint8_t>> planes = valuePlanesOf(
+                        [](int64_t x, int64_t y) { return static_cast<double>((x * 3 + y) % 17); }, side, side,
+                        extraPlanes, 0);
+                    const int64_t peak =
+                        ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,
+                                                    &anchors, ts::WorkingSetPlacement::Interior);
+                    const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                    EXPECT_LE(peak, declared) << input.first << ", tile " << tile << ", " << types.size()
+                                              << " planes, prefix of " << prefix.size() << ": measured " << peak
+                                              << " (" << static_cast<double>(peak) / static_cast<double>(side * side)
+                                              << " per halo'd pixel)";
+                    if (std::string(input.first) == "every pixel its own object" && tile > 1) {
+                        // The meter saw the map: at least an anchor and its sums per owned object.
+                        EXPECT_GE(peak, tile * tile * 48) << "tile " << tile;
+                    }
+                }
+            }
+        }
+    }
+    const OperationPtr op = makeMeasureIntensity(MeasureIntensityParameters().objects("objects"));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("measure.intensity"), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile("measure.intensity"), op->workingSetBytesPerTile());
 }

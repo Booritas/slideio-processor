@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-3, UR-SEG-11, UR-PIX-12
+// Requirements: UR-IMG-11, UR-ALG-3, UR-ALG-4, UR-EXE-1, UR-IMG-5, UR-STG-3, UR-SEG-3, UR-SEG-11, UR-SEG-14, UR-PIX-12
 #include <pipeline/detail/run_plan.hpp>
 
 #include <pipeline/detail/type_contract.hpp>
@@ -55,12 +55,16 @@ bool selectsSceneIntensity(const char* measurements) {
 }
 
 // A chain whose first operation reads no scene input leaves sourceInput() all zeros, so a later
-// operation measuring intensity from it would store zeros for a real channel.
+// operation measuring intensity from it would store zeros for a real channel. One that produces no
+// objects (measure.intensity) measures the chain's planes, not the scene, and is exempt.
 void checkNoSceneIntensity(const std::vector<OperationPtr>& operations) {
     if (operations.empty() || operations.front()->readsSceneInput()) {
         return;
     }
     for (size_t k = 1; k < operations.size(); ++k) {
+        if (!operations[k]->producesObjects()) {
+            continue;
+        }
         const char* measurements = operations[k]->parameters().getString("measurements", nullptr);
         if (measurements != nullptr && selectsSceneIntensity(measurements)) {
             invalid(operations[k]->name(), "operation " + std::to_string(k + 1) + " '" + operations[k]->name() +

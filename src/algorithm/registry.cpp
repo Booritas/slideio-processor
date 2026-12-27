@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-IMG-12, UR-SEG-11, UR-PIX-10, UR-PIX-11, UR-PIX-12
+// Requirements: UR-EXT-5, UR-IMG-12, UR-SEG-11, UR-SEG-14, UR-PIX-10, UR-PIX-11, UR-PIX-12
 #include <slideio/processor/algorithm/registry.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -97,6 +97,8 @@ void registerSegmentationOperations() {
     registerOne("segment.expand_cells", &detail::makeExpandCellsFactory);
 }
 
-void registerMeasurementOperations() {}
+void registerMeasurementOperations() {
+    registerOne("measure.intensity", &detail::makeMeasureIntensityFactory);
+}
 
 } // namespace slideio::processor

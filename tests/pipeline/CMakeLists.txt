@@ -97,6 +97,7 @@ gtest_discover_tests(slideio_processor_pipeline_tests DISCOVERY_TIMEOUT 60 TEST_
 # the normal build. One source per public header, of pipeline and algorithm.
 add_library(pipeline_headers_are_opencv_free OBJECT
     header_check/check_algorithm_measure_measure.cpp
+    header_check/check_algorithm_measure_measure_intensity.cpp
     header_check/check_algorithm_pixel_colour.cpp
     header_check/check_algorithm_pixel_convert.cpp
     header_check/check_algorithm_pixel_filter.cpp

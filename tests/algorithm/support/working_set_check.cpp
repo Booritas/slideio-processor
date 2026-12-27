@@ -74,6 +74,18 @@ private:
     int64_t emitted_ = 0;
 };
 
+// The run's annotation store, dropped as the objects are.
+class DiscardAnnotations : public AnnotationSink {
+public:
+    void assertLabel(ObjectId, LabelId) override { ++asserted_; }
+    void assertMeasurement(ObjectId, const char*, double, MeasurementUnit) override { ++asserted_; }
+    void flush() override {}
+    int64_t assertedCount() const override { return asserted_; }
+
+private:
+    int64_t asserted_ = 0;
+};
+
 std::string typeNames(const std::vector<DataType>& types) {
     std::string names;
     for (DataType type : types) {
@@ -130,6 +142,11 @@ int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& type
     detail::TileObjectFilter objects(&finishing, tileRect, nullptr, nullptr, counters);
     detail::SeamFragmentCallback fragments = [](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t,
                                                 int64_t, int64_t, bool) {};
+    DiscardAnnotations annotations;
+    std::vector<std::pair<std::string, LayerId>> auxiliaryLayers;
+    if (auxiliary != nullptr && auxiliary->layer.isValid()) {
+        auxiliaryLayers.emplace_back(auxiliary->name, auxiliary->layer);
+    }
     int64_t peak = 0;
     const auto once = [&](size_t firstIn, size_t inCount, size_t firstOut, size_t outCount) {
         std::vector<BlockPlane> inPlanes;
@@ -159,6 +176,8 @@ int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& type
         state.levelRectAtLevel = levelRect;
         state.levelScale = 1.0;
         state.tileIndex = 0;
+        state.annotationSink = &annotations;
+        state.auxiliaryLayers = &auxiliaryLayers;
         if (op.producesObjects()) {
             state.objectSink = &objects;
             state.targetLayer = LayerId(1);
