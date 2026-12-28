@@ -79,6 +79,7 @@ public:
     bool includeUngrouped = true;
     bool hasPixelSize = false;
     double pixelSize = 0.0;
+    StageId assertedBy;  // invalid: the producer's value, or else the latest assertion
 
     // A grouping replaces the previous one with everything it carried.
     void setGrouping(GroupBy by, StageId stage, LayerId layer, ObjectQuery regionQuery) {
@@ -203,6 +204,11 @@ AggregateQuery& AggregateQuery::pixelSizeMicrometres(double size) {
     return *this;
 }
 
+AggregateQuery& AggregateQuery::assertedBy(StageId stage) {
+    ensure().assertedBy = stage;
+    return *this;
+}
+
 bool AggregateQuery::hasSelection() const noexcept { return view().hasSelection; }
 const ObjectQuery& AggregateQuery::selectionValue() const noexcept { return view().selection; }
 const char* AggregateQuery::measurementName() const noexcept { return view().measurement.c_str(); }
@@ -234,6 +240,8 @@ const ObjectQuery& AggregateQuery::regionsValue() const noexcept { return view()
 bool AggregateQuery::includesUngrouped() const noexcept { return view().includeUngrouped; }
 bool AggregateQuery::hasPixelSize() const noexcept { return view().hasPixelSize; }
 double AggregateQuery::pixelSizeValue() const noexcept { return view().pixelSize; }
+bool AggregateQuery::hasAssertedBy() const noexcept { return view().assertedBy.isValid(); }
+StageId AggregateQuery::assertedByValue() const noexcept { return view().assertedBy; }
 
 void AggregateQuery::validate() const {
     const Impl& i = view();
@@ -248,6 +256,9 @@ void AggregateQuery::validate() const {
             if ((i.statistics & bit(statistic)) != 0) {
                 refuse(std::string("statistic ") + name + " needs a measurement");
             }
+        }
+        if (i.assertedBy.isValid()) {
+            refuse("assertedBy needs a measurement");
         }
     }
     for (double p : i.percentiles) {
@@ -435,13 +446,17 @@ AggregateResult aggregate(Store& store, const AggregateQuery& query, const Cance
     detail::AggregateAccess::queryOf(result) = query;
     std::vector<AggregateGroup>& groups = detail::AggregateAccess::groupsOf(result);
     detail::storeImplOf(store).withReadConnection(kOperation, [&](sqlite3* db) {
-        // The stage check and the rows from one snapshot; the pool rolls the transaction
+        // The stage checks and the rows from one snapshot; the pool rolls the transaction
         // back if anything below throws.
         detail::exec(db, "BEGIN");
-        if (query.groupBy() == GroupBy::LabelsOfStage && !detail::stageExists(db, query.groupStage())) {
-            detail::throwInvalid(kOperation,
-                                 "stage " + std::to_string(query.groupStage().value()) + " is not declared");
-        }
+        const auto requireDeclared = [&](StageId stage) {
+            if (!detail::stageExists(db, stage)) {
+                detail::throwInvalid(kOperation,
+                                     "stage " + std::to_string(stage.value()) + " is not declared");
+            }
+        };
+        if (query.groupBy() == GroupBy::LabelsOfStage) requireDeclared(query.groupStage());
+        if (query.hasAssertedBy()) requireDeclared(query.assertedByValue());
         if (regions) {
             detail::reduceRegions(db, *regions, query, kOperation, token, groups);
         } else {

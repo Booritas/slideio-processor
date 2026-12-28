@@ -236,6 +236,18 @@ public:
      * UR-RES-22
      */
     AggregateQuery& pixelSizeMicrometres(double size);
+    /**
+     * @brief Takes an object's value from one stage's assertion instead: the value the
+     * stage asserted under measurementName(), the producer's measurement ignored. The stage
+     * must be visible under the selection's visibility, or the object is unmeasured. A
+     * repeated call keeps the last value.
+     * @param stage The stage; an invalid id clears it.
+     * @return This query.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Requirements
+     * UR-RES-22
+     */
+    AggregateQuery& assertedBy(StageId stage);
 
     /**
      * @brief Tells whether a selection is set.
@@ -360,12 +372,28 @@ public:
      * UR-RES-22
      */
     double pixelSizeValue() const noexcept;
+    /**
+     * @brief Tells whether a stage is set with assertedBy().
+     * @return True iff the values come from one stage's assertions.
+     * @throws Nothing.
+     * @par Requirements
+     * UR-RES-22
+     */
+    bool hasAssertedBy() const noexcept;
+    /**
+     * @brief Returns the stage of assertedBy().
+     * @return The stage; invalid if !hasAssertedBy().
+     * @throws Nothing.
+     * @par Requirements
+     * UR-RES-22
+     */
+    StageId assertedByValue() const noexcept;
 
     /**
      * @brief Refuses a query that cannot be computed: no selection; a statistic over values
-     * without a measurement; an unknown statistic; Statistic::Percentile without a
-     * percentile; a percentile outside 0 to 100; Statistic::Histogram without
-     * edges; fewer than 2 or more than 1024 histogram edges, or edges not finite
+     * without a measurement; assertedBy() without a measurement; an unknown statistic;
+     * Statistic::Percentile without a percentile; a percentile outside 0 to 100;
+     * Statistic::Histogram without edges; fewer than 2 or more than 1024 histogram edges, or edges not finite
      * and strictly ascending; a selection with a limit; RegionsOf with a selection
      * polygon or with a regions query naming another layer; a pixel size not finite
      * and positive. What needs the store is checked by aggregate().
@@ -695,8 +723,9 @@ public:
     /**
      * @brief Writes the result as one JSON object, UTF-8, no insignificant whitespace.
      *
-     * The members, in order: "measurement" (when one was named), "groupBy", "statistics",
-     * "areaUnit" and "densityUnit" (when the query had a pixel size) and "groups". A group has
+     * The members, in order: "measurement" (when one was named), "assertedBy" (the stage id,
+     * when assertedBy() was set), "groupBy", "statistics", "areaUnit" and "densityUnit" (when
+     * the query had a pixel size) and "groups". A group has
      * "key", "count", "measured" and, as asked for, "sum", "mean", "stdDev", "min", "max",
      * "percentiles", "histogram", "areaSquareMicrometres" (with Density or AreaFraction),
      * "densityPerSquareMillimetre" and "areaFraction". A value that is NaN or infinite is left

@@ -114,6 +114,10 @@ std::string aggregateJson(const AggregateQuery& query, const AggregateResult& re
         json.Key("measurement");
         writeText(json, query.measurementName());
     }
+    if (query.hasAssertedBy()) {
+        json.Key("assertedBy");
+        json.Int64(query.assertedByValue().value());
+    }
     json.Key("groupBy");
     writeText(json, kGroupByNames[static_cast<int32_t>(query.groupBy())]);
     json.Key("statistics");

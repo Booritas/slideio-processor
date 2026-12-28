@@ -2385,6 +2385,7 @@ public:
     AggregateQuery& groupByRegionsOf(LayerId layer, const ObjectQuery& regions = ObjectQuery());
     AggregateQuery& includeUngrouped(bool include);           // default true
     AggregateQuery& pixelSizeMicrometres(double size);
+    AggregateQuery& assertedBy(StageId stage);                // invalid id: none
     void validate() const;             // and one accessor per setting
 };
 
@@ -2430,6 +2431,7 @@ histogram and the density; line breaks and comments are added here.
 
 ```jsonc
 {"measurement":"score",               // left out when none was named
+ "assertedBy":7,                      // the stage id; only when assertedBy was set
  "groupBy":"RegionsOf",               // the GroupBy name
  "statistics":["Count","Mean","Percentile","Histogram","Density"],  // in enum order
  "areaUnit":"um2","densityUnit":"per_mm2",  // only when the query had a pixel size
@@ -2463,6 +2465,10 @@ Under `IncludeInFlight` a `Running` stage ranks before every other, since the ob
 opted into its work and a restart cleared what it asserted before, so a running
 classifier's value supersedes the completed one it replaces (ties by the larger id);
 the rest rank by completion time, a stage that never completed holding 0.
+With `assertedBy(stage)` the value is instead the one `stage` asserted under the
+measurement name, the producer's measurement ignored; the stage must be visible, or
+the object is unmeasured. `validate` refuses `assertedBy` without a measurement, and
+`aggregate` a stage that is not declared.
 
 **Formulas**, in double, over the `n = measured()` values of a group:
 

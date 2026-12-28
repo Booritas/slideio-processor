@@ -376,6 +376,28 @@ TEST(AggregateQuery, SecondGroupByReplacesTheFirst) {
     EXPECT_TRUE(query.regionsValue().isUnfiltered());
 }
 
+TEST(AggregateQuery, AssertedBySetterRoundTrips) {
+    AggregateQuery query;
+    EXPECT_FALSE(query.hasAssertedBy());
+    query.assertedBy(StageId(3));
+    EXPECT_TRUE(query.hasAssertedBy());
+    EXPECT_EQ(query.assertedByValue(), StageId(3));
+    const AggregateQuery copy(query);
+    query.assertedBy(StageId());  // an invalid id clears it
+    EXPECT_FALSE(query.hasAssertedBy());
+    EXPECT_FALSE(query.assertedByValue().isValid());
+    EXPECT_TRUE(copy.hasAssertedBy());
+    EXPECT_EQ(copy.assertedByValue(), StageId(3));
+}
+
+TEST(AggregateQuery, AssertedByWithoutAMeasurementIsRefused) {
+    AggregateQuery query = valid();
+    query.assertedBy(StageId(3));
+    expectRefusal(query, "AggregateQuery: assertedBy needs a measurement");
+    query.measurement("score");
+    EXPECT_NO_THROW(query.validate());
+}
+
 TEST(AggregateQuery, DefaultGroupAndResultAreEmpty) {
     const AggregateGroup group;
     EXPECT_EQ(group.kind(), GroupBy::None);
@@ -578,6 +600,58 @@ TEST_F(AggregateTest, RunningStageOutranksEveryCompletedOneUnderIncludeInFlight)
     setStatus(running, StageStatus::Complete);
     EXPECT_EQ(single(overCells("class")).sum(), 12.0);
     EXPECT_EQ(single(inFlight).sum(), 12.0);
+}
+
+TEST_F(AggregateTest, AssertedByReadsOneStagesValueOnly) {
+    const StageId a = declare("a");
+    const StageId b = declare("b");
+    assertAndComplete(a, "score", 100.0, 3);
+    assertAndComplete(b, "score", 7.0, kCells);
+
+    AggregateQuery query = overCells();
+    query.statistic(Statistic::Sum).assertedBy(a);
+    AggregateGroup group = single(query);
+    EXPECT_EQ(group.count(), kCells);
+    EXPECT_EQ(group.measured(), 3);  // the producer's scores are ignored
+    EXPECT_EQ(group.sum(), 300.0);
+
+    query.assertedBy(b);  // though `a` completed before it
+    group = single(query);
+    EXPECT_EQ(group.measured(), kCells);
+    EXPECT_EQ(group.sum(), 63.0);
+
+    EXPECT_DOUBLE_EQ(single(overCells()).sum(), 4.5);  // without assertedBy, the producer's
+}
+
+TEST_F(AggregateTest, AssertedByFollowsTheSelectionsVisibility) {
+    const StageId a = declare("a");
+    assertRunning(a, "score", 100.0, 3);
+    AggregateQuery query = overCells();
+    query.assertedBy(a);
+    const AggregateGroup completedOnly = single(query);
+    EXPECT_EQ(completedOnly.count(), kCells);
+    expectUnmeasured(completedOnly);
+
+    query.selection(ObjectQuery().layer(cells).visibility(StageVisibility::IncludeInFlight));
+    const AggregateGroup inFlight = single(query);
+    EXPECT_EQ(inFlight.measured(), 3);
+    EXPECT_EQ(inFlight.sum(), 300.0);
+}
+
+TEST_F(AggregateTest, AssertedByAnUndeclaredStageIsRefused) {
+    AggregateQuery query = overCells();
+    query.assertedBy(StageId(999));
+    expectStoreRefusal(store(), query, "aggregate: stage 999 is not declared");
+}
+
+TEST_F(AggregateTest, AssertedByAppearsInTheJson) {
+    const StageId a = declare("a");
+    assertAndComplete(a, "score", 100.0, 3);
+    AggregateQuery query = overCells();
+    query.assertedBy(a);
+    const std::string json = jsonOf(aggregate(store(), query));
+    const std::string expected = "\"measurement\":\"score\",\"assertedBy\":" + std::to_string(a.value());
+    EXPECT_NE(json.find(expected), std::string::npos) << json;
 }
 
 TEST_F(AggregateTest, LargerStageIdBreaksACompletionTie) {
