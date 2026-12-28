@@ -32,7 +32,11 @@ namespace slideio::processor {
  * - for each partial with a positive count and a negative channel, which
  *   carries the operation's input plane -channel - 1 rather than a scene
  *   channel: `plane.<-channel - 1>.mean` = sum / count, in
- *   MeasurementUnit::Intensity, and nothing else.
+ *   MeasurementUnit::Intensity, and nothing else;
+ * - when @p integratedLevelScale is positive, for each partial with a positive
+ *   count also `intensity.<channel>.integrated`, or for a negative channel
+ *   `plane.<-channel - 1>.integrated`, = sum * integratedLevelScale^2 (the sum
+ *   over the object's level-0 pixel area), in MeasurementUnit::Intensity.
  *
  * Lengths and areas are level-0 pixels; calibrated units are added by the
  * algorithm module. A partial with count 0 contributes nothing. Existing
@@ -43,9 +47,14 @@ namespace slideio::processor {
  * read during this call only. May be null when @p partialCount is 0.
  * @param partialCount Number of partials; not negative.
  * @param out Receives the measurements.
+ * @param integratedLevelScale The analysis level's scale (level-0 pixels per
+ * level pixel) of the partials' samples when the integrated intensity is
+ * wanted (MeasurementKind::IntensityIntegrated is selected); 0, the default,
+ * sets no `integrated` name. Finite and not negative.
  * @throws InvalidArgumentError When @p partialCount is negative, when
  * @p partials is null while @p partialCount is positive, or when two partials
- * name the same channel; @p out is then unchanged.
+ * name the same channel, or when @p integratedLevelScale is negative or not
+ * finite; @p out is then unchanged.
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety
  * Reentrant; @p out is ThreadCompatible.
@@ -55,6 +64,7 @@ namespace slideio::processor {
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS void applyStandardMeasurements(const Polygon& level0Polygon,
                                                                const IntensityPartial* partials,
                                                                int32_t partialCount,
-                                                               MeasurementSet& out);
+                                                               MeasurementSet& out,
+                                                               double integratedLevelScale = 0.0);
 
 } // namespace slideio::processor

@@ -49,7 +49,20 @@ enum class MeasurementKind : int32_t {
     /// chain hands it over at the analysis level (a blurred stain density, say),
     /// NaN samples skipped. Opt-in: neither standard() nor geometryOnly()
     /// selects it.
-    PlaneMean
+    PlaneMean,
+    /**
+     * @brief The integrated intensity: the sum of the samples times the level
+     * scale squared, that is over the object's level-0 pixel area, NaN samples
+     * skipped as the mean skips them.
+     *
+     * `intensity.<c>.integrated` for each measured channel c,
+     * `plane.<i>.integrated` beside `plane.<i>.mean`, and
+     * `<compartment>.plane.<i>.integrated` from `segment.expand_cells`. Opt-in:
+     * neither standard() nor geometryOnly() selects it.
+     * @par Requirements
+     * UR-SEG-5
+     */
+    IntensityIntegrated
 };
 
 /**
@@ -130,7 +143,7 @@ public:
 
     /**
      * @brief Returns the selection of every kind.
-     * @return Every kind but PlaneMean: the nine of Area to Shape.
+     * @return Every kind but PlaneMean and IntensityIntegrated: the nine of Area to Shape.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -164,7 +177,7 @@ public:
      */
     MeasurementSelection& add(MeasurementKind kind);
     /**
-     * @brief Adds every kind, PlaneMean included.
+     * @brief Adds every kind, PlaneMean and IntensityIntegrated included.
      * @return This selection, so calls can be chained.
      * @throws std::bad_alloc When this selection is empty and allocation
      * fails; it is then unchanged.

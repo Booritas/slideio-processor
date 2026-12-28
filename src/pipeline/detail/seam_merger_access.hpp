@@ -208,6 +208,11 @@ struct SeamMergerAccess {
     /// with mergeFragments(..., true). Called before the first fragment of the
     /// layer arrives; layers not declared stay 4-connected.
     static void setEightConnected(SeamMerger& merger, LayerId layer);
+    /// Has the merged objects of @p layer carry integrated intensities:
+    /// applyStandardMeasurements() gets @p levelScale as its
+    /// integratedLevelScale. Called before the first fragment of the layer
+    /// closes; other layers get no `integrated` name.
+    static void setIntegratedScale(SeamMerger& merger, LayerId layer, double levelScale);
     /// Marks a tile skipped by the restriction deferred rather than complete:
     /// it holds no fragment yet, but fragments of other tiles still expect it,
     /// so the objects reaching into it stay open. A tile already completed or
@@ -285,6 +290,8 @@ public:
     std::function<bool(Point64)> currentFilter() const;
     // Whether `layer` was declared 8-connected, read under the lock.
     bool isEightConnected(LayerId layer) const;
+    // The integratedLevelScale of `layer`, 0 when none was set; read under the lock.
+    double integratedScale(LayerId layer) const;
 
     // The tile across `contact` from `tileIndex`.
     int64_t neighbourAcross(int64_t tileIndex, const detail::SeamContact& contact) const;
@@ -299,6 +306,7 @@ public:
     mutable std::mutex mutex;
     std::function<bool(Point64)> filter;
     std::set<LayerId> eightConnected;
+    std::map<LayerId, double> integratedScales;
 
     std::atomic<int64_t> fragmentCount{0};
     std::atomic<int64_t> mergedObjectCount{0};
@@ -367,6 +375,11 @@ inline void SeamMergerAccess::setFilter(SeamMerger& merger, std::function<bool(P
 inline void SeamMergerAccess::setEightConnected(SeamMerger& merger, LayerId layer) {
     std::lock_guard<std::mutex> lock(merger.impl_->mutex);
     merger.impl_->eightConnected.insert(layer);
+}
+
+inline void SeamMergerAccess::setIntegratedScale(SeamMerger& merger, LayerId layer, double levelScale) {
+    std::lock_guard<std::mutex> lock(merger.impl_->mutex);
+    merger.impl_->integratedScales[layer] = levelScale;
 }
 
 } // namespace slideio::processor::detail

@@ -688,7 +688,8 @@ public:
             keys[r] = regionAt(first.x, first.y);
         }
         detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 0, kName), 0,
-                            keys.data(), plan_.planeMean() ? &context.input() : nullptr);
+                            keys.data(), plan_.planeMean() ? &context.input() : nullptr, nullptr, nullptr,
+                            plan_.integratedScale(context.levelScale()));
     }
 
 private:

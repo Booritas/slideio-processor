@@ -92,11 +92,11 @@ constexpr int64_t kMaximumSizePx = 4096;
 // test_working_set_segment.cpp: every pixel an object of its own, a 257-pixel
 // tile, one plane or three.
 constexpr int64_t kBytesPerPixel = 72 + 48;
-// What does not scale with the tile: the empty map, and the five measurement
-// names of a plane with the temporaries they are built from, eight strings
+// What does not scale with the tile: the empty map, and the seven measurement
+// names of a plane with the temporaries they are built from, ten strings
 // whose capacity is at most twice the prefix and 32 characters more.
-constexpr int64_t kBytesPerTile = 512 + 8 * (2 * 32 + 64);
-constexpr int64_t kBytesPerPrefixByte = 8 * 2;
+constexpr int64_t kBytesPerTile = 512 + 10 * (2 * 32 + 64);
+constexpr int64_t kBytesPerPrefixByte = 10 * 2;
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
@@ -147,7 +147,8 @@ public:
           stddev_(p.measurements.contains(MeasurementKind::IntensityStdDev)),
           minimum_(p.measurements.contains(MeasurementKind::IntensityMin)),
           maximum_(p.measurements.contains(MeasurementKind::IntensityMax)),
-          planeMean_(p.measurements.contains(MeasurementKind::PlaneMean)) {
+          planeMean_(p.measurements.contains(MeasurementKind::PlaneMean)),
+          integrated_(p.measurements.contains(MeasurementKind::IntensityIntegrated)) {
         parameters_.setString("objects", p.objects.c_str())
             .setString("measurements", detail::formatMeasurementSelection(p.measurements).c_str())
             .setInt("maximumObjectSizePx", p.maximumObjectSizePx)
@@ -231,7 +232,7 @@ public:
                     object.add(v);
                 }
             });
-            assertPlane(*sink, layer, p, owned);
+            assertPlane(*sink, layer, p, owned, context.levelScale());
         }
     }
 
@@ -332,7 +333,9 @@ private:
     }
 
     // Asserts the selected figures of plane @p p on every object with a sample.
-    void assertPlane(AnnotationSink& sink, LayerId layer, int32_t p, const OwnedObjects& owned) const {
+    // @p levelScale turns a sum of level samples into the integrated intensity.
+    void assertPlane(AnnotationSink& sink, LayerId layer, int32_t p, const OwnedObjects& owned,
+                     double levelScale) const {
         const std::string index = std::to_string(p);
         const std::string intensity = namePrefix_ + "intensity." + index;
         const std::string meanName = intensity + ".mean";
@@ -340,6 +343,8 @@ private:
         const std::string minimumName = intensity + ".min";
         const std::string maximumName = intensity + ".max";
         const std::string planeMeanName = namePrefix_ + "plane." + index + ".mean";
+        const std::string integratedName = intensity + ".integrated";
+        const std::string planeIntegratedName = namePrefix_ + "plane." + index + ".integrated";
         for (const auto& entry : owned) {
             const Accumulator& object = entry.second;
             if (object.samples == 0) {
@@ -366,6 +371,9 @@ private:
             put(minimum_, minimumName, object.minimum);
             put(maximum_, maximumName, object.maximum);
             put(planeMean_, planeMeanName, mean);
+            const double integrated = object.sum * levelScale * levelScale;
+            put(integrated_, integratedName, integrated);
+            put(integrated_ && planeMean_, planeIntegratedName, integrated);
         }
     }
 
@@ -377,6 +385,7 @@ private:
     bool minimum_;
     bool maximum_;
     bool planeMean_;
+    bool integrated_;
     OperationParameters parameters_;
 };
 

@@ -106,4 +106,7 @@ struct RunPlanInputs {
 /// ChannelArityError as Pipeline::validate() documents. Never reads a pixel.
 RunPlan buildRunPlan(const RunPlanInputs& inputs);
 
+/// Whether @p operation's `measurements` parameter selects IntensityIntegrated.
+bool selectsIntegratedIntensity(const Operation& operation);
+
 } // namespace slideio::processor::detail

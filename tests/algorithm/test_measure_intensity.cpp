@@ -491,3 +491,104 @@ TEST(MeasureIntensity, FiguresThatAreNotFiniteAreLeftOut) {
     EXPECT_EQ(measure(sceneOf(sample, 1), measuring(sized(8)), 64, objects).values,
               (Assertions{{{0, "intensity.0.min"}, 2.0}}));
 }
+
+namespace {
+
+MeasurementSelection integratedOnly() {
+    return MeasurementSelection().add(MeasurementKind::IntensityIntegrated);
+}
+
+// Per object of @p raster over a width x height level, the sum of channel
+// @p channel's samples; NaN skipped.
+std::map<int64_t, double> sumsOf(const Value& raster, const Sample& sample, int channel, int64_t width,
+                                 int64_t height) {
+    std::map<int64_t, double> sums;
+    for (int64_t y = 0; y < height; ++y) {
+        for (int64_t x = 0; x < width; ++x) {
+            const int64_t anchor = raster(x, y);
+            const auto v = static_cast<double>(static_cast<float>(sample(channel, x, y)));
+            if (anchor != -1 && !std::isnan(v)) {
+                sums[anchor] += v;
+            }
+        }
+    }
+    return sums;
+}
+
+} // namespace
+
+TEST(MeasureIntensity, IntegratedMatchesAHandSumAtLevelZeroAndScaleTwo) {
+    const Sample sample = [](int channel, int64_t x, int64_t y) {
+        return discs()[1].holds(x, y) && x % 3 == 0 ? kNaN : texture(channel, x, y);
+    };
+    ts::AnchorSource objects(discRaster());
+    const Measured got = measure(sceneOf(sample), measuring(sized(32).measurements(integratedOnly())), 64, objects);
+    ASSERT_EQ(got.values.size(), 2 * discs().size());
+    for (int c = 0; c < 2; ++c) {
+        const std::string name = "intensity." + std::to_string(c) + ".integrated";
+        for (const auto& entry : sumsOf(discRaster(), sample, c, kWidth, kHeight)) {
+            EXPECT_EQ(got.values.at({entry.first, name}), entry.second) << name << " of " << entry.first;
+        }
+    }
+
+    // Level 1 of a two-level scene, scale 2: the coarse samples' sum, four
+    // level-0 pixels each.
+    const auto scene = ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}, {kWidth / 2, kHeight / 2, 0, 0}},
+                                              {slideio::DataType::DT_Float32}, texture);
+    const ObjectRecord object = stored({{128, 20}, {128, 40}, {108, 40}, {108, 30}});
+    FakeObjectSource source({object});
+    const TileRasterSourcePtr layer = makeLayerRasterSource(source, kLayer, LayerRasterContent::ObjectAnchor);
+    PipelineSpec spec = measuring(sized(16).measurements(
+        integratedOnly().add(MeasurementKind::IntensityMean).add(MeasurementKind::PlaneMean)));
+    spec.analysisLevel(1);
+    const Measured coarse = measure(scene, spec, 256, *layer, 1);
+    // The level's pixels of the object, from the raster source's own mean and
+    // the hand count over the coarse samples.
+    Polygon polygon = object.geometry();
+    double sum = 0.0;
+    int64_t pixels = 0;
+    for (int64_t y = 0; y < kHeight / 2; ++y) {
+        for (int64_t x = 0; x < kWidth / 2; ++x) {
+            if (polygon.contains(Point64{2 * x + 1, 2 * y + 1})) {
+                sum += static_cast<double>(static_cast<float>(texture(0, x, y)));
+                ++pixels;
+            }
+        }
+    }
+    const int64_t anchor = object.id().anchorPacked();
+    const double mean = coarse.values.at({anchor, "intensity.0.mean"});
+    ASSERT_NEAR(mean, sum / static_cast<double>(pixels), 1e-9 * std::abs(sum / static_cast<double>(pixels)));
+    EXPECT_NEAR(coarse.values.at({anchor, "intensity.0.integrated"}), 4.0 * sum, 1e-9 * std::abs(4.0 * sum));
+    EXPECT_EQ(coarse.values.at({anchor, "plane.0.integrated"}), coarse.values.at({anchor, "intensity.0.integrated"}));
+}
+
+TEST(MeasureIntensity, IntegratedIsTileInvariant) {
+    ts::AnchorSource objects(discRaster());
+    const auto scene = sceneOf(texture);
+    const PipelineSpec spec = measuring(sized(31).measurements(integratedOnly()));
+    const Measured whole = measure(scene, spec, 256, objects);
+    ASSERT_EQ(whole.values.size(), discs().size() * 2);
+    for (const int32_t tileSize : {16, 37}) {
+        const Measured tiled = measure(scene, spec, tileSize, objects);
+        EXPECT_EQ(tiled.values, whole.values) << "tile " << tileSize;
+        EXPECT_EQ(tiled.truncated, 0) << "tile " << tileSize;
+    }
+}
+
+TEST(MeasureIntensity, IntegratedNamesFollowThePrefixAndPlaneMean) {
+    ts::AnchorSource objects([](int64_t x, int64_t y) { return x < 4 && y < 4 ? packed(0, 0) : int64_t{-1}; });
+    const auto scene = sceneOf(texture);
+    const auto namesOf = [&](const MeasureIntensityParameters& parameters) {
+        std::vector<std::string> names;
+        for (const auto& entry : measure(scene, measuring(parameters), 64, objects).values) {
+            names.push_back(entry.first.second);
+        }
+        return names;
+    };
+    EXPECT_EQ(namesOf(sized(8).measurements(integratedOnly()).prefix("dab")),
+              (std::vector<std::string>{"dab.intensity.0.integrated", "dab.intensity.1.integrated"}));
+    EXPECT_EQ(namesOf(sized(8).measurements(integratedOnly().add(MeasurementKind::PlaneMean)).prefix("dab")),
+              (std::vector<std::string>{"dab.intensity.0.integrated", "dab.intensity.1.integrated",
+                                        "dab.plane.0.integrated", "dab.plane.0.mean", "dab.plane.1.integrated",
+                                        "dab.plane.1.mean"}));
+}

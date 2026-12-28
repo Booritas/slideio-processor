@@ -719,10 +719,13 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
 
 - **UR-SEG-5 (Must)** — The library shall compute per-object measurements: area,
   perimeter, centroid, bounding box, per-channel intensity statistics
-  (mean, standard deviation, min, max), and two dimensionless shape figures,
+  (mean, standard deviation, min, max, and the integrated intensity, the sum of
+  the samples over the object's level-0 pixel area), and two dimensionless shape figures,
   compactness and smoothness.
   *Acceptance:* measurements on synthetic objects of known dimensions match
-  analytic values within a documented tolerance.
+  analytic values within a documented tolerance; the integrated intensity of a
+  synthetic object equals the hand sum at level 0 and at a level of scale 2, and
+  is tile-invariant.
 
 - **UR-SEG-6 (Should)** — Measurements with a physical dimension shall be
   available in both pixels and calibrated physical units, using the resolution

@@ -46,7 +46,8 @@ int64_t mulSat(int64_t a, int64_t b) noexcept {
 // because the kinds belong to the algorithm module, which this one does not depend on.
 bool selectsSceneIntensity(const char* measurements) {
     const std::string list = "," + std::string(measurements) + ",";
-    for (const char* kind : {",IntensityMean,", ",IntensityStdDev,", ",IntensityMin,", ",IntensityMax,"}) {
+    for (const char* kind : {",IntensityMean,", ",IntensityStdDev,", ",IntensityMin,", ",IntensityMax,",
+                             ",IntensityIntegrated,"}) {
         if (list.find(kind) != std::string::npos) {
             return true;
         }
@@ -355,6 +356,12 @@ Halo sumHalos(const std::vector<OperationPtr>& operations) {
 }
 
 } // namespace
+
+bool selectsIntegratedIntensity(const Operation& operation) {
+    const char* measurements = operation.parameters().getString("measurements", nullptr);
+    return measurements != nullptr &&
+           ("," + std::string(measurements) + ",").find(",IntensityIntegrated,") != std::string::npos;
+}
 
 RunPlan buildRunPlan(const RunPlanInputs& inputs) {
     const PipelineSpec& spec = *inputs.spec;

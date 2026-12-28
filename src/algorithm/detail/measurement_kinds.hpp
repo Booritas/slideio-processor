@@ -17,13 +17,13 @@ namespace slideio::processor::detail {
 inline constexpr const char* const kMeasurementKindSpellings[] = {
     "Area",         "Perimeter",    "Centroid",     "BoundingBox", "IntensityMean",
     "IntensityStdDev", "IntensityMin", "IntensityMax", "Shape",
-    "PlaneMean"};
+    "PlaneMean",    "IntensityIntegrated"};
 
 /// The number of MeasurementKind enumerators.
 inline constexpr int32_t kMeasurementKindCount =
     static_cast<int32_t>(sizeof(kMeasurementKindSpellings) / sizeof(kMeasurementKindSpellings[0]));
 
-static_assert(kMeasurementKindCount == static_cast<int32_t>(MeasurementKind::PlaneMean) + 1,
+static_assert(kMeasurementKindCount == static_cast<int32_t>(MeasurementKind::IntensityIntegrated) + 1,
               "kMeasurementKindSpellings lists one spelling per MeasurementKind enumerator, the last one named here");
 
 } // namespace slideio::processor::detail

@@ -64,7 +64,7 @@ enum class Connectivity : int32_t {
  * | `minimumAreaPx` | int | 0 | at least 0 |
  * | `maximumAreaPx` | int | 0 (unbounded) | at least 0; when not 0, at least `minimumAreaPx` |
  * | `extractHoles` | bool | true | |
- * | `measurements` | string | MeasurementSelection::standard(): `"Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape"` | MeasurementKind spellings separated by commas, without spaces |
+ * | `measurements` | string | MeasurementSelection::standard(): `"Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape"` | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
  * A moved-from object may only be assigned to or destroyed.
@@ -190,7 +190,7 @@ public:
     ConnectedComponentsParameters& extractHoles(bool extract);
     /**
      * @brief Sets which measurements each object keeps;
-     * MeasurementSelection::standard(), every kind but PlaneMean, by default.
+     * MeasurementSelection::standard(), every kind but PlaneMean and IntensityIntegrated, by default.
      *
      * The intensity kinds are taken over the scene's samples of the channels
      * the operation's input planes 1 to 3 carry, as read, whatever the earlier
@@ -568,7 +568,7 @@ enum class WatershedUnreached : int32_t {
  * | `minimumMarkerDistancePx` | int | 5 | 1 to `maximumMarkerSpacingPx` |
  * | `maximumMarkerSpacingPx` | int | 32 | 1 to 1073741823; 1 to 536870911 with `unreachedForeground` `"Drop"` |
  * | `minimumAreaPx` | int | 0 | at least 0 |
- * | `measurements` | string | MeasurementSelection::standard(): `"Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape"` | MeasurementKind spellings separated by commas, without spaces |
+ * | `measurements` | string | MeasurementSelection::standard(): `"Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape"` | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `minimumMarkerValue` | double | absent: every local maximum is a marker | finite; only with `LocalMaxima` |
  * | `unreachedForeground` | string | absent (`"Fail"`) | `"Fail"` or `"Drop"`; recorded only when `"Drop"` |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
@@ -726,7 +726,7 @@ public:
     WatershedParameters& minimumAreaPx(int64_t areaPx);
     /**
      * @brief Sets which measurements each object keeps;
-     * MeasurementSelection::standard(), every kind but PlaneMean, by default.
+     * MeasurementSelection::standard(), every kind but PlaneMean and IntensityIntegrated, by default.
      *
      * The intensity kinds are taken over the scene's samples of the channels
      * the operation's input planes 1 to 3 carry, as read, whatever the earlier
@@ -1146,7 +1146,7 @@ private:
  * | `oversizeObjects` | string | `"Keep"` | an OversizeObjects spelling |
  * | `actions` | string | `"[]"` | a JSON array of actions (RefineAction) |
  * | `derivedFromEdges` | bool | true | |
- * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces |
+ * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `minimumAreaPx` | int | 0 | at least 0 |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
@@ -1448,7 +1448,7 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObje
  * | `maximumNucleusSizePx` | int | required | 1 to 4096 |
  * | `limit` | string | `""`: none | the binding of a raster growth may not enter, not `nuclei` |
  * | `containsEdges` | bool | true | |
- * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces |
+ * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
  * Both sizes are in pixels at the run's analysis level.
@@ -1688,7 +1688,10 @@ private:
  *   that of its nucleus plus that of its cytoplasm. A mean is absent when its
  *   compartment has no sample that is not NaN: with `cytoplasm.area` 0 no
  *   `cytoplasm.*` mean is set, and a plane NaN on every nucleus pixel sets no
- *   `nucleus.plane.<i>.mean`.
+ *   `nucleus.plane.<i>.mean`. With MeasurementKind::IntensityIntegrated
+ *   selected, `nucleus.plane.<i>.integrated`, `cytoplasm.plane.<i>.integrated`
+ *   and `cell.plane.<i>.integrated` are those sums times the level scale
+ *   squared, absent where the mean is.
  *
  * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
  * the tile owning it, and each nucleus competing for it has a pixel within
@@ -2185,7 +2188,7 @@ enum class PartitionSource : int32_t {
  * | `seedScalePx` | int | 0: derived from the memory ceiling | 0 (`InternalWatershed` only) or 1 to `maximumMarkerSpacingPx` |
  * | `maximumMarkerSpacingPx` | int | 64 | 1 to 536870911 |
  * | `minimumRegionSizePx` | int | 0: no check | at least 0; when above 0, at least the resolved `seedScalePx` |
- * | `measurements` | string | MeasurementSelection::standard(): `"Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape"` | MeasurementKind spellings separated by commas, without spaces |
+ * | `measurements` | string | MeasurementSelection::standard(): `"Area,Perimeter,Centroid,BoundingBox,IntensityMean,IntensityStdDev,IntensityMin,IntensityMax,Shape"` | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
  * Every key but `targetLayer` (absent when empty) and `bandWeights` (absent
@@ -2423,7 +2426,7 @@ public:
     MultiresolutionParameters& minimumRegionSizePx(int64_t sizePx);
     /**
      * @brief Sets which measurements each region keeps;
-     * MeasurementSelection::standard(), every kind but PlaneMean, by default.
+     * MeasurementSelection::standard(), every kind but PlaneMean and IntensityIntegrated, by default.
      * @param selection The kinds; may be empty, which keeps none.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When these parameters are moved-from.

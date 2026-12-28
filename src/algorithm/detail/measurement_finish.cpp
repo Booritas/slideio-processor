@@ -176,7 +176,8 @@ MeasurementPlan::MeasurementPlan(const MeasurementSelection& selection, double m
       stddev_(selection.contains(MeasurementKind::IntensityStdDev)),
       minimum_(selection.contains(MeasurementKind::IntensityMin)),
       maximum_(selection.contains(MeasurementKind::IntensityMax)),
-      planeMean_(selection.contains(MeasurementKind::PlaneMean)), minimumAreaPx_(minimumAreaPx),
+      planeMean_(selection.contains(MeasurementKind::PlaneMean)),
+      integrated_(selection.contains(MeasurementKind::IntensityIntegrated)), minimumAreaPx_(minimumAreaPx),
       maximumAreaPx_(maximumAreaPx), keepHoles_(keepHoles), outline_(outline) {}
 
 bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& context) const {
@@ -307,7 +308,7 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
     for (int32_t i = 0; i < set.count(); ++i) {
         const std::string name = set.at(i).name();
         if (name.compare(0, 6, "plane.") == 0) {
-            if (!planeMean_ && endsWith(name, ".mean")) {
+            if ((!planeMean_ && endsWith(name, ".mean")) || (!integrated_ && endsWith(name, ".integrated"))) {
                 unselected.push_back(name);
             }
             continue;
@@ -316,7 +317,8 @@ bool MeasurementPlan::finish(ObjectRecord& record, const ObjectFinishContext& co
             continue;
         }
         if ((!mean_ && endsWith(name, ".mean")) || (!stddev_ && endsWith(name, ".stddev")) ||
-            (!minimum_ && endsWith(name, ".min")) || (!maximum_ && endsWith(name, ".max"))) {
+            (!minimum_ && endsWith(name, ".min")) || (!maximum_ && endsWith(name, ".max")) ||
+            (!integrated_ && endsWith(name, ".integrated"))) {
             unselected.push_back(name);
         }
     }

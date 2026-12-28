@@ -41,6 +41,9 @@ namespace slideio::processor::detail {
 /// so the caller can add measurements; a seam fragment has no record, so what
 /// it must carry travels in its join key (ObjectFinishContext::joinKey). Throws
 /// what OperationContext::toLevel0(), emitSeamFragment() and emitObject() throw.
+/// A positive @p integratedLevelScale is passed to applyStandardMeasurements(),
+/// which then sets the integrated intensities of the finished objects; the
+/// merged ones get theirs from the run (the operation's `measurements`).
 ///
 /// Memory: one IntensityPartial (48 bytes) per region and measured plane (those
 /// of @p planeMeanInput included), and one buffer of the longest ring's
@@ -49,7 +52,8 @@ namespace slideio::processor::detail {
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys = nullptr,
                  const BlockView* planeMeanInput = nullptr, const int64_t* provenance = nullptr,
-                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr);
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
+                 double integratedLevelScale = 0.0);
 
 /// Emits the regions r of @p traced with chosen[r] non-zero, each whole: a
 /// finished object, never a seam fragment, whether or not it touches the
@@ -73,7 +77,8 @@ void emitRegions(OperationContext& context, const int32_t* labels, int64_t strid
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
                       int32_t firstIntensityPlane, const int64_t* provenance = nullptr,
-                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr);
+                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
+                      double integratedLevelScale = 0.0);
 
 /// The scene's samples a segmenter measures for planes @p first onward of
 /// context.input(): for each, the first plane of context.sourceInput() with

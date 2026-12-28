@@ -441,6 +441,12 @@ scene because `core` does not link SlideIO; `OperationContext::pixelSizeMicrons(
 (`05-pipeline.md` 5.1) and `scenePixelSizeMicrons` (`06-algorithm.md` 6.8) read the
 scene's resolution and call it. ThreadSafe, `noexcept`.
 
+**Integrated intensity.** The measurement kind `IntensityIntegrated`
+(`algorithm`, `06-algorithm.md` 6.8) stores, in `Intensity`, the sum of an
+object's samples over its level-0 pixel area: the sum at the analysis level
+times the level scale squared. The unit stays `Intensity`; no unit of its own is
+added.
+
 ## 1.6 Object record — `core/object_record.hpp`
 
 ```cpp

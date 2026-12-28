@@ -697,7 +697,8 @@ public:
         }
         detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 0, kName), 0,
                             keys.data(), plan_.planeMean() ? &in : nullptr,
-                            derivedFromEdges_ ? tags.data() : nullptr);
+                            derivedFromEdges_ ? tags.data() : nullptr, nullptr,
+                            plan_.integratedScale(context.levelScale()));
     }
 
 private:

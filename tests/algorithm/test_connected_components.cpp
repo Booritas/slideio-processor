@@ -760,3 +760,37 @@ TEST(ConnectedComponents, MoreThanThreeMeasuredPlanesRefused) {
     EXPECT_EQ(OperationCatalog::instance().outputPlaneCount(kName, 4), 1);
     EXPECT_THROW(OperationCatalog::instance().outputPlaneCount(kName, 5), InvalidArgumentError);
 }
+
+// A square across the seams of 16-pixel tiles, merged by the seam merger, at
+// level 0 and at level 1 of a two-level scene.
+TEST(ConnectedComponents, IntegratedIsTheSameMergedAcrossSeams) {
+    const auto inside = [](int64_t x, int64_t y) { return x >= 10 && x < 40 && y >= 12 && y < 36; };
+    const auto scene = ts::makeSyntheticScene(
+        {{128, 96, 0, 0}, {64, 48, 0, 0}}, {slideio::DataType::DT_Byte},
+        [inside](int, int64_t x, int64_t y) { return inside(x, y) ? static_cast<double>(x + y) : 0.0; });
+    for (const int32_t level : {0, 1}) {
+        // The synthetic scene samples each level by its own coordinates.
+        double sum = 0.0;
+        for (int64_t y = 12; y < 36; ++y) {
+            for (int64_t x = 10; x < 40; ++x) {
+                sum += static_cast<double>(x + y);
+            }
+        }
+        const double expected = sum * (level == 0 ? 1.0 : 4.0);
+        for (const int32_t tileSize : {128, 16}) {
+            const std::string label = "level " + std::to_string(level) + ", tile " + std::to_string(tileSize);
+            PipelineSpec spec;
+            spec.then(makeConnectedComponents(ConnectedComponentsParameters().measurements(
+                MeasurementSelection()
+                    .add(MeasurementKind::IntensityIntegrated)
+                    .add(MeasurementKind::PlaneMean))));
+            spec.analysisLevel(level);
+            const std::vector<ObjectRecord> objects = ts::runEagerObjects(scene, spec, tileSize, 2);
+            ASSERT_EQ(objects.size(), 1u) << label;
+            Measurement m;
+            ASSERT_TRUE(objects[0].measurements().find("plane.0.integrated", m)) << label;
+            EXPECT_EQ(m.value(), expected) << label;
+            EXPECT_EQ(objects[0].measurements().count(), 2) << label << ": plane.0.integrated and plane.0.mean";
+        }
+    }
+}

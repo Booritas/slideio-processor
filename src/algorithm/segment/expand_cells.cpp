@@ -146,6 +146,16 @@ void setPlaneMean(MeasurementSet& set, const char* compartment, int32_t plane, d
     }
 }
 
+// Sets `<compartment>.plane.<plane>.integrated`, @p sum over the level-0 pixel
+// area of one level pixel, @p pixelArea; nothing when there is no sample.
+void setPlaneIntegrated(MeasurementSet& set, const char* compartment, int32_t plane, double sum, int64_t samples,
+                        double pixelArea) {
+    if (samples > 0) {
+        set.set((std::string(compartment) + ".plane." + std::to_string(plane) + ".integrated").c_str(),
+                sum * pixelArea, MeasurementUnit::Intensity);
+    }
+}
+
 class ExpandCellsOperation : public Operation {
 public:
     explicit ExpandCellsOperation(const detail::ExpandCellsValues& p)
@@ -454,10 +464,17 @@ public:
                 setPlaneMean(set, "cytoplasm", p, cytoplasm.sum[p], cytoplasm.samples[p]);
                 setPlaneMean(set, "cell", p, nucleus.sum[p] + cytoplasm.sum[p],
                              nucleus.samples[p] + cytoplasm.samples[p]);
+                if (plan_.integrated()) {
+                    setPlaneIntegrated(set, "nucleus", p, nucleus.sum[p], nucleus.samples[p], pixelArea);
+                    setPlaneIntegrated(set, "cytoplasm", p, cytoplasm.sum[p], cytoplasm.samples[p], pixelArea);
+                    setPlaneIntegrated(set, "cell", p, nucleus.sum[p] + cytoplasm.sum[p],
+                                       nucleus.samples[p] + cytoplasm.samples[p], pixelArea);
+                }
             }
         };
         detail::emitWholeRegions(context, components.data(), width, halo, traced, chosen.data(),
-                                 detail::measuredPlanes(context, 0, kName), 0, tags.data(), &decorate);
+                                 detail::measuredPlanes(context, 0, kName), 0, tags.data(), &decorate,
+                                 plan_.integratedScale(scale));
     }
 
 private:

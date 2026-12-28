@@ -186,7 +186,7 @@ the operation and the parameter.
 | | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels |
 | | `maximumAreaPx` | int | 0 (unbounded) | at least 0; when not 0, at least `minimumAreaPx` |
 | | `extractHoles` | bool | true | |
-| | `measurements` | string | the standard selection: every kind but `PlaneMean` | `MeasurementKind` spellings separated by commas, without spaces (`"Area,Perimeter"`); empty selects none |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | `MeasurementKind` spellings separated by commas, without spaces (`"Area,Perimeter"`); empty selects none |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.contours` | `includeHoles` | bool | true | |
 | | `valueMode` | string | absent: `"Distinct"` | a `ValueMode` spelling; recorded only when `"Foreground"`, so a bag recorded before the key existed keeps its meaning |
@@ -197,7 +197,7 @@ the operation and the parameter.
 | | `minimumMarkerDistancePx` | int | 5 | 1 to `maximumMarkerSpacingPx` |
 | | `maximumMarkerSpacingPx` | int | 32 | 1 to 1073741823, so the halo 2 · spacing + 1 fits an `int32_t`; with `unreachedForeground` `"Drop"`, 1 to 536870911, so the halo 4 · spacing + 1 does |
 | | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels |
-| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components` |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | as `segment.connected_components` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | | `minimumMarkerValue` | double | absent: every local maximum is a marker | finite; only with `"LocalMaxima"`; absent rather than a default so that existing recorded configurations are unchanged |
 | | `unreachedForeground` | string | absent: `"Fail"` | a `WatershedUnreached` spelling, `"Fail"` or `"Drop"`; recorded only when `"Drop"`, so a Fail operation's bag is what it was before the parameter existed |
@@ -220,14 +220,14 @@ the operation and the parameter.
 | | `seedScalePx` | int | 0: derived when the run is validated | 0 (`"InternalWatershed"` only) or 1 to `maximumMarkerSpacingPx` |
 | | `maximumMarkerSpacingPx` | int | 64 | 1 to 536870911, the bound `segment.watershed` sets with `"Drop"` |
 | | `minimumRegionSizePx` | int | 0: no check | at least 0; when above 0, at least the resolved `seedScalePx` |
-| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components` |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | as `segment.connected_components` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.refine_objects` | `auxiliaryName` | string | `""` | not empty: the binding of the raw layer's unfiltered `ObjectAnchor` raster |
 | | `maximumObjectSizePx` | int | 64 | 1 to 4096: the declared size; an object whose bounding box is wider or higher is oversize; the halo is this plus the largest action chain's |
 | | `oversizeObjects` | string | `"Keep"` | an `OversizeObjects` spelling, `"Keep"`, `"Drop"` or `"Fail"`: pass an oversize object through unchanged, leave it out, or fail the run naming the operation, the anchor and the size |
 | | `actions` | string | `"[]"` | a JSON array of actions, applied in order, the first whose selection names an object being the one applied; empty passes every object through; spelt below |
 | | `derivedFromEdges` | bool | true | tag emitted objects with their raw object's anchor, so the run asserts a derived-from edge for each; false emits untagged objects, for a raw layer that is semantic |
-| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components`; the pieces are measured by this operation, never by a chain's segmenter |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | as `segment.connected_components`; the pieces are measured by this operation, never by a chain's segmenter |
 | | `minimumAreaPx` | int | 0 | at least 0; square level-0 pixels, applied by the finisher to every emitted object |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.expand_cells` | `nuclei` | string | required | not empty: the binding of the nucleus layer's `ObjectAnchor` raster, one `Int64` plane |
@@ -235,10 +235,10 @@ the operation and the parameter.
 | | `maximumNucleusSizePx` | int | required | 1 to 4096: the declared size, analysis-level pixels; a nucleus whose bounding box is wider or higher is oversize and grows no cell; the halo is 2 times this plus 2 times `radiusPx` |
 | | `limit` | string | `""`: none | not `nuclei`: the binding of a raster growth may not enter, a pixel whose first plane is 0 or NaN being claimed by no cell but its own nucleus's |
 | | `containsEdges` | bool | true | the run asserts a parent edge from each nucleus to its cell; false emits the cells with no edge, for a cell layer that is not a proper ancestor of the nucleus layer |
-| | `measurements` | string | the standard selection: every kind but `PlaneMean` | as `segment.connected_components`; the compartment measurements of 6.7 are set whatever it says |
+| | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | as `segment.connected_components`; the compartment areas, fraction and means of 6.7 are set whatever it says, and `nucleus.`, `cytoplasm.` and `cell.plane.<i>.integrated` only with `IntensityIntegrated` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `measure.intensity` | `objects` | string | required | not empty: the binding of the measured layer's `ObjectAnchor` raster, one `Int64` plane |
-| | `measurements` | string | `"IntensityMean,IntensityStdDev,IntensityMin,IntensityMax"` | those four spellings and `"PlaneMean"`, as `segment.connected_components` spells a selection; a geometric kind is refused |
+| | `measurements` | string | `"IntensityMean,IntensityStdDev,IntensityMin,IntensityMax"` | those four spellings, `"PlaneMean"` and `"IntensityIntegrated"` (`intensity.<p>.integrated`, and `plane.<p>.integrated` with `PlaneMean`), as `segment.connected_components` spells a selection; a geometric kind is refused |
 | | `maximumObjectSizePx` | int | 256 | 1 to 4096: the declared size, analysis-level pixels; the halo is this plus 1 |
 | | `prefix` | string | `""`: none | put before every name, with a dot between unless it ends in one |
 
@@ -2724,6 +2724,7 @@ pixels that the raster gives its nucleus's anchor; the cytoplasm is the rest:
 | `nucleus.area`, `cytoplasm.area` | `SquarePixels` | the compartment's pixel count times the level scale squared (level-0 pixels); `area` stays the cell's |
 | `nucleus.fraction` | `Dimensionless` | `nucleus.area / (nucleus.area + cytoplasm.area)`, a ratio of pixel counts |
 | `nucleus.plane.<i>.mean`, `cytoplasm.plane.<i>.mean`, `cell.plane.<i>.mean` | `Intensity` | the mean of input plane *i* of the chain (not the scene channel) over the compartment |
+| `nucleus.plane.<i>.integrated`, `cytoplasm.plane.<i>.integrated`, `cell.plane.<i>.integrated` | `Intensity` | with `IntensityIntegrated` selected: the sum of the same samples times the level scale squared; absent, as the mean is, without a sample |
 
 `nucleus.fraction` is not `nucleus.area / area`: at a non-integer level scale
 the polygon's level-0 vertices are rounded, its `area` drifts from the
@@ -2876,17 +2877,18 @@ enum class MeasurementKind : int32_t {
     Area, Perimeter, Centroid, BoundingBox,
     IntensityMean, IntensityStdDev, IntensityMin, IntensityMax,
     Shape,
-    PlaneMean       // opt-in: in no standard selection
+    PlaneMean,      // opt-in: in no standard selection
+    IntensityIntegrated  // opt-in likewise
 };
 
 class MeasurementSelection {                     // pimpl'd; empty until a kind is added
 public:
     MeasurementSelection();                      // empty; does not allocate
-    static MeasurementSelection standard();      // all of the above but PlaneMean
+    static MeasurementSelection standard();      // all of the above but the two opt-in kinds
     static MeasurementSelection geometryOnly();  // Area, Perimeter, Centroid, BoundingBox, Shape
 
     MeasurementSelection& add(MeasurementKind);
-    MeasurementSelection& addAll();              // every kind, PlaneMean included
+    MeasurementSelection& addAll();              // every kind, the opt-in ones included
     bool    contains(MeasurementKind) const noexcept;
     int32_t count() const noexcept;
 };
@@ -2939,6 +2941,14 @@ whatever the analysis level:
 | `IntensityMean`, `IntensityStdDev`, `IntensityMin`, `IntensityMax` | `intensity.<c>.mean`, `.stddev` (population), `.min`, `.max`, for each measured channel c | `Intensity` |
 | `Shape` | `compactness` (perimeter / √area), `smoothness` (perimeter / the box's perimeter) | `Dimensionless` |
 | `PlaneMean` | `plane.<i>.mean`, for each input plane i of the segmenter | `Intensity` |
+| `IntensityIntegrated` | `intensity.<c>.integrated` for each measured channel c, and `plane.<i>.integrated` when `PlaneMean` is selected too | `Intensity` |
+
+`IntensityIntegrated` is the sum of the samples over the object's level-0 pixel
+area: the sum at the analysis level times the level scale squared, NaN samples
+skipped as the mean skips them. It crosses seams with the partials' sums, so it
+does not depend on the tile size. Like `PlaneMean` it is opt-in: only `addAll()`
+and an explicit `"IntensityIntegrated"` select it. It adds no partial, so no
+segmenter declares a larger working set for it.
 
 `PlaneMean` is the one kind that does not describe the scene. The intensity
 kinds measure the scene's channels, as read, whatever earlier steps of the chain
@@ -3045,6 +3055,9 @@ measure.readsLayerAsRaster("objects", nuclei, LayerRasterContent::ObjectAnchor)
 **What it stores.** For each plane p of its input it sets
 `intensity.<p>.mean`, `.stddev` (population), `.min` and `.max` as selected, and
 `plane.<p>.mean` for `PlaneMean`, each after the prefix: `dab.intensity.0.mean`.
+With `IntensityIntegrated` it also sets `intensity.<p>.integrated`, the sum of
+the plane's samples times the level scale squared, and with `PlaneMean` as well
+`plane.<p>.integrated`.
 Here p is the index of the *chain's plane*, not of a scene channel as in the
 segmenters' names above, and the prefix is what keeps the two apart. Without one,
 a layer whose segmenter already stored `intensity.0.mean` would hold two

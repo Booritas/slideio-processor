@@ -77,7 +77,8 @@ namespace {
 void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
               const TracedRegions& traced, const uint8_t* chosen, bool whole, const BlockView& input,
               int32_t firstIntensityPlane, const int64_t* joinKeys, const BlockView* planeMeanInput,
-              const int64_t* provenance, const std::function<void(int32_t, ObjectRecord&)>* decorate) {
+              const int64_t* provenance, const std::function<void(int32_t, ObjectRecord&)>* decorate,
+              double integratedLevelScale) {
     const std::vector<TracedRegion>& regions = traced.regions;
     if (regions.empty()) {
         return;
@@ -174,7 +175,7 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
             record.setGeometry(polygon);
         }
         record.setLayer(context.targetLayer());
-        applyStandardMeasurements(record.geometry(), own, planes, record.measurements());
+        applyStandardMeasurements(record.geometry(), own, planes, record.measurements(), integratedLevelScale);
         if (decorate != nullptr) {
             (*decorate)(static_cast<int32_t>(r), record);
         }
@@ -191,17 +192,19 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
                  const BlockView* planeMeanInput, const int64_t* provenance,
-                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate) {
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
+                 double integratedLevelScale) {
     emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
-             joinKeys, planeMeanInput, provenance, decorate);
+             joinKeys, planeMeanInput, provenance, decorate, integratedLevelScale);
 }
 
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
                       int32_t firstIntensityPlane, const int64_t* provenance,
-                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate) {
+                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
+                      double integratedLevelScale) {
     emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr, nullptr,
-             provenance, decorate);
+             provenance, decorate, integratedLevelScale);
 }
 
 } // namespace slideio::processor::detail

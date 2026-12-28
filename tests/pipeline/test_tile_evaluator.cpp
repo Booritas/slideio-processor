@@ -420,7 +420,8 @@ TEST(TileEvaluator, ChainReadingNoSceneInputRefusesSceneIntensity) {
     ts::registerTestOperations();
     auto scene = ts::makeSyntheticScene({{128, 128, 0, 0}}, {slideio::DataType::DT_Byte}, texture);
 
-    for (const char* kind : {"IntensityMean", "IntensityStdDev", "IntensityMin", "IntensityMax"}) {
+    for (const char* kind :
+         {"IntensityMean", "IntensityStdDev", "IntensityMin", "IntensityMax", "IntensityIntegrated"}) {
         ts::CollectingObjectSink sink;
         try {
             Pipeline p(scene, config(64, 64), noSceneProducer(std::string("Area,") + kind));

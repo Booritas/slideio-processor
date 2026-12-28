@@ -67,7 +67,7 @@ static_assert(std::size(kRunBlockers) == static_cast<size_t>(RunBlocker::Depende
 // algorithm, which owns them (algorithm/detail/measurement_kinds.hpp); the tests compare the two.
 constexpr const char* kMeasurementKinds[] = {"Area",         "Perimeter",       "Centroid",     "BoundingBox",
                                              "IntensityMean", "IntensityStdDev", "IntensityMin", "IntensityMax",
-                                             "Shape",         "PlaneMean"};
+                                             "Shape",         "PlaneMean",       "IntensityIntegrated"};
 
 template <typename Enum, size_t N>
 const char* spelling(const char* const (&table)[N], Enum value) {

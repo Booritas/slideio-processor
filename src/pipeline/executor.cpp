@@ -498,6 +498,11 @@ void TileExecutor::run(Pipeline& pipeline, ObjectSink& sink, ProgressObserver* p
             if (operations[k]->producesObjects() && operations[k]->objectsAreEightConnected()) {
                 detail::SeamMergerAccess::setEightConnected(*merger, plan.targetLayers[k]);
             }
+            // Merged objects carry integrated intensities only when their producer's
+            // `measurements` selects the kind.
+            if (operations[k]->producesObjects() && detail::selectsIntegratedIntensity(*operations[k])) {
+                detail::SeamMergerAccess::setIntegratedScale(*merger, plan.targetLayers[k], plan.levelScale);
+            }
         }
     }
 

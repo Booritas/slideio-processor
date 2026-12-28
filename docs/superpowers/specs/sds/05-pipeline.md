@@ -611,7 +611,8 @@ is called once per plane, each call a single-plane input told apart by its
 void applyStandardMeasurements(const Polygon& level0Polygon,
                                const IntensityPartial* partials,
                                int32_t partialCount,
-                               MeasurementSet& out);
+                               MeasurementSet& out,
+                               double integratedLevelScale = 0.0);
 ```
 
 **Thread-safety:** Reentrant; `out` is ThreadCompatible. **Requirements:**
@@ -631,6 +632,18 @@ and `intensity.<channel>.max`; for a partial with a positive count and a
 rather than a scene channel (`MeasurementKind::PlaneMean`, `06-algorithm.md`
 6.8), only `plane.<−channel − 1>.mean` = sum / count, in `Intensity`. A partial
 with count 0 contributes nothing.
+
+When `integratedLevelScale` is positive, each partial with a positive count also
+sets the integrated intensity, sum × `integratedLevelScale`² in `Intensity`
+(the sum of the samples over the object's level-0 pixel area):
+`intensity.<channel>.integrated`, or `plane.<−channel − 1>.integrated` for a
+negative channel. It is 0 by default, which sets neither, so the kind stays
+opt-in (`MeasurementKind::IntensityIntegrated`, `06-algorithm.md` 6.8). A
+segmenter passes the level scale for its whole objects when it selects the kind;
+for merged objects the run passes it to the merger for the layers whose
+producer's `measurements` parameter names `IntensityIntegrated`, so both paths
+carry the same figure. A negative or non-finite scale throws
+`InvalidArgumentError`.
 Partials of one channel must already be combined — counts and sums added,
 minimum and maximum taken — and a repeated channel throws
 `InvalidArgumentError`, as do a negative count and null partials with a
@@ -1431,8 +1444,8 @@ the grid, the operations as they resolved themselves) are cached until the next 
 operation's `readsSceneInput()` (5.1) is false, `sourceInput()` is all zeros, and
 a segmenter measuring intensity from it would store zeros for a real channel. The
 chain is therefore refused when a later operation that produces objects selects
-`IntensityMean`, `IntensityStdDev`, `IntensityMin` or `IntensityMax` in its
-`measurements` parameter; the message names both operations. `PlaneMean` is
+`IntensityMean`, `IntensityStdDev`, `IntensityMin`, `IntensityMax` or
+`IntensityIntegrated` in its `measurements` parameter; the message names both operations. `PlaneMean` is
 accepted, because it measures the chain's planes. So is an operation that produces
 no objects: `measure.intensity` measures the chain's planes too
 (`06-algorithm.md` 6.8). The default selection of the segmenters includes the

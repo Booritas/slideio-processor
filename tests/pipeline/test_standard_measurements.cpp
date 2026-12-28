@@ -1,4 +1,5 @@
 // Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-11
+#include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
@@ -7,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 using namespace slideio::processor;
@@ -54,4 +56,31 @@ TEST(StandardMeasurements, NegativeChannelPartialSetsPlaneMeanOnly) {
     applyStandardMeasurements(square(0, 0, 10), &empty, 1, none);
     EXPECT_FALSE(has(none, "plane.0.mean"));
     EXPECT_EQ(none.count(), 2);
+}
+
+TEST(StandardMeasurements, IntegratedIsTheSumTimesTheScaleSquared) {
+    // Three samples summing to 30, of scene channel 0 and of input plane 0.
+    const IntensityPartial partials[] = {{3, 30.0, 350.0, 5.0, 15.0, 0}, {3, 30.0, 350.0, 5.0, 15.0, -1}};
+    MeasurementSet out;
+    applyStandardMeasurements(square(0, 0, 10), partials, 2, out, 2.0);
+    Measurement m;
+    for (const char* name : {"intensity.0.integrated", "plane.0.integrated"}) {
+        ASSERT_TRUE(out.find(name, m)) << name;
+        EXPECT_EQ(m.value(), 120.0) << name;
+        EXPECT_EQ(m.unit(), MeasurementUnit::Intensity) << name;
+    }
+    // Not asked for: no scale, so no integrated name.
+    MeasurementSet unselected;
+    applyStandardMeasurements(square(0, 0, 10), partials, 2, unselected);
+    EXPECT_FALSE(has(unselected, "intensity.0.integrated"));
+    EXPECT_FALSE(has(unselected, "plane.0.integrated"));
+    // A partial with no sample integrates nothing.
+    const IntensityPartial empty{0, 0.0, 0.0, 0.0, 0.0, 0};
+    MeasurementSet none;
+    applyStandardMeasurements(square(0, 0, 10), &empty, 1, none, 2.0);
+    EXPECT_FALSE(has(none, "intensity.0.integrated"));
+    EXPECT_THROW(applyStandardMeasurements(square(0, 0, 10), partials, 2, none, -1.0), InvalidArgumentError);
+    EXPECT_THROW(applyStandardMeasurements(square(0, 0, 10), partials, 2, none,
+                                           std::numeric_limits<double>::infinity()),
+                 InvalidArgumentError);
 }

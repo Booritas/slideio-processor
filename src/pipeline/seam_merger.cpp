@@ -89,6 +89,12 @@ bool SeamMerger::Impl::isEightConnected(LayerId layer) const {
     return eightConnected.count(layer) != 0;
 }
 
+double SeamMerger::Impl::integratedScale(LayerId layer) const {
+    std::lock_guard<std::mutex> lock(mutex);
+    const auto found = integratedScales.find(layer);
+    return found == integratedScales.end() ? 0.0 : found->second;
+}
+
 int64_t SeamMerger::Impl::edgeKey(int64_t a, int64_t b) const {
     return std::min(a, b) * grid.tileCount() + std::max(a, b);
 }
@@ -552,7 +558,7 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
     record.setGeometry(merged);
     record.setLayer(component.layer);
     applyStandardMeasurements(merged, partials.data(), static_cast<int32_t>(partials.size()),
-                              record.measurements());
+                              record.measurements(), integratedScale(component.layer));
     component.fragments.clear();
     component.reserved.reset();
     ++mergedObjectCount;

@@ -288,7 +288,7 @@ TEST(MeasurementSelectionTest, FactoriesAndCounts) {
     MeasurementSelection some;
     some.add(MeasurementKind::Centroid).add(MeasurementKind::Centroid).add(MeasurementKind::IntensityMax);
     EXPECT_EQ(some.count(), 2);
-    EXPECT_EQ(some.addAll().count(), 10);
+    EXPECT_EQ(some.addAll().count(), 11);
 }
 
 TEST(MeasurementSelectionTest, ShapeSpellingRoundTrips) {
@@ -315,7 +315,7 @@ TEST(MeasurementSelectionTest, PlaneMeanSpellingRoundTrips) {
 TEST(MeasurementSelectionTest, AddRefusesAValueThatIsNotAKind) {
     MeasurementSelection selection;
     selection.add(MeasurementKind::Area);
-    EXPECT_THROW(selection.add(static_cast<MeasurementKind>(10)), InvalidArgumentError);
+    EXPECT_THROW(selection.add(static_cast<MeasurementKind>(11)), InvalidArgumentError);
     EXPECT_THROW(selection.add(static_cast<MeasurementKind>(-1)), InvalidArgumentError);
     EXPECT_EQ(selection.count(), 1);
 }
@@ -751,4 +751,16 @@ TEST(MeasurementFinish, PlaneMeanNamesAreRemovedWhenUnselected) {
                     .finish(alone, kUncalibrated));
     EXPECT_EQ(value(alone, "plane.0.mean"), 2.5);
     EXPECT_EQ(alone.measurements().count(), 1);
+}
+
+TEST(MeasurementSelectionTest, IntensityIntegratedSpellingRoundTrips) {
+    MeasurementSelection selection;
+    ASSERT_TRUE(detail::parseMeasurementSelection("IntensityIntegrated,Area", selection));
+    EXPECT_TRUE(selection.contains(MeasurementKind::IntensityIntegrated));
+    EXPECT_EQ(selection.count(), 2);
+    EXPECT_EQ(detail::formatMeasurementSelection(selection), "Area,IntensityIntegrated");
+    // Opt-in: neither factory selects it, so no existing output changes.
+    EXPECT_FALSE(MeasurementSelection::standard().contains(MeasurementKind::IntensityIntegrated));
+    EXPECT_FALSE(MeasurementSelection::geometryOnly().contains(MeasurementKind::IntensityIntegrated));
+    EXPECT_TRUE(MeasurementSelection().addAll().contains(MeasurementKind::IntensityIntegrated));
 }

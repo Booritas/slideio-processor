@@ -16,8 +16,9 @@ namespace {
 
 constexpr int32_t kKindCount = detail::kMeasurementKindCount;
 constexpr uint32_t kAllKinds = (1u << kKindCount) - 1u;
-// Every kind but the opt-in PlaneMean.
-constexpr uint32_t kStandardKinds = kAllKinds & ~(1u << static_cast<int32_t>(MeasurementKind::PlaneMean));
+// Every kind but the opt-in PlaneMean and IntensityIntegrated.
+constexpr uint32_t kStandardKinds = kAllKinds & ~((1u << static_cast<int32_t>(MeasurementKind::PlaneMean)) |
+                                                  (1u << static_cast<int32_t>(MeasurementKind::IntensityIntegrated)));
 constexpr uint32_t kGeometryKinds = (1u << static_cast<int32_t>(MeasurementKind::Area)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Perimeter)) |
                                     (1u << static_cast<int32_t>(MeasurementKind::Centroid)) |

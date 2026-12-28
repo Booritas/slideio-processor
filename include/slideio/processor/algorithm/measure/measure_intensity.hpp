@@ -34,7 +34,7 @@ struct MeasureIntensityParametersAccess;
  * | Key | Type | Default | Range |
  * |---|---|---|---|
  * | `objects` | string | required | the binding of the measured layer's anchor raster, not empty |
- * | `measurements` | string | `IntensityMean,IntensityStdDev,IntensityMin,IntensityMax` | those kinds and `PlaneMean`, separated by commas, without spaces |
+ * | `measurements` | string | `IntensityMean,IntensityStdDev,IntensityMin,IntensityMax` | those kinds, `PlaneMean` and `IntensityIntegrated`, separated by commas, without spaces |
  * | `maximumObjectSizePx` | int | 256 | 1 to 4096 |
  * | `prefix` | string | `""`: none | |
  *
@@ -208,6 +208,9 @@ private:
  *   `intensity.<p>.mean`, `.stddev` (the population deviation), `.min` and
  *   `.max`, and `plane.<p>.mean` for MeasurementKind::PlaneMean, in
  *   MeasurementUnit::Intensity, each after `<prefix>.` when a prefix is set.
+ *   With MeasurementKind::IntensityIntegrated also `intensity.<p>.integrated`,
+ *   the sum of the samples times the level scale squared, and with PlaneMean as
+ *   well `plane.<p>.integrated`.
  *   NaN samples are skipped; a plane without a sample yields nothing, and a
  *   figure that is not finite (from infinite samples) is left out.
  *

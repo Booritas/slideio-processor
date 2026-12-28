@@ -100,6 +100,11 @@ MeasurementSelection areaAndPlaneMean() {
     return selection;
 }
 
+// Every kind: the most names an object carries, the integrated ones included.
+MeasurementSelection allKinds() {
+    return MeasurementSelection().addAll();
+}
+
 // The body of ConnectedComponentsBoundedOnAdversarialMasks, with @p measurements.
 void expectConnectedComponentsBoundedOnAdversarialMasks(const MeasurementSelection& measurements) {
     for (const int64_t tile : ts::kWorkingSetTileSizes) {
@@ -159,6 +164,10 @@ TEST(WorkingSetSegment, ConnectedComponentsBoundedOnAdversarialMasks) {
 // measured planes' own: the same masks with "Area,PlaneMean".
 TEST(WorkingSetSegment, ConnectedComponentsPlaneMeanBoundedOnAdversarialMasks) {
     expectConnectedComponentsBoundedOnAdversarialMasks(areaAndPlaneMean());
+}
+
+TEST(WorkingSetSegment, ConnectedComponentsIntegratedBoundedOnAdversarialMasks) {
+    expectConnectedComponentsBoundedOnAdversarialMasks(allKinds());
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsConnectedComponents) {
@@ -496,6 +505,10 @@ TEST(WorkingSetSegment, WatershedBoundedOnAdversarialInputs) {
 // measured planes' own: the same inputs with "Area,PlaneMean".
 TEST(WorkingSetSegment, WatershedPlaneMeanBoundedOnAdversarialInputs) {
     expectWatershedBoundedOnAdversarialInputs(areaAndPlaneMean());
+}
+
+TEST(WorkingSetSegment, WatershedIntegratedBoundedOnAdversarialInputs) {
+    expectWatershedBoundedOnAdversarialInputs(allKinds());
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsWatershed) {
@@ -856,6 +869,10 @@ TEST(WorkingSetSegment, MultiresolutionPlaneMeanBoundedOnAdversarialInputs) {
     expectMultiresolutionBoundedOnAdversarialInputs(areaAndPlaneMean());
 }
 
+TEST(WorkingSetSegment, MultiresolutionIntegratedBoundedOnAdversarialInputs) {
+    expectMultiresolutionBoundedOnAdversarialInputs(allKinds());
+}
+
 // What an instance holds between calls, measured by the meter: a tile
 // instance after accumulate(), within the per-instance figure plus the figure
 // over the tile's halo'd area; a run instance after combine() with the
@@ -1128,6 +1145,10 @@ TEST(WorkingSetSegment, RefineObjectsPlaneMeanBoundedOnAdversarialInputs) {
     expectRefineObjectsBounded(adversarialRefineInputs(), areaAndPlaneMean());
 }
 
+TEST(WorkingSetSegment, RefineObjectsIntegratedBoundedOnAdversarialInputs) {
+    expectRefineObjectsBounded(adversarialRefineInputs(), allKinds());
+}
+
 TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {
     // The catalog declares for the defaults with a raw binding named.
     const OperationPtr op = makeRefineObjects(RefineObjectsParameters().auxiliaryName("raw"));
@@ -1239,6 +1260,10 @@ TEST(WorkingSetSegment, ExpandCellsBoundedOnAdversarialInputs) {
 // "Area,PlaneMean" stays within the same declaration.
 TEST(WorkingSetSegment, ExpandCellsPlaneMeanBoundedOnAdversarialInputs) {
     expectExpandCellsBounded(areaAndPlaneMean());
+}
+
+TEST(WorkingSetSegment, ExpandCellsIntegratedBoundedOnAdversarialInputs) {
+    expectExpandCellsBounded(allKinds());
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsExpandCells) {

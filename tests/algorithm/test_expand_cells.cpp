@@ -988,3 +988,69 @@ TEST(ExpandCells, RestrictionAdmitsACellWhereItsNucleusIs) {
         }
     }
 }
+
+namespace {
+
+// The default selection and IntensityIntegrated.
+MeasurementSelection standardAndIntegrated() {
+    return MeasurementSelection::standard().add(MeasurementKind::IntensityIntegrated);
+}
+
+} // namespace
+
+TEST(ExpandCells, CompartmentIntegratedMatchesHandSums) {
+    // Level 1 of a two-level scene, so the pixel area is 4. The plane holds
+    // NaN on every nucleus pixel in its second channel, which so has no
+    // nucleus sample.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    const int64_t anchor = layout.anchor(0);
+    const int64_t anchor0 = ts::packedPixel(2 * (anchor & ((int64_t(1) << 31) - 1)), 2 * (anchor >> 31));
+    ts::AnchorSource raw([layout, anchor0](int64_t x, int64_t y) -> int64_t {
+        return layout.shapeAt(x, y) == 0 ? anchor0 : -1;
+    });
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene(
+        {{2 * layout.width(), 2 * layout.height(), 0, 0}, {layout.width(), layout.height(), 0, 0}},
+        {slideio::DataType::DT_Float32, slideio::DataType::DT_Float32},
+        [copy](int channel, int64_t x, int64_t y) {
+            return channel == 1 && copy.shapeAt(x, y) == 0 ? std::numeric_limits<double>::quiet_NaN()
+                                                           : static_cast<double>(x + 1);
+        });
+    const std::vector<int32_t> reference = referenceCells(layout, 4, 20, kNothingBlocked);
+    // [0] the nucleus, [1] the cytoplasm.
+    double sums[2] = {0.0, 0.0};
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (reference[static_cast<size_t>(y * layout.width() + x)] == 0) {
+                sums[layout.shapeAt(x, y) == 0 ? 0 : 1] += static_cast<double>(x + 1);
+            }
+        }
+    }
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(4, 20).measurements(standardAndIntegrated())));
+        spec.analysisLevel(1);
+        const std::vector<ObjectRecord> objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}});
+        ASSERT_EQ(objects.size(), 1u) << label;
+        const ObjectRecord& cell = objects[0];
+        EXPECT_EQ(measurement(cell, "nucleus.plane.0.integrated"), 4.0 * sums[0]) << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.plane.0.integrated"), 4.0 * sums[1]) << label;
+        EXPECT_EQ(measurement(cell, "cell.plane.0.integrated"), 4.0 * (sums[0] + sums[1])) << label;
+        EXPECT_EQ(unitOf(cell, "cell.plane.0.integrated"), MeasurementUnit::Intensity) << label;
+        EXPECT_FALSE(has(cell, "nucleus.plane.1.integrated")) << label << ": no sample";
+        EXPECT_EQ(measurement(cell, "cytoplasm.plane.1.integrated"), 4.0 * sums[1]) << label;
+        EXPECT_EQ(measurement(cell, "cell.plane.1.integrated"), 4.0 * sums[1]) << label;
+    }
+}
+
+TEST(ExpandCells, IntegratedIsOptIn) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const Cells cells = run(layout, cellParameters(4, 20), {{"nuclei", &raw}}, 16);
+    ASSERT_EQ(cells.objects.size(), 1u);
+    const MeasurementSet& set = cells.objects[0].measurements();
+    for (int32_t i = 0; i < set.count(); ++i) {
+        EXPECT_FALSE(contains(set.at(i).name(), ".integrated")) << set.at(i).name();
+    }
+}

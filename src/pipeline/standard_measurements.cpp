@@ -11,7 +11,11 @@
 namespace slideio::processor {
 
 void applyStandardMeasurements(const Polygon& level0Polygon, const IntensityPartial* partials,
-                               int32_t partialCount, MeasurementSet& out) {
+                               int32_t partialCount, MeasurementSet& out, double integratedLevelScale) {
+    if (!std::isfinite(integratedLevelScale) || integratedLevelScale < 0.0) {
+        throw InvalidArgumentError(
+            "applyStandardMeasurements: integratedLevelScale must be finite and not negative");
+    }
     if (partialCount < 0) {
         throw InvalidArgumentError("applyStandardMeasurements: partialCount must not be negative");
     }
@@ -39,10 +43,15 @@ void applyStandardMeasurements(const Polygon& level0Polygon, const IntensityPart
         }
         const double n = static_cast<double>(p.count);
         const double mean = p.sum / n;
+        // The sum over level-0 pixels, when asked for.
+        const double integrated = p.sum * integratedLevelScale * integratedLevelScale;
         if (p.channel < 0) {
-            // An input plane, not a scene channel: its mean alone.
-            out.set(("plane." + std::to_string(-(static_cast<int64_t>(p.channel) + 1)) + ".mean").c_str(), mean,
-                    MeasurementUnit::Intensity);
+            // An input plane, not a scene channel: its mean, and its integrated intensity.
+            const std::string plane = "plane." + std::to_string(-(static_cast<int64_t>(p.channel) + 1)) + ".";
+            out.set((plane + "mean").c_str(), mean, MeasurementUnit::Intensity);
+            if (integratedLevelScale > 0.0) {
+                out.set((plane + "integrated").c_str(), integrated, MeasurementUnit::Intensity);
+            }
             continue;
         }
         // Population deviation; clamped because rounding can make the difference slightly negative.
@@ -52,6 +61,9 @@ void applyStandardMeasurements(const Polygon& level0Polygon, const IntensityPart
         out.set((prefix + "stddev").c_str(), stddev, MeasurementUnit::Intensity);
         out.set((prefix + "min").c_str(), p.minimum, MeasurementUnit::Intensity);
         out.set((prefix + "max").c_str(), p.maximum, MeasurementUnit::Intensity);
+        if (integratedLevelScale > 0.0) {
+            out.set((prefix + "integrated").c_str(), integrated, MeasurementUnit::Intensity);
+        }
     }
 }
 

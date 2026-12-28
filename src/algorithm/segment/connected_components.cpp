@@ -196,7 +196,8 @@ public:
         const detail::TracedRegions traced =
             detail::traceRegions(labels, tile.width, tile.height, stride, eightConnected_);
         detail::emitRegions(context, labels, stride, traced, detail::measuredPlanes(context, 1, kName), 0, nullptr,
-                            plan_.planeMean() ? &in : nullptr);
+                            plan_.planeMean() ? &in : nullptr, nullptr, nullptr,
+                            plan_.integratedScale(context.levelScale()));
     }
 
 private:

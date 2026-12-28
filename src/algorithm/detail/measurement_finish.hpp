@@ -78,12 +78,19 @@ public:
     /// - when context.pixelSizeMicrons is positive, adds each selected
     ///   geometric measurement in micrometres as `<name>.um`, and `area.um2`;
     /// - removes every measurement of a kind not selected, `plane.<i>.mean`
-    ///   included when PlaneMean is not.
+    ///   included when PlaneMean is not, and `intensity.<c>.integrated` and
+    ///   `plane.<i>.integrated` when IntensityIntegrated is not (their values
+    ///   are the emitter's: see integratedScale()).
     bool finish(ObjectRecord& record, const ObjectFinishContext& context) const;
 
     /// Whether PlaneMean is selected: the segmenter then measures every plane of
     /// its own input (emitRegions()' planeMeanInput).
     bool planeMean() const noexcept { return planeMean_; }
+    /// Whether IntensityIntegrated is selected.
+    bool integrated() const noexcept { return integrated_; }
+    /// What a segmenter passes to emitRegions() as integratedLevelScale: the
+    /// level scale when IntensityIntegrated is selected, else 0.
+    double integratedScale(double levelScale) const noexcept { return integrated_ ? levelScale : 0.0; }
 
 private:
     bool area_;
@@ -96,6 +103,7 @@ private:
     bool minimum_;
     bool maximum_;
     bool planeMean_;
+    bool integrated_;
     double minimumAreaPx_;
     double maximumAreaPx_;
     bool keepHoles_;
