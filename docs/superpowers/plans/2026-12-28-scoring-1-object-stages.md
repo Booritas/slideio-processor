@@ -99,8 +99,9 @@ Expected: compile errors on `setStringArray`/`stringArray`.
       bool assertedMeasurement(const char* name, StageId stage, double& out) const; };  // AnnotationStore::assertedMeasurement(id, name, stage, Measurement&)
   class RuleContext { virtual ObjectSource& objects() const = 0; virtual ObjectView view(const ObjectRecord&) const = 0; virtual LabelResolver& labels() = 0;
       virtual StageId stageNamed(const char*) const = 0; virtual LayerId layerNamed(const char*) const = 0;
-      virtual bool stageRule(StageId stage, std::string& name, OperationParameters& parameters) const = 0;
-      virtual std::optional<double> pixelSizeMicrometres() const = 0; virtual const CancellationToken& cancellation() const = 0; };
+      virtual bool stageRule(StageId stage, const char*& name, OperationParameters& parameters) const = 0;  // name valid for the context's life
+      virtual bool pixelSizeMicrometres(double& out) const = 0;  // false when unknown
+      virtual const CancellationToken& cancellation() const = 0; };
   class ObjectRule { virtual const char* name() const noexcept = 0;
       virtual void validate(const RuleContext&, const StageDeclarationView&) = 0;
       virtual void prepare(RuleContext&, const ObjectQuery& selection) = 0;

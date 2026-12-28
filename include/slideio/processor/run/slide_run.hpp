@@ -23,12 +23,14 @@ namespace slideio::processor {
  *
  * The pipeline file names no slide: the slide, the scene, the workspace directory and the
  * export directory are the run's arguments. run() works in five steps, in order:
- * 1. **Validate operations.** Every operation of every stage, in file order, must be
- *    registered in the OperationCatalog; the first that is not is refused, naming it.
- *    Then each is built with OperationCatalog::create() from its parameters, whose
- *    errors propagate. Nothing has been created or written yet. Validation precedes
- *    declaration so that a stage's record lists its nondeterministic operations. Then
- *    each importPath() must name an import stage of the file.
+ * 1. **Validate operations and object rules.** Every operation of every stage, in file
+ *    order, and then every object rule must be registered in the OperationCatalog; the
+ *    first that is not is refused, naming it. Then each operation is built with
+ *    OperationCatalog::create() and each rule with OperationCatalog::createRule() from
+ *    its parameters, whose errors propagate (UR-STG-14). Nothing has been created or
+ *    written yet. Validation precedes declaration so that a stage's record lists its
+ *    nondeterministic operations. Then each importPath() must name an import stage of
+ *    the file.
  * 2. **Open or create the workspace.** A workspace directory holding a store
  *    ("<workspace>/workspace.store", Workspace's layout) is first checked: when the slide
  *    given does not exist, the run fails with IoError ("the slide cannot be found",
@@ -196,8 +198,9 @@ public:
      * @brief Runs the file against the slide: validates, opens or creates the workspace,
      * declares, runs what is not current and writes the exports (see the class).
      * @return Per stage, whether it ran and what it wrote; per export, its file and size.
-     * @throws InvalidArgumentError When an operation is not registered (the message names
-     * it and its stage) or its factory refuses its parameters, before anything is created;
+     * @throws InvalidArgumentError When an operation or an object rule is not registered
+     * (the message names it and its stage) or its factory refuses its parameters, before
+     * anything is created (UR-STG-14 for rules);
      * when the workspace belongs to another slide or scene (the message names the workspace
      * directory and the slide and scene given to the run), leaving the workspace as
      * the class describes (only SQLite's sidecars may change); when a layer or raster of the
@@ -223,7 +226,7 @@ public:
      * ThreadConfined.
      * @par Requirements
      * UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9,
-     * UR-STG-13
+     * UR-STG-13, UR-STG-14
      */
     SlideRunResult run();
 

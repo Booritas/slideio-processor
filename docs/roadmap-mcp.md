@@ -78,9 +78,9 @@ bindings are separate work.
 | 1.3 | **H-maxima marker control** for the watershed. | Stable declumping; CellProfiler's declump by intensity. | Reconstruction bounded by object size, so per-object halo. | S–M |
 | 1.4 | **Propagation mode for secondary objects**: watershed on a cytoplasm plane with nuclei as markers. | CellProfiler's default cell segmentation; expand-cells is pure distance today. | Existing watershed with markers, limited by a distance cap. | M |
 | 1.5 | **Membrane compartment** as a ring at the cell boundary, with membrane completeness (fraction of boundary above threshold). | HER2 and PD-L1 membrane scoring. | Extension of expand-cells. | M |
-| 1.6 | **Object rules**: `object.threshold_classes` and per-measurement rules (cell-detection design §6; plans 2 and 3). Classify-by-bins, filter by rule. | Positive/negative and multi-class calls are the basis of every score. | Per object in the store. | M |
+| 1.6 | *Done (library: object stages, `object.threshold_classes`; bindings in plan 4).* **Object rules**: `object.threshold_classes` and per-measurement rules (cell-detection design §6; plans 2 and 3). Classify-by-bins, filter by rule. | Positive/negative and multi-class calls are the basis of every score. | Per object in the store. | M |
 | 1.7 | **Aggregate queries** in the store: count, sum, mean, percentiles, histogram of a measurement over any ObjectQuery, grouped by class, parent region or annotation; density per mm² and area fractions from pixel size. | An agent cannot consume ten million rows; CellProfiler's per-image measurements. | SQL over the existing schema. | M |
-| 1.8 | **Scoring report kinds**: positivity percentage, H-score, Allred, per region and per slide. | The numbers pathologists ask for. Depends on 1.1, 1.6, 1.7. | n/a | S |
+| 1.8 | **Scoring report kinds**: positivity percentage, H-score, Allred, per region and per slide. | The numbers pathologists ask for. Depends on 1.1, 1.6, 1.7. The `object.score` rule follows in plan 3 of the scoring chain. | n/a | S |
 
 ### Phase 2: spatial relations and summaries
 

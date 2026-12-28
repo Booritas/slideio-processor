@@ -165,8 +165,8 @@ class ObjectView {
 public:
     const ObjectRecord& record() const noexcept;
     ObjectId id() const noexcept;
-    /// A measurement by name: the producer's first, else the one asserted most
-    /// recently by any stage; false when absent.
+    /// A measurement by name, as built (plan 1): the producer's value only, with
+    /// no fallback to asserted values; false when absent.
     bool measurement(const char* name, double& out) const;
     /// The measurement `name` asserted by `stage`; false when absent.
     bool assertedMeasurement(const char* name, StageId stage, double& out) const;
@@ -181,8 +181,10 @@ public:
     virtual StageId stageNamed(const char* name) const = 0;   // invalid when absent
     virtual LayerId layerNamed(const char* name) const = 0;   // invalid when absent
     /// Another stage's rule, from its record: false when the stage has no rule.
-    virtual bool stageRule(StageId stage, std::string& name, OperationParameters& parameters) const = 0;
-    virtual std::optional<double> pixelSizeMicrometres() const = 0;
+    // As built (plan 1): the public-header ABI check forbids std::string and std::optional.
+    // name is valid for the context's life; pixelSizeMicrometres is false when unknown.
+    virtual bool stageRule(StageId stage, const char*& name, OperationParameters& parameters) const = 0;
+    virtual bool pixelSizeMicrometres(double& out) const = 0;
     virtual const CancellationToken& cancellation() const = 0;
 };
 
@@ -253,8 +255,8 @@ reads.
 default `""`): empty, the measurement is the producer's and an object without it is
 missing; a stage name, the measurement is the one that stage asserted, and the stage
 must be in `dependsOn` (the gate refuses otherwise). This keeps every value a rule
-reads on a staleness edge; `ObjectView::measurement`'s producer-then-latest resolution
-stays for callers but no built-in rule relies on it. It asserts the bin's label and
+reads on a staleness edge. As built (plan 1), `ObjectView::measurement` has no
+producer-then-latest resolution: it reads the producer's value only. It asserts the bin's label and
 the measurement `class` (Dimensionless, the bin index). `validate` checks the class
 names; the run registers the classes the vocabulary lacks as workspace-local labels
 after the gate and before the pass, as the mask import does, so a refusal or a
@@ -308,6 +310,8 @@ public:
 /// fraction are NaN.
 AggregateResult aggregate(const Store& store, const AggregateQuery& query,
                           std::optional<double> pixelSizeMicrometres, const CancellationToken& token = {});
+// Note from plan 1: the public-header ABI check forbids std::optional, so plan 2 must take
+// this as the same `bool ...(double&)` form as 6.1, or as a value with an explicit sentinel.
 // workspace/workspace.hpp: forwards pixelSizeMicrons() (the override or the slide's).
 AggregateResult Workspace::aggregate(const AggregateQuery& query, const CancellationToken& token = {}) const;
 ```
@@ -316,8 +320,8 @@ Semantics:
 
 - `Count` counts the selection's objects; every other statistic runs over the objects
   that have the measurement, producer measurement first, else the most recently
-  asserted one (the same resolution `ObjectView::measurement` uses); `measured()` says
-  how many.
+  asserted one (`ObjectView::measurement`, as built in plan 1, reads the producer's
+  value only, 6.1); `measured()` says how many.
 - Exact: mean and standard deviation in double over the values (population deviation,
   as the intensity kinds), percentiles by the nearest-rank method on the sorted values
   (documented), histogram counts for `edges[i] <= v < edges[i+1]`, with the two
@@ -514,7 +518,8 @@ Four plans, each ending on a green suite and a merge the user decides:
 - Where the point-in-polygon routine for `AnchorInside` is shared with
   `polygon_predicates.cpp`.
 - `ObjectView::measurement` resolution across several asserting stages: producer
-  first, then the most recent stage, as stated; its implementation.
+  first, then the most recent stage, as stated; its implementation. As built (plan 1): not
+  implemented, `ObjectView::measurement` reads the producer's value only (6.1).
 - The JSON key names of `AggregateResult::toJson` and `ScoreSummary::toJson`, kept in
   one documented table.
 

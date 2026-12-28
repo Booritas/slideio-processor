@@ -147,6 +147,11 @@ A stage can import a file instead of running a pipeline:
 objects fill the stage's layer. A pipeline file carries such stages, and
 `SlideRun::importPath` names each slide's own file at run time.
 
+A stage can also run a rule over stored objects instead of a pipeline:
+`StageDefinition::selectsObjects` picks the objects of one layer and
+`StageDefinition::objectRule` names a catalogued `object.*` rule, such as
+`object.threshold_classes`, which sorts them into classes by a measurement.
+
 ## Data library only
 
 Setting `SLIDEIO_PROCESSOR_DATA_ONLY=ON` configures only `slideio-processor-data`
