@@ -2474,8 +2474,9 @@ classDiagram
 ```
 
 The module is almost entirely free functions, and the single dashed arrow from
-`registry` to `OperationCatalog` is its entire coupling to the rest of the
-library.
+`registry` to `OperationCatalog` is its coupling to the rest of the
+library, but for the built-in rules of `workspace` reading their parameters
+through its internal `detail::BagReader` (06 §6.11).
 
 **What exists so far.** `registry`, `colourFactories` with `ColourSpace` and
 `StainVectors`, `filterFactories` with `BorderMode`, `StructuringShape` and

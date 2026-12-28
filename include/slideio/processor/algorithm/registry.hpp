@@ -5,9 +5,10 @@
  * @file registry.hpp
  * @brief Registration of the built-in operations with OperationCatalog.
  *
- * The algorithm module's entire coupling to the rest of the library: operations
+ * The algorithm module's coupling to the rest of the library: operations
  * self-register by name, and everything above resolves them through the
- * catalog without linking this module.
+ * catalog without linking this module (the workspace module's built-in rules
+ * read their parameters through this module's internal reader).
  */
 
 #include <slideio/processor/pipeline/export.hpp>
