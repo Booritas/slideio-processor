@@ -111,6 +111,11 @@ std::vector<StageDefinition> objectStagesOf(const PipelineFile& file) {
     return stages;
 }
 
+// How a refusal of step 1 ends for a name of the other kind, in the catalog's words, or of none.
+const char* const kIsRule = "is an object rule, not an operation";
+const char* const kIsOperation = "is an operation, not an object rule";
+const char* const kIsUnknown = "is not registered";
+
 // Step 1: every operation and object rule is registered, then each builds from its parameters.
 void validateOperations(const PipelineFile& file) {
     const OperationCatalog& catalog = OperationCatalog::instance();
@@ -125,8 +130,8 @@ void validateOperations(const PipelineFile& file) {
                 context.stageName = file.stageName(i);
                 context.operationName = spec.operationName(j);
                 throw InvalidArgumentError(("SlideRun: stage '" + std::string(file.stageName(i)) +
-                                            "' uses the operation '" + spec.operationName(j) +
-                                            "', which is not registered")
+                                            "' uses the operation '" + spec.operationName(j) + "', which " +
+                                            (catalog.isRule(spec.operationName(j)) ? kIsRule : kIsUnknown))
                                                .c_str(),
                                            context);
             }
@@ -138,7 +143,8 @@ void validateOperations(const PipelineFile& file) {
             ErrorContext context;
             context.stageName = stage.name();
             throw InvalidArgumentError(("SlideRun: stage '" + std::string(stage.name()) + "' uses the object rule '" +
-                                        stage.objectRuleName() + "', which is not registered")
+                                        stage.objectRuleName() + "', which " +
+                                        (catalog.isRegistered(stage.objectRuleName()) ? kIsOperation : kIsUnknown))
                                            .c_str(),
                                        context);
         }

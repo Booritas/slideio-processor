@@ -44,6 +44,38 @@ std::string folded(std::string name) {
     return name;
 }
 
+// The index of the class `missing` names; the number of classes when it names none.
+size_t missingBin(const Values& values) {
+    const std::vector<std::string>& classes = values.classes;
+    return static_cast<size_t>(std::find(classes.begin(), classes.end(), values.missing) - classes.begin());
+}
+
+// What the values may be, as far as they tell without a workspace.
+void checkValues(const Values& values) {
+    const std::vector<double>& cutoffs = values.cutoffs;
+    const std::vector<std::string>& classes = values.classes;
+    if (values.measurement.empty()) refuse("measurement", "must not be empty");
+    if (cutoffs.empty()) refuse("cutoffs", "must hold at least one value");
+    for (size_t i = 0; i < cutoffs.size(); ++i) {
+        if (!std::isfinite(cutoffs[i]) || (i > 0 && !(cutoffs[i - 1] < cutoffs[i]))) {
+            refuse("cutoffs", "must be finite and strictly ascending");
+        }
+    }
+    if (classes.size() != cutoffs.size() + 1) {
+        refuse("classes", "must name one class more than there are cutoffs");
+    }
+    std::set<std::string> seen;
+    for (const std::string& name : classes) {
+        if (name.empty()) refuse("classes", "must not hold an empty name");
+        if (name == kSkip) refuse("classes", "must not name a class \"skip\", which `missing` reserves");
+        if (!seen.insert(folded(name)).second) refuse("classes", "must not name a class twice");
+    }
+    if (values.missing != kSkip && missingBin(values) == classes.size()) {
+        refuse("missing", "must be \"skip\" or one of the classes");
+    }
+}
+
+// Takes values checkValues() has passed.
 class ThresholdClassesRule : public ObjectRule {
 public:
     explicit ThresholdClassesRule(Values values) : values_(std::move(values)) {}
@@ -51,34 +83,13 @@ public:
     const char* name() const noexcept override { return kName; }
 
     void validate(const RuleContext& context, const StageDeclarationView& stage) override {
-        const std::vector<double>& cutoffs = values_.cutoffs;
-        const std::vector<std::string>& classes = values_.classes;
-        if (values_.measurement.empty()) refuse("measurement", "must not be empty");
-        if (cutoffs.empty()) refuse("cutoffs", "must hold at least one value");
-        for (size_t i = 0; i < cutoffs.size(); ++i) {
-            if (!std::isfinite(cutoffs[i]) || (i > 0 && !(cutoffs[i - 1] < cutoffs[i]))) {
-                refuse("cutoffs", "must be finite and strictly ascending");
-            }
+        if (values_.source.empty()) return;
+        const std::string named = "names stage \"" + values_.source + "\", which ";
+        if (!stage.dependsOnStage(values_.source.c_str())) {
+            refuse("source", named + "the stage does not declare with dependsOn");
         }
-        if (classes.size() != cutoffs.size() + 1) {
-            refuse("classes", "must name one class more than there are cutoffs");
-        }
-        std::set<std::string> seen;
-        for (const std::string& name : classes) {
-            if (name.empty()) refuse("classes", "must not hold an empty name");
-            if (!seen.insert(folded(name)).second) refuse("classes", "must not name a class twice");
-        }
-        if (values_.missing != kSkip && missingBin() == classes.size()) {
-            refuse("missing", "must be \"skip\" or one of the classes");
-        }
-        if (!values_.source.empty()) {
-            const std::string named = "names stage \"" + values_.source + "\", which ";
-            if (!stage.dependsOnStage(values_.source.c_str())) {
-                refuse("source", named + "the stage does not declare with dependsOn");
-            }
-            if (!context.stageNamed(values_.source.c_str()).isValid()) {
-                refuse("source", named + "the workspace does not have");
-            }
+        if (!context.stageNamed(values_.source.c_str()).isValid()) {
+            refuse("source", named + "the workspace does not have");
         }
     }
 
@@ -104,7 +115,7 @@ public:
         } else if (values_.missing == kSkip) {
             return false;
         } else {
-            bin = missingBin();
+            bin = missingBin(values_);
         }
         sink.assertLabel(object.id(), labels_[bin]);
         sink.assertMeasurement(object.id(), "class", static_cast<double>(bin), MeasurementUnit::Dimensionless);
@@ -112,12 +123,6 @@ public:
     }
 
 private:
-    // The bin of the class `missing` names; the number of classes when it names none.
-    size_t missingBin() const {
-        const std::vector<std::string>& classes = values_.classes;
-        return static_cast<size_t>(std::find(classes.begin(), classes.end(), values_.missing) - classes.begin());
-    }
-
     Values values_;
     std::vector<LabelId> labels_;  // of the classes, in their order
     StageId sourceStage_;          // of `source`, when it is not empty
@@ -127,7 +132,8 @@ class ThresholdClassesFactory : public ObjectRuleFactory {
 public:
     const char* name() const override { return kName; }
 
-    // Refuses a missing key and a value of the wrong type; what the values may be is validate()'s.
+    // Refuses every value it can tell is wrong without a workspace, so that a SlideRun refuses
+    // it before anything is created; whether `source` names a usable stage is validate()'s.
     ObjectRulePtr create(const OperationParameters& parameters) const override {
         BagReader bag(kName, parameters);
         Values values;
@@ -139,6 +145,7 @@ public:
         values.missing = bag.getString("missing", kSkip);
         values.source = bag.getString("source", "");
         bag.finish();
+        checkValues(values);
         return std::make_unique<ThresholdClassesRule>(std::move(values));
     }
 
@@ -163,7 +170,7 @@ private:
             .description("Bin boundaries, strictly ascending, at least one; a value on a boundary is in the upper bin"),
         ParameterDescriptor::stringArray("classes")
             .required()
-            .description("Label of each bin, one more than there are cutoffs, no name twice"),
+            .description("Label of each bin, one more than there are cutoffs, no name twice, none \"skip\""),
         ParameterDescriptor::text("missing").defaultText(kSkip).description(
             "What an object without the measurement gets: \"skip\" leaves it unannotated and counts it, a name from "
             "classes gives it that class"),

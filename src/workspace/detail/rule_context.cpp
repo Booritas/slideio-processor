@@ -1,6 +1,8 @@
 // Requirements: UR-STG-14
 #include <workspace/detail/rule_context.hpp>
 
+#include <storage/detail/vocabulary_import.hpp>
+
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
@@ -21,11 +23,9 @@ LabelId StoreLabelResolver::find(const char* name) const {
 }
 
 LabelId StoreLabelResolver::add(const char* name) {
-    LabelId label = find(name);
-    if (!label.isValid()) {
-        label = store_.vocabulary().addLocal(name);
-        ++registered_;
-    }
+    bool added = false;
+    const LabelId label = registerLocalLabel(store_, "StageRunner::run", name, added);
+    if (added) ++registered_;
     return label;
 }
 

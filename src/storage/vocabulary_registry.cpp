@@ -178,6 +178,10 @@ LabelId detail::registerImportedLabel(Store& store, const char* operation, const
     return addLabel(storeImplOf(store), operation, name, LabelOrigin::ImportRegistered, added);
 }
 
+LabelId detail::registerLocalLabel(Store& store, const char* operation, const char* name, bool& added) {
+    return addLabel(storeImplOf(store), operation, name, LabelOrigin::WorkspaceLocal, added);
+}
+
 bool VocabularyRegistry::find(const char* name, LabelId& out) const noexcept {
     if (name == nullptr || *name == '\0') return false;
     try {

@@ -20,8 +20,8 @@ class Workspace;
 
 namespace slideio::processor::detail {
 
-// The store's vocabulary. add() registers what find() does not resolve as a workspace-local
-// label, and counts it.
+// The store's vocabulary. add() registers a name the vocabulary does not resolve as a
+// workspace-local label, and counts the labels its own calls added.
 class StoreLabelResolver : public LabelResolver {
 public:
     explicit StoreLabelResolver(Store& store) : store_(store) {}
@@ -54,7 +54,8 @@ private:
     Store& store_;
     const CancellationToken& cancel_;
     StoreLabelResolver labels_;
-    // The names stageRule() gave out: a redeclaration on another thread drops the registry's own.
+    // Copies of the names stageRule() gave out, so that each stays valid for the life of the
+    // context whatever becomes of the definition it was read from.
     mutable std::deque<std::string> ruleNames_;
 };
 

@@ -1,7 +1,8 @@
 #pragma once
 
-// Registration of a label an import brings in under ImportPolicy::Permissive
-// (ruling S26). Defined in vocabulary_registry.cpp, beside addLocal, which it mirrors.
+// Registration of a label that tells whether the call added it: one an import brings in
+// under ImportPolicy::Permissive (ruling S26), and one an object rule asserts. Defined in
+// vocabulary_registry.cpp, beside addLocal, which they mirror.
 
 #include <slideio/processor/core/export.hpp>
 #include <slideio/processor/core/ids.hpp>
@@ -25,5 +26,10 @@ LabelId registerImportedLabel(StoreImpl& store, const char* name, bool& added);
 // is the caller's name in the error texts. Exported for the engine only; not API.
 SLIDEIO_PROCESSOR_DATA_EXPORTS LabelId registerImportedLabel(Store& store, const char* operation, const char* name,
                                                              bool& added);
+
+// As above with origin WorkspaceLocal: VocabularyRegistry::addLocal, telling whether it added
+// the label. For the labels of the engine's object rules; not API.
+SLIDEIO_PROCESSOR_DATA_EXPORTS LabelId registerLocalLabel(Store& store, const char* operation, const char* name,
+                                                          bool& added);
 
 } // namespace slideio::processor::detail

@@ -843,6 +843,57 @@ TEST(SlideRun, UnusableObjectRuleFailsFirst) {
     EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
 }
 
+// The values of a rule are checked before the workspace is created, not once the stages before it ran.
+TEST(SlideRun, UnusableRuleValuesFailFirst) {
+    Fixture f;
+    const PipelineFile file = objectStageFile(
+        "none.geojson", R"({"name":"object.threshold_classes","parameters":{"measurement":"score",)"
+                        R"("cutoffs":[0.65,0.35],"classes":["low","mid","high"]}})");
+    try {
+        f.run(file);
+        ADD_FAILURE() << "unsorted cut-offs were accepted";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("object.threshold_classes: parameter 'cutoffs' must be finite and "
+                                             "strictly ascending"),
+                  std::string::npos)
+            << e.what();
+    }
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+TEST(SlideRun, ARuleInAPipelineIsRefusedByItsKind) {
+    Fixture f;
+    PipelineSpec pipeline = blobChain(128.0);
+    pipeline.operation("object.threshold_classes", OperationParameters());
+    const std::string json = "{\"formatVersion\":1,\"requires\":[],\"layers\":[{\"name\":\"tissue\"}],\"rasters\":[],"
+                             "\"stages\":[" +
+                             record("tissue", "\"tissue\"", "null", "null", pipeline) + "],\"exports\":[]}";
+    try {
+        f.run(PipelineFile::fromJson(json.c_str()));
+        ADD_FAILURE() << "an object rule was accepted as an operation";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("stage 'tissue' uses the operation 'object.threshold_classes', which is "
+                                             "an object rule, not an operation"),
+                  std::string::npos)
+            << e.what();
+    }
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+TEST(SlideRun, AnOperationAsObjectRuleIsRefusedByItsKind) {
+    Fixture f;
+    try {
+        f.run(objectStageFile("none.geojson", R"({"name":"pixel.gaussian_blur","parameters":{}})"));
+        ADD_FAILURE() << "an operation was accepted as an object rule";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("stage 'flag' uses the object rule 'pixel.gaussian_blur', which is an "
+                                             "operation, not an object rule"),
+                  std::string::npos)
+            << e.what();
+    }
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
 // One file for two slides' workspaces, each with its own mask.
 TEST(SlideRun, ImportPathOverridesTheFilesPath) {
     Fixture f;

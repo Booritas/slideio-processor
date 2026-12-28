@@ -125,9 +125,32 @@ Creation createRecorded(const Subject& subject, const OperationParameters& bag) 
     return creation;
 }
 
-// Gives @p bag some value of the parameter's type.
-void setPlaceholder(OperationParameters& bag, const ParameterDescriptor& parameter) {
+// Gives @p bag a value for a key of an object rule whose parser checks its values against each
+// other, so that they are accepted together. False for any other key.
+bool setRulePlaceholder(OperationParameters& bag, const std::string& rule, const std::string& key) {
+    if (rule != "object.threshold_classes") {
+        return false;
+    }
+    if (key == "cutoffs") {
+        const double cutoffs[] = {0.5};
+        bag.setDoubleArray("cutoffs", cutoffs, 1);
+    } else if (key == "classes") {
+        const char* const classes[] = {"low", "high"};
+        bag.setStringArray("classes", classes, 2);
+    } else if (key == "missing") {
+        bag.setString("missing", "low");
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// Gives @p bag some value of the parameter's type, one @p subject's parser accepts.
+void setPlaceholder(OperationParameters& bag, const Subject& subject, const ParameterDescriptor& parameter) {
     const char* key = parameter.name();
+    if (setRulePlaceholder(bag, subject.name, key)) {
+        return;
+    }
     switch (parameter.type()) {
     case ParameterType::Int:
         bag.setInt(key, 1);
@@ -210,7 +233,7 @@ OperationParameters requiredOnly(const Subject& subject, const std::string& omit
     OperationParameters bag;
     for (const ParameterDescriptor& parameter : subject.parameters) {
         if (parameter.isRequired() && omitted != parameter.name()) {
-            setPlaceholder(bag, parameter);
+            setPlaceholder(bag, subject, parameter);
         }
     }
     return bag;
@@ -261,7 +284,7 @@ std::map<std::string, std::string> keysRead(const Subject& subject, const Creati
                 add(createRecorded(subject, bag));
             }
         } else if (!parameter.isRequired()) {
-            setPlaceholder(bag, parameter);
+            setPlaceholder(bag, subject, parameter);
             add(createRecorded(subject, bag));
         }
     }
