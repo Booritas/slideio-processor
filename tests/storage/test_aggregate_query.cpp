@@ -611,7 +611,8 @@ TEST_F(AggregateTest, DeviationIsExactAroundALargeMean) {
 TEST_F(AggregateTest, NonFiniteVarianceGivesNaNDeviation) {
     ObjectWriterPtr w = store().objects().writerForStage(seg);
     const std::pair<const char*, double> values[] = {
-        {"unbounded", 1.0}, {"unbounded", kInfinity}, {"huge", 1e200}, {"huge", 3e200}};  // huge squares overflow
+        {"unbounded", 1.0}, {"unbounded", kInfinity}, {"huge", 1e200}, {"huge", 3e200},  // huge squares overflow
+        {"vast", 1e308},    {"vast", 1e308}};                                           // the vast sum does
     int x = 0;
     for (const auto& [name, value] : values) {
         ObjectRecord record = recordAt(nuclei, x += 20, 100, 10);
@@ -630,6 +631,9 @@ TEST_F(AggregateTest, NonFiniteVarianceGivesNaNDeviation) {
     const AggregateGroup huge = single(query.measurement("huge"));
     EXPECT_DOUBLE_EQ(huge.mean(), 2e200);
     EXPECT_TRUE(std::isnan(huge.stdDev()));
+    const AggregateGroup vast = single(query.measurement("vast"));
+    EXPECT_EQ(vast.mean(), kInfinity);
+    EXPECT_TRUE(std::isnan(vast.stdDev()));  // not 0, beside a mean that is not a number
 }
 
 TEST_F(AggregateTest, ProducerLabelGroupsAndUngrouped) {
