@@ -317,6 +317,41 @@ AggregateResult aggregate(const Store& store, const AggregateQuery& query,
 AggregateResult Workspace::aggregate(const AggregateQuery& query, const CancellationToken& token = {}) const;
 ```
 
+**As built (plan 2).** The sketch above and the semantics and bullets below are the
+design as written before plan 2; where they differ from this block, this block holds.
+SDS 03 §3.13 is the reference. Three decisions, as planned (plan 2):
+
+1. **Measurement source, as planned (plan 2).** The value of an object is its
+   producer's measurement of that name when it has one; otherwise it is the value
+   asserted by the visible stage that completed most recently
+   (`completed_at_ms DESC, id DESC`). Visible means as in the selection's
+   `visibility()`. A value only a stage asserted therefore counts.
+2. **Pixel size on the query, as planned (plan 2).**
+   `AggregateQuery::pixelSizeMicrometres(double)` carries it, so `aggregate()` takes
+   no optional. `Workspace::aggregate` fills it with the workspace's pixel size when
+   the query leaves it unset. Without it the area and density are NaN; the area
+   fraction needs no pixel size.
+3. **`Store&` and a reduction in C++, as planned (plan 2).**
+   `aggregate(Store& store, const AggregateQuery& query, const CancellationToken&
+   token)`. There are no window functions and no `GROUP BY`: one statement returns
+   the rows ordered by group key and value, and the statistics are reduced from them
+   in C++. One group's values are buffered only when percentiles are asked for.
+
+Also as built:
+
+- `AggregateGroup::labelName()` gives the label's name, and
+  `AggregateResult::toJson(char* buffer, int32_t capacity)` writes into a caller's
+  buffer and returns the length, in place of `std::string&`.
+- `areaFraction` is NaN when the group has objects but none carries an `area`
+  measurement, and 0 for an empty group.
+- Under `RegionsOf` every region gives a group, also one that holds no object.
+- The regions are read in a snapshot taken just before the objects' snapshot: a
+  commit between the two can change the objects but not the regions.
+- The token is checked before the store is read, every 4096 rows and after each
+  region; SQLite's sort before the first row is not interrupted.
+- A test seam, `detail::setAggregateRegionHookForTesting`, lets a test cancel between
+  two regions. It exists only in a build with test seams.
+
 Semantics:
 
 - `Count` counts the selection's objects; every other statistic runs over the objects

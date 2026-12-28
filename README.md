@@ -152,6 +152,10 @@ A stage can also run a rule over stored objects instead of a pipeline:
 `StageDefinition::objectRule` names a catalogued `object.*` rule, such as
 `object.threshold_classes`, which sorts them into classes by a measurement.
 
+Stored objects can be summarised in one query: `Workspace::aggregate` gives counts,
+statistics, percentiles, histograms, density and area fraction of a selection, grouped
+by label, parent or the regions of a layer.
+
 ## Data library only
 
 Setting `SLIDEIO_PROCESSOR_DATA_ONLY=ON` configures only `slideio-processor-data`

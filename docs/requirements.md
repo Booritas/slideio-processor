@@ -4,9 +4,18 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.28 (draft) |
+| **Version** | 0.29 (draft) |
 | **Date** | 2026-12-28 |
 | **Status** | For review |
+
+**Changes in 0.29** — **UR-RES-22 added**, the second part of the scoring chain:
+a selection of objects is summarised in one query, grouped by label, parent or the
+regions of a layer. **UR-SEG-5 amended**: the per-channel intensity statistics gain
+the integrated intensity, the sum of the samples over the object's level-0 pixel
+area. The object query gains the spatial predicate `AnchorInside`, which selects
+the objects whose anchor pixel a polygon holds. Design
+`superpowers/specs/2026-12-28-scoring-chain-design.md` §6.2 and §6.3. No
+requirement was renumbered.
 
 **Changes in 0.28** — **UR-STG-14 and UR-CLS-1 added**, the first part of the
 scoring chain: a stage can select the objects of one layer and run a rule over
@@ -1160,6 +1169,22 @@ objects of a stage at once.
   > integers, so such a mask is refused. `Byte`, `Int8`, `UInt16`, `Int16` and
   > `Int32` masks work. A TIFF that lacks the `SamplesPerPixel` tag is read as
   > one channel, the TIFF default, from SlideIO 7c8be4d on.
+
+- **UR-RES-22 (Must)** — The library shall **summarise a selection of objects in
+  one query**: count, sum, mean, standard deviation, minimum, maximum,
+  percentiles, a histogram, density and area fraction of a named measurement,
+  grouped by the producer's label, by the labels a stage asserted, by parent, or
+  by the regions of a layer whose outline holds the object's anchor pixel, with
+  the group's area from its geometry. The value of an object is its producer's
+  measurement, else the most recently completed visible stage's assertion.
+  *Acceptance:* every statistic against hand values on a store of known objects,
+  percentiles on odd and even counts, histogram edges half-open; each grouping,
+  an object with two labels of one stage counted in both, an unlabelled one
+  ungrouped; nested regions each count a cell and a cell on a shared edge is
+  counted once; density and area fraction with and without a pixel size; every
+  refusal; a million objects summarised within the documented time
+  (`tests/storage/test_aggregate_query.cpp`,
+  `tests/workspace/test_workspace.cpp`).
 
 ## 9a. Observation
 
