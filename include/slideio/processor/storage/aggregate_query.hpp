@@ -215,6 +215,10 @@ public:
     AggregateQuery& groupByRegionsOf(LayerId layer, const ObjectQuery& regions = ObjectQuery());
     /**
      * @brief Tells whether objects in no group form a group of their own (the default).
+     *
+     * Under RegionsOf that group costs memory: aggregate() then keeps one entry for every
+     * object a region holds, so as to skip it later. False avoids both the entries and the
+     * extra pass over the selection.
      * @param include Whether to report that group.
      * @return This query.
      * @throws std::bad_alloc When memory is exhausted.
@@ -593,6 +597,10 @@ public:
     double densityPerSquareMillimetre() const noexcept;
     /**
      * @brief Returns the share of the group's area the objects cover.
+     *
+     * The sum of the objects' "area" measurements, as their producer wrote them in square
+     * pixels, over the group's area. An object without that measurement adds 0, so the share
+     * is too low when only some of the objects have it.
      * @return The fraction; NaN when the group has no area, or has objects but none with an
      * area measurement; 0 for a group with an area and no objects.
      * @throws Nothing.
@@ -726,6 +734,9 @@ private:
  * @throws IoError When the store is closed or cannot be read.
  * @throws InternalError When a stored geometry is corrupt.
  * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * ThreadSafe: may be called from any thread. The query, which is ThreadConfined, must not be
+ * changed meanwhile.
  * @par Requirements
  * UR-RES-22
  */

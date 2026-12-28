@@ -5,6 +5,7 @@
 #include "storage/detail/aggregate_json.hpp"
 #include "storage/detail/errors.hpp"
 #include "storage/detail/object_lookup.hpp"
+#include "storage/detail/query_builder.hpp"
 #include "storage/detail/store_impl.hpp"
 
 #include <slideio/processor/core/error.hpp>
@@ -209,8 +210,12 @@ private:
     // The nearest-rank percentile; p = 0 gives the minimum.
     double percentile(double p) const {
         if (values_.empty()) return kNaN;
-        // Multiplied first: p / 100 is inexact and could lift a whole rank to the next one.
-        const double rank = std::ceil(p * static_cast<double>(values_.size()) / 100.0);
+        // Rounding, of p itself and of the two operations, can put a whole rank a few ulps
+        // above itself, where ceil would take the next one.
+        const double exact = p * static_cast<double>(values_.size()) / 100.0;
+        const double nearest = std::round(exact);
+        const bool whole = std::abs(exact - nearest) <= 4.0 * std::numeric_limits<double>::epsilon() * exact;
+        const double rank = whole ? nearest : std::ceil(exact);
         const size_t index = rank < 1.0 ? 0 : static_cast<size_t>(rank) - 1;
         return values_[std::min(index, values_.size() - 1)];
     }
@@ -349,7 +354,7 @@ void reduceRegions(sqlite3* db, Cursor& regions, const AggregateQuery& query, co
 }
 
 // Opens the regions of `query`. Throws InvalidArgumentError when their layer is unknown or
-// not semantic.
+// not semantic, or when their query holds a value outside its enumeration.
 CursorPtr openRegions(Store& store, const AggregateQuery& query, const char* operation) {
     const LayerId layer = query.groupLayer();
     bool semantic = false;
@@ -362,7 +367,9 @@ CursorPtr openRegions(Store& store, const AggregateQuery& query, const char* ope
     }
     ObjectQuery regions(query.regionsValue());
     regions.layer(layer).visibility(query.selectionValue().visibilityValue());
-    return store.objects().query(regions);
+    // As ObjectStore::query does, but refusing in the name of this operation.
+    detail::BuiltQuery built = detail::buildObjectQuery(regions, operation);
+    return detail::openObjectCursor(detail::storeImplOf(store).acquireRead(operation), std::move(built));
 }
 
 } // namespace

@@ -1,4 +1,4 @@
-// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-OBS-1
+// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-OBS-1, UR-RES-22
 #include "common/temp_path.hpp"
 #include "workspace/support/test_slide.hpp"
 

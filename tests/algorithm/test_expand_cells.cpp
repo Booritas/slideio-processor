@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-12, UR-QA-2
+// Requirements: UR-SEG-5, UR-SEG-12, UR-QA-2
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>

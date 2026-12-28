@@ -1,4 +1,4 @@
-// Requirements: UR-RES-1, UR-RES-2, UR-RES-3, UR-RES-4, UR-RES-5, UR-EXE-7, UR-STG-5, UR-STG-6, UR-OBS-2, UR-OBS-4, UR-QA-3
+// Requirements: UR-RES-1, UR-RES-2, UR-RES-3, UR-RES-4, UR-RES-5, UR-RES-22, UR-EXE-7, UR-STG-5, UR-STG-6, UR-OBS-2, UR-OBS-4, UR-QA-3
 #include "storage/detail/polygon_predicates.hpp"
 #include "storage/store_fixture.hpp"
 
@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <random>
 #include <set>
@@ -397,6 +398,41 @@ TEST_F(ObjectQueryTest, RectAndPolygonPredicates) {
               static_cast<int64_t>(std::count_if(inside.begin(), inside.end(), [](const ObjectId& id) {
                   return id.anchorPoint().x < 50 && id.anchorPoint().y < 50;
               })));
+}
+
+// The R*Tree is searched once for both filters: with the larger of their lower bounds and the
+// smaller of their upper ones.
+TEST_F(ObjectQueryTest, RectAndPolygonNarrowEachOther) {
+    std::vector<ObjectRecord> grid;
+    for (int j = 0; j < 10; ++j) {
+        for (int i = 0; i < 10; ++i) grid.push_back(rec(cells, i * 10, j * 10, 8));
+    }
+    write(a, grid);
+    write(a, {rec(nuclei, 0, 200, 100)});  // spans the gap of the last case
+    setStatus(a, StageStatus::Complete);
+
+    // The reference is the intersection of what each filter admits alone.
+    const auto expectBoth = [&](const Rect64& rect, const Polygon& polygon, size_t expected) {
+        for (const SpatialPredicate predicate :
+             {SpatialPredicate::Intersects, SpatialPredicate::ContainedBy, SpatialPredicate::AnchorInside}) {
+            const std::set<ObjectId> inRect = agreedIds(ObjectQuery().intersecting(rect));
+            const std::set<ObjectId> inPolygon = agreedIds(ObjectQuery().withinPolygon(polygon, predicate));
+            std::set<ObjectId> both;
+            std::set_intersection(inRect.begin(), inRect.end(), inPolygon.begin(), inPolygon.end(),
+                                  std::inserter(both, both.end()));
+            EXPECT_EQ(agreedIds(ObjectQuery().intersecting(rect).withinPolygon(polygon, predicate)), both)
+                << rect.x << "," << rect.y << ", predicate " << static_cast<int32_t>(predicate);
+            if (predicate == SpatialPredicate::Intersects) {
+                EXPECT_EQ(both.size(), expected) << rect.x << "," << rect.y;
+            }
+        }
+    };
+    expectBoth(Rect64{0, 0, 1000, 1000}, square(20, 20, 18), 4);  // the polygon is the smaller
+    expectBoth(Rect64{20, 20, 18, 18}, square(0, 0, 100), 4);     // the rectangle is
+    expectBoth(Rect64{0, 0, 38, 38}, square(20, 20, 60), 4);      // they overlap in part
+    expectBoth(Rect64{0, 0, 18, 18}, square(50, 50, 18), 0);      // apart, and nothing meets both
+    // Apart too, but one object reaches from the one to the other.
+    expectBoth(Rect64{0, 210, 10, 10}, square(80, 210, 10), 1);
 }
 
 TEST_F(ObjectQueryTest, AnchorInsideSelectsByTheAnchorPixel) {

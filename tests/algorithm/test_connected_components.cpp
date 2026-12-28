@@ -794,3 +794,46 @@ TEST(ConnectedComponents, IntegratedIsTheSameMergedAcrossSeams) {
         }
     }
 }
+
+// The same for a scene channel besides the one segmented, with
+// IntensityIntegrated alone: the finishing step keeps that name and no other.
+TEST(ConnectedComponents, ChannelIntegratedIsTheSameMergedAcrossSeams) {
+    const auto scene = ts::makeSyntheticScene(
+        {{128, 96, 0, 0}, {64, 48, 0, 0}}, {slideio::DataType::DT_Byte, slideio::DataType::DT_Byte},
+        [](int channel, int64_t x, int64_t y) {
+            const bool inside = x >= 10 && x < 40 && y >= 12 && y < 36;
+            // Channel 1 has samples outside the object too, which must not count.
+            return channel == 0 ? (inside ? 1.0 : 0.0) : static_cast<double>(x + 2 * y);
+        });
+    double sum = 0.0;
+    for (int64_t y = 12; y < 36; ++y) {
+        for (int64_t x = 10; x < 40; ++x) {
+            sum += static_cast<double>(x + 2 * y);
+        }
+    }
+    for (const int32_t level : {0, 1}) {
+        // The synthetic scene samples each level by its own coordinates.
+        const double expected = sum * (level == 0 ? 1.0 : 4.0);
+        for (const int32_t tileSize : {128, 16}) {
+            const std::string label = "level " + std::to_string(level) + ", tile " + std::to_string(tileSize);
+            PipelineSpec spec = specOf(ConnectedComponentsParameters().measurements(
+                MeasurementSelection().add(MeasurementKind::IntensityIntegrated)));
+            spec.analysisLevel(level);
+            const std::vector<ObjectRecord> objects = ts::runEagerObjects(scene, spec, tileSize, 2);
+            ASSERT_EQ(objects.size(), 1u) << label;
+            Measurement m;
+            ASSERT_TRUE(objects[0].measurements().find("intensity.1.integrated", m)) << label;
+            EXPECT_EQ(m.value(), expected) << label;
+            EXPECT_EQ(m.unit(), MeasurementUnit::Intensity) << label;
+            EXPECT_EQ(objects[0].measurements().count(), 1) << label;
+
+            // Opt-in: the standard selection has the mean and not the integrated intensity.
+            PipelineSpec standard = specOf(ConnectedComponentsParameters());
+            standard.analysisLevel(level);
+            const std::vector<ObjectRecord> plain = ts::runEagerObjects(scene, standard, tileSize, 2);
+            ASSERT_EQ(plain.size(), 1u) << label;
+            EXPECT_TRUE(has(plain[0], "intensity.1.mean")) << label;
+            EXPECT_FALSE(has(plain[0], "intensity.1.integrated")) << label;
+        }
+    }
+}

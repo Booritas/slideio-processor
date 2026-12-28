@@ -5,6 +5,7 @@
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/storage/types.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 
@@ -118,14 +119,26 @@ BuiltQuery buildObjectQuery(const ObjectQuery& query, const char* operation) {
     if ((hasRect && rect.isEmpty()) || (hasPolygon && polygon.isEmpty())) b.where("0");
     if (spatial) {
         // The R*Tree box is a superset (float bounds rounded outward); the exact int64
-        // columns of objects decide.
-        const Rect64 box = hasRect && !rect.isEmpty() ? rect : polygon.boundingBox();
-        const int64_t right = saturatingAdd(box.x, box.width);
-        const int64_t bottom = saturatingAdd(box.y, box.height);
+        // columns of objects decide. With a rectangle and a polygon an object has to meet both
+        // boxes, which is one search with the larger lower and the smaller upper bounds. The
+        // bounds may cross when the boxes are apart: an object that reaches from one to the
+        // other still matches.
+        int64_t left = std::numeric_limits<int64_t>::min();
+        int64_t top = std::numeric_limits<int64_t>::min();
+        int64_t right = std::numeric_limits<int64_t>::max();
+        int64_t bottom = std::numeric_limits<int64_t>::max();
+        const auto narrow = [&](const Rect64& box) {
+            left = std::max(left, box.x);
+            top = std::max(top, box.y);
+            right = std::min(right, saturatingAdd(box.x, box.width));
+            bottom = std::min(bottom, saturatingAdd(box.y, box.height));
+        };
+        if (hasRect && !rect.isEmpty()) narrow(rect);
+        if (hasPolygon && !polygon.isEmpty()) narrow(polygon.boundingBox());
         b.where("r.max_x >= ? AND r.min_x <= ? AND r.max_y >= ? AND r.min_y <= ?");
-        b.bindReal(floatDown(box.x));
+        b.bindReal(floatDown(left));
         b.bindReal(floatUp(right));
-        b.bindReal(floatDown(box.y));
+        b.bindReal(floatDown(top));
         b.bindReal(floatUp(bottom));
     }
     if (hasRect && !rect.isEmpty()) {

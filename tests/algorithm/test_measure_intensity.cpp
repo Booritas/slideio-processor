@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-14, UR-ALG-6, UR-QA-2
+// Requirements: UR-SEG-5, UR-SEG-14, UR-ALG-6, UR-QA-2
 //
 // MeasureIntensity.WorkingSetIsDeclared is in test_working_set_segment.cpp,
 // whose executable meters operator new.

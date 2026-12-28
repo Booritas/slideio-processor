@@ -473,6 +473,27 @@ TEST_F(AggregateTest, NearestRankIsExactForWholeRanks) {
     for (int p = 1; p <= 100; ++p) EXPECT_EQ(group.percentileAt(p - 1), p);
 }
 
+TEST_F(AggregateTest, NearestRankIsExactForFractionalPercentiles) {
+    // 1000 values 1..1000: percentile p is 10 p when that is whole; 16.1 * 1000 / 100 in double
+    // overshoots 161.
+    ObjectWriterPtr w = store().objects().writerForStage(seg);
+    for (int i = 1; i <= 1000; ++i) {
+        ObjectRecord record = recordAt(nuclei, i * 20, 100, 10);
+        record.measurements().set("rank", i, MeasurementUnit::Dimensionless);
+        w->emit(record);
+    }
+    w->flush();
+    AggregateQuery query;
+    query.selection(ObjectQuery().layer(nuclei)).measurement("rank");
+    for (int tenth = 1; tenth <= 1000; ++tenth) query.percentile(tenth / 10.0);
+    query.percentile(16.11).percentile(16.1000001);  // between two ranks: the upper one
+    const AggregateGroup group = single(query);
+    EXPECT_EQ(group.percentileAt(160), 161);  // p = 16.1
+    for (int tenth = 1; tenth <= 1000; ++tenth) EXPECT_EQ(group.percentileAt(tenth - 1), tenth);
+    EXPECT_EQ(group.percentileAt(1000), 162);
+    EXPECT_EQ(group.percentileAt(1001), 162);
+}
+
 TEST_F(AggregateTest, MeasuredCountsOnlyObjectsWithTheValue) {
     const double edges[] = {0.0, 1.0};
     AggregateQuery query = overCells("missing");
@@ -995,6 +1016,11 @@ TEST_F(AggregateTest, RegionsOfRefusals) {
         ObjectQuery().layer(nuclei).withinPolygon(square(), SpatialPredicate::AnchorInside));
     expectRefusal(query, "RegionsOf and a selection polygon cannot be combined");
     EXPECT_THROW(aggregate(store(), query), InvalidArgumentError);
+
+    // A bad value in the regions query is refused as this operation's.
+    query = overCells();
+    query.groupByRegionsOf(cells, ObjectQuery().labelFilter(static_cast<LabelFilter>(7)));
+    expectStoreRefusal(store(), query, "is not a LabelFilter");
 
     // A closed store is no layer refusal.
     query = overCells();
