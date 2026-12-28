@@ -2,7 +2,7 @@
 #pragma once
 
 // The statement behind aggregate(): one row per (object, group key), ordered by key and
-// then by value, which aggregate_query.cpp reduces in one pass.
+// then by value, which aggregate_reduce.cpp reduces in one pass.
 
 #include "storage/detail/query_builder.hpp"
 
