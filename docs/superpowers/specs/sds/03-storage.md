@@ -693,7 +693,12 @@ objects committed later are not returned, and no batch is ever seen in part.
   the polygon's, touching included; `ContainedBy` admits one whose closed
   region lies inside or on the polygon's. Both are exact and implemented
   in-house — no clipping library, since a new third-party dependency in the
-  viewer library would be a design change of its own.
+  viewer library would be a design change of its own. `AnchorInside` admits an
+  object whose `geometry().anchor()` the polygon holds by
+  `Polygon::contains`: the centre of the anchor pixel, even-odd, holes
+  excluded, so an anchor on an edge shared by two regions belongs to exactly
+  one of them. The R\*Tree and bounding-box prefilter is the same for all three
+  predicates, since an admitted anchor lies in both boxes.
 - **Filters over edges and annotations.** Each `EXISTS` clause over an assertion
   or edge table joins `stages sa ON sa.id = <table>.stage_id`, and under
   `CompletedOnly` adds `AND sa.status = Complete`; under `IncludeInFlight` the

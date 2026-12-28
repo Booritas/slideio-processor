@@ -102,8 +102,12 @@ public:
 
 private:
     bool passesPolygon() const {
-        return built_.predicate == SpatialPredicate::ContainedBy ? polygonContainedBy(geometry_, built_.polygon)
-                                                                 : polygonsIntersect(geometry_, built_.polygon);
+        switch (built_.predicate) {
+            case SpatialPredicate::ContainedBy: return polygonContainedBy(geometry_, built_.polygon);
+            case SpatialPredicate::AnchorInside: return built_.polygon.contains(geometry_.anchor());
+            case SpatialPredicate::Intersects: break;
+        }
+        return polygonsIntersect(geometry_, built_.polygon);
     }
 
     // Declaration order is destruction order in reverse: statements finalise before the

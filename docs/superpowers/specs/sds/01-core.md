@@ -1076,7 +1076,7 @@ provided by `reporting`, never here.
 
 ```cpp
 enum class StageVisibility : int32_t { CompletedOnly, IncludeInFlight };
-enum class SpatialPredicate : int32_t { Intersects, ContainedBy };
+enum class SpatialPredicate : int32_t { Intersects, ContainedBy, AnchorInside };
 enum class AttachmentFilter : int32_t { Any, AttachedOnly, UnattachedOnly };
 enum class LabelFilter      : int32_t { Any, LabelledOnly, UnlabelledOnly };
 
@@ -1159,6 +1159,13 @@ linking `storage`.
 `visibility()` defaults to `CompletedOnly`, which is what satisfies UR-STG-5:
 a later stage querying a layer while another stage writes it sees nothing
 partial. An observer opts in explicitly and accepts retraction (UR-OBS-4).
+
+`SpatialPredicate` says how `withinPolygon()` relates an object to the polygon.
+`Intersects` and `ContainedBy` test the object's whole geometry. `AnchorInside`
+tests one pixel: the object's `geometry().anchor()` must lie inside the polygon
+by `Polygon::contains`, which tests the pixel's centre by the even-odd rule, so
+holes are excluded. It is a membership rule: polygons that share edges but no
+area never both admit one object (`03-storage.md` 3.5).
 
 **The query is readable, because someone has to implement `ObjectSource`.**
 Setters alone would leave a query that only its builder could inspect, and the

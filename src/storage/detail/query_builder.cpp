@@ -89,7 +89,7 @@ void validate(const ObjectQuery& query, const char* operation) {
         throwInvalid(operation, "attachment filter " + std::to_string(static_cast<int32_t>(query.attachmentValue())) +
                                     " is not an AttachmentFilter");
     }
-    if (query.hasWithinPolygon() && !inRange(query.withinPolygonPredicate(), SpatialPredicate::ContainedBy)) {
+    if (query.hasWithinPolygon() && !inRange(query.withinPolygonPredicate(), SpatialPredicate::AnchorInside)) {
         throwInvalid(operation, "polygon predicate " +
                                     std::to_string(static_cast<int32_t>(query.withinPolygonPredicate())) +
                                     " is not a SpatialPredicate");

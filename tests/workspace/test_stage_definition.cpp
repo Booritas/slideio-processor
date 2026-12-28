@@ -455,6 +455,25 @@ TEST(StageDefinition, PlainLayerRasterIsTheUnfilteredQuery) {
     EXPECT_THROW(def.rasterQueryAt(1), InvalidArgumentError);
 }
 
+TEST(StageRecord, AnchorInsidePredicateRoundTrips) {
+    Fixture f;
+    const std::vector<Point64> points = {{0, 0}, {100, 0}, {100, 100}, {0, 100}};
+    Polygon region;
+    region.addRing(points.data(), static_cast<int64_t>(points.size()), false);
+    ObjectQuery q;
+    q.layer(f.nuclei).withinPolygon(region, SpatialPredicate::AnchorInside);
+    StageDefinition def("s");
+    def.readsLayerAsRaster("clumps", q, LayerRasterContent::Label);
+
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    EXPECT_TRUE(contains(json, "\"predicate\":\"AnchorInside\""));
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
+    ASSERT_EQ(back.rasterLayerCount(), 1);
+    EXPECT_EQ(back.rasterQueryAt(0).withinPolygonPredicate(), SpatialPredicate::AnchorInside);
+    EXPECT_TRUE(detail::sameDeclaration(def, back));
+    EXPECT_EQ(detail::stageRecordJson(back, *f.store), json);
+}
+
 TEST(StageRecord, SameDeclarationSeesTheQuery) {
     Fixture f;
     const auto define = [&](const ObjectQuery& q) {

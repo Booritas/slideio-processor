@@ -148,7 +148,8 @@ private:
  * with the rectangle (half-open edges). A polygon filter tests the object's exact
  * geometry on 64-bit integer coordinates: Intersects admits an object whose closed
  * region meets the polygon's, touching included; ContainedBy admits an object whose
- * closed region lies inside or on the polygon's. A measurement bound is existential:
+ * closed region lies inside or on the polygon's; AnchorInside admits an object whose
+ * anchor pixel the polygon holds by Polygon::contains(). A measurement bound is existential:
  * it admits an object when the producing stage's measurement or any measurement
  * asserted on it satisfies the bound; an object without the named measurement fails
  * it. Label filters test the effective label set: the object's row label plus every

@@ -32,7 +32,14 @@ enum class StageVisibility : int32_t {
  */
 enum class SpatialPredicate : int32_t {
     Intersects,   ///< The object overlaps the polygon.
-    ContainedBy   ///< The object lies inside the polygon.
+    ContainedBy,  ///< The object lies inside the polygon.
+    /**
+     * The object's anchor pixel (Polygon::anchor() of its geometry) lies inside
+     * the polygon by Polygon::contains(): the pixel's centre, even-odd rule, so
+     * holes are excluded. An anchor on an edge shared by two polygons belongs to
+     * exactly one of them. The rest of the object may lie outside.
+     */
+    AnchorInside
 };
 
 /**

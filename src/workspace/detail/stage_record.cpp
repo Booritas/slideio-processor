@@ -56,6 +56,15 @@ bool contentFromName(const std::string& name, LayerRasterContent& out) {
     return false;
 }
 
+const char* predicateName(SpatialPredicate predicate) {
+    switch (predicate) {
+        case SpatialPredicate::ContainedBy: return "ContainedBy";
+        case SpatialPredicate::AnchorInside: return "AnchorInside";
+        case SpatialPredicate::Intersects: break;
+    }
+    return "Intersects";
+}
+
 const char* importKindName(ImportKind kind) { return kind == ImportKind::LabelMask ? "LabelMask" : "GeoJson"; }
 
 const char* importPolicyName(ImportPolicy policy) {
@@ -192,7 +201,7 @@ void writeQuery(Writer& w, const StageDefinition& definition, const ObjectQuery&
         w.Key("within");
         w.StartObject();
         w.Key("predicate");
-        w.String(query.withinPolygonPredicate() == SpatialPredicate::ContainedBy ? "ContainedBy" : "Intersects");
+        w.String(predicateName(query.withinPolygonPredicate()));
         w.Key("rings");
         w.StartArray();
         std::vector<Point64> points;
@@ -359,6 +368,8 @@ ObjectQuery readQuery(const rapidjson::Value& entry, LayerId layer, const Store&
         SpatialPredicate predicate = SpatialPredicate::Intersects;
         if (predicateText == "ContainedBy") {
             predicate = SpatialPredicate::ContainedBy;
+        } else if (predicateText == "AnchorInside") {
+            predicate = SpatialPredicate::AnchorInside;
         } else if (predicateText != "Intersects") {
             fail("'" + predicateText + "' is not a spatial predicate");
         }

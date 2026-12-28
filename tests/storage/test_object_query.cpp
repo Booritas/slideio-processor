@@ -399,6 +399,41 @@ TEST_F(ObjectQueryTest, RectAndPolygonPredicates) {
               })));
 }
 
+TEST_F(ObjectQueryTest, AnchorInsideSelectsByTheAnchorPixel) {
+    write(a, {rec(cells, 20, 20, 10)});  // anchored at (20, 20)
+    setStatus(a, StageStatus::Complete);
+
+    const Polygon overAnchor = square(15, 15, 10);
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(overAnchor, SpatialPredicate::ContainedBy)), 0);
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(overAnchor, SpatialPredicate::Intersects)), 1);
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(overAnchor, SpatialPredicate::AnchorInside)), 1);
+
+    const Polygon offAnchor = square(25, 25, 15);
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(offAnchor, SpatialPredicate::Intersects)), 1);
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(offAnchor, SpatialPredicate::AnchorInside)), 0);
+}
+
+TEST_F(ObjectQueryTest, AnchorInsideAHoleIsOutside) {
+    write(a, {rec(cells, 15, 15, 5), rec(cells, 50, 50, 5)});
+    setStatus(a, StageStatus::Complete);
+
+    Polygon region = square(0, 0, 100);
+    const std::vector<Point64> hole = corners(10, 10, 20);
+    region.addRing(hole.data(), static_cast<int64_t>(hole.size()), true);
+    EXPECT_EQ(agreedIds(ObjectQuery().withinPolygon(region, SpatialPredicate::AnchorInside)),
+              (std::set<ObjectId>{ObjectId::fromAnchor(cells, Point64{50, 50})}));
+}
+
+TEST_F(ObjectQueryTest, AnchorOnASharedEdgeBelongsToOneRegion) {
+    write(a, {rec(cells, 50, 10, 5)});
+    setStatus(a, StageStatus::Complete);
+
+    // Polygon::contains tests the pixel's centre, so the region the pixel lies in owns it:
+    // here the right-hand one.
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(square(0, 0, 50), SpatialPredicate::AnchorInside)), 0);
+    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(square(50, 0, 50), SpatialPredicate::AnchorInside)), 1);
+}
+
 TEST_F(ObjectQueryTest, NoFalseNegativesBeyondFloatPrecision) {  // Review Focus 4
     const int64_t y = (int64_t(1) << 32) - 8;
     std::vector<ObjectRecord> row;

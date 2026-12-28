@@ -668,7 +668,7 @@ that are set, by name: `stage` and `label` (the stage's and the label's names
 in the store, as every other name in the record), `labelFilter`
 (`"LabelledOnly"` or `"UnlabelledOnly"`), `attachment` (`"AttachedOnly"` or
 `"UnattachedOnly"`), `intersecting` (`[x, y, width, height]` at level 0),
-`within` (`{"predicate": "ContainedBy"|"Intersects", "rings": [ {"hole":
+`within` (`{"predicate": "ContainedBy"|"Intersects"|"AnchorInside", "rings": [ {"hole":
 bool, "points": [[x, y], ...]}, ... ]}`), and `atLeast` and `atMost`, each an
 array of `{"name", "value"}` in the order the bounds were declared. The key is
 written only when the query has a filter beyond its layer, so every record
