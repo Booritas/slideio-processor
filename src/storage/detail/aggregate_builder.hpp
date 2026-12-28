@@ -30,9 +30,10 @@ struct BuiltAggregate {
     BuiltQuery selection;
 };
 
-// Builds the statement for `query`, which has passed validate() and does not group by
-// RegionsOf. Throws InvalidArgumentError, naming `operation`, for a selection value
-// outside its enumeration; std::bad_alloc.
+// Builds the statement for `query`, which has passed validate(). RegionsOf gives no key: the
+// caller runs the statement once per region, with the region as the selection's polygon.
+// Throws InvalidArgumentError, naming `operation`, for a selection value outside its
+// enumeration; std::bad_alloc.
 BuiltAggregate buildAggregate(const AggregateQuery& query, const char* operation);
 
 } // namespace slideio::processor::detail

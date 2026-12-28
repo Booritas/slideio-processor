@@ -7,7 +7,12 @@
 #include "storage/detail/store_impl.hpp"
 
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
+#include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/storage/layer_registry.hpp>
+#include <slideio/processor/storage/object_store.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/storage/types.hpp>
 #include <slideio/processor/storage/vocabulary_registry.hpp>
 
 #include <algorithm>
@@ -16,6 +21,7 @@
 #include <cstdint>
 #include <limits>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -120,6 +126,12 @@ struct detail::AggregateAccess {
 
 namespace {
 
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+// Set by detail::setAggregateRegionHookForTesting.
+void (*regionHook)(void*) = nullptr;
+void* regionHookState = nullptr;
+#endif
+
 // Reduces the rows of one group at a time. Values must arrive in ascending order.
 class GroupAccumulator {
 public:
@@ -159,16 +171,20 @@ public:
         }
     }
 
-    // Writes the figures into `out`, an AggregateGroup::Impl, leaving its key alone.
+    // Writes the figures into `out`, an AggregateGroup::Impl, leaving its key alone. The
+    // group covers `areaPixels` square pixels of `pixelSize` micrometres a side; NaN for
+    // either when unknown.
     template <class GroupImpl>
-    void writeTo(GroupImpl& out) const {
+    void writeTo(GroupImpl& out, double areaPixels, double pixelSize) const {
         out.count = count_;
         out.measured = measured_;
         out.sum = sum_;
         if (measured_ > 0) {
             const double n = static_cast<double>(measured_);
             out.mean = sum_ / n;
-            out.stdDev = std::sqrt(std::max(0.0, sumsq_ / n - out.mean * out.mean));
+            // Not finite for an infinite value or an overflow; std::max would make a NaN 0.
+            const double variance = sumsq_ / n - out.mean * out.mean;
+            out.stdDev = std::isfinite(variance) ? std::sqrt(std::max(0.0, variance)) : kNaN;
             out.min = min_;
             out.max = max_;
         }
@@ -176,6 +192,9 @@ public:
         out.bins = bins_;
         out.below = below_;
         out.above = above_;
+        out.areaSquareMicrometres = areaPixels * pixelSize * pixelSize;
+        out.density = static_cast<double>(count_) / (out.areaSquareMicrometres / 1e6);
+        out.areaFraction = areaSum_ / areaPixels;
     }
 
 private:
@@ -224,36 +243,58 @@ GroupKey keyOf(const detail::Statement& row) {
     return key;
 }
 
+// What the rows of one statement are grouped into beyond their key columns.
+struct RowScope {
+    ObjectId region;           // valid: all rows form this region's group, even when there are none
+    double areaPixels = kNaN;  // the area of every group, in square pixels
+};
+
 // Runs the statement of `query` and appends its groups to `groups`, the label names aside.
+// `claimed` holds the rowids of the objects regions hold: a region's rows are added to it, and
+// a RegionsOf statement without a region skips them. It is null when nobody needs it.
 void reduceRows(sqlite3* db, const detail::BuiltAggregate& built, const AggregateQuery& query,
-                const CancellationToken& token, std::vector<AggregateGroup>& groups) {
+                const RowScope& scope, std::unordered_set<int64_t>* claimed, const CancellationToken& token,
+                std::vector<AggregateGroup>& groups) {
     const GroupBy groupBy = query.groupBy();
+    const bool inRegion = scope.region.isValid();
+    // These are groups whatever includeUngrouped() says, and exist even without a row.
+    const bool always = groupBy == GroupBy::None || inRegion;
+    const double pixelSize = query.hasPixelSize() ? query.pixelSizeValue() : kNaN;
     GroupAccumulator accumulator(query);
     GroupKey current;
     const auto finish = [&] {
-        // The whole selection is a group whatever includeUngrouped() says.
-        if (!current.grouped && groupBy != GroupBy::None && !query.includesUngrouped()) return;
+        if (!current.grouped && !always && !query.includesUngrouped()) return;
         AggregateGroup group;
         auto& impl = detail::AggregateAccess::of(group);
         impl.kind = groupBy;
-        if (current.grouped && groupBy == GroupBy::Parent) {
+        if (inRegion) {
+            impl.object = scope.region;
+        } else if (current.grouped && groupBy == GroupBy::Parent) {
             impl.object = detail::objectIdOf(current.key, current.anchor);
         } else if (current.grouped) {
             impl.label = LabelId(static_cast<int32_t>(current.key));
         }
-        accumulator.writeTo(impl);
+        accumulator.writeTo(impl, scope.areaPixels, pixelSize);
         groups.push_back(std::move(group));
     };
 
     detail::Statement select(db, built.rowsSql.c_str());
     detail::bindValues(select, built.values);
     Polygon geometry;
-    bool open = groupBy == GroupBy::None;  // that group exists even without a row
+    bool open = always;
     for (int64_t row = 1; select.step(); ++row) {
         if (row % kRowsPerCancellationCheck == 0) token.throwIfCancelled();
         if (built.selection.hasPolygon) {
             detail::decodeRowGeometry(select, geometry, detail::kAggregateGeometry);
             if (!detail::matchesPolygon(built.selection, geometry)) continue;
+        }
+        if (claimed != nullptr) {
+            const int64_t rowid = select.columnInt64(0);
+            if (inRegion) {
+                claimed->insert(rowid);
+            } else if (claimed->count(rowid) != 0) {
+                continue;
+            }
         }
         const GroupKey key = keyOf(select);
         if (!open || !(key == current)) {
@@ -271,6 +312,48 @@ void reduceRows(sqlite3* db, const detail::BuiltAggregate& built, const Aggregat
         }
     }
     if (open) finish();
+}
+
+// Appends one group per region of `query`, which groups by RegionsOf, in ObjectId order and
+// then the group of the objects no region holds. Every object is read from the snapshot of
+// the transaction open on `db`; `regions` has its own.
+void reduceRegions(sqlite3* db, Cursor& regions, const AggregateQuery& query, const char* operation,
+                   const CancellationToken& token, std::vector<AggregateGroup>& groups) {
+    std::unordered_set<int64_t> claimed;
+    std::unordered_set<int64_t>* const claims = query.includesUngrouped() ? &claimed : nullptr;
+    while (regions.next()) {
+        const ObjectRecord& region = regions.current();
+        ObjectQuery inside(query.selectionValue());
+        inside.withinPolygon(region.geometry(), SpatialPredicate::AnchorInside);
+        AggregateQuery regionQuery(query);
+        regionQuery.selection(inside);
+        const RowScope scope{region.id(), region.geometry().area()};
+        reduceRows(db, detail::buildAggregate(regionQuery, operation), regionQuery, scope, claims, token, groups);
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+        if (regionHook != nullptr) regionHook(regionHookState);
+#endif
+        token.throwIfCancelled();
+    }
+    if (claims != nullptr) {
+        reduceRows(db, detail::buildAggregate(query, operation), query, RowScope(), claims, token, groups);
+    }
+}
+
+// Opens the regions of `query`. Throws InvalidArgumentError when their layer is unknown or
+// not semantic.
+CursorPtr openRegions(Store& store, const AggregateQuery& query, const char* operation) {
+    const LayerId layer = query.groupLayer();
+    bool semantic = false;
+    try {
+        semantic = store.layers().kind(layer) == LayerKind::Semantic;
+    } catch (const InvalidArgumentError&) {  // an unknown layer
+    }
+    if (!semantic) {
+        detail::throwInvalid(operation, "layer " + std::to_string(layer.value()) + " is not semantic");
+    }
+    ObjectQuery regions(query.regionsValue());
+    regions.layer(layer).visibility(query.selectionValue().visibilityValue());
+    return store.objects().query(regions);
 }
 
 } // namespace
@@ -589,14 +672,20 @@ const AggregateGroup& AggregateResult::groupAt(int32_t index) const {
 
 // --- aggregate ---
 
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+void detail::setAggregateRegionHookForTesting(void (*hook)(void*), void* state) {
+    regionHook = hook;
+    regionHookState = state;
+}
+#endif
+
 AggregateResult aggregate(Store& store, const AggregateQuery& query, const CancellationToken& token) {
     constexpr const char* kOperation = "aggregate";
     query.validate();
-    if (query.groupBy() == GroupBy::RegionsOf) {
-        throw InternalError("aggregate: RegionsOf is not implemented yet");
-    }
     const detail::BuiltAggregate built = detail::buildAggregate(query, kOperation);
     token.throwIfCancelled();
+    const CursorPtr regions =
+        query.groupBy() == GroupBy::RegionsOf ? openRegions(store, query, kOperation) : nullptr;
 
     AggregateResult result;
     std::vector<AggregateGroup>& groups = detail::AggregateAccess::groupsOf(result);
@@ -608,7 +697,13 @@ AggregateResult aggregate(Store& store, const AggregateQuery& query, const Cance
             detail::throwInvalid(kOperation,
                                  "stage " + std::to_string(query.groupStage().value()) + " is not declared");
         }
-        reduceRows(db, built, query, token, groups);
+        if (regions) {
+            reduceRegions(db, *regions, query, kOperation, token, groups);
+        } else {
+            RowScope scope;
+            if (built.selection.hasPolygon) scope.areaPixels = built.selection.polygon.area();
+            reduceRows(db, built, query, scope, nullptr, token, groups);
+        }
         detail::exec(db, "COMMIT");
     });
     for (AggregateGroup& group : groups) {

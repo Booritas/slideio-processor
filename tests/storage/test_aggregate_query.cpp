@@ -1,4 +1,5 @@
 // Requirements: UR-RES-22
+#include "storage/helper_process.hpp"
 #include "storage/store_fixture.hpp"
 
 #include <slideio/processor/core/control.hpp>
@@ -109,6 +110,37 @@ protected:
         setStatus(stage, StageStatus::Complete);
     }
 
+    // Writes one `side` x `side` nucleus with the area of its square at each anchor, by `seg`.
+    void addNuclei(const std::vector<Point64>& anchors, int64_t side = 5) {
+        ObjectWriterPtr w = store().objects().writerForStage(seg);
+        for (const Point64& anchor : anchors) {
+            ObjectRecord record = recordAt(nuclei, anchor.x, anchor.y, side);
+            record.measurements().set("area", static_cast<double>(side * side), MeasurementUnit::SquarePixels);
+            w->emit(record);
+        }
+        w->flush();
+    }
+    // Writes the square region [x, x + side) x [y, y + side) into the layer "regions", by a
+    // Complete stage and without measurements, as an imported region has none.
+    ObjectId addRegion(int64_t x, int64_t y, int64_t side, LabelId label = LabelId()) {
+        if (!regions.isValid()) {
+            regions = store().layers().declareSemantic("regions", store().layers().pixelLayer());
+            regionStage = declare("regions");
+            setStatus(regionStage, StageStatus::Complete);
+        }
+        ObjectRecord record = recordAt(regions, x, y, side);
+        if (label.isValid()) record.setLabel(label);
+        ObjectWriterPtr w = store().objects().writerForStage(regionStage);
+        w->emit(record);
+        w->flush();
+        return ObjectId::fromAnchor(regions, Point64{x, y});
+    }
+    AggregateQuery nucleiByRegion(const ObjectQuery& filter = ObjectQuery()) const {
+        AggregateQuery query;
+        query.selection(ObjectQuery().layer(nuclei)).groupByRegionsOf(regions, filter);
+        return query;
+    }
+
     AggregateQuery overCells(const char* measurement = "score") const {
         AggregateQuery query;
         query.selection(ObjectQuery().layer(cells)).measurement(measurement);
@@ -126,6 +158,8 @@ protected:
     LabelId positive;
     LabelId negative;
     StageId seg;
+    LayerId regions;      // valid once addRegion() ran
+    StageId regionStage;
 };
 
 void expectUnmeasured(const AggregateGroup& group) {
@@ -488,6 +522,41 @@ TEST_F(AggregateTest, AssertedValueComesFromTheLatestCompletedStage) {
     EXPECT_EQ(single(inFlight).sum(), 12.0);
 }
 
+TEST_F(AggregateTest, LargerStageIdBreaksACompletionTie) {
+    const StageId smaller = declare("smaller");
+    const StageId larger = declare("larger");
+    ASSERT_LT(smaller, larger);
+    assertAndComplete(larger, "class", 2.0, kCells);
+    assertAndComplete(smaller, "class", 1.0, kCells);
+    ASSERT_EQ(execInAnotherProcess(pathUtf8(), "UPDATE stages SET completed_at_ms = 1000"), 0);
+    ASSERT_EQ(store().stageStates().completedAtUnixMs(smaller), store().stageStates().completedAtUnixMs(larger));
+    EXPECT_EQ(single(overCells("class")).sum(), 18.0);
+}
+
+TEST_F(AggregateTest, NonFiniteVarianceGivesNaNDeviation) {
+    ObjectWriterPtr w = store().objects().writerForStage(seg);
+    const std::pair<const char*, double> values[] = {
+        {"unbounded", 1.0}, {"unbounded", kInfinity}, {"huge", 1e200}, {"huge", 3e200}};  // huge squares overflow
+    int x = 0;
+    for (const auto& [name, value] : values) {
+        ObjectRecord record = recordAt(nuclei, x += 20, 100, 10);
+        record.measurements().set(name, value, MeasurementUnit::Dimensionless);
+        w->emit(record);
+    }
+    w->flush();
+    AggregateQuery query;
+    query.selection(ObjectQuery().layer(nuclei)).measurement("unbounded");
+    const AggregateGroup unbounded = single(query);
+    EXPECT_EQ(unbounded.measured(), 2);
+    EXPECT_EQ(unbounded.min(), 1.0);
+    EXPECT_EQ(unbounded.max(), kInfinity);
+    EXPECT_EQ(unbounded.mean(), kInfinity);
+    EXPECT_TRUE(std::isnan(unbounded.stdDev()));
+    const AggregateGroup huge = single(query.measurement("huge"));
+    EXPECT_DOUBLE_EQ(huge.mean(), 2e200);
+    EXPECT_TRUE(std::isnan(huge.stdDev()));
+}
+
 TEST_F(AggregateTest, ProducerLabelGroupsAndUngrouped) {
     AggregateQuery query = overCells();
     query.groupByProducerLabel().statistic(Statistic::Mean).percentile(100);
@@ -700,6 +769,245 @@ TEST_F(AggregateTest, PopulatedResultCopiesAssignsAndMoves) {
     EXPECT_EQ(groupAssigned.count(), 0);
     expectFigures(groupMoveAssigned);
 }
+
+TEST_F(AggregateTest, RegionsOfCountsByAnchorAndNestsRegions) {
+    // Written out of ObjectId order: the groups are ordered by it all the same.
+    const ObjectId r2 = addRegion(200, 200, 100);
+    const ObjectId r3 = addRegion(20, 20, 20);
+    const ObjectId r1 = addRegion(0, 0, 100);
+    const ObjectId empty = addRegion(1000, 1000, 10);
+    addNuclei({{25, 25}, {35, 35},     // in r3, so in r1 too
+               {50, 50}, {98, 60},     // in r1; the second one's box leaves it
+               {210, 210},             // in r2
+               {198, 250},             // its box enters r2, its anchor does not
+               {150, 150}});           // in no region
+    const auto expectRegions = [&](const AggregateResult& result) {
+        const std::pair<ObjectId, int64_t> expected[] = {{r1, 4}, {r3, 2}, {r2, 1}, {empty, 0}};
+        for (int32_t i = 0; i < 4; ++i) {
+            const AggregateGroup& group = result.groupAt(i);
+            EXPECT_EQ(group.kind(), GroupBy::RegionsOf);
+            EXPECT_EQ(group.object(), expected[i].first) << i;
+            EXPECT_FALSE(group.label().isValid());
+            EXPECT_EQ(group.count(), expected[i].second) << i;
+        }
+    };
+    AggregateQuery query = nucleiByRegion();
+    query.measurement("area").percentile(50).pixelSizeMicrometres(1.0);
+    const AggregateResult result = aggregate(store(), query);
+    ASSERT_EQ(result.groupCount(), 5);
+    expectRegions(result);
+    EXPECT_EQ(result.groupAt(0).sum(), 100.0);
+    EXPECT_EQ(result.groupAt(1).percentileAt(0), 25.0);
+    EXPECT_EQ(result.groupAt(3).densityPerSquareMillimetre(), 0.0);
+    expectUnmeasured(result.groupAt(3));
+    const AggregateGroup& ungrouped = result.groupAt(4);
+    EXPECT_EQ(ungrouped.kind(), GroupBy::RegionsOf);
+    EXPECT_FALSE(ungrouped.object().isValid());
+    EXPECT_EQ(ungrouped.count(), 2);
+    EXPECT_EQ(ungrouped.sum(), 50.0);
+    EXPECT_TRUE(std::isnan(ungrouped.areaSquareMicrometres()));
+    EXPECT_TRUE(std::isnan(ungrouped.densityPerSquareMillimetre()));
+    EXPECT_TRUE(std::isnan(ungrouped.areaFraction()));
+
+    query.includeUngrouped(false);
+    const AggregateResult grouped = aggregate(store(), query);
+    ASSERT_EQ(grouped.groupCount(), 4);
+    expectRegions(grouped);
+}
+
+TEST_F(AggregateTest, RegionMembershipIsTheCursorsAnchorInside) {
+    // A triangle with a hole: the bounding box alone would count too many.
+    addRegion(1000, 1000, 10);  // declares the layer
+    const Point64 outer[] = {{0, 0}, {100, 0}, {0, 100}};
+    const Point64 hole[] = {{10, 10}, {30, 10}, {30, 30}, {10, 30}};
+    Polygon triangle;
+    triangle.addRing(outer, 3, false);
+    triangle.addRing(hole, 4, true);
+    ObjectRecord record;
+    record.setLayer(regions);
+    record.setGeometry(triangle);
+    ObjectWriterPtr w = store().objects().writerForStage(regionStage);
+    w->emit(record);
+    w->flush();
+    std::vector<Point64> anchors;
+    for (int64_t y = 0; y < 100; y += 10) {
+        for (int64_t x = 0; x < 100; x += 10) anchors.push_back({x, y});
+    }
+    addNuclei(anchors);
+
+    const AggregateResult result = aggregate(store(), nucleiByRegion());
+    ASSERT_EQ(result.groupCount(), 3);
+    const int64_t inside = store().objects().count(
+        ObjectQuery().layer(nuclei).withinPolygon(triangle, SpatialPredicate::AnchorInside));
+    // 55 anchors have x + y < 100, whose pixel centres lie under the edge; 4 are in the hole.
+    EXPECT_EQ(inside, 51);
+    EXPECT_EQ(result.groupAt(0).count(), inside);
+    EXPECT_EQ(result.groupAt(2).count(), 100 - inside);
+}
+
+TEST_F(AggregateTest, SharedEdgeAnchorIsCountedOnce) {
+    addRegion(0, 0, 100);
+    addRegion(100, 0, 100);
+    addNuclei({{100, 10}, {100, 50}, {100, 90}});
+    const AggregateResult result = aggregate(store(), nucleiByRegion());
+    ASSERT_EQ(result.groupCount(), 2);  // none ungrouped
+    EXPECT_EQ(result.groupAt(0).count() + result.groupAt(1).count(), 3);
+}
+
+TEST_F(AggregateTest, RegionsFilterNarrowsTheRegions) {
+    const LabelId tumour = store().vocabulary().addLocal("tumour");
+    const LabelId stroma = store().vocabulary().addLocal("stroma");
+    const ObjectId first = addRegion(0, 0, 100, tumour);
+    addRegion(200, 0, 100, stroma);
+    const ObjectId second = addRegion(400, 0, 100, tumour);
+    addNuclei({{10, 10}, {210, 10}, {410, 10}, {420, 10}});
+    const AggregateResult result = aggregate(store(), nucleiByRegion(ObjectQuery().label(tumour)));
+    ASSERT_EQ(result.groupCount(), 3);
+    EXPECT_EQ(result.groupAt(0).object(), first);
+    EXPECT_EQ(result.groupAt(0).count(), 1);
+    EXPECT_EQ(result.groupAt(1).object(), second);
+    EXPECT_EQ(result.groupAt(1).count(), 2);
+    EXPECT_FALSE(result.groupAt(2).object().isValid());
+    EXPECT_EQ(result.groupAt(2).count(), 1);  // the one in the stroma region
+}
+
+TEST_F(AggregateTest, RegionsAreReadWithTheSelectionsVisibility) {
+    addRegion(0, 0, 100);
+    addNuclei({{10, 10}});
+    setStatus(regionStage, StageStatus::Running);
+    // The regions query's own visibility is overridden.
+    AggregateQuery query = nucleiByRegion(ObjectQuery().visibility(StageVisibility::IncludeInFlight));
+    const AggregateResult hidden = aggregate(store(), query);
+    ASSERT_EQ(hidden.groupCount(), 1);
+    EXPECT_FALSE(hidden.groupAt(0).object().isValid());
+    EXPECT_EQ(hidden.groupAt(0).count(), 1);
+    query = nucleiByRegion();
+    query.selection(ObjectQuery().layer(nuclei).visibility(StageVisibility::IncludeInFlight));
+    const AggregateResult visible = aggregate(store(), query);
+    ASSERT_EQ(visible.groupCount(), 1);
+    EXPECT_TRUE(visible.groupAt(0).object().isValid());
+    EXPECT_EQ(visible.groupAt(0).count(), 1);
+}
+
+TEST_F(AggregateTest, ImportedRegionWithoutAreaGetsADensity) {
+    addRegion(0, 0, 100);
+    addNuclei({{10, 10}, {30, 10}, {50, 10}, {70, 10}});
+    AggregateQuery query = nucleiByRegion();
+    query.statistic(Statistic::Density).pixelSizeMicrometres(0.5);
+    const AggregateGroup group = single(query);
+    EXPECT_DOUBLE_EQ(group.areaSquareMicrometres(), 2500.0);
+    EXPECT_DOUBLE_EQ(group.densityPerSquareMillimetre(), 1600.0);
+}
+
+TEST_F(AggregateTest, AreaFractionUsesTheObjectsAreaMeasurement) {
+    addRegion(0, 0, 100);
+    addNuclei({{10, 10}, {30, 10}, {50, 10}, {70, 10}});  // 25 square pixels each
+    AggregateQuery query = nucleiByRegion();
+    query.statistic(Statistic::AreaFraction);
+    EXPECT_DOUBLE_EQ(single(query).areaFraction(), 0.01);
+    query.pixelSizeMicrometres(0.5);
+    EXPECT_DOUBLE_EQ(single(query).areaFraction(), 0.01);
+}
+
+TEST_F(AggregateTest, SelectionPolygonGivesTheAreaWithoutRegions) {
+    // 200 x 50 pixels at 0.5 um: 2500 um2, holding the nine cells of 100 square pixels.
+    const Point64 ring[] = {{0, 0}, {200, 0}, {200, 50}, {0, 50}};
+    Polygon polygon;
+    polygon.addRing(ring, 4, false);
+    AggregateQuery query;
+    query.selection(ObjectQuery().layer(cells).withinPolygon(polygon, SpatialPredicate::Intersects))
+        .pixelSizeMicrometres(0.5);
+    const AggregateGroup inside = single(query);
+    EXPECT_DOUBLE_EQ(inside.areaSquareMicrometres(), 2500.0);
+    EXPECT_DOUBLE_EQ(inside.densityPerSquareMillimetre(), 3600.0);
+    EXPECT_DOUBLE_EQ(inside.areaFraction(), 0.09);
+
+    // Every group of another grouping has the polygon's area.
+    query.groupByProducerLabel();
+    const AggregateResult labels = aggregate(store(), query);
+    ASSERT_EQ(labels.groupCount(), 3);
+    EXPECT_DOUBLE_EQ(labels.groupAt(0).densityPerSquareMillimetre(), 1200.0);
+    EXPECT_DOUBLE_EQ(labels.groupAt(1).areaFraction(), 0.02);
+    EXPECT_DOUBLE_EQ(labels.groupAt(2).areaSquareMicrometres(), 2500.0);
+
+    AggregateQuery without = overCells();
+    without.pixelSizeMicrometres(0.5);
+    const AggregateGroup everywhere = single(without);
+    EXPECT_TRUE(std::isnan(everywhere.areaSquareMicrometres()));
+    EXPECT_TRUE(std::isnan(everywhere.densityPerSquareMillimetre()));
+    EXPECT_TRUE(std::isnan(everywhere.areaFraction()));
+}
+
+TEST_F(AggregateTest, NoPixelSizeMeansNaNDensity) {
+    addRegion(0, 0, 100);
+    addNuclei({{10, 10}});
+    AggregateQuery query = nucleiByRegion();
+    query.statistic(Statistic::Density);
+    const AggregateGroup group = single(query);
+    EXPECT_EQ(group.count(), 1);
+    EXPECT_TRUE(std::isnan(group.areaSquareMicrometres()));
+    EXPECT_TRUE(std::isnan(group.densityPerSquareMillimetre()));
+    EXPECT_DOUBLE_EQ(group.areaFraction(), 0.0025);
+}
+
+TEST_F(AggregateTest, RegionsOfRefusals) {
+    const LayerId primitive = store().layers().declarePrimitive("glands");
+    for (const LayerId layer : {primitive, LayerId(99)}) {
+        AggregateQuery query = overCells();
+        query.groupByRegionsOf(layer);
+        const std::string text = "aggregate: layer " + std::to_string(layer.value()) + " is not semantic";
+        expectStoreRefusal(store(), query, text.c_str());
+    }
+    AggregateQuery query = overCells();
+    query.groupByRegionsOf(cells, ObjectQuery().layer(nuclei));
+    expectRefusal(query, "the regions query names another layer");
+    EXPECT_THROW(aggregate(store(), query), InvalidArgumentError);
+    query.groupByRegionsOf(cells).selection(
+        ObjectQuery().layer(nuclei).withinPolygon(square(), SpatialPredicate::AnchorInside));
+    expectRefusal(query, "RegionsOf and a selection polygon cannot be combined");
+    EXPECT_THROW(aggregate(store(), query), InvalidArgumentError);
+
+    // A closed store is no layer refusal.
+    query = overCells();
+    query.groupByRegionsOf(cells);
+    store().close();
+    EXPECT_THROW(aggregate(store(), query), IoError);
+}
+
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+TEST_F(AggregateTest, CancellationBetweenRegions) {
+    addRegion(0, 0, 100);
+    addRegion(200, 0, 100);
+    std::vector<Point64> anchors{{210, 10}};
+    for (int64_t i = 0; i < 5000; ++i) anchors.push_back({i % 100, i / 100});  // all in the first region
+    addNuclei(anchors, 1);
+
+    struct Hook {
+        CancellationSource source;
+        bool cancel = false;
+        int calls = 0;
+        static void run(void* state) {
+            Hook& hook = *static_cast<Hook*>(state);
+            ++hook.calls;
+            if (hook.cancel) hook.source.cancel();
+        }
+    } hook;
+    struct Unhook {
+        ~Unhook() { detail::setAggregateRegionHookForTesting(nullptr, nullptr); }
+    } unhook;
+    detail::setAggregateRegionHookForTesting(&Hook::run, &hook);
+
+    const AggregateResult result = aggregate(store(), nucleiByRegion(), hook.source.token());
+    ASSERT_EQ(result.groupCount(), 2);
+    EXPECT_EQ(result.groupAt(0).count(), 5000);
+    EXPECT_EQ(hook.calls, 2);
+
+    hook.calls = 0;
+    hook.cancel = true;
+    EXPECT_THROW(aggregate(store(), nucleiByRegion(), hook.source.token()), CancelledError);
+    EXPECT_EQ(hook.calls, 1);  // the second region was never visited
+}
+#endif
 
 TEST_F(AggregateTest, StoreLevelRefusals) {
     AggregateQuery query = overCells();

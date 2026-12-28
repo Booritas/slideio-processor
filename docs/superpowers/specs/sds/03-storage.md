@@ -2422,8 +2422,7 @@ AggregateResult aggregate(Store& store, const AggregateQuery& query,
 ThreadCompatible, and `aggregate` may be called from any thread.
 **Requirements:** UR-RES-22.
 
-**Not implemented yet:** `aggregate` refuses `RegionsOf` with `InternalError`, the
-area, density and area fraction are NaN, and `toJson` is declared only.
+**Not implemented yet:** `toJson` is declared only.
 
 **The value of an object** is its producer's measurement of that name when it has
 one. Otherwise it is the value asserted by the *visible* stage that completed most
@@ -2431,11 +2430,14 @@ recently, the larger stage id deciding a tie. Visible means as in the selection'
 `visibility()`: under `CompletedOnly` a `Complete` stage, under `IncludeInFlight`
 any stage. An object with no such value counts in `count()` and not in `measured()`.
 An unknown measurement name is therefore no error: `measured()` is 0 everywhere.
+Under `IncludeInFlight` a stage that never completed has completion time 0 and ranks
+last; a stage running again keeps its previous completion time and ranks by it.
 
 **Formulas**, in double, over the `n = measured()` values of a group:
 
 - Mean: `sum / n`. Standard deviation: `sqrt(max(0, sumsq / n - mean²))`, the
-  population deviation.
+  population deviation. It is NaN when the variance is not finite, that is with an
+  infinite value or an overflow of the squares.
 - Percentile: nearest rank, `sorted[ceil(p × n / 100) - 1]`; `p = 0` gives the
   minimum. The product is taken before the division, because `p / 100` is inexact and
   could lift a whole rank to the next one.
@@ -2443,7 +2445,19 @@ An unknown measurement name is therefore no error: `measured()` is 0 everywhere.
   `v < edges[0]`, and `aboveLastEdge()` counts `v >= edges[last]`.
 - With `n = 0` the sum is 0, every bin is 0 and every other statistic is NaN.
 
-Sum, mean, deviation, minimum and maximum are filled in whether asked for or not.
+Sum, mean, deviation, minimum, maximum, area, density and area fraction are filled in
+whether asked for or not.
+
+**Areas.** The area of a group is `Polygon::area()` in level-0 square pixels, holes
+subtracted: the region's under `RegionsOf`; otherwise, for every group, that of the
+selection's `withinPolygon` polygon when it has one. A group without an area, such as
+the objects in no region, has NaN for all three figures. Stored measurements of a
+region are not consulted, so an imported region needs none.
+
+- `areaSquareMicrometres = area × pixelSize²`, NaN without a pixel size.
+- `densityPerSquareMillimetre = count / (areaSquareMicrometres / 1e6)`.
+- `areaFraction = Σ object area / area`, which needs no pixel size. An object's area is
+  its producer's `area` measurement in square pixels; an object without one adds 0.
 
 **Groups.** They are ordered by key: ascending label id, or the parent's `ObjectId`.
 Objects without a key form one group, last, whose `label()` and `object()` are
@@ -2456,6 +2470,10 @@ invalid; `includeUngrouped(false)` leaves it out.
   counts in both groups. The labels of a stage that is not visible group nothing.
 - `Parent` keys by the visible parent edge. As for `attachment()`, the edge alone
   decides, not the parent's own visibility.
+- `RegionsOf` keys by each region whose outline holds the object's anchor pixel, by
+  `region.contains(geometry.anchor())`. Nested regions each count an object, and an
+  anchor on an edge two regions share belongs to one of them. Every region gives a
+  group, also one that holds no object, `includeUngrouped(false)` or not.
 
 `labelName()` is copied from the vocabulary when the aggregate runs.
 
@@ -2479,11 +2497,26 @@ The object id ends the ordering so that sums do not depend on the order of arriv
 (UR-QA-3). A selection polygon is tested exactly in C++, with the cursor's predicate.
 The statement and the stage check read one snapshot.
 
+**The region loop.** The regions are the objects of the `RegionsOf` layer that the
+`regions` query selects, read with the selection's visibility (the `regions` query's own
+is overridden) through `ObjectStore::query`, in `ObjectId` order. For each one the
+statement above runs with the selection's polygon set to the region under
+`SpatialPredicate::AnchorInside`, so the R*Tree narrows the rows and membership is the
+cursor's own predicate. The objects in no region need one more run, of the plain
+selection, that skips the rowids the regions claimed; `includeUngrouped(false)` saves
+it. All these runs read one snapshot. The regions come from the cursor's own snapshot,
+taken just before: a commit between the two can change the objects but not the regions.
+
 **Refusals** are `InvalidArgumentError`. `validate()`, which `aggregate` calls first,
 starts its text `AggregateQuery: ` and refuses what is wrong without a store. Against
 the store the text starts `aggregate: `, as in `aggregate: stage 99 is not declared`
-for `LabelsOfStage`. A closed store throws `IoError`.
+for `LabelsOfStage` and `aggregate: layer 7 is not semantic` for a `RegionsOf` layer that
+is primitive or unknown. A closed store throws `IoError`.
 
-**Cancellation.** The token is checked before the store is read and every 4096 rows,
-and throws `CancelledError`; nothing partial is returned. SQLite sorts before it yields
-the first row, and that sort is not interrupted.
+**Cancellation.** The token is checked before the store is read, every 4096 rows and
+after each region, and throws `CancelledError`; nothing partial is returned. SQLite
+sorts before it yields the first row, and that sort is not interrupted.
+
+**Test seam.** `detail::setAggregateRegionHookForTesting(hook, state)` sets a function
+called after each region is reduced and before the token is checked, so a test can cancel
+between two regions. It exists only in a build with test seams (SDS 00 C-15).

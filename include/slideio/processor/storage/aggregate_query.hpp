@@ -21,6 +21,19 @@ class Store;
 
 namespace detail {
 struct AggregateAccess;
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+/**
+ * @brief Test seam, not API: sets a function every aggregate() of the process calls after
+ * reducing each region of a RegionsOf grouping, before it checks its token.
+ * @param hook The function; null, the default, for none.
+ * @param state Passed to the hook.
+ * @par Thread-safety
+ * Not thread-safe: no aggregate() may run meanwhile.
+ * @par Requirements
+ * UR-RES-22
+ */
+SLIDEIO_PROCESSOR_DATA_EXPORTS void setAggregateRegionHookForTesting(void (*hook)(void*), void* state);
+#endif
 } // namespace detail
 
 /**
@@ -190,7 +203,8 @@ public:
     AggregateQuery& groupByParent();
     /**
      * @brief Groups by the regions of a layer whose outline holds the object's anchor
-     * pixel; replaces any grouping.
+     * pixel; replaces any grouping. Every region gives a group, nested regions each
+     * count an object, and the regions are read with the selection's visibility.
      * @param layer The semantic layer whose objects are the regions.
      * @param regions Narrows which objects of the layer are regions; copied.
      * @return This query.
@@ -700,6 +714,8 @@ private:
  * @throws InvalidArgumentError When the query is refused, by validate() or against the store.
  * @throws CancelledError When the token is cancelled; nothing partial is returned.
  * @throws IoError When the store is closed or cannot be read.
+ * @throws InternalError When a stored geometry is corrupt.
+ * @throws std::bad_alloc When memory is exhausted.
  * @par Requirements
  * UR-RES-22
  */
