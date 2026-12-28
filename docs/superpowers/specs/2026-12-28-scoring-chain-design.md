@@ -441,8 +441,8 @@ refused otherwise with both numbers. `prepare` is empty. `apply`, for each regio
    `<prefix>.positive` = Σ_{b >= positiveFrom} n_b; `<prefix>.positivity` = positive / N;
    with `bins == 4`: `<prefix>.h_score` = Σ_b b × 100 × n_b / N (0 to 300);
    `<prefix>.allred` = proportion score + intensity score, where the proportion score
-   is 0 for 0 %, 1 for under 1 %, 2 for 1 to 10 %, 3 for over 10 to 33 %, 4 for over 33
-   to 66 %, 5 for over 66 % positive, and the intensity score is 0 with no positive
+   is 0 for none, 1 for under 1/100, 2 for 1/100 to 1/10, 3 for over 1/10 to 1/3, 4 for
+   over 1/3 to 2/3, 5 for over 2/3 positive, and the intensity score is 0 with no positive
    cell, else the mean bin of the positive cells rounded half up, clamped to 1 to 3
    (Allred, Harvey, Berardo and Clark 1998; the intensity score from binned cells is this
    design's definition and is documented as such).
@@ -482,8 +482,10 @@ are the references. Six decisions, as planned (plan 3):
    and scores every region as empty.
 5. **Allred by integers, as planned (plan 3).** Proportion score from `positive`
    and `N`: 0 when `positive == 0`; 1 when `100 x positive < N`; 2 when
-   `10 x positive <= N`; 3 when `100 x positive <= 33 x N`; 4 when
-   `100 x positive <= 66 x N`; 5 otherwise. Intensity score: 0 when
+   `10 x positive <= N`; 3 when `3 x positive <= N`; 4 when
+   `3 x positive <= 2 x N`; 5 otherwise. The plan had 33 % and 66 % for the last two
+   bounds; the final review corrected them to the thirds of Allred 1998, so exactly
+   one third scores 3 and exactly two thirds scores 4. Intensity score: 0 when
    `positive == 0`, else `clamp(floor(meanBin + 0.5), 1, 3)` with `meanBin` the mean
    bin of the positive cells. No floating comparison decides a boundary.
 6. **`ScoreSummary::toJson` keys, as planned (plan 3):** `bins`, `positiveFrom`,
@@ -496,10 +498,10 @@ Also as planned (plan 3):
 - `scoreSummary` also refuses an invalid stage id, which `assertedBy` would read as
   unset.
 - The rule also refuses a `minimumCells` above 2147483647.
-- Still to be built: the rule checks the cancellation token every 4096 cells inside
-  a region, not only between regions.
-- Still to be built: a `classMeasurement` other than `"class"` is refused when the
-  classifier runs `object.threshold_classes`.
+- The rule checks the cancellation token every 4096 cells inside a region, not only
+  between regions.
+- `validate` refuses a `classMeasurement` other than `"class"` when the classifier
+  runs `object.threshold_classes`.
 
 ### 6.5 Bindings
 
@@ -558,7 +560,7 @@ compartment.
 Scores (`tests/workspace/test_object_score.cpp`): a region layer of three regions,
 one nested, over cells with hand-set bins: every figure against values computed by
 hand, including H-score 0, 300 and a fractional one, the Allred table's boundaries at
-exactly 1 %, 10 %, 33 %, 66 % and the rounding of the intensity score; `minimumCells`
+1/100, 1/10, 1/3, 2/3 and the rounding of the intensity score; `minimumCells`
 withholding; `bins` mismatch refused; staleness when the classify stage re-runs; the
 summary equals the whole-layer region's figures.
 

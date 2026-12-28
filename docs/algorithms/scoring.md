@@ -92,11 +92,13 @@ integers, so no rounding decides a boundary.
 | Proportion score | Positive cells | Condition |
 |---|---|---|
 | 0 | none | `positive == 0` |
-| 1 | under 1 % | `100 * positive < N` |
-| 2 | 1 % to 10 % | `10 * positive <= N` |
-| 3 | over 10 % to 33 % | `100 * positive <= 33 * N` |
-| 4 | over 33 % to 66 % | `100 * positive <= 66 * N` |
-| 5 | over 66 % | otherwise |
+| 1 | under 1/100 | `100 * positive < N` |
+| 2 | 1/100 to 1/10 | `10 * positive <= N` |
+| 3 | over 1/10 to 1/3 | `3 * positive <= N` |
+| 4 | over 1/3 to 2/3 | `3 * positive <= 2 * N` |
+| 5 | over 2/3 | otherwise |
+
+Exactly one third of the cells positive scores 3, and exactly two thirds scores 4.
 
 The intensity score is 0 when there is no positive cell. Otherwise it is the mean
 bin of the positive cells, **rounded half up** and clamped to 1 to 3. A mean bin
@@ -137,7 +139,8 @@ regions.
 cells: the whole layer, a region of interest, a polygon or a label. It runs one
 aggregate query with a histogram over the class measurement, restricted to the
 value the stage `classes` asserted (`AggregateQuery::assertedBy`). It gives the
-same figures as a region that holds exactly the selected cells.
+same figures as a region that holds exactly the selected cells, when the rule's
+`minimumCells` is its default of 1.
 
 The value is read under the selection's visibility. While the classifier is still
 running it is invisible under `CompletedOnly`, so every cell is unclassified and

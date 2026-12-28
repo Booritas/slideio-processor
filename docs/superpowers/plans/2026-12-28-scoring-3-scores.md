@@ -14,7 +14,7 @@
 2. **`scoreSummary` takes `Store&`** (as `aggregate()`; `ObjectSource::query` is not const) and a trailing `const CancellationToken& = {}`.
 3. **A class value is its bin by `floor`**: `1.5` is bin 1; a value below 0, at or above `bins`, NaN, or absent from the named stage is *unclassified*. Both counting paths follow this.
 4. **`validate` checks `cells` by declaration only**: declared in the workspace, named with `readsLayer`, and not the selection's layer. `RuleContext` cannot tell a layer's kind; a non-semantic layer holds no objects and scores every region as empty.
-5. **Allred by integers.** Proportion score from `positive` and `N`: 0 when `positive == 0`; 1 when `100 × positive < N`; 2 when `10 × positive <= N`; 3 when `100 × positive <= 33 × N`; 4 when `100 × positive <= 66 × N`; 5 otherwise. Intensity score: 0 when `positive == 0`, else `clamp(floor(meanBin + 0.5), 1, 3)` with `meanBin = Σ_{b ≥ positiveFrom} b × n_b / positive`. No floating comparison decides a boundary.
+5. **Allred by integers.** Proportion score from `positive` and `N`: 0 when `positive == 0`; 1 when `100 × positive < N`; 2 when `10 × positive <= N`; 3 when `100 × positive <= 33 × N`; 4 when `100 × positive <= 66 × N`; 5 otherwise. Intensity score: 0 when `positive == 0`, else `clamp(floor(meanBin + 0.5), 1, 3)` with `meanBin = Σ_{b ≥ positiveFrom} b × n_b / positive`. No floating comparison decides a boundary. *Corrected on final review: 3 when `3 × positive <= N`, 4 when `3 × positive <= 2 × N`, the thirds of Allred 1998.*
 6. **`ScoreSummary::toJson` keys** (the one table the design asks for, in SDS 07 §7.9): `bins`, `positiveFrom`, `minimumCells`, `cells`, `unclassified`, `counts` (array of `bins` integers), `positive`, then `positivity`, `hScore`, `allred` only when they are numbers.
 
 ## Global Constraints
@@ -85,7 +85,7 @@ TEST_F(AggregateTest, AssertedByAppearsInTheJson)             // toJson text hol
 TEST(ScoreSummary, DefaultIsEmpty)                       // bins 0, cells 0, unclassified 0, positive 0, scored false, positivity/hScore/allred NaN
 TEST(ScoreSummary, HandValuesOverFourBins)               // {4,2,2,6}, unclassified 0, positiveFrom 1, minimumCells 1: cells 14, positive 10, positivity 10/14, hScore 2400/14 (EXPECT_DOUBLE_EQ), allred 7 (proportion 5, intensity floor(2.4+0.5)=2)
 TEST(ScoreSummary, HScoreZeroAndThreeHundred)            // {3,0,0,0} → hScore 0, allred 0, positivity 0; {0,0,0,4} → hScore 300, allred 8, positivity 1
-TEST(ScoreSummary, AllredProportionBoundaries)           // N = 1000 with every positive cell in bin 1 (intensity 1): positive 0 → 0; 9 → 2; 10 → 3; 100 → 3; 101 → 4; 330 → 4; 331 → 5; 660 → 5; 661 → 6 (allred = proportion + 1)
+TEST(ScoreSummary, AllredProportionBoundaries)           // N = 1000 with every positive cell in bin 1 (intensity 1): positive 0 → 0; 9 → 2; 10 → 3; 100 → 3; 101 → 4; 330 → 4; 331 → 5; 660 → 5; 661 → 6 (allred = proportion + 1); corrected on final review: the bands end at thirds, so 333 → 4; 334 → 5; 666 → 5; 667 → 6
 TEST(ScoreSummary, AllredIntensityRoundsHalfUp)          // positives {b1:1,b2:1} → 2; {b1:2,b2:1} → 1; {b2:1,b3:1} → 3; positiveFrom 2 with {b2:0,b3:3} → 3; all in bin 1 → 1
 TEST(ScoreSummary, PositiveFromShiftsThePositiveSet)     // {4,2,2,6} with positiveFrom 2: positive 8, positivity 8/14, hScore unchanged 2400/14, allred 4 + 3 (mean (4+18)/8 = 2.75 → 3) = 7
 TEST(ScoreSummary, NoPositiveCellGivesZeroScores)        // {5,0,0,0}: positive 0, positivity 0, hScore 0, allred 0, scored true
@@ -170,7 +170,7 @@ TEST(ObjectScore, BinsMismatchIsRefusedAtTheGate)           // bins 2 against th
 TEST(ObjectScore, UndeclaredCellsOrClassesAreRefusedAtTheGate) // five definitions: no readsLayer; cells "nowhere" (declared with readsLayer? readsLayer of an unknown layer is declare's refusal — use a declared layer the stage does not read); cells == "regions"; no dependsOn; classes "nowhere" with dependsOn (if declare refuses an unknown dependsOn, assert that refusal instead) — each by its text
 TEST(ObjectScore, CreateRefusals)                           // through OperationCatalog::createRule: each create() refusal by its text
 TEST(ObjectScore, GoesStaleWhenTheClassifierReruns)         // as ObjectStage.GoesStaleWhenTheLayersProducerReruns, rerunning `classify`; a rerun of `score` recomputes the same figures
-TEST(ObjectScore, TheSummaryEqualsTheWholeLayerRegion)      // a second regions layer `slide` with one region (0,0)–(600,600); score over it; its figures equal scoreSummary(*store, ObjectQuery().layer(cells), classify, 4, 1) field by field (cells 18, unclassified 2, positive 11, positivity 11/18, h_score 2700/18, allred 6)
+TEST(ObjectScore, TheSummaryEqualsTheWholeLayerRegion)      // a second regions layer `slide` with one region (0,0)–(600,600); score over it; its figures equal scoreSummary(*store, ObjectQuery().layer(cells), classify, 4, 1) field by field (cells 18, unclassified 2, positive 11, positivity 11/18, h_score 2700/18, allred 6); corrected on final review: the fixture tabled above gives cells 21, unclassified 2, positive 14, positivity 14/21, h_score 3400/21, allred 6 (14 of 21 is exactly two thirds: 4 + 2)
 TEST(ObjectScore, DescribedInTheCatalog)                    // as ThresholdClasses.DescribedInTheCatalog: kind objectRule, 7 properties, bins of type integer
 ```
 

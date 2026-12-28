@@ -1311,7 +1311,7 @@ or be able to corrupt what it writes.
   call.
   *Acceptance:* five regions of known cells, one nested, one with a hole, each
   figure against hand values including H-score 0, 300 and a fractional one; the
-  Allred table's boundaries at exactly 1 %, 10 %, 33 % and 66 % and the rounding
+  Allred table's boundaries at 1/100, 1/10, 1/3 and 2/3 and the rounding
   of the intensity score; a minimum cell count withholds the scores; a bin count
   disagreeing with the classifier is refused before the run; staleness when the
   classifier re-runs; the summary of the whole layer equals a whole-slide
