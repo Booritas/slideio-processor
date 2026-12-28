@@ -21,7 +21,7 @@ void expectConformant(const char* name, const OperationParameters& parameters = 
 
 /// For @p json, an OperationCatalog::describe() object: expects its
 /// `parameters` member to be a JSON Schema of an object that has one typed
-/// property per parameter the catalog declares for the operation, requires only
+/// property per parameter the catalog declares for the operation or object rule, requires only
 /// declared names and allows no other property.
 /// Reports through gtest expectations.
 void expectDescribedParametersSchema(const std::string& json);

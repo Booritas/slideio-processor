@@ -213,7 +213,7 @@ TEST(Registry, DescribeAllDescribesEveryBuiltin) {
     document.Parse(json.c_str(), json.size());
     ASSERT_FALSE(document.HasParseError());
     ASSERT_TRUE(document.IsArray());
-    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count());
+    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count() + catalog.ruleCount());
     int32_t builtins = 0;
     bool sawTissueDetect = false;
     for (int32_t i = 0; i < catalog.count(); ++i) {
@@ -241,6 +241,12 @@ TEST(Registry, DescribeAllDescribesEveryBuiltin) {
     }
     EXPECT_GT(builtins, 0);
     EXPECT_TRUE(sawTissueDetect);
+    // The object rules follow the operations, and have no tile figures.
+    for (int32_t i = 0; i < catalog.ruleCount(); ++i) {
+        const rapidjson::Value& entry = document[static_cast<rapidjson::SizeType>(catalog.count() + i)];
+        EXPECT_STREQ(entry["name"].GetString(), catalog.ruleNameAt(i));
+        EXPECT_FALSE(entry.HasMember("outputPlaneCount")) << catalog.ruleNameAt(i);
+    }
 }
 
 TEST(Registry, BuiltinFactoryAnswersWithItsDescription) {

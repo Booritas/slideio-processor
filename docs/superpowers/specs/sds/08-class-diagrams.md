@@ -62,6 +62,7 @@ flowchart TB
     reporting --> storage
     pipeline --> core
     pipeline --> config
+    pipeline -->|ObjectView only| storage
     algorithm --> core
     algorithm --> config
     algorithm --> pipeline
@@ -111,9 +112,11 @@ An arrow is *depends on*. Three absences carry the design:
 - **`algorithm` never reaches `storage`.** An operation emits into
   `core::ObjectSink` and never sees a database, so transaction and batching
   discipline exists in one implementation no algorithm author can bypass.
-- **`pipeline` never reaches `storage`** either, which is why
+- **A pipeline run never reaches `storage`** either, which is why
   `restrictToLayer` cannot live on `PipelineSpec` — resolving a layer to a
-  region needs a store.
+  region needs a store. The module's one arrow to `storage` is `ObjectView`
+  (D.6.1), which an object rule reads asserted measurements through; no
+  operation and no run uses it.
 
 The boxed split is the library split: a viewer links the lower box and loads no
 OpenCV.
@@ -613,7 +616,7 @@ classDiagram
 
 `MemoryBudget` is declared in `core` and nowhere else because UR-EXE-2's
 ceiling has to cover raster tiles, object accumulation *and* store buffers
-together, while `pipeline` does not depend on `storage`. `workspace`
+together, while a pipeline run does not use `storage`. `workspace`
 constructs one instance and hands the same one to both (D.5) — the only
 arrangement under which a single ceiling spans both.
 
@@ -1544,7 +1547,68 @@ classDiagram
         +workingSetBytesPerTile(cstr name) int64_t
         +accumulatedStateBytes(cstr name, int32_t planeCount) int64_t
         +accumulatedStateBytesOver(cstr name, int64_t levelPixels, int32_t planeCount) int64_t
+        +forEachParameter(cstr name, visit, void* context) void
+        +describe(cstr name, char* buf, int32_t cap) int32_t
+        +describeAll(char* buf, int32_t cap) int32_t
+        +registerRuleFactory(ObjectRuleFactoryPtr) void
+        +isRule(cstr name) bool
+        +createRule(cstr name, OperationParameters) ObjectRulePtr
+        +ruleCount() int32_t
+        +ruleNameAt(int32_t) cstr
         +writeSupportMatrix(cstr path) int64_t
+    }
+
+    class ObjectRuleFactory {
+        <<interface>>
+        +name() cstr
+        +create(OperationParameters) ObjectRulePtr
+        +description() cstr
+        +forEachParameter(visit, void* context) void
+        +correctnessReference() cstr
+    }
+
+    class ObjectRule {
+        <<interface, ThreadConfined>>
+        +name() cstr
+        +validate(RuleContext, StageDeclarationView) void
+        +prepare(RuleContext, ObjectQuery selection) void
+        +apply(ObjectView, AnnotationSink) bool
+    }
+
+    class RuleContext {
+        <<interface, ThreadConfined>>
+        +objects() ObjectSource
+        +view(ObjectRecord) ObjectView
+        +labels() LabelResolver
+        +stageNamed(cstr) StageId
+        +layerNamed(cstr) LayerId
+        +stageRule(StageId, cstr& name, OperationParameters& out) bool
+        +pixelSizeMicrometres(double& out) bool
+        +cancellation() CancellationToken
+    }
+
+    class LabelResolver {
+        <<interface, ThreadConfined>>
+        +find(cstr) LabelId
+        +add(cstr) LabelId
+        +nameOf(LabelId) cstr
+    }
+
+    class StageDeclarationView {
+        <<interface, read-only>>
+        +stageName() cstr
+        +readsLayerNamed(cstr) bool
+        +dependsOnStage(cstr) bool
+        +selectionLayer() LayerId
+    }
+
+    class ObjectView {
+        <<ThreadCompatible, non-owning>>
+        +ObjectView(ObjectRecord, AnnotationStore)
+        +record() ObjectRecord
+        +id() ObjectId
+        +measurement(cstr name, double& out) bool
+        +assertedMeasurement(cstr name, StageId, double& out) bool
     }
 
     class PipelineSpec {
@@ -1571,6 +1635,9 @@ classDiagram
     class EdgeSink {
         <<core, interface>>
     }
+    class AnnotationStore {
+        <<storage module>>
+    }
 
     Operation ..> OperationContext : apply
     Operation ..> EmitEdge : provenanceEdge
@@ -1585,6 +1652,14 @@ classDiagram
     OperationFactory ..> Operation : creates
     OperationCatalog o-- OperationFactory : registered by name
     OperationCatalog ..> OperationParameters : create
+    OperationCatalog o-- ObjectRuleFactory : registered by name, beside the operations
+    ObjectRuleFactory ..> ObjectRule : creates
+    ObjectRule ..> RuleContext : validate and prepare
+    ObjectRule ..> StageDeclarationView : validate
+    ObjectRule ..> ObjectView : apply, once per selected object
+    RuleContext ..> ObjectView : view
+    RuleContext *-- LabelResolver : labels
+    ObjectView ..> AnnotationStore : asserted measurements
     PipelineSpec *-- OperationParameters : one bag per entry
     PipelineSpec ..> OperationCatalog : names resolved at validate, not at append
     PipelineSpec ..> Operation : then() lowers to name plus bag
@@ -1620,6 +1695,12 @@ anyone implement one and a forgotten check would silently violate UR-STG-3.
 The catalog is what keeps `algorithm` a leaf. `workspace` resolves stages
 against it by name and never links it, and a user-defined operation registers
 exactly as a built-in does (UR-EXT-5).
+
+An `ObjectRule` works on stored objects instead of pixels, so it shares the
+catalog with the operations but not their interface: a name is one or the
+other, and each is refused by name where the other is expected. `workspace`
+implements `RuleContext`, `LabelResolver` and `StageDeclarationView`
+(`05-pipeline.md` 5.3a).
 
 `OperationFactory` mirrors the operation's declarations so the catalog can
 answer before constructing anything, but only five of them are checked on every

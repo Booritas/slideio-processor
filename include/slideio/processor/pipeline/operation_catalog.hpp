@@ -1,14 +1,16 @@
-// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
+// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5, UR-STG-14
 #pragma once
 
 /**
  * @file operation_catalog.hpp
  * @brief OperationFactory and OperationCatalog: the registry that resolves
- * operations by name, and the support matrix and descriptions generated from it.
+ * operations and object rules by name, and the support matrix and descriptions
+ * generated from it.
  */
 
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/pipeline/export.hpp>
+#include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/parameter_descriptor.hpp>
@@ -267,17 +269,23 @@ public:
 using OperationFactoryPtr = std::shared_ptr<OperationFactory>;
 
 /**
- * @brief The process-wide registry of operations, by name.
+ * @brief The process-wide registry of operations and object rules, by name.
  *
  * What keeps `algorithm` a leaf: stages are resolved against the catalog by
  * name. A user-defined operation registers the same way a built-in does
  * (UR-EXT-5). Names are kept in ascending bytewise order. A factory is never
  * removed, so a pointer returned by a query stays valid for the life of the
  * process.
+ *
+ * Object rules are held beside the operations: a name is one or the other.
+ * count(), nameAt(), isRegistered() and writeSupportMatrix() cover operations
+ * only; ruleCount(), ruleNameAt() and isRule() cover rules. describe() and
+ * forEachParameter() take either name. Every other by-name query is about
+ * operations and refuses a rule's name with a message that says so.
  * @par Thread-safety
  * ThreadSafe.
  * @par Requirements
- * UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
+ * UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5, UR-STG-14
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationCatalog {
 public:
@@ -298,8 +306,8 @@ public:
      * @param factory The factory; the catalog keeps it.
      * @throws InvalidArgumentError When @p factory is null, its name() is null
      * or empty, its correctnessReference() is null or empty, its
-     * complexityNote() is null, or the name is already registered (the message
-     * names it).
+     * complexityNote() is null, or the name is already registered, as an
+     * operation or as an object rule (the message names it).
      * @throws std::bad_alloc When memory is exhausted.
      * @par Thread-safety
      * ThreadSafe.
@@ -308,7 +316,7 @@ public:
      */
     void registerFactory(OperationFactoryPtr factory);
     /**
-     * @brief Tells whether a name is registered.
+     * @brief Tells whether a name is registered as an operation; see isRule() for object rules.
      * @param name The UTF-8 name; null is never registered.
      * @return True when registered.
      * @throws Nothing. Declared noexcept although it takes the catalog's
@@ -326,8 +334,8 @@ public:
      * @param name The UTF-8 name.
      * @param parameters The operation's parameters.
      * @return The operation, never null.
-     * @throws InvalidArgumentError When the name is null or unknown (the
-     * message names it), or the factory rejects the parameters.
+     * @throws InvalidArgumentError When the name is null, unknown or an object
+     * rule's (the message names it), or the factory rejects the parameters.
      * @throws InternalError When the factory returns null, or the operation's
      * name(), arity(), requiresUniformTypes(), supportedTypes() or
      * producesObjects() differs from the factory's (the
@@ -571,8 +579,9 @@ public:
      */
     const ParameterDescriptor& parameterAt(const char* name, int32_t index) const;
     /**
-     * @brief Calls OperationFactory::forEachParameter() of a registered operation.
-     * @param name The operation name.
+     * @brief Calls OperationFactory::forEachParameter() of a registered operation, or
+     * ObjectRuleFactory::forEachParameter() of a registered object rule.
+     * @param name The operation or rule name.
      * @param visit Called once per declaration, in index order; not null. Each
      * descriptor handed to it is valid for the life of the process.
      * @param context Passed to @p visit unchanged.
@@ -585,9 +594,9 @@ public:
     void forEachParameter(const char* name, void (*visit)(const ParameterDescriptor&, void*), void* context) const;
 
     /**
-     * @brief Writes the description of a registered operation as one JSON object.
+     * @brief Writes the description of a registered operation or object rule as one JSON object.
      *
-     * The members, in this order: `name`, `description`, `arity` (`PerChannel`
+     * An operation's members, in this order: `name`, `kind` (`operation`), `description`, `arity` (`PerChannel`
      * or `Joint`), `supportedTypes` (the dataTypeName() of each declared type),
      * `requiresUniformTypes`, `halo` (`x` and `y`, the wider side of each axis),
      * `producesObjects`, `isDeterministic`, `origin`, `correctnessReference`,
@@ -600,7 +609,11 @@ public:
      * and three give three, else the number of planes one input plane gives.
      * When the operation refuses one input plane it is the number three give,
      * and null when it refuses both.
-     * @param name The operation name.
+     *
+     * An object rule's members, in this order: `name`, `kind` (`objectRule`),
+     * `description`, `correctnessReference`, `figuresFor` and `parameters`, with
+     * one property per declaration ObjectRuleFactory::forEachParameter() visits.
+     * @param name The operation or rule name.
      * @param buffer Where to write the UTF-8 text, null-terminated and truncated
      * to fit; may be null.
      * @param capacity Size of @p buffer in bytes.
@@ -618,14 +631,15 @@ public:
      */
     int32_t describe(const char* name, char* buffer, int32_t capacity) const;
     /**
-     * @brief Writes the describe() objects of all registered operations as one
-     * JSON array, in nameAt() order.
+     * @brief Writes the describe() objects of all registered operations, in
+     * nameAt() order, then of all object rules, in ruleNameAt() order, as one
+     * JSON array.
      * @param buffer Where to write the UTF-8 text, null-terminated and truncated
      * to fit; may be null.
      * @param capacity Size of @p buffer in bytes.
      * @return The length of the whole text in bytes, without the terminator; a
      * value not below @p capacity means the text was truncated. The length grows
-     * when an operation is registered between two calls.
+     * when an operation or a rule is registered between two calls.
      * @throws InternalError When a factory throws something that is not a
      * ProcessorError.
      * @throws std::bad_alloc When memory is exhausted.
@@ -635,6 +649,74 @@ public:
      * UR-ALG-9
      */
     int32_t describeAll(char* buffer, int32_t capacity) const;
+
+    /**
+     * @brief Registers an object rule's factory under its name().
+     * @param factory The factory; the catalog keeps it.
+     * @throws InvalidArgumentError When @p factory is null, its name() does not
+     * start with `object.`, its correctnessReference() is null or empty, or the
+     * name is already registered, as a rule or as an operation (the message
+     * names it).
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-STG-14, UR-ALG-6
+     */
+    void registerRuleFactory(ObjectRuleFactoryPtr factory);
+    /**
+     * @brief Tells whether a name is registered as an object rule.
+     * @param name The UTF-8 name; null is never registered.
+     * @return True for a rule; false for an operation or an unknown name.
+     * @throws Nothing. Declared noexcept although it takes the catalog's
+     * shared lock: failure to lock (std::system_error) is fatal and calls
+     * std::terminate. The lookup itself does not allocate.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-STG-14
+     */
+    bool isRule(const char* name) const noexcept;
+    /**
+     * @brief Builds an object rule by name.
+     * @param name The UTF-8 name.
+     * @param parameters The rule's parameters.
+     * @return The rule, never null.
+     * @throws InvalidArgumentError When the name is null, unknown or an
+     * operation's (the message names it), or the factory rejects the parameters.
+     * @throws InternalError When the factory returns null or a rule whose name()
+     * is not the factory's; also for a non-ProcessorError exception the factory
+     * throws, kept as cause(), or anything else it throws.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-STG-14
+     */
+    ObjectRulePtr createRule(const char* name, const OperationParameters& parameters) const;
+    /**
+     * @brief Returns the number of registered object rules.
+     * @return The count.
+     * @throws Nothing. Declared noexcept although it takes the catalog's
+     * shared lock: failure to lock (std::system_error) is fatal and calls
+     * std::terminate.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-STG-14, UR-ALG-9
+     */
+    int32_t ruleCount() const noexcept;
+    /**
+     * @brief Returns a registered rule's name by position, in ascending bytewise order.
+     * @param index From 0 to ruleCount() - 1.
+     * @return The name, valid for the life of the process.
+     * @throws InvalidArgumentError When @p index is out of range.
+     * @par Thread-safety
+     * ThreadSafe. Positions shift when a smaller name is registered later.
+     * @par Requirements
+     * UR-STG-14, UR-ALG-9
+     */
+    const char* ruleNameAt(int32_t index) const;
 
     /**
      * @brief Emits the operation-by-type support matrix as CSV, generated from

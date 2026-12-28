@@ -2,6 +2,7 @@ add_library(slideio-processor-pipeline OBJECT
     backend.cpp
     block_chain.cpp
     level_selector.cpp
+    object_rule.cpp
     operation.cpp
     operation_context.cpp
     operation_catalog.cpp

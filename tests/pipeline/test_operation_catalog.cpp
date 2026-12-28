@@ -11,6 +11,7 @@
 #include <pipeline/public_only/third_party_operation.hpp>
 #include <pipeline/test_support/operation_conformance.hpp>
 #include <pipeline/test_support/test_operations.hpp>
+#include <pipeline/test_support/test_rules.hpp>
 
 #include <gtest/gtest.h>
 
@@ -35,6 +36,7 @@ using slideio::processor::Halo;
 using slideio::processor::InternalError;
 using slideio::processor::InvalidArgumentError;
 using slideio::processor::IoError;
+using slideio::processor::ObjectRulePtr;
 using slideio::processor::Operation;
 using slideio::processor::OperationCatalog;
 using slideio::processor::OperationContext;
@@ -701,7 +703,8 @@ TEST(OperationCatalog, DescribeWritesTheDocumentedShape) {
 
     // The halo's figures are the wider side of each axis; the stub gives n + 1 planes.
     const std::string expected =
-        R"({"name":"test.DescribeWritesTheDocumentedShape.blur","description":"Blurs a plane.","arity":"Joint",)"
+        R"({"name":"test.DescribeWritesTheDocumentedShape.blur","kind":"operation",)"
+        R"("description":"Blurs a plane.","arity":"Joint",)"
         R"("supportedTypes":["Byte","Float32"],"requiresUniformTypes":false,"halo":{"x":4,"y":5},)"
         R"("producesObjects":true,"isDeterministic":true,"origin":"",)"
         R"j("correctnessReference":"Analytic: \"quoted\"","complexityNote":"O(n)","outputPlaneCount":2,)j"
@@ -727,7 +730,8 @@ TEST(OperationCatalog, DescribeOfAFactoryWithoutDeclarations) {
     const std::string name = "test.DescribeOfAFactoryWithoutDeclarations.plain";
     registerOnce(stub(specNamed(name)));
     EXPECT_EQ(describe(name),
-              R"({"name":"test.DescribeOfAFactoryWithoutDeclarations.plain","description":"","arity":"PerChannel",)"
+              R"({"name":"test.DescribeOfAFactoryWithoutDeclarations.plain","kind":"operation",)"
+              R"("description":"","arity":"PerChannel",)"
               R"("supportedTypes":["Byte"],"requiresUniformTypes":false,"halo":{"x":0,"y":0},)"
               R"("producesObjects":false,"isDeterministic":true,"origin":"",)"
               R"j("correctnessReference":"Analytic","complexityNote":"O(n)","outputPlaneCount":2,)j"
@@ -753,7 +757,7 @@ TEST(OperationCatalog, DescribeAllIsAnArrayInNameOrder) {
     document.Parse(json.c_str(), json.size());
     ASSERT_FALSE(document.HasParseError());
     ASSERT_TRUE(document.IsArray());
-    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count());
+    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count() + catalog.ruleCount());
     std::string joined = "[";
     for (int32_t i = 0; i < catalog.count(); ++i) {
         const std::string name = document[static_cast<rapidjson::SizeType>(i)]["name"].GetString();
@@ -763,6 +767,9 @@ TEST(OperationCatalog, DescribeAllIsAnArrayInNameOrder) {
             joined += ',';
         }
         joined += describe(name);
+    }
+    for (int32_t i = 0; i < catalog.ruleCount(); ++i) {
+        joined += ',' + describe(catalog.ruleNameAt(i));
     }
     EXPECT_EQ(json, joined + "]");
 }
@@ -881,5 +888,146 @@ TEST(OperationCatalog, EveryDescribedParametersMemberIsAWellFormedSchema) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     for (int32_t i = 0; i < catalog.count(); ++i) {
         ts::expectDescribedParametersSchema(describe(catalog.nameAt(i)));
+    }
+}
+
+TEST(OperationCatalog, RuleFactoryRegistersDescribesAndCreates) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const std::string name = ts::registerTestRule();
+    EXPECT_TRUE(catalog.isRule(name.c_str()));
+    EXPECT_FALSE(catalog.isRegistered(name.c_str()));
+    EXPECT_FALSE(catalog.isRule(nullptr));
+    EXPECT_FALSE(catalog.isRule("object.test.absent"));
+
+    EXPECT_EQ(describe(name),
+              R"({"name":"object.test.flag","kind":"objectRule","description":"Flags.",)"
+              R"("correctnessReference":"Analytic","figuresFor":"defaults",)"
+              R"("parameters":{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",)"
+              R"("properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}})");
+    ts::expectDescribedParametersSchema(describe(name));
+
+    std::vector<std::string> names;
+    catalog.forEachParameter(name.c_str(), &collectName, &names);
+    EXPECT_EQ(names, std::vector<std::string>{"label"});
+
+    const ObjectRulePtr rule = catalog.createRule(name.c_str(), OperationParameters().setString("label", "x"));
+    ASSERT_NE(rule, nullptr);
+    EXPECT_EQ(rule->name(), name);
+}
+
+TEST(OperationCatalog, CreateRuleRefusesAnOperationAndViceVersa) {
+    ts::registerTestOperations();
+    const std::string rule = ts::registerTestRule();
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters parameters;
+
+    EXPECT_THROW(catalog.createRule("test.threshold", parameters), InvalidArgumentError);
+    EXPECT_NE(messageOf([&] { catalog.createRule("test.threshold", parameters); })
+                  .find("'test.threshold' is an operation, not an object rule"),
+              std::string::npos);
+    EXPECT_THROW(catalog.create(rule.c_str(), parameters), InvalidArgumentError);
+    EXPECT_NE(messageOf([&] { catalog.create(rule.c_str(), parameters); })
+                  .find("'object.test.flag' is an object rule, not an operation"),
+              std::string::npos);
+    // A figure only an operation has is refused the same way.
+    EXPECT_NE(messageOf([&] { catalog.halo(rule.c_str()); }).find("is an object rule, not an operation"),
+              std::string::npos);
+
+    EXPECT_THROW(catalog.createRule("object.test.absent", parameters), InvalidArgumentError);
+    EXPECT_EQ(messageOf([&] { catalog.createRule("object.test.absent", parameters); }),
+              "OperationCatalog::createRule: no object rule named 'object.test.absent' is registered");
+    EXPECT_THROW(catalog.createRule(nullptr, parameters), InvalidArgumentError);
+}
+
+TEST(OperationCatalog, RuleNamesMustStartWithObject) {
+    OperationCatalog& catalog = OperationCatalog::instance();
+    for (const char* name : {"segment.x", "object", "objects.x", ""}) {
+        EXPECT_THROW(catalog.registerRuleFactory(std::make_shared<ts::FlagRuleFactory>(name)), InvalidArgumentError)
+            << name;
+        EXPECT_FALSE(catalog.isRule(name)) << name;
+    }
+    const std::string message =
+        messageOf([&] { catalog.registerRuleFactory(std::make_shared<ts::FlagRuleFactory>("segment.x")); });
+    EXPECT_NE(message.find("'segment.x'"), std::string::npos) << message;
+    EXPECT_NE(message.find("object."), std::string::npos) << message;
+}
+
+TEST(OperationCatalog, RejectsBadRuleFactories) {
+    OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_THROW(catalog.registerRuleFactory(nullptr), InvalidArgumentError);
+    for (const char* reference : {"", static_cast<const char*>(nullptr)}) {
+        EXPECT_THROW(catalog.registerRuleFactory(
+                         std::make_shared<ts::FlagRuleFactory>("object.test.noReference", reference)),
+                     InvalidArgumentError);
+    }
+    EXPECT_FALSE(catalog.isRule("object.test.noReference"));
+
+    // A name is taken once, whichever map holds it.
+    const std::string rule = ts::registerTestRule();
+    EXPECT_THROW(catalog.registerRuleFactory(std::make_shared<ts::FlagRuleFactory>(rule)), InvalidArgumentError);
+    EXPECT_THROW(catalog.registerFactory(stub(specNamed(rule))), InvalidArgumentError);
+    EXPECT_FALSE(catalog.isRegistered(rule.c_str()));
+    const std::string operation = "object.test.takenByAnOperation";
+    registerOnce(stub(specNamed(operation)));
+    EXPECT_THROW(catalog.registerRuleFactory(std::make_shared<ts::FlagRuleFactory>(operation)),
+                 InvalidArgumentError);
+    EXPECT_FALSE(catalog.isRule(operation.c_str()));
+}
+
+TEST(OperationCatalog, RuleNamesAreSorted) {
+    ts::registerRuleOnce(std::make_shared<ts::FlagRuleFactory>("object.test.sorted.b"));
+    ts::registerRuleOnce(std::make_shared<ts::FlagRuleFactory>("object.test.sorted.a"));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    ASSERT_GE(catalog.ruleCount(), 2);
+    for (int32_t i = 1; i < catalog.ruleCount(); ++i) {
+        EXPECT_LT(std::string(catalog.ruleNameAt(i - 1)), std::string(catalog.ruleNameAt(i)));
+    }
+    EXPECT_THROW(catalog.ruleNameAt(-1), InvalidArgumentError);
+    EXPECT_THROW(catalog.ruleNameAt(catalog.ruleCount()), InvalidArgumentError);
+}
+
+TEST(OperationCatalog, DescribeAllListsOperationsThenRules) {
+    ts::registerTestOperations();
+    ts::registerTestRule();
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    rapidjson::Document document;
+    document.Parse(describeAll().c_str());
+    ASSERT_TRUE(document.IsArray());
+    ASSERT_EQ(static_cast<int32_t>(document.Size()), catalog.count() + catalog.ruleCount());
+    for (int32_t i = 0; i < catalog.count() + catalog.ruleCount(); ++i) {
+        const rapidjson::Value& entry = document[static_cast<rapidjson::SizeType>(i)];
+        const bool isRule = i >= catalog.count();
+        EXPECT_STREQ(entry["name"].GetString(), isRule ? catalog.ruleNameAt(i - catalog.count()) : catalog.nameAt(i));
+        EXPECT_STREQ(entry["kind"].GetString(), isRule ? "objectRule" : "operation");
+    }
+}
+
+TEST(OperationCatalog, ABadRuleFactoryBecomesAnInternalError) {
+    enum class Fault { Null, OtherName, Throws };
+    class Faulty : public ts::FlagRuleFactory {
+    public:
+        Faulty(const char* name, Fault fault) : FlagRuleFactory(name), fault_(fault) {}
+        ObjectRulePtr create(const OperationParameters&) const override {
+            if (fault_ == Fault::Throws) {
+                throw std::runtime_error("rule exploded");
+            }
+            return fault_ == Fault::Null ? nullptr : std::make_unique<ts::FlagRule>("object.test.other", "");
+        }
+
+    private:
+        Fault fault_;
+    };
+    ts::registerRuleOnce(std::make_shared<Faulty>("object.test.faulty.null", Fault::Null));
+    ts::registerRuleOnce(std::make_shared<Faulty>("object.test.faulty.name", Fault::OtherName));
+    ts::registerRuleOnce(std::make_shared<Faulty>("object.test.faulty.throws", Fault::Throws));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters parameters;
+    EXPECT_THROW(catalog.createRule("object.test.faulty.null", parameters), InternalError);
+    EXPECT_THROW(catalog.createRule("object.test.faulty.name", parameters), InternalError);
+    try {
+        catalog.createRule("object.test.faulty.throws", parameters);
+        ADD_FAILURE() << "no exception";
+    } catch (const InternalError& e) {
+        EXPECT_STREQ(e.cause(), "rule exploded");
     }
 }

@@ -8,6 +8,7 @@
 #include <pipeline/detail/run_plan.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 #include <pipeline/test_support/test_operations.hpp>
+#include <pipeline/test_support/test_rules.hpp>
 
 #include <gtest/gtest.h>
 
@@ -80,6 +81,17 @@ TEST(PipelineValidate, UnknownOperationIsNamed) {
     auto source = byteSource();
     Pipeline p(ts::makeSyntheticScene(source), config(), specOf("test.V.nope"));
     EXPECT_TRUE(contains(validateMessage<InvalidArgumentError>(p), "test.V.nope"));
+    EXPECT_EQ(source->readCount(), 0);
+}
+
+TEST(PipelineValidate, AnObjectRuleNameInAPipelineIsRefusedByName) {
+    const char* rule = ts::registerTestRule();
+    auto source = byteSource();
+    Pipeline p(ts::makeSyntheticScene(source), config(),
+               specOf(rule, OperationParameters().setString("label", "x")));
+    const std::string message = validateMessage<InvalidArgumentError>(p);
+    EXPECT_TRUE(contains(message, "is an object rule, not an operation")) << message;
+    EXPECT_TRUE(contains(message, rule)) << message;
     EXPECT_EQ(source->readCount(), 0);
 }
 

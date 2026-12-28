@@ -1,6 +1,6 @@
 # SDS 05 — `pipeline`
 
-**Module:** `pipeline` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`
+**Module:** `pipeline` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `storage` (only the annotation store, which `ObjectView` reads, 5.3a)
 
 The framework UR-EXT-4 promises: tiling, halo supply, memory budgeting,
 threading, progress, cancellation and object emission, so an operation author
@@ -844,6 +844,128 @@ exists; the return value is the bytes written; a null or empty path throws
 `InvalidArgumentError`, and a failure to open or write throws `IoError` naming
 the path.
 
+## 5.3a Object rules — `pipeline/object_rule.hpp`
+
+An **object rule** computes over stored objects rather than pixels: it is given the
+objects a stage selects, one at a time, and annotates them. The module declares the
+interfaces and the catalog holds the factories. The stage that runs a rule belongs
+to `workspace`, which implements `LabelResolver`, `StageDeclarationView` and
+`RuleContext`.
+
+```cpp
+class LabelResolver {
+public:
+    virtual ~LabelResolver();
+    virtual LabelId find(const char* name) const = 0;      // invalid when absent
+    virtual LabelId add(const char* name) = 0;             // registers a workspace-local label
+    virtual const char* nameOf(LabelId label) const = 0;
+};
+
+class StageDeclarationView {                               // read-only
+public:
+    virtual ~StageDeclarationView();
+    virtual const char* stageName() const = 0;
+    virtual bool readsLayerNamed(const char* layer) const = 0;  // readsLayer or annotatesLayer
+    virtual bool dependsOnStage(const char* stage) const = 0;   // explicit dependsOn
+    virtual LayerId selectionLayer() const = 0;
+};
+
+class ObjectView {
+public:
+    ObjectView(const ObjectRecord& record, const AnnotationStore& annotations);
+    const ObjectRecord& record() const noexcept;
+    ObjectId id() const noexcept;
+    bool measurement(const char* name, double& out) const;      // the producer's only
+    bool assertedMeasurement(const char* name, StageId stage, double& out) const;
+};
+
+class RuleContext {
+public:
+    virtual ~RuleContext();
+    virtual ObjectSource& objects() const = 0;
+    virtual ObjectView view(const ObjectRecord& record) const = 0;
+    virtual LabelResolver& labels() = 0;
+    virtual StageId stageNamed(const char* name) const = 0;     // invalid when absent
+    virtual LayerId layerNamed(const char* name) const = 0;     // invalid when absent
+    virtual bool stageRule(StageId stage, const char*& name,
+                           OperationParameters& parameters) const = 0;
+    virtual bool pixelSizeMicrometres(double& out) const = 0;   // false when unknown
+    virtual const CancellationToken& cancellation() const = 0;
+};
+
+class ObjectRule {
+public:
+    virtual ~ObjectRule();
+    virtual const char* name() const noexcept = 0;
+    virtual void validate(const RuleContext& context, const StageDeclarationView& stage) = 0;
+    virtual void prepare(RuleContext& context, const ObjectQuery& selection) = 0;
+    virtual bool apply(const ObjectView& object, AnnotationSink& sink) = 0;
+};
+using ObjectRulePtr = std::unique_ptr<ObjectRule>;
+
+class ObjectRuleFactory {
+public:
+    virtual ~ObjectRuleFactory();
+    virtual const char* name() const = 0;                       // "object.<rule>"
+    virtual ObjectRulePtr create(const OperationParameters& parameters) const = 0;
+    virtual const char* description() const = 0;
+    virtual void forEachParameter(void (*visit)(const ParameterDescriptor&, void*),
+                                  void* context) const = 0;
+    virtual const char* correctnessReference() const = 0;
+};
+using ObjectRuleFactoryPtr = std::shared_ptr<const ObjectRuleFactory>;
+
+// OperationCatalog (5.3) additions
+void registerRuleFactory(ObjectRuleFactoryPtr factory);
+bool isRule(const char* name) const noexcept;
+ObjectRulePtr createRule(const char* name, const OperationParameters& parameters) const;
+int32_t     ruleCount() const noexcept;
+const char* ruleNameAt(int32_t index) const;
+```
+
+**Thread-safety:** `ObjectRuleFactory` and the catalog are ThreadSafe; a rule, its
+context and its views are used on one thread. **Requirements:** UR-STG-14, UR-ALG-6,
+UR-ALG-9.
+
+**The calls on a rule.** `validate` checks the parameters against the workspace and
+the stage's declarations before anything changes, and must not write. `prepare` then
+runs once: it registers the labels the rule asserts and computes what `apply` needs
+from the whole selection. `apply` runs once per selected object and returns `true`
+when it annotated the object, `false` when it skipped it.
+
+**`ObjectView`** refers to the record and the annotation store and owns neither, so
+both must outlive it; a view of a cursor's record lasts until the cursor moves.
+`measurement` answers with the producer's value only. A value another stage asserted
+is read with `assertedMeasurement`, which names that stage, so that what a rule reads
+can always be traced to a declared dependency. Both leave `out` unchanged when they
+return `false`. This class is the module's one use of `storage`; an operation still
+emits into `core` sinks and sees no store.
+
+**Registration.** `registerRuleFactory` throws `InvalidArgumentError` for a null
+factory, a name that is not `object.` followed by the rule's own name, a null or
+empty `correctnessReference()`, or a name already registered. A name is an operation
+or a rule, never both: `registerFactory` refuses a rule's name and
+`registerRuleFactory` an operation's. Rules are never removed, and `ruleNameAt` is in
+ascending bytewise order, as `nameAt` is.
+
+**Which queries take a rule's name.** `count`, `nameAt`, `isRegistered` and
+`writeSupportMatrix` cover operations only. `describe` and `forEachParameter` take
+either name. `create` and every other by-name query refuse a rule with
+`'<name>' is an object rule, not an operation`, and `createRule` refuses an operation
+with `'<name>' is an operation, not an object rule`, both as `InvalidArgumentError`.
+`createRule` treats a factory's failures as `create` does: a null rule, a rule whose
+`name()` differs from the factory's, or an exception other than a `ProcessorError`
+is an `InternalError`.
+
+**The `kind` key.** Every object `describe` writes has `kind` right after `name`:
+`operation` or `objectRule`. A rule's members are `name`, `kind`, `description`,
+`correctnessReference`, `figuresFor` (`defaults`) and `parameters`, the JSON Schema an
+operation's has; it has no tile figures. `describeAll` lists the operations in
+`nameAt` order, then the rules in `ruleNameAt` order.
+
+Tests: `tests/pipeline/test_object_rule.cpp`, `tests/pipeline/test_operation_catalog.cpp`
+and `PipelineValidate.AnObjectRuleNameInAPipelineIsRefusedByName`.
+
 ## 5.4 Pipeline specification — `pipeline/pipeline_spec.hpp`
 
 ```cpp
@@ -1267,7 +1389,8 @@ mis-specified stage fails in seconds rather than hours. Each failure is an
 
 1. The scene is non-null (also checked at construction).
 2. The spec has at least one operation.
-3. Every operation name is registered in the catalog; the message names it.
+3. Every operation name is registered in the catalog; the message names it. An
+   object rule's name (5.3a) is refused as "an object rule, not an operation".
 4. An explicit channel index is below the scene's channel count.
 5. An explicit `analysisLevel` is within the scene's levels.
 6. The region (5.6) is non-empty; otherwise the message is "the

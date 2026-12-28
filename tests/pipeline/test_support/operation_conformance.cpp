@@ -80,8 +80,10 @@ void expectDescribedParametersSchema(const std::string& json) {
     EXPECT_STREQ(schema["$schema"].GetString(), "https://json-schema.org/draft/2020-12/schema");
     EXPECT_STREQ(schema["type"].GetString(), "object");
     ASSERT_TRUE(schema["properties"].IsObject());
-    EXPECT_EQ(static_cast<int32_t>(schema["properties"].MemberCount()),
-              OperationCatalog::instance().parameterCount(name));
+    rapidjson::SizeType declared = 0;
+    OperationCatalog::instance().forEachParameter(
+        name, [](const ParameterDescriptor&, void* count) { ++*static_cast<rapidjson::SizeType*>(count); }, &declared);
+    EXPECT_EQ(schema["properties"].MemberCount(), declared);
     for (const auto& property : schema["properties"].GetObject()) {
         EXPECT_TRUE(property.value.IsObject() && property.value.HasMember("type")) << property.name.GetString();
     }

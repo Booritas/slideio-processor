@@ -367,6 +367,9 @@ RunPlan buildRunPlan(const RunPlanInputs& inputs) {
         invalid("the spec has no operation");
     }
     for (int32_t k = 0; k < spec.operationCount(); ++k) {
+        if (catalog.isRule(spec.operationName(k))) {
+            invalid(spec.operationName(k), "the name is an object rule, not an operation");
+        }
         if (!catalog.isRegistered(spec.operationName(k))) {
             invalid(spec.operationName(k), "the operation is not registered");
         }

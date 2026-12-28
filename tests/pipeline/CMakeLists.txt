@@ -43,6 +43,7 @@ add_executable(slideio_processor_pipeline_tests
     test_global_context.cpp
     test_lazy_scene.cpp
     test_object_finishing.cpp
+    test_object_rule.cpp
     test_pixel_size.cpp
     test_operation.cpp
     test_operation_catalog.cpp
@@ -110,6 +111,7 @@ add_library(pipeline_headers_are_opencv_free OBJECT
     header_check/check_block_chain.cpp
     header_check/check_executor.cpp
     header_check/check_export.cpp
+    header_check/check_object_rule.cpp
     header_check/check_operation.cpp
     header_check/check_operation_catalog.cpp
     header_check/check_operation_parameters.cpp

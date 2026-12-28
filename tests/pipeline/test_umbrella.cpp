@@ -15,6 +15,7 @@ TEST(PipelineUmbrella, ExposesTheWholeModule) {
     EXPECT_TRUE(BlockChain().empty());                                      // block_chain.hpp
     (void)sizeof(WorkerPool);                                               // executor.hpp
     (void)sizeof(TileExecutor);                                             // executor.hpp
+    (void)sizeof(ObjectView);                                               // object_rule.hpp
     EXPECT_TRUE(Halo::none().isEmpty());                                    // operation.hpp
     (void)sizeof(IntensityPartial);                                         // operation.hpp
     (void)&OperationCatalog::instance;                                      // operation_catalog.hpp

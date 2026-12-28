@@ -1,4 +1,4 @@
-// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5
+// Requirements: UR-IMG-12, UR-ALG-4, UR-ALG-6, UR-ALG-8, UR-ALG-9, UR-EXT-5, UR-STG-14
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -36,6 +36,8 @@ bool sameText(const char* a, const char* b) {
     return a != nullptr && b != nullptr && std::strcmp(a, b) == 0;
 }
 
+// What the name of every object rule starts with.
+constexpr char kRulePrefix[] = "object.";
 
 // The columns of the support matrix, in the order of DataType.
 constexpr DataType kMatrixTypes[] = {DataType::Byte,    DataType::Int8,    DataType::UInt16,  DataType::Int16,
@@ -71,7 +73,9 @@ void writeOutputPlaneCount(JsonWriter& writer, const OperationFactory& factory) 
     }
 }
 
-void writeParameters(JsonWriter& writer, const OperationFactory& factory) {
+// Factory is OperationFactory or ObjectRuleFactory.
+template <typename Factory>
+void writeParameters(JsonWriter& writer, const Factory& factory) {
     // One visit, so both members below describe the same set of declarations.
     std::vector<const ParameterDescriptor*> parameters;
     factory.forEachParameter(
@@ -109,6 +113,7 @@ void writeParameters(JsonWriter& writer, const OperationFactory& factory) {
 void writeDescription(JsonWriter& writer, const std::string& name, const OperationFactory& factory) {
     writer.StartObject();
     writeText(writer, "name", name.c_str());
+    writeText(writer, "kind", "operation");
     writeText(writer, "description", factory.description());
     writeText(writer, "arity", factory.arity() == ChannelArity::Joint ? "Joint" : "PerChannel");
     writer.Key("supportedTypes");
@@ -141,6 +146,42 @@ void writeDescription(JsonWriter& writer, const std::string& name, const Operati
     writeText(writer, "figuresFor", "defaults");
     writeParameters(writer, factory);
     writer.EndObject();
+}
+
+void writeRuleDescription(JsonWriter& writer, const std::string& name, const ObjectRuleFactory& factory) {
+    writer.StartObject();
+    writeText(writer, "name", name.c_str());
+    writeText(writer, "kind", "objectRule");
+    writeText(writer, "description", factory.description());
+    writeText(writer, "correctnessReference", factory.correctnessReference());
+    writeText(writer, "figuresFor", "defaults");
+    writeParameters(writer, factory);
+    writer.EndObject();
+}
+
+// Calls a factory's create(). What it throws beyond ProcessorError and
+// std::bad_alloc becomes an InternalError; @p label starts its message.
+template <typename Factory>
+auto createFrom(const Factory& factory, const OperationParameters& parameters, const char* name,
+                const std::string& label) {
+    try {
+        return factory.create(parameters);
+    } catch (const ProcessorError&) {
+        throw;
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& e) {
+        ErrorContext context;
+        context.operationName = name;
+        const std::string causeText = detail::diagnosticText(e);
+        context.cause = causeText.c_str();
+        throw InternalError((label + " failed in its factory").c_str(), context);
+    } catch (...) {
+        ErrorContext context;
+        context.operationName = name;
+        context.cause = "an exception not derived from std::exception";
+        throw InternalError((label + " failed in its factory").c_str(), context);
+    }
 }
 
 // Runs @p write over a JSON writer and copies the text to the caller's buffer
@@ -246,15 +287,32 @@ public:
         std::shared_lock<std::shared_mutex> lock(mutex);
         const auto it = factories.find(name);
         if (it == factories.end()) {
+            const bool isRule = rules.find(name) != rules.end();
             lock.unlock();
             throw InvalidArgumentError(
-                (std::string(caller) + ": no operation named '" + name + "' is registered").c_str());
+                (isRule ? std::string(caller) + ": '" + name + "' is an object rule, not an operation"
+                        : std::string(caller) + ": no operation named '" + name + "' is registered")
+                    .c_str());
         }
         return it->second;
     }
 
+    // The rule's factory, or null when the name is null or not a rule's.
+    ObjectRuleFactoryPtr ruleOrNull(const char* name) const {
+        if (name == nullptr) {
+            return nullptr;
+        }
+        std::shared_lock<std::shared_mutex> lock(mutex);
+        const auto it = rules.find(name);
+        return it != rules.end() ? it->second : nullptr;
+    }
+
+    // Whether either map holds the name. The caller holds the lock.
+    bool isTaken(const std::string& name) const { return factories.count(name) != 0 || rules.count(name) != 0; }
+
     mutable std::shared_mutex mutex;
     std::map<std::string, OperationFactoryPtr, std::less<>> factories;
+    std::map<std::string, ObjectRuleFactoryPtr, std::less<>> rules; // no name is in both maps
 };
 
 OperationCatalog::OperationCatalog() : impl_(std::make_unique<Impl>()) {}
@@ -285,11 +343,14 @@ void OperationCatalog::registerFactory(OperationFactoryPtr factory) {
             ("OperationCatalog::registerFactory: operation '" + key + "' has a null complexity note").c_str());
     }
     std::unique_lock<std::shared_mutex> lock(impl_->mutex);
-    if (!impl_->factories.emplace(key, std::move(factory)).second) {
+    if (impl_->isTaken(key)) {
+        const char* kind = impl_->rules.count(key) != 0 ? "object rule" : "operation";
         lock.unlock();
-        throw InvalidArgumentError(
-            ("OperationCatalog::registerFactory: an operation named '" + key + "' is already registered").c_str());
+        throw InvalidArgumentError((std::string("OperationCatalog::registerFactory: an ") + kind + " named '" + key +
+                                    "' is already registered")
+                                       .c_str());
     }
+    impl_->factories.emplace(key, std::move(factory));
 }
 
 bool OperationCatalog::isRegistered(const char* name) const noexcept {
@@ -304,25 +365,7 @@ OperationPtr OperationCatalog::create(const char* name, const OperationParameter
     const OperationFactoryPtr factory = impl_->find(name, "OperationCatalog::create");
     const std::string label = std::string("OperationCatalog::create: operation '") + name + "'";
 
-    OperationPtr operation;
-    try {
-        operation = factory->create(parameters);
-    } catch (const ProcessorError&) {
-        throw;
-    } catch (const std::bad_alloc&) {
-        throw;
-    } catch (const std::exception& e) {
-        ErrorContext context;
-        context.operationName = name;
-        const std::string causeText = detail::diagnosticText(e);
-        context.cause = causeText.c_str();
-        throw InternalError((label + " failed in its factory").c_str(), context);
-    } catch (...) {
-        ErrorContext context;
-        context.operationName = name;
-        context.cause = "an exception not derived from std::exception";
-        throw InternalError((label + " failed in its factory").c_str(), context);
-    }
+    OperationPtr operation = createFrom(*factory, parameters, name, label);
     if (operation == nullptr) {
         throw InternalError((label + ": the factory returned no operation").c_str());
     }
@@ -436,10 +479,18 @@ const ParameterDescriptor& OperationCatalog::parameterAt(const char* name, int32
 
 void OperationCatalog::forEachParameter(const char* name, void (*visit)(const ParameterDescriptor&, void*),
                                         void* context) const {
+    if (const ObjectRuleFactoryPtr rule = impl_->ruleOrNull(name)) {
+        rule->forEachParameter(visit, context);
+        return;
+    }
     impl_->find(name, "OperationCatalog::forEachParameter")->forEachParameter(visit, context);
 }
 
 int32_t OperationCatalog::describe(const char* name, char* buffer, int32_t capacity) const {
+    if (const ObjectRuleFactoryPtr rule = impl_->ruleOrNull(name)) {
+        return fillJson(buffer, capacity, "OperationCatalog::describe",
+                        [&](JsonWriter& writer) { writeRuleDescription(writer, name, *rule); });
+    }
     const OperationFactoryPtr factory = impl_->find(name, "OperationCatalog::describe");
     return fillJson(buffer, capacity, "OperationCatalog::describe",
                     [&](JsonWriter& writer) { writeDescription(writer, name, *factory); });
@@ -448,17 +499,97 @@ int32_t OperationCatalog::describe(const char* name, char* buffer, int32_t capac
 int32_t OperationCatalog::describeAll(char* buffer, int32_t capacity) const {
     // One consistent snapshot, read outside the lock: a factory may call the catalog.
     std::vector<std::pair<std::string, OperationFactoryPtr>> factories;
+    std::vector<std::pair<std::string, ObjectRuleFactoryPtr>> rules;
     {
         std::shared_lock<std::shared_mutex> lock(impl_->mutex);
         factories.assign(impl_->factories.begin(), impl_->factories.end());
+        rules.assign(impl_->rules.begin(), impl_->rules.end());
     }
-    return fillJson(buffer, capacity, "OperationCatalog::describeAll", [&factories](JsonWriter& writer) {
+    return fillJson(buffer, capacity, "OperationCatalog::describeAll", [&factories, &rules](JsonWriter& writer) {
         writer.StartArray();
         for (const auto& entry : factories) {
             writeDescription(writer, entry.first, *entry.second);
         }
+        for (const auto& entry : rules) {
+            writeRuleDescription(writer, entry.first, *entry.second);
+        }
         writer.EndArray();
     });
+}
+
+void OperationCatalog::registerRuleFactory(ObjectRuleFactoryPtr factory) {
+    if (factory == nullptr) {
+        throw InvalidArgumentError("OperationCatalog::registerRuleFactory: the factory is null");
+    }
+    const char* name = factory->name();
+    const std::string key = name != nullptr ? name : "";
+    if (key.size() < sizeof(kRulePrefix) || key.rfind(kRulePrefix, 0) != 0) {
+        throw InvalidArgumentError(("OperationCatalog::registerRuleFactory: the name '" + key +
+                                    "' is not '" + kRulePrefix + "' followed by the rule's own name")
+                                       .c_str());
+    }
+    if (isNullOrEmpty(factory->correctnessReference())) {
+        throw InvalidArgumentError(("OperationCatalog::registerRuleFactory: object rule '" + key +
+                                    "' names no correctness reference (UR-ALG-6)")
+                                       .c_str());
+    }
+    std::unique_lock<std::shared_mutex> lock(impl_->mutex);
+    if (impl_->isTaken(key)) {
+        const char* kind = impl_->rules.count(key) != 0 ? "object rule" : "operation";
+        lock.unlock();
+        throw InvalidArgumentError((std::string("OperationCatalog::registerRuleFactory: an ") + kind + " named '" +
+                                    key + "' is already registered")
+                                       .c_str());
+    }
+    impl_->rules.emplace(key, std::move(factory));
+}
+
+bool OperationCatalog::isRule(const char* name) const noexcept {
+    if (name == nullptr) {
+        return false;
+    }
+    std::shared_lock<std::shared_mutex> lock(impl_->mutex);
+    return impl_->rules.find(name) != impl_->rules.end();
+}
+
+ObjectRulePtr OperationCatalog::createRule(const char* name, const OperationParameters& parameters) const {
+    if (name == nullptr) {
+        throw InvalidArgumentError("OperationCatalog::createRule: the rule name is null");
+    }
+    const ObjectRuleFactoryPtr factory = impl_->ruleOrNull(name);
+    if (factory == nullptr) {
+        const std::string quoted = std::string("'") + name + "'";
+        throw InvalidArgumentError(("OperationCatalog::createRule: " +
+                                    (isRegistered(name) ? quoted + " is an operation, not an object rule"
+                                                        : "no object rule named " + quoted + " is registered"))
+                                       .c_str());
+    }
+    const std::string label = std::string("OperationCatalog::createRule: object rule '") + name + "'";
+    ObjectRulePtr rule = createFrom(*factory, parameters, name, label);
+    if (rule == nullptr) {
+        throw InternalError((label + ": the factory returned no rule").c_str());
+    }
+    if (!sameText(rule->name(), factory->name())) {
+        throw InternalError((label + ": name differs from its factory's").c_str());
+    }
+    return rule;
+}
+
+int32_t OperationCatalog::ruleCount() const noexcept {
+    std::shared_lock<std::shared_mutex> lock(impl_->mutex);
+    return static_cast<int32_t>(impl_->rules.size());
+}
+
+const char* OperationCatalog::ruleNameAt(int32_t index) const {
+    std::shared_lock<std::shared_mutex> lock(impl_->mutex);
+    if (index < 0 || static_cast<size_t>(index) >= impl_->rules.size()) {
+        const size_t size = impl_->rules.size();
+        lock.unlock();
+        throw InvalidArgumentError(("OperationCatalog::ruleNameAt: index " + std::to_string(index) +
+                                    " is out of range for " + std::to_string(size) + " object rules")
+                                       .c_str());
+    }
+    return std::next(impl_->rules.begin(), index)->first.c_str();
 }
 
 int64_t OperationCatalog::writeSupportMatrix(const char* path) const {

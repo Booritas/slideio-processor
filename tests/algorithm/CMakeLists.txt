@@ -146,8 +146,9 @@ set_property(DIRECTORY APPEND PROPERTY TEST_INCLUDE_FILES "${WATERSHED_MODEL_TIM
 # again here, with both export switches, so every engine and data header
 # declares its symbols as defined here rather than imported; core and
 # configuration are compiled with the data switch already. The data library's
-# storage is not needed, and SlideIO is still linked as a library: it allocates
-# nothing an operation measures.
+# storage comes along, with the libraries it links privately, only because
+# ObjectView reads the annotation store. SlideIO is still linked as a library:
+# it allocates nothing an operation measures.
 set(WORKING_SET_ENGINE_SOURCES)
 foreach(library slideio-processor-pipeline slideio-processor-algorithm)
     get_target_property(library_dir ${library} SOURCE_DIR)
@@ -168,11 +169,13 @@ add_executable(slideio_processor_working_set_tests
     ${WORKING_SET_ENGINE_SOURCES}
     $<TARGET_OBJECTS:slideio-processor-core>
     $<TARGET_OBJECTS:slideio-processor-config>
+    $<TARGET_OBJECTS:slideio-processor-storage>
 )
 target_compile_definitions(slideio_processor_working_set_tests PRIVATE
     SLIDEIO_PROCESSOR_ENGINE_API SLIDEIO_PROCESSOR_DATA_API)
 target_link_libraries(slideio_processor_working_set_tests PRIVATE
-    slideio::slideio opencv_core opencv_imgproc rapidjson GTest::gtest_main)
+    slideio::slideio opencv_core opencv_imgproc rapidjson
+    SQLite::SQLite3 TIFF::TIFF ZLIB::ZLIB Threads::Threads GTest::gtest_main)
 target_include_directories(slideio_processor_working_set_tests PRIVATE
     ${PROJECT_SOURCE_DIR}/include
     ${PROJECT_SOURCE_DIR}/src
