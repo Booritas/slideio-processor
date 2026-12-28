@@ -148,7 +148,7 @@ public:
 
     void clear() {
         count_ = measured_ = withArea_ = below_ = above_ = 0;
-        sum_ = sumsq_ = areaSum_ = 0.0;
+        sum_ = mean_ = m2_ = areaSum_ = 0.0;
         min_ = max_ = kNaN;
         values_.clear();
         bins_.assign(edges_.empty() ? 0 : edges_.size() - 1, 0);
@@ -165,7 +165,12 @@ public:
         max_ = measured_ == 0 ? v : std::max(max_, v);
         ++measured_;
         sum_ += v;
-        sumsq_ += v * v;
+        // Welford's update: the running mean and the sum of squared deviations from it, so
+        // that a small spread around a large mean (integrated intensities) is not lost to
+        // cancellation, as sumsq / n - mean^2 loses it.
+        const double delta = v - mean_;
+        mean_ += delta / static_cast<double>(measured_);
+        m2_ += delta * (v - mean_);
         if (!percentiles_.empty()) values_.push_back(v);
         if (!edges_.empty()) {
             const auto above = std::upper_bound(edges_.begin(), edges_.end(), v);
@@ -191,7 +196,7 @@ public:
             const double n = static_cast<double>(measured_);
             out.mean = sum_ / n;
             // Not finite for an infinite value or an overflow; std::max would make a NaN 0.
-            const double variance = sumsq_ / n - out.mean * out.mean;
+            const double variance = m2_ / n;
             out.stdDev = std::isfinite(variance) ? std::sqrt(std::max(0.0, variance)) : kNaN;
             out.min = min_;
             out.max = max_;
@@ -226,7 +231,8 @@ private:
     int64_t measured_ = 0;
     int64_t withArea_ = 0;  // objects with an area measurement
     double sum_ = 0.0;
-    double sumsq_ = 0.0;
+    double mean_ = 0.0;  // Welford's running mean of the values so far
+    double m2_ = 0.0;    // and their sum of squared deviations from it
     double min_ = kNaN;
     double max_ = kNaN;
     double areaSum_ = 0.0;  // of the producer's area measurements, in square pixels

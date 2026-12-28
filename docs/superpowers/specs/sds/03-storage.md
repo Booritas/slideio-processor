@@ -2466,8 +2466,10 @@ the rest rank by completion time, a stage that never completed holding 0.
 
 **Formulas**, in double, over the `n = measured()` values of a group:
 
-- Mean: `sum / n`. Standard deviation: `sqrt(max(0, sumsq / n - mean²))`, the
-  population deviation. It is NaN when the variance is not finite, that is with an
+- Mean: `sum / n`. Standard deviation: `sqrt(M2 / n)`, the population deviation, with
+  `M2` the sum of squared deviations kept by Welford's update (`delta = v - mean; mean +=
+  delta / k; M2 += delta * (v - mean)` for the k-th value), so a small spread around a
+  large mean is not lost to cancellation. It is NaN when the variance is not finite, that is with an
   infinite value or an overflow of the squares.
 - Percentile: nearest rank, `sorted[ceil(p × n / 100) - 1]`; `p = 0` gives the
   minimum. A `p × n / 100` within 4 ulps of a whole number is that number: rounding

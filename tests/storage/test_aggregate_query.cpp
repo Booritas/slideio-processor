@@ -591,6 +591,23 @@ TEST_F(AggregateTest, LargerStageIdBreaksACompletionTie) {
     EXPECT_EQ(single(overCells("class")).sum(), 18.0);
 }
 
+TEST_F(AggregateTest, DeviationIsExactAroundALargeMean) {
+    // Integrated intensities run to 1e9 and beyond; sumsq / n - mean^2 cancels to noise there.
+    ObjectWriterPtr w = store().objects().writerForStage(seg);
+    for (int i = 1; i <= 3; ++i) {
+        ObjectRecord record = recordAt(nuclei, i * 20, 100, 10);
+        record.measurements().set("integrated", 1e9 + i, MeasurementUnit::Intensity);
+        w->emit(record);
+    }
+    w->flush();
+    AggregateQuery query;
+    query.selection(ObjectQuery().layer(nuclei)).measurement("integrated").statistic(Statistic::StdDev);
+    const AggregateGroup group = single(query);
+    EXPECT_EQ(group.measured(), 3);
+    EXPECT_DOUBLE_EQ(group.mean(), 1e9 + 2);
+    EXPECT_NEAR(group.stdDev(), std::sqrt(2.0 / 3.0), 1e-9);  // the population deviation of 1, 2, 3
+}
+
 TEST_F(AggregateTest, NonFiniteVarianceGivesNaNDeviation) {
     ObjectWriterPtr w = store().objects().writerForStage(seg);
     const std::pair<const char*, double> values[] = {
