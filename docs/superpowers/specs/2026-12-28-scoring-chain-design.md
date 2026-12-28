@@ -459,6 +459,48 @@ int32_t bins, int32_t positiveFrom, const char* classMeasurement = "class")`, th
 arithmetic as step 3 over any selection (an ROI polygon, a label, the whole layer),
 with `toJson`. The rule and the summary share one implementation.
 
+**As planned (plan 3).** The text above is the design as written before plan 3;
+where it differs from this block, this block holds. SDS 06 §6.11 and SDS 07 §7.7a
+are the references. Six decisions, as planned (plan 3):
+
+1. **How the summary counts, as planned (plan 3).** Through `aggregate()`, not a
+   cursor of point reads: a histogram with edges `0, 1, ..., bins` over
+   `classMeasurement`, restricted to the named stage by the new
+   `AggregateQuery::assertedBy(StageId)`. One SQL pass, exact, and the input is
+   traceable to the stage the caller named. The rule counts per region by point
+   reads. The "one implementation" is `ScoreSummary::fromCounts`, and a test pins
+   that the two counting paths agree.
+2. **`scoreSummary` takes `Store&`, as planned (plan 3)**, as `aggregate()` does,
+   and a trailing `const CancellationToken& = {}`.
+3. **A class value is its bin by `floor`, as planned (plan 3):** 1.5 is bin 1. A
+   value below 0, at or above `bins`, or absent from the named stage is
+   unclassified. A NaN class value cannot occur, since the annotation writer
+   refuses non-finite values.
+4. **`validate` checks `cells` by declaration only, as planned (plan 3):** declared
+   in the workspace, named with `readsLayer`, and not the selection's layer. The
+   rule context cannot tell a layer's kind; a non-semantic layer holds no objects
+   and scores every region as empty.
+5. **Allred by integers, as planned (plan 3).** Proportion score from `positive`
+   and `N`: 0 when `positive == 0`; 1 when `100 x positive < N`; 2 when
+   `10 x positive <= N`; 3 when `100 x positive <= 33 x N`; 4 when
+   `100 x positive <= 66 x N`; 5 otherwise. Intensity score: 0 when
+   `positive == 0`, else `clamp(floor(meanBin + 0.5), 1, 3)` with `meanBin` the mean
+   bin of the positive cells. No floating comparison decides a boundary.
+6. **`ScoreSummary::toJson` keys, as planned (plan 3):** `bins`, `positiveFrom`,
+   `minimumCells`, `cells`, `unclassified`, `counts` (`bins` integers), `positive`,
+   then `positivity`, `hScore`, `allred` only when they are numbers. The table is
+   in SDS 07 §7.7a.
+
+Also as planned (plan 3):
+
+- `scoreSummary` also refuses an invalid stage id, which `assertedBy` would read as
+  unset.
+- The rule also refuses a `minimumCells` above 2147483647.
+- Still to be built: the rule checks the cancellation token every 4096 cells inside
+  a region, not only between regions.
+- Still to be built: a `classMeasurement` other than `"class"` is refused when the
+  classifier runs `object.threshold_classes`.
+
 ### 6.5 Bindings
 
 Following the cell-scoring bindings plan's spellings where it had them, re-based on
@@ -562,7 +604,8 @@ Four plans, each ending on a green suite and a merge the user decides:
   first, then the most recent stage, as stated; its implementation. As built (plan 1): not
   implemented, `ObjectView::measurement` reads the producer's value only (6.1).
 - The JSON key names of `AggregateResult::toJson` and `ScoreSummary::toJson`, kept in
-  one documented table.
+  one documented table. As planned (plan 3): the tables are SDS 03 §3.13 and
+  SDS 07 §7.7a.
 
 ## 11. Calls made after the builder check
 

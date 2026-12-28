@@ -80,7 +80,7 @@ bindings are separate work.
 | 1.5 | **Membrane compartment** as a ring at the cell boundary, with membrane completeness (fraction of boundary above threshold). | HER2 and PD-L1 membrane scoring. | Extension of expand-cells. | M |
 | 1.6 | *Done (library: object stages, `object.threshold_classes`; bindings in plan 4 of the scoring chain).* **Object rules**: `object.threshold_classes` (cell-detection design §6), classify-by-bins. Filtering objects by a rule is not built. | Positive/negative and multi-class calls are the basis of every score. | Per object in the store. | M |
 | 1.7 | *Done (library: `aggregate` and `Workspace::aggregate`; bindings in plan 4 of the scoring chain).* **Aggregate queries** in the store: count, sum, mean, percentiles, histogram of a measurement over any ObjectQuery, grouped by class, parent region or annotation; density per mm² and area fractions from pixel size. | An agent cannot consume ten million rows; CellProfiler's per-image measurements. | SQL over the existing schema. | M |
-| 1.8 | **Scoring report kinds**: positivity percentage, H-score, Allred, per region and per slide. | The numbers pathologists ask for. Depends on 1.1, 1.6, 1.7. The `object.score` rule follows in plan 3 of the scoring chain. | n/a | S |
+| 1.8 | *Done (library: `object.score`, `scoreSummary`; bindings in plan 4 of the scoring chain).* **Scoring report kinds**: positivity percentage, H-score, Allred, per region and per slide. | The numbers pathologists ask for. Depends on 1.1, 1.6, 1.7. | n/a | S |
 
 ### Phase 2: spatial relations and summaries
 

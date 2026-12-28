@@ -4,9 +4,16 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.29 (draft) |
+| **Version** | 0.30 (draft) |
 | **Date** | 2026-12-28 |
 | **Status** | For review |
+
+**Changes in 0.30** — **UR-CLS-2 added**, the third part of the scoring chain:
+the regions of a layer are scored from the classes asserted on a cell layer, and
+any selection of cells is summarised the same way. **UR-RES-22 amended**: the
+value of an object can be the value one named stage asserted. Design
+`superpowers/specs/2026-12-28-scoring-chain-design.md` §6.4. No requirement was
+renumbered.
 
 **Changes in 0.29** — **UR-RES-22 added**, the second part of the scoring chain:
 a selection of objects is summarised in one query, grouped by label, parent or the
@@ -1177,7 +1184,8 @@ objects of a stage at once.
   grouped by the producer's label, by the labels a stage asserted, by parent, or
   by the regions of a layer whose outline holds the object's anchor pixel, with
   the group's area from its geometry. The value of an object is its producer's
-  measurement, else the most recently completed visible stage's assertion.
+  measurement, else the most recently completed visible stage's assertion, or
+  the value one named stage asserted.
   *Acceptance:* every statistic against hand values on a store of known objects,
   percentiles on odd and even counts, histogram edges half-open; each grouping,
   an object with two labels of one stage counted in both, an unlabelled one
@@ -1292,6 +1300,22 @@ or be able to corrupt what it writes.
   value on a cut-off in the upper bin; a missing value is skipped and counted or
   takes the named class; an undeclared source is refused before the run; a refused
   run registers no label (`tests/workspace/test_object_stage.cpp`).
+
+- **UR-CLS-2 (Must)** — The library shall **score the regions of a layer from the
+  classes asserted on a cell layer**: for each region, the cells whose anchor
+  pixel its outline holds are counted per class and the counts, the positive
+  fraction, the H-score and the Allred score are stored on the region as
+  measurements of the scoring stage, which goes stale with the cell layer, the
+  classifier and the parameters; the same figures are available for any
+  selection of cells in one call.
+  *Acceptance:* five regions of known cells, one nested, one with a hole, each
+  figure against hand values including H-score 0, 300 and a fractional one; the
+  Allred table's boundaries at exactly 1 %, 10 %, 33 % and 66 % and the rounding
+  of the intensity score; a minimum cell count withholds the scores; a bin count
+  disagreeing with the classifier is refused before the run; staleness when the
+  classifier re-runs; the summary of the whole layer equals a whole-slide
+  region's figures (`tests/workspace/test_object_score.cpp`,
+  `tests/reporting/test_scores.cpp`).
 
 ## 10. Multi-stage processing and workspaces
 
