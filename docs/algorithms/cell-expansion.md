@@ -157,9 +157,11 @@ A cell is at most `maximumNucleusSizePx + 2 * radiusPx` across.
 ## 7. Measurements
 
 Every cell carries the measurements its `measurements` selection names, as
-`segment.connected_components` defines them, and its compartments **whatever the
-selection**. The nucleus is the cell's pixels that the nuclei raster gives its
-nucleus's anchor; the cytoplasm is the rest of the cell.
+`segment.connected_components` defines them. Its compartments' areas, fraction and
+means are set **whatever the selection**; their integrated intensities only when
+the selection names `IntensityIntegrated`, which the standard one does not. The
+nucleus is the cell's pixels that the nuclei raster gives its nucleus's anchor; the
+cytoplasm is the rest of the cell.
 
 | Name | Unit | Meaning |
 |---|---|---|
@@ -169,6 +171,9 @@ nucleus's anchor; the cytoplasm is the rest of the cell.
 | `nucleus.plane.<i>.mean` | `Intensity` | mean of input plane `i` over the nucleus |
 | `cytoplasm.plane.<i>.mean` | `Intensity` | mean of input plane `i` over the cytoplasm |
 | `cell.plane.<i>.mean` | `Intensity` | mean of input plane `i` over the whole cell |
+| `nucleus.plane.<i>.integrated` | `Intensity` | with `IntensityIntegrated` only: sum of input plane `i` over the nucleus times the level scale squared |
+| `cytoplasm.plane.<i>.integrated` | `Intensity` | with `IntensityIntegrated` only: the same over the cytoplasm |
+| `cell.plane.<i>.integrated` | `Intensity` | with `IntensityIntegrated` only: the same over the whole cell |
 
 `area` stays the cell's polygon area. `<i>` is the plane's index in the chain's
 input (not the scene channel), so a caller who orders a deconvolution's planes
@@ -183,7 +188,8 @@ knows which is the marker.
   its nucleus's sum plus its cytoplasm's over the samples of both.
 - **A mean is absent, not zero,** when its compartment has no sample that is not
   NaN. With `cytoplasm.area` 0 no `cytoplasm.*` mean is set, and a plane that is
-  NaN on every nucleus pixel sets no `nucleus.plane.<i>.mean`.
+  NaN on every nucleus pixel sets no `nucleus.plane.<i>.mean`. An integrated
+  intensity is taken over the same samples and is absent in the same cases.
 - The measurement kind `PlaneMean` has **no effect on cells**: the compartment
   means are emitted under every selection.
 

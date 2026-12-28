@@ -13,7 +13,8 @@ a selection of objects is summarised in one query, grouped by label, parent or t
 regions of a layer. **UR-SEG-5 amended**: the per-channel intensity statistics gain
 the integrated intensity, the sum of the samples over the object's level-0 pixel
 area. The object query gains the spatial predicate `AnchorInside`, which selects
-the objects whose anchor pixel a polygon holds. Design
+the objects whose anchor pixel a polygon holds. **UR-SEG-12 and UR-SEG-14** name
+the integrated intensity among their figures. Design
 `superpowers/specs/2026-12-28-scoring-chain-design.md` §6.2 and §6.3. No
 requirement was renumbered.
 
@@ -916,11 +917,11 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   its own pixels as its cell; an oversize nucleus gets no cell, is counted and
   is never grown into; each cell holds exactly one nucleus and carries
   `nucleus.area`, `cytoplasm.area`, `nucleus.fraction` and, for each input
-  plane, the means over its nucleus, its cytoplasm and the whole cell, equal
-  to hand sums; the cells, measurements and parent edges are identical at three
-  tile sizes and equal to a reference computed on the whole image in one
-  block; and a restriction admits a cell exactly when it admits its nucleus
-  (UR-STG-3).
+  plane, the means and, when asked for, the integrated intensities over its
+  nucleus, its cytoplasm and the whole cell, equal to hand sums; the cells,
+  measurements and parent edges are identical at three tile sizes and equal to a
+  reference computed on the whole image in one block; and a restriction admits a
+  cell exactly when it admits its nucleus (UR-STG-3).
 
   > **This requirement states a capability, not an algorithm.** What v1 ships
   > for it is `segment.expand_cells` (SDS `06-algorithm.md` §6.7; design
@@ -948,11 +949,11 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
 - **UR-SEG-14 (Must)** — A stage shall be able to **measure intensity under the
   objects of another layer**, whoever wrote them, in the planes its own chain
   computes, and to attach the results to those objects without changing the
-  layer: the mean, standard deviation, minimum and maximum of each plane over the
-  object's pixels, under names a caller-given prefix keeps apart. The caller
-  declares the largest object size. An object seen to continue beyond what its
-  tile can see shall be counted and not measured. Geometric measurements shall
-  be refused.
+  layer: the mean, standard deviation, minimum, maximum and, when asked for, the
+  integrated intensity (UR-SEG-5) of each plane over the object's pixels, under
+  names a caller-given prefix keeps apart. The caller declares the largest
+  object size. An object seen to continue beyond what its tile can see shall be
+  counted and not measured. Geometric measurements shall be refused.
   *Acceptance:* the figures equal a per-object double-precision reference and
   are the same at different tile sizes; an object larger than the declared size
   is skipped and counted; objects imported from a label mask are measured in a
@@ -1182,8 +1183,8 @@ objects of a stage at once.
   an object with two labels of one stage counted in both, an unlabelled one
   ungrouped; nested regions each count a cell and a cell on a shared edge is
   counted once; density and area fraction with and without a pixel size; every
-  refusal; a million objects summarised within the documented time
-  (`tests/storage/test_aggregate_query.cpp`,
+  refusal; a million objects summarised within the time SDS `03-storage.md` §3.13
+  documents (`tests/storage/test_aggregate_query.cpp`,
   `tests/workspace/test_workspace.cpp`).
 
 ## 9a. Observation

@@ -687,7 +687,8 @@ objects committed later are not returned, and no batch is ever seen in part.
   one pixel with the rectangle, edges half-open. The R\*Tree is SQLite's float
   `rtree`, which rounds outward, so it yields no false negatives even for
   coordinates beyond float precision; every candidate is then rechecked
-  against the exact `int64` bounding box held in `objects`.
+  against the exact `int64` bounding box held in `objects`. With a polygon as
+  well, the R\*Tree is searched once, for the boxes that meet both filters' boxes.
 - A **polygon** filter tests the object's exact geometry in C++ on 64-bit
   integer coordinates. `Intersects` admits an object whose closed region meets
   the polygon's, touching included; `ContainedBy` admits one whose closed
@@ -2467,8 +2468,9 @@ last; a stage running again keeps its previous completion time and ranks by it.
   population deviation. It is NaN when the variance is not finite, that is with an
   infinite value or an overflow of the squares.
 - Percentile: nearest rank, `sorted[ceil(p × n / 100) - 1]`; `p = 0` gives the
-  minimum. The product is taken before the division, because `p / 100` is inexact and
-  could lift a whole rank to the next one.
+  minimum. A `p × n / 100` within 4 ulps of a whole number is that number: rounding
+  could otherwise lift a whole rank to the next one, as with `p = 16.1` and
+  `n = 1000`.
 - Histogram: bin `i` counts `edges[i] <= v < edges[i + 1]`. `belowFirstEdge()` counts
   `v < edges[0]`, and `aboveLastEdge()` counts `v >= edges[last]`.
 - With `n = 0` the sum is 0, every bin is 0 and every other statistic is NaN.
@@ -2528,20 +2530,40 @@ The object id ends the ordering so that sums do not depend on the order of arriv
 The statement and the stage check read one snapshot.
 
 **The region loop.** The regions are the objects of the `RegionsOf` layer that the
-`regions` query selects, read with the selection's visibility (the `regions` query's own
-is overridden) through `ObjectStore::query`, in `ObjectId` order. For each one the
-statement above runs with the selection's polygon set to the region under
-`SpatialPredicate::AnchorInside`, so the R*Tree narrows the rows and membership is the
-cursor's own predicate. The objects in no region need one more run, of the plain
-selection, that skips the rowids the regions claimed; `includeUngrouped(false)` saves
-it. All these runs read one snapshot. The regions come from the cursor's own snapshot,
-taken just before: a commit between the two can change the objects but not the regions.
+`regions` query selects, read with the selection's visibility (the `regions` query's
+own is overridden) through the cursor of `ObjectStore::query`, in `ObjectId` order.
+For each one the statement above runs with the selection's polygon set to the region
+under `SpatialPredicate::AnchorInside`, so the R*Tree narrows the rows and membership
+is the cursor's own predicate. The objects in no region need one more run, of the
+plain selection, that skips the rowids the regions claimed. That set holds one entry
+per object in a region; `includeUngrouped(false)` saves both the set and the run. All
+these runs read one snapshot. The regions come from the cursor's own snapshot, taken
+just before: a commit between the two can change the objects but not the regions.
 
 **Refusals** are `InvalidArgumentError`. `validate()`, which `aggregate` calls first,
 starts its text `AggregateQuery: ` and refuses what is wrong without a store. Against
 the store the text starts `aggregate: `, as in `aggregate: stage 99 is not declared`
 for `LabelsOfStage` and `aggregate: layer 7 is not semantic` for a `RegionsOf` layer that
-is primitive or unknown. A closed store throws `IoError`.
+is primitive or unknown. A value outside its enumeration in the selection or in the
+`regions` query is refused the same way, as in
+`aggregate: label filter 7 is not a LabelFilter`. A closed store throws `IoError`.
+
+**Time.** The budget is one million objects summarised in under 20 s: the mean, the
+median and a histogram of one measurement, in one group, in a Release build. Measured
+once, on 2026-12-28, on a development machine under Windows:
+
+| Selection | Time |
+|---|---|
+| a layer | 1.95 s |
+| the same with a `withinPolygon` polygon covering every object | 4.04 s |
+
+The second takes longer because the geometry is read, sorted and tested too. The test
+that checks the budget, on the first selection, and prints both times is disabled by
+default. To run it:
+
+```
+build/bin/Release/slideio_processor_storage_tests.exe --gtest_also_run_disabled_tests --gtest_filter=AggregateTest.DISABLED_MillionObjectsSummarisedWithinBudget
+```
 
 **Cancellation.** The token is checked before the store is read, every 4096 rows and
 after each region, and throws `CancelledError`; nothing partial is returned. SQLite

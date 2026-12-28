@@ -342,8 +342,12 @@ Also as built:
 - `AggregateGroup::labelName()` gives the label's name, and
   `AggregateResult::toJson(char* buffer, int32_t capacity)` writes into a caller's
   buffer and returns the length, in place of `std::string&`.
-- `areaFraction` is NaN when the group has objects but none carries an `area`
-  measurement, and 0 for an empty group.
+- `Workspace::aggregate` is a non-const member, since `aggregate()` takes a `Store&`.
+- `areaFraction` is 0 for an empty group that has an area and NaN for any group
+  without one. It is also NaN when the group has objects but none carries an `area`
+  measurement.
+- The one statement of decision 3 is one per region under `RegionsOf`, plus one for
+  the objects in no region unless `includeUngrouped(false)`.
 - Under `RegionsOf` every region gives a group, also one that holds no object.
 - The regions are read in a snapshot taken just before the objects' snapshot: a
   commit between the two can change the objects but not the regions.
