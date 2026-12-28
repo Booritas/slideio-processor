@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-STG-13, UR-OBS-1, UR-RES-20, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-STG-13, UR-STG-14, UR-OBS-1, UR-RES-20, UR-SEG-11
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -254,6 +254,10 @@ public:
                                                .c_str());
             }
         };
+        // Before the reads, which hold the selection's layer too.
+        if (def.hasObjectRule() && detail::StageDefinitionAccess::hasSelection(def)) {
+            requireLayer(def.selection().layerValue(), "selects the objects of");
+        }
         for (int32_t i = 0; i < def.readLayerCount(); ++i) requireLayer(def.readLayerAt(i), "reads");
         for (int32_t i = 0; i < def.writtenLayerCount(); ++i) {
             const LayerId layer = def.writtenLayerAt(i);
@@ -274,7 +278,41 @@ public:
         };
         if (def.writesAnyRaster()) requireRaster(def.writtenRaster(), "writes");
         for (int32_t i = 0; i < def.readRasterCount(); ++i) requireRaster(def.readRasterAt(i), "reads");
+        if (def.hasObjectRule()) {
+            validateObjectStage(def);
+        } else if (detail::StageDefinitionAccess::hasSelection(def)) {
+            throw InvalidArgumentError(("stage " + stage + " selects objects and names no object rule").c_str());
+        }
         if (def.hasImport()) validateImport(def);
+    }
+
+    // An object stage runs a rule over the objects of one semantic layer and annotates them: it
+    // computes and writes nothing else, and the record keeps no pipeline or import for it.
+    void validateObjectStage(const StageDefinition& def) const {
+        const auto refuse = [&](const std::string& why) {
+            throw InvalidArgumentError(("stage " + quoted(def.name()) + " runs an object rule and " + why).c_str());
+        };
+        if (!def.pipeline().equals(PipelineSpec())) refuse("has a pipeline; an object stage has none");
+        if (def.hasImport()) refuse("imports a file; an object stage has no import");
+        if (def.writtenLayerCount() != 0) refuse("writes a layer; an object stage only annotates");
+        if (def.writesAnyRaster()) refuse("writes a raster; an object stage only annotates");
+        if (def.readRasterCount() != 0 || def.rasterLayerCount() != 0) {
+            refuse("binds a raster input; an object stage reads no raster");
+        }
+        if (def.hasLayerRestriction()) refuse("is restricted to a layer; its selection says which objects it visits");
+        if (!detail::StageDefinitionAccess::hasSelection(def)) {
+            refuse("selects no objects; an object stage names them with selectsObjects");
+        }
+        const LayerId layer = def.selection().layerValue();
+        if (store.layers().kind(layer) != LayerKind::Semantic) {
+            refuse("selects the objects of layer " + quoted(store.layers().name(layer)) +
+                   ", which is not a semantic layer");
+        }
+        // The selection's layer is always among the annotated ones.
+        if (def.annotatedLayerCount() != 1) {
+            refuse("annotates another layer than " + quoted(store.layers().name(layer)) +
+                   ", which its selection names");
+        }
     }
 
     // An import stage fills one layer from a file: it computes nothing and has no input in

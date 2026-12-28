@@ -1,7 +1,8 @@
-// Requirements: UR-STG-4, UR-STG-13, UR-RES-11, UR-RES-20, UR-SEG-11
+// Requirements: UR-STG-4, UR-STG-13, UR-STG-14, UR-RES-11, UR-RES-20, UR-SEG-11
 #include <workspace/detail/stage_record.hpp>
 
 #include "core/detail/diagnostics.hpp"
+#include <pipeline/detail/parameters_json.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/storage/stage_state_reader.hpp>
@@ -147,7 +148,7 @@ void writeBounds(Writer& w, const std::string& stage, const ObjectQuery& query, 
     w.EndArray();
 }
 
-// The query of a layer raster, written only when it filters more than its layer.
+// The query of a layer raster or a selection, written only when it filters more than its layer.
 void writeQuery(Writer& w, const StageDefinition& definition, const ObjectQuery& query, const Store& store) {
     if (canonicalQueryText(query).empty()) return;
     w.Key("query");
@@ -293,8 +294,8 @@ Polygon readRings(const rapidjson::Value& rings) {
     return polygon;
 }
 
-// The query of one 'readsLayersAsRaster' entry: its layer, and the filters of its "query"
-// object when it has one.
+// The query of one 'readsLayersAsRaster' entry or of 'selectsObjects': its layer, and the
+// filters of its "query" object when it has one.
 ObjectQuery readQuery(const rapidjson::Value& entry, LayerId layer, const Store& store) {
     ObjectQuery query;
     query.layer(layer);
@@ -437,6 +438,56 @@ void readImport(const rapidjson::Value& import, StageDefinition& def) {
     }
 }
 
+void writeObjectRule(Writer& w, const Namer& namer, const StageDefinition& d, const Store& store) {
+    const ObjectQuery& selection = d.selection(); // throws when the stage selects no objects
+    w.Key("selectsObjects");
+    w.StartObject();
+    w.Key("layer");
+    w.String(namer.layer(selection.layerValue()));
+    writeQuery(w, d, selection, store);
+    w.EndObject();
+    w.Key("objectRule");
+    w.StartObject();
+    w.Key("name");
+    w.String(d.objectRuleName());
+    w.Key("parameters");
+    parametersToJson(d.objectRuleParameters(), w);
+    w.EndObject();
+}
+
+void readObjectRule(const rapidjson::Value& record, const Store& store, StageDefinition& def) {
+    const rapidjson::Value& selection = member(record, "selectsObjects", "the record");
+    if (!selection.IsObject()) {
+        fail("'selectsObjects' is not an object");
+    }
+    const std::string layer = stringOf(member(selection, "layer", "the 'selectsObjects'"), "the selection's 'layer'");
+    def.selectsObjects(readQuery(selection, layerNamed(store.layers(), layer), store));
+    const rapidjson::Value& rule = member(record, "objectRule", "the record");
+    if (!rule.IsObject()) {
+        fail("'objectRule' is not an object");
+    }
+    const std::string name = stringOf(member(rule, "name", "the 'objectRule'"), "the object rule's 'name'");
+    if (name.empty()) {
+        fail("the object rule's 'name' is empty");
+    }
+    def.objectRule(name.c_str(), parametersFromJson(member(rule, "parameters", "the 'objectRule'"),
+                                                    "stage record: the 'objectRule'"));
+}
+
+// The object rule of two definitions; a selection without a rule cannot be declared.
+bool sameObjectRule(const StageDefinition& a, const StageDefinition& b) {
+    if (a.hasObjectRule() != b.hasObjectRule()) return false;
+    if (!a.hasObjectRule()) return true;
+    if (StageDefinitionAccess::hasSelection(a) != StageDefinitionAccess::hasSelection(b)) return false;
+    if (StageDefinitionAccess::hasSelection(a) &&
+        (a.selection().layerValue() != b.selection().layerValue() ||
+         canonicalQueryText(a.selection()) != canonicalQueryText(b.selection()))) {
+        return false;
+    }
+    return std::strcmp(a.objectRuleName(), b.objectRuleName()) == 0 &&
+           parametersEqual(a.objectRuleParameters(), b.objectRuleParameters());
+}
+
 // The import of two definitions; a policy or label values without an import declare nothing.
 bool sameImport(const StageDefinition& a, const StageDefinition& b) {
     if (a.hasImport() != b.hasImport()) return false;
@@ -568,7 +619,8 @@ std::string stageRecordJson(const StageDefinition& definition, const Store& stor
     Writer w(sb);
     w.StartObject();
     w.Key("stageRecordVersion");
-    w.Int(d.hasImport() ? 2 : 1); // a record without an import stays version 1, byte for byte
+    // A record with neither an object rule nor an import stays version 1, byte for byte.
+    w.Int(d.hasObjectRule() ? 3 : d.hasImport() ? 2 : 1);
     w.Key("stage");
     w.String(d.name());
     w.Key("readsLayers");
@@ -619,6 +671,12 @@ std::string stageRecordJson(const StageDefinition& definition, const Store& stor
     for (int32_t i = 0; i < d.explicitDependencyCount(); ++i) w.String(d.explicitDependencyAt(i));
     w.EndArray();
     w.Key("pipeline");
+    if (d.hasObjectRule()) {
+        w.Null();
+        writeObjectRule(w, namer, d, store);
+        w.EndObject();
+        return std::string(sb.GetString(), sb.GetSize());
+    }
     if (d.hasImport()) {
         w.Null();
         w.Key("import");
@@ -687,8 +745,8 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
             fail("the JSON is not an object");
         }
         const rapidjson::Value& version = member(doc, "stageRecordVersion", "the record");
-        if (!version.IsInt() || (version.GetInt() != 1 && version.GetInt() != 2)) {
-            fail("stageRecordVersion is not 1 or 2");
+        if (!version.IsInt() || version.GetInt() < 1 || version.GetInt() > 3) {
+            fail("stageRecordVersion is not 1, 2 or 3");
         }
         StageDefinition def(stringOf(member(doc, "stage", "the record"), "'stage'").c_str());
 
@@ -741,6 +799,13 @@ StageDefinition stageFromRecord(const char* json, const Store& store) {
             }
             return def;
         }
+        if (version.GetInt() == 3) {
+            readObjectRule(doc, store, def);
+            if (!pipeline.IsNull()) {
+                fail("'pipeline' of an object stage's record is not null");
+            }
+            return def;
+        }
         if (!pipeline.IsObject()) {
             fail("'pipeline' is not an object");
         }
@@ -772,7 +837,8 @@ void checkImportJson(const char* json) {
 }
 
 bool sameDeclaration(const StageDefinition& a, const StageDefinition& b) {
-    if (std::strcmp(a.name(), b.name()) != 0 || !a.pipeline().equals(b.pipeline()) || !sameImport(a, b)) {
+    if (std::strcmp(a.name(), b.name()) != 0 || !a.pipeline().equals(b.pipeline()) || !sameImport(a, b) ||
+        !sameObjectRule(a, b)) {
         return false;
     }
     if (a.hasLayerRestriction() != b.hasLayerRestriction() ||

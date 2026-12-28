@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11, UR-EXE-10, UR-RES-20, UR-STG-13
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-OBS-1, UR-SEG-11, UR-EXE-10, UR-RES-20, UR-STG-13, UR-STG-14
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/declare_fault.hpp>
@@ -1544,4 +1544,113 @@ TEST(StageRegistry, ImportDeclareRefusals) {
     refused([&](StageDefinition& d) { d.restrictToLayer(f.tissue); }, "is restricted to a layer");
     refused([](StageDefinition& d) { d.importsFile(ImportKind::GeoJson, ""); }, "empty path");
     refused([](StageDefinition& d) { d.labelValue(1, "tumour"); }, "label value");
+}
+
+namespace {
+
+// The object stage "classify" over the layer "nuclei", with one cutoff.
+StageDefinition objectStage(const Fixture& f, double cutoff) {
+    StageDefinition def("classify");
+    def.selectsObjects(ObjectQuery().layer(f.nuclei))
+        .objectRule("object.threshold_classes", OperationParameters().setDoubleArray("cutoffs", &cutoff, 1));
+    return def;
+}
+
+// Declares the object stage with one change and expects it refused, naming the stage.
+void expectObjectStageRefused(Fixture& f, const std::function<void(StageDefinition&)>& change, const char* reason) {
+    StageDefinition def = objectStage(f, 0.5);
+    change(def);
+    const int32_t before = f.stages().count();
+    EXPECT_THROW(f.stages().declare(def), InvalidArgumentError) << reason;
+    const std::string message = messageOf([&] { f.stages().declare(def); });
+    EXPECT_NE(message.find("stage \"classify\" "), std::string::npos) << message;
+    EXPECT_NE(message.find(reason), std::string::npos) << message;
+    EXPECT_EQ(f.stages().count(), before);
+}
+
+} // namespace
+
+TEST(StageRegistry, PipelineAndRuleAreRefusedTogether) {
+    Fixture f;
+    const char* reason = "runs an object rule and has a pipeline; an object stage has none";
+    expectObjectStageRefused(f, [](StageDefinition& d) { d.pipeline(blurSpec(1.0)); }, reason);
+    // Channels alone make a pipeline too: the record could not keep them.
+    expectObjectStageRefused(f, [](StageDefinition& d) { d.pipeline(PipelineSpec().analysisLevel(1)); }, reason);
+}
+
+TEST(StageRegistry, ImportAndRuleAreRefusedTogether) {
+    Fixture f;
+    expectObjectStageRefused(f, [](StageDefinition& d) { d.importsFile(ImportKind::GeoJson, "cells.geojson"); },
+                             "runs an object rule and imports a file");
+}
+
+TEST(StageRegistry, ObjectStageWithAWrittenLayerIsRefused) {
+    Fixture f;
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.writesLayer(f.x); }, "writes a layer");
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.writesRaster(f.probability); }, "writes a raster");
+}
+
+TEST(StageRegistry, ObjectStageWithARasterInputOrARestrictionIsRefused) {
+    Fixture f;
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.readsRaster("b", f.probability); }, "binds a raster");
+    expectObjectStageRefused(
+        f, [&](StageDefinition& d) { d.readsLayerAsRaster("b", f.tissue, LayerRasterContent::Label); },
+        "binds a raster");
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.restrictToLayer(f.tissue); }, "is restricted to a layer");
+}
+
+TEST(StageRegistry, SelectionMustNameOneLayer) {
+    Fixture f;
+    const LayerId superpixels = f.workspace->layerLifecycle().declarePrimitive("superpixels");
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.selectsObjects(ObjectQuery().layer(superpixels)); },
+                             "\"superpixels\", which is not a semantic layer");
+    expectObjectStageRefused(f, [](StageDefinition& d) { d.selectsObjects(ObjectQuery().layer(LayerId(999))); },
+                             "selects the objects of layer id 999, which is not declared");
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.annotatesLayer(f.x); }, "annotates another layer");
+
+    // Half an object stage: the record of either would lose what was declared.
+    StageDefinition ruleOnly("classify");
+    ruleOnly.objectRule("object.threshold_classes", OperationParameters());
+    EXPECT_THROW(f.stages().declare(ruleOnly), InvalidArgumentError);
+    EXPECT_NE(messageOf([&] { f.stages().declare(ruleOnly); }).find("selects no objects"), std::string::npos);
+    StageDefinition selectionOnly("classify");
+    selectionOnly.selectsObjects(ObjectQuery().layer(f.nuclei));
+    EXPECT_THROW(f.stages().declare(selectionOnly), InvalidArgumentError);
+    EXPECT_NE(messageOf([&] { f.stages().declare(selectionOnly); }).find("names no object rule"), std::string::npos);
+    EXPECT_EQ(f.stages().count(), 0);
+
+    // Reading other layers and ordering after other stages stay allowed.
+    f.stages().declare(writer("regions", f.x));
+    StageDefinition reader = objectStage(f, 0.5);
+    reader.readsLayer(f.x).dependsOn("regions");
+    EXPECT_TRUE(f.stages().declare(reader).isValid());
+}
+
+TEST(StageRegistry, RedeclaringWithNewCutoffsIsStaleEqualIsNot) {
+    Fixture f;
+    const StageId producer = f.stages().declare(writer("nuclei", f.nuclei));
+    const StageId id = f.stages().declare(objectStage(f, 0.5));
+    ASSERT_EQ(f.stages().dependencyCount(id), 1); // through the selection's layer
+    EXPECT_EQ(f.stages().dependencyAt(id, 0), producer);
+    StageDefinition after("after");
+    after.writesLayer(f.x).dependsOn("classify");
+    const StageId dependent = f.stages().declare(after);
+
+    EXPECT_EQ(f.stages().declare(objectStage(f, 0.5)), id);
+    EXPECT_FALSE(f.stages().isStale(id));
+    EXPECT_FALSE(f.stages().isStale(dependent));
+
+    EXPECT_EQ(f.stages().declare(objectStage(f, 0.7)), id);
+    EXPECT_TRUE(f.stages().isStale(id));
+    EXPECT_TRUE(f.stages().isStale(dependent));
+    EXPECT_FALSE(f.stages().isStale(producer));
+
+    // A reopened workspace restores the rule from the record, so an equal redeclaration is one.
+    f.stages().clearStale(id);
+    f.workspace->close();
+    f.workspace = Workspace::open(workspacePath(f).c_str(), Configuration::defaults());
+    ASSERT_FALSE(f.stages().isUnreadable(id));
+    EXPECT_STREQ(f.stages().definition(id).objectRuleName(), "object.threshold_classes");
+    EXPECT_EQ(f.stages().declare(objectStage(f, 0.7)), id);
+    EXPECT_FALSE(f.stages().isStale(id));
 }

@@ -1,15 +1,16 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-STG-14, UR-IMG-5, UR-RES-20, UR-SEG-11
 #pragma once
 
 /**
  * @file stage_definition.hpp
- * @brief StageDefinition: the durable identity of a stage, a PipelineSpec or an imported
- * file plus the layers, rasters and stage names only a workspace can supply.
+ * @brief StageDefinition: the durable identity of a stage, a PipelineSpec, an imported file
+ * or an object rule plus the layers, rasters and stage names only a workspace can supply.
  */
 
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/ids.hpp>
 #include <slideio/processor/pipeline/export.hpp>
+#include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/storage/types.hpp>
 
@@ -23,8 +24,9 @@ struct StageDefinitionAccess;
 }
 
 /**
- * @brief A named stage: what it computes (a PipelineSpec) or imports (a file), and what it reads, writes,
- * annotates and depends on, declared in the vocabulary of one workspace's store.
+ * @brief A named stage: what it computes (a PipelineSpec), imports (a file) or runs over stored
+ * objects (an object rule), and what it reads, writes, annotates and depends on, declared in the
+ * vocabulary of one workspace's store.
  *
  * Builder members return the definition so calls chain. Nothing is validated against a
  * store here; StageRegistry::declare() resolves the ids and the stage names. Layers a
@@ -35,7 +37,7 @@ struct StageDefinitionAccess;
  * @par Thread-safety
  * ThreadConfined.
  * @par Requirements
- * UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20
+ * UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-STG-14, UR-IMG-5, UR-RES-20
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageDefinition {
 public:
@@ -277,6 +279,49 @@ public:
      * UR-RES-20, UR-STG-13
      */
     StageDefinition& labelValue(int64_t value, const char* label);
+
+    /**
+     * @brief Selects the objects an object stage runs its rule over: the objects of one
+     * layer that pass the query's filters.
+     *
+     * Implies annotatesLayer() of the query's layer, and so readsLayer(). An object stage
+     * names its rule with objectRule() and annotates that layer only: it has no pipeline, no
+     * import, no written layer or raster, no raster input and no restriction, which
+     * StageRegistry::declare() checks. It may read other layers (readsLayer()) and depend on
+     * other stages (dependsOn()).
+     * @param selection The selection. It must name a layer, set no limit and not ask for
+     * StageVisibility::IncludeInFlight. Copied.
+     * @return This definition. A later call replaces the selection; the layer the replaced one
+     * implied is no longer annotated or read unless another declaration names it.
+     * @throws InvalidArgumentError When the query has no layer, a limit, IncludeInFlight
+     * visibility or a non-finite measurement bound; the message names the stage, and the
+     * definition is unchanged.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14
+     */
+    StageDefinition& selectsObjects(const ObjectQuery& selection);
+
+    /**
+     * @brief Makes this an object stage: the named rule runs over the objects
+     * selectsObjects() selects, in place of a pipeline.
+     *
+     * The name is resolved through OperationCatalog when the stage runs, not here. The name
+     * and the parameters are part of the declaration, so other parameters are a changed stage.
+     * @param name UTF-8 catalog name of the rule, `object.<rule>`; copied.
+     * @param parameters The rule's parameters; copied.
+     * @return This definition. A stage has one rule: a later call replaces the name and the
+     * parameters.
+     * @throws InvalidArgumentError When the name is null or empty.
+     * @throws std::bad_alloc When memory is exhausted; the definition is then unchanged.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14
+     */
+    StageDefinition& objectRule(const char* name, const OperationParameters& parameters);
 
     /**
      * @brief Returns the stage name.
@@ -596,6 +641,51 @@ public:
      * UR-RES-20, UR-STG-13
      */
     const char* labelNameAt(int32_t index) const;
+
+    /**
+     * @brief Tells whether this is an object stage.
+     * @return True after objectRule().
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14
+     */
+    bool hasObjectRule() const noexcept;
+    /**
+     * @brief Returns the query selecting the objects the rule runs over.
+     * @return The query, which names the layer. The reference is valid until the next
+     * selectsObjects() call, or until the definition is assigned to or destroyed.
+     * @throws InvalidArgumentError When hasObjectRule() is false, or when selectsObjects()
+     * was not called.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14
+     */
+    const ObjectQuery& selection() const;
+    /**
+     * @brief Returns the catalog name of the object rule.
+     * @return A UTF-8 string valid until the next objectRule() call, or until the
+     * definition is assigned to or destroyed.
+     * @throws InvalidArgumentError When hasObjectRule() is false.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14
+     */
+    const char* objectRuleName() const;
+    /**
+     * @brief Returns the parameters of the object rule.
+     * @return The parameters, as given. The reference is valid until the next objectRule()
+     * call, or until the definition is assigned to or destroyed.
+     * @throws InvalidArgumentError When hasObjectRule() is false.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14
+     */
+    const OperationParameters& objectRuleParameters() const;
 
 private:
     friend struct detail::StageDefinitionAccess;

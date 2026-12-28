@@ -356,6 +356,17 @@ public:
     /// more than once; the same value twice keeps the last label.
     StageDefinition& labelValue(int64_t value, const char* label);
 
+    /// The objects an object stage runs its rule over: those of one layer that
+    /// pass the query. The query must name a layer; a limit, `IncludeInFlight`
+    /// and a non-finite bound are refused as for `readsLayerAsRaster`. Implies
+    /// `annotatesLayer` for that layer. A later call replaces the selection.
+    StageDefinition& selectsObjects(const ObjectQuery&);
+    /// Makes this an object stage: the catalogued rule `object.<rule>` runs
+    /// over the selection. Exclusive with `pipeline`, `importsFile`, every
+    /// output, raster input and restriction, checked by
+    /// `StageRegistry::declare`. A later call replaces the rule.
+    StageDefinition& objectRule(const char* name, const OperationParameters&);
+
     const char* name() const noexcept;
 
     const PipelineSpec& pipeline() const noexcept;
@@ -388,11 +399,16 @@ public:
     int32_t      labelValueCount() const noexcept;
     int64_t      labelValueAt(int32_t index) const;    // ascending values
     const char*  labelNameAt(int32_t index) const;
+
+    bool                       hasObjectRule() const noexcept;
+    const ObjectQuery&         selection() const;             // these three throw
+    const char*                objectRuleName() const;        // without a rule
+    const OperationParameters& objectRuleParameters() const;
 };
 ```
 
 **Thread-safety:** ThreadConfined. **Requirements:** UR-STG-2, UR-STG-3,
-UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20, UR-SEG-11.
+UR-STG-4, UR-STG-10, UR-STG-13, UR-STG-14, UR-IMG-5, UR-RES-20, UR-SEG-11.
 
 **A stage is a `PipelineSpec` plus the things only a workspace can supply.**
 An earlier draft gave `StageDefinition` its own builder — `operation`,
@@ -415,6 +431,7 @@ pipeline":
 | `writesRaster` / `readsRaster` | `RasterId`s exist only in a store, and the writer is the store's. |
 | `restrictToLayer` | Resolving a layer to a mask requires querying objects. |
 | `dependsOn` | Names other stages; meaningless without a registry. |
+| `selectsObjects` / `objectRule` | The objects of a layer exist only in a store; the rule stands in place of the spec. |
 
 **A stage reads a coarse product the same way whether it is pixels or
 objects.** `readsRaster` and `readsLayerAsRaster` both lower to a
@@ -479,6 +496,22 @@ changed stage and goes stale with its dependents (4.3). The content of the file
 is not: a file that changes under the same path does not make the stage stale. A
 later stage reads the imported layer as it reads any other, and depends on the
 import stage through it.
+
+**An object stage has a rule in place of a pipeline (UR-STG-14).**
+`selectsObjects` names the objects, by an `ObjectQuery` over one layer, and
+`objectRule` names a rule of the `OperationCatalog` (`object.<rule>`, SDS 05) with
+its parameters. The selection implies `annotatesLayer`, and so `readsLayer`: the
+stage depends on the layer's writers and goes stale with them. Replacing the
+selection drops the annotation the replaced one implied, unless `annotatesLayer`
+named that layer too. `declare` refuses, with an `InvalidArgumentError` naming the
+stage, an object stage that has a pipeline or an import, writes a layer or a
+raster, binds a raster input, is restricted to a layer, selects no objects, selects
+those of an undeclared or a primitive layer, or annotates any other layer; and a
+stage that selects objects and names no rule. `readsLayer` and `dependsOn` stay
+allowed, and a rule whose parameters name a layer or a stage needs them. The rule's
+name is not resolved at `declare`, as an operation's is not. A limit and
+`IncludeInFlight` are refused by `selectsObjects` itself: the record holds neither,
+so a restored stage would select other objects than the declared one.
 
 **Dependencies are declared as data, not as stage names.** An earlier draft had
 `dependsOn("background")` alongside `restrictToLayer(tissue)` — the same fact
@@ -566,10 +599,11 @@ workspace-level fields around it:
 only the explicit `readsLayer` calls: the reads that `annotatesLayer`,
 `restrictToLayer` and `readsLayersAsRaster` imply are derived again when the
 record is loaded, so a restriction alone yields `"readsLayers": []`. A
-`stageRecordVersion` other than 1 or 2, a malformed record or a name the store does
+`stageRecordVersion` other than 1, 2 or 3, a malformed record or a name the store does
 not hold is an `InvalidArgumentError` on load. Two definitions declare the same
-stage when their names, pipelines (`PipelineSpec::equals`), imports and every declaration
-list and optional are equal, each list compared without regard to order; that
+stage when their names, pipelines (`PipelineSpec::equals`), imports, object rules
+(the selection's layer and canonical query, the rule's name, its parameters by value)
+and every declaration list and optional are equal, each list compared without regard to order; that
 comparison, not the record's text, is what decides whether a redeclaration is a
 reconfiguration, so formatting and ordering never mark a stage stale.
 
@@ -593,10 +627,38 @@ object follows it:
 `"Permissive"`, and `labelValues` maps the decimal pixel value to its label in
 ascending numeric order, empty when nothing is mapped. All four members are
 always written. Every stage with a pipeline is still recorded as version 1, byte
-for byte as before, so no stored record changes. The reader accepts both
-versions. It refuses, with an `InvalidArgumentError` naming the member, a version 2 record without a
+for byte as before, so no stored record changes. The reader accepts versions 1, 2
+and 3. It refuses, with an `InvalidArgumentError` naming the member, a version 2 record without a
 well-formed `import`. A library that knows only version 1 keeps such a stage by
 name only, unreadable and never runnable (4.3).
+
+**The object rule: record version 3 (UR-STG-14).** An object stage, and only one, is
+recorded with `stageRecordVersion` 3 (4.3). Its `pipeline` is `null`, and
+`selectsObjects` and `objectRule` follow it:
+
+```json
+{ "stageRecordVersion": 3,
+  "stage": "classify",
+  "readsLayers": [],
+  "writesLayers": [],
+  "annotatesLayers": ["cells"],
+  …
+  "pipeline": null,
+  "selectsObjects": { "layer": "cells",
+                      "query": { "atLeast": [ { "name": "area", "value": 40.0 } ] } },
+  "objectRule": { "name": "object.threshold_classes",
+                  "parameters": { "classes": ["negative", "positive"],
+                                  "cutoffs": [0.5], "measurement": "score" } } }
+```
+
+`selectsObjects` spells its query as a `readsLayersAsRaster` entry does: the layer by
+name, and the `query` key below only when the selection filters more than its layer.
+`parameters` is `OperationParameters::toJson`. Both members are always written. The
+reader refuses, with an `InvalidArgumentError` naming the member, a version 3 record
+whose `pipeline` is not `null` or that lacks a well-formed `selectsObjects` or
+`objectRule`. Records of versions 1 and 2 are unchanged byte for byte. A library that
+knows only versions 1 and 2 keeps such a stage by name only, unreadable and never
+runnable (4.3).
 
 **The `query` key.** A `readsLayersAsRaster` entry written for a binding
 declared with a query carries `"query"`, an object holding only the filters
@@ -865,7 +927,11 @@ public:
 ```
 
 **Thread-safety:** ThreadSafe. **Requirements:** UR-STG-2, UR-STG-4,
-UR-STG-8, UR-STG-11, UR-OBS-1.
+UR-STG-8, UR-STG-11, UR-STG-14, UR-OBS-1.
+
+`configuration` returns the stage record of 4.2: `stageRecordVersion` 1 for a stage
+with a pipeline, 2 for an import stage (key `import`), 3 for an object stage (keys
+`selectsObjects` and `objectRule`).
 
 The read side duplicates `storage::StageStateReader` deliberately: an observer
 gets the same information without linking this module, while a producer gets it
@@ -923,9 +989,9 @@ state lives, and the graph that decides the extent of it is reachable through
 `staleness()` rather than being a class nothing could obtain.
 
 "A different configuration" in `declare` means `PipelineSpec::equals` over the
-pipeline, plus an exact comparison of the read-layer, written-layer,
-layer-restriction and explicit-dependency fields. Comparing the serialised JSON
-instead would make staleness depend on key order and float formatting, so a
+pipeline, the import and the object rule compared by value (4.2), plus an exact
+comparison of the read-layer, written-layer, layer-restriction and
+explicit-dependency fields. Comparing the serialised JSON instead would make staleness depend on key order and float formatting, so a
 redeclaration that changed nothing could mark a slide's worth of downstream
 work stale.
 

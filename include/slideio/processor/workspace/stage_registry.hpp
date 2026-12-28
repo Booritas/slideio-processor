@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-STG-13, UR-OBS-1, UR-RES-20
+// Requirements: UR-STG-2, UR-STG-4, UR-STG-8, UR-STG-10, UR-STG-11, UR-STG-13, UR-STG-14, UR-OBS-1, UR-RES-20
 #pragma once
 
 /**
@@ -113,8 +113,11 @@ public:
      * unknown, or it writes the pixel layer; when an import stage
      * (StageDefinition::importsFile()) has a pipeline, does not write exactly one layer,
      * writes a raster, reads or annotates a layer, binds a raster input, is restricted to
-     * a layer, has an empty path, or maps label values on a GeoJSON import. The message
-     * names the stage.
+     * a layer, has an empty path, or maps label values on a GeoJSON import; when an object
+     * stage (StageDefinition::objectRule()) has a pipeline or an import, writes a layer or a
+     * raster, binds a raster input, is restricted to a layer, selects no objects, selects
+     * those of a layer that is not semantic, or annotates another layer; or when a stage
+     * selects objects and names no rule. The message names the stage.
      * @throws StageError When an explicit dependency names an unknown stage (the message
      * names both stages) or the stage itself, or the effective graph would contain a
      * cycle (the message names the stages in it).
@@ -124,7 +127,7 @@ public:
      * @par Thread-safety
      * ThreadSafe.
      * @par Requirements
-     * UR-STG-2, UR-STG-4, UR-OBS-1
+     * UR-STG-2, UR-STG-4, UR-STG-14, UR-OBS-1
      */
     StageId declare(const StageDefinition& definition);
 
@@ -263,8 +266,8 @@ public:
      */
     bool isStale(StageId stage) const;
     /**
-     * @brief Returns the stage record JSON: stageRecordVersion 2 for an import stage, 1 for
-     * any other.
+     * @brief Returns the stage record JSON: stageRecordVersion 2 for an import stage, 3 for an
+     * object stage, 1 for any other.
      * @param stage The stage.
      * @return A null-terminated UTF-8 string, valid while the workspace lives.
      * @throws InvalidArgumentError When the stage is unknown.

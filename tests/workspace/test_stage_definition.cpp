@@ -1,6 +1,7 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-RES-11, UR-RES-20, UR-SEG-11, UR-STG-13
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-IMG-5, UR-RES-11, UR-RES-20, UR-SEG-11, UR-STG-13, UR-STG-14
 #include "workspace/support/test_slide.hpp"
 
+#include <pipeline/detail/parameters_json.hpp>
 #include <workspace/detail/stage_record.hpp>
 
 #include <slideio/processor/config/configuration.hpp>
@@ -81,6 +82,18 @@ std::string messageOf(const std::function<void()>& call) {
         return e.what();
     }
     return std::string();
+}
+
+// An object stage: the large cells, sorted into two classes.
+StageDefinition objectDefinition(const Fixture& f) {
+    const double cutoffs[] = {0.5};
+    const char* const classes[] = {"negative", "positive"};
+    OperationParameters p;
+    p.setString("measurement", "score").setDoubleArray("cutoffs", cutoffs, 1).setStringArray("classes", classes, 2);
+    StageDefinition def("classify");
+    def.selectsObjects(ObjectQuery().layer(f.cells).measurementAtLeast("area", 40.0))
+        .objectRule("object.threshold_classes", p);
+    return def;
 }
 
 bool contains(const std::string& text, const char* part) { return text.find(part) != std::string::npos; }
@@ -675,7 +688,7 @@ TEST(StageRecord, MalformedImportNamesTheMember) {
         const std::string message = messageOf([&] { detail::stageFromRecord(bad.c_str(), *f.store); });
         EXPECT_TRUE(contains(message, named)) << message;
     };
-    expectNames("\"stageRecordVersion\":2", "\"stageRecordVersion\":3", "stageRecordVersion is not 1 or 2");
+    expectNames("\"stageRecordVersion\":2", "\"stageRecordVersion\":4", "stageRecordVersion is not 1, 2 or 3");
     expectNames("\"import\":", "\"other\":", "'import'");
     expectNames("\"import\":{", "\"import\":7,\"other\":{", "'import'");
     expectNames("\"pipeline\":null", "\"pipeline\":{}", "'pipeline'");
@@ -689,4 +702,186 @@ TEST(StageRecord, MalformedImportNamesTheMember) {
     }
     expectNames("\"1\":\"tumour\"", "\"1\":3", "'labelValues'");
     expectNames("\"1\":\"tumour\"", "\"1\":\"\"", "'labelValues'");
+}
+
+// The full text of a version 1 and a version 2 record: an object stage is version 3, and the
+// records of every other stage must not change by a byte.
+TEST(StageRecord, ImportAndPipelineRecordsStayByteIdentical) {
+    Fixture f;
+    EXPECT_EQ(detail::stageRecordJson(fullDefinition(f), *f.store),
+              "{\"stageRecordVersion\":1,\"stage\":\"nuclei\",\"readsLayers\":[\"cells\"],"
+              "\"writesLayers\":[\"nuclei\"],\"annotatesLayers\":[\"cells\"],\"restrictToLayer\":\"tissue\","
+              "\"readsLayersAsRaster\":[{\"binding\":\"coarse\",\"layer\":\"nests_coarse\","
+              "\"content\":\"ObjectAnchor\"}],\"writesRaster\":\"out_map\","
+              "\"readsRasters\":[{\"binding\":\"prob\",\"raster\":\"probability\"}],\"dependsOn\":[\"background\"],"
+              "\"pipeline\":{\"specVersion\":1,\"channels\":\"all\",\"analysisLevel\":1,\"operations\":["
+              "{\"name\":\"pixel.blur\",\"parameters\":{\"sigma\":1.5,\"targetLayer\":\"nuclei\"}}]}}");
+    StageDefinition mask("mask");
+    mask.writesLayer(f.nuclei).importsFile(ImportKind::LabelMask, "masks/nuclei.tif").labelValue(2, "immune");
+    EXPECT_EQ(detail::stageRecordJson(mask, *f.store),
+              "{\"stageRecordVersion\":2,\"stage\":\"mask\",\"readsLayers\":[],\"writesLayers\":[\"nuclei\"],"
+              "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+              "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,"
+              "\"import\":{\"kind\":\"LabelMask\",\"path\":\"masks/nuclei.tif\",\"policy\":\"Strict\","
+              "\"labelValues\":{\"2\":\"immune\"}}}");
+}
+
+TEST(StageDefinition, SelectsObjectsImpliesAnnotatesAndRequiresALayer) {
+    Fixture f;
+    StageDefinition def = objectDefinition(f);
+    ASSERT_TRUE(def.hasObjectRule());
+    EXPECT_EQ(def.selection().layerValue(), f.cells);
+    ASSERT_EQ(def.selection().measurementBoundCount(), 1);
+    EXPECT_STREQ(def.objectRuleName(), "object.threshold_classes");
+    EXPECT_STREQ(def.objectRuleParameters().getString("measurement", ""), "score");
+    ASSERT_EQ(def.annotatedLayerCount(), 1);
+    EXPECT_EQ(def.annotatedLayerAt(0), f.cells);
+    ASSERT_EQ(def.readLayerCount(), 1);
+    EXPECT_EQ(def.readLayerAt(0), f.cells);
+    EXPECT_EQ(def.writtenLayerCount(), 0);
+
+    // A second rule replaces the first, parameters included.
+    def.objectRule("object.other", OperationParameters());
+    EXPECT_STREQ(def.objectRuleName(), "object.other");
+    EXPECT_EQ(def.objectRuleParameters().count(), 0);
+
+    // A copy is independent.
+    StageDefinition copy(def);
+    copy.objectRule("object.third", OperationParameters());
+    EXPECT_STREQ(def.objectRuleName(), "object.other");
+
+    StageDefinition bad("bad_stage");
+    const auto message = [&](const ObjectQuery& q) { return messageOf([&] { bad.selectsObjects(q); }); };
+    EXPECT_THROW(bad.selectsObjects(ObjectQuery()), InvalidArgumentError);
+    const std::string noLayer = message(ObjectQuery());
+    EXPECT_TRUE(contains(noLayer, "selectsObjects: stage 'bad_stage': the selection must name a layer")) << noLayer;
+    // The record cannot hold these, so they are refused rather than dropped.
+    EXPECT_TRUE(contains(message(ObjectQuery().layer(f.cells).limit(5)), "limit"));
+    EXPECT_TRUE(contains(message(ObjectQuery().layer(f.cells).visibility(StageVisibility::IncludeInFlight)),
+                         "IncludeInFlight"));
+    EXPECT_TRUE(contains(message(ObjectQuery().layer(f.cells).measurementAtLeast(
+                             "area", std::numeric_limits<double>::infinity())),
+                         "'area' is not finite"));
+    EXPECT_EQ(bad.annotatedLayerCount(), 0);
+    EXPECT_EQ(bad.readLayerCount(), 0);
+    EXPECT_THROW(bad.objectRule(nullptr, OperationParameters()), InvalidArgumentError);
+    EXPECT_THROW(bad.objectRule("", OperationParameters()), InvalidArgumentError);
+    EXPECT_FALSE(bad.hasObjectRule());
+}
+
+TEST(StageDefinition, ReplacedSelectionIsNoLongerAnnotated) {
+    Fixture f;
+    StageDefinition def("s");
+    def.selectsObjects(ObjectQuery().layer(f.cells)).selectsObjects(ObjectQuery().layer(f.nuclei));
+    ASSERT_EQ(def.annotatedLayerCount(), 1);
+    EXPECT_EQ(def.annotatedLayerAt(0), f.nuclei);
+    ASSERT_EQ(def.readLayerCount(), 1);
+    EXPECT_EQ(def.readLayerAt(0), f.nuclei);
+
+    // What another declaration annotates or reads stays, whichever call came first.
+    StageDefinition before("before");
+    before.annotatesLayer(f.cells).selectsObjects(ObjectQuery().layer(f.cells));
+    before.selectsObjects(ObjectQuery().layer(f.nuclei));
+    EXPECT_EQ(before.annotatedLayerCount(), 2);
+    StageDefinition after("after");
+    after.selectsObjects(ObjectQuery().layer(f.cells)).annotatesLayer(f.cells);
+    after.selectsObjects(ObjectQuery().layer(f.nuclei));
+    EXPECT_EQ(after.annotatedLayerCount(), 2);
+    StageDefinition read("read");
+    read.selectsObjects(ObjectQuery().layer(f.cells)).readsLayer(f.cells);
+    read.selectsObjects(ObjectQuery().layer(f.nuclei));
+    EXPECT_EQ(read.annotatedLayerCount(), 1);
+    EXPECT_EQ(read.readLayerCount(), 2);
+}
+
+TEST(StageDefinition, AccessorsWithoutARuleAreRefused) {
+    Fixture f;
+    StageDefinition def("plain");
+    EXPECT_FALSE(def.hasObjectRule());
+    const std::string message = messageOf([&] { def.selection(); });
+    EXPECT_TRUE(contains(message, "'plain'")) << message;
+    EXPECT_THROW(def.selection(), InvalidArgumentError);
+    EXPECT_THROW(def.objectRuleName(), InvalidArgumentError);
+    EXPECT_THROW(def.objectRuleParameters(), InvalidArgumentError);
+    // A rule without a selection has a name and parameters, and no selection to give.
+    def.objectRule("object.r", OperationParameters());
+    EXPECT_TRUE(def.hasObjectRule());
+    EXPECT_STREQ(def.objectRuleName(), "object.r");
+    EXPECT_THROW(def.selection(), InvalidArgumentError);
+}
+
+TEST(StageRecord, ObjectStageRoundTripsAsVersionThree) {
+    Fixture f;
+    const StageDefinition def = objectDefinition(f);
+    const std::string json = detail::stageRecordJson(def, *f.store);
+    EXPECT_EQ(json,
+              "{\"stageRecordVersion\":3,\"stage\":\"classify\",\"readsLayers\":[],\"writesLayers\":[],"
+              "\"annotatesLayers\":[\"cells\"],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],"
+              "\"writesRaster\":null,\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,"
+              "\"selectsObjects\":{\"layer\":\"cells\","
+              "\"query\":{\"atLeast\":[{\"name\":\"area\",\"value\":40.0}]}},"
+              "\"objectRule\":{\"name\":\"object.threshold_classes\",\"parameters\":{"
+              "\"classes\":[\"negative\",\"positive\"],\"cutoffs\":[0.5],\"measurement\":\"score\"}}}");
+    const StageDefinition back = detail::stageFromRecord(json.c_str(), *f.store);
+    ASSERT_TRUE(back.hasObjectRule());
+    EXPECT_EQ(back.selection().layerValue(), f.cells);
+    EXPECT_EQ(detail::canonicalQueryText(back.selection()), detail::canonicalQueryText(def.selection()));
+    EXPECT_STREQ(back.objectRuleName(), def.objectRuleName());
+    EXPECT_TRUE(detail::parametersEqual(back.objectRuleParameters(), def.objectRuleParameters()));
+    EXPECT_TRUE(detail::sameDeclaration(def, back));
+    EXPECT_EQ(detail::stageRecordJson(back, *f.store), json);
+
+    // A selection of the whole layer has no "query".
+    StageDefinition whole("whole");
+    whole.selectsObjects(ObjectQuery().layer(f.cells)).objectRule("object.r", OperationParameters());
+    const std::string wholeJson = detail::stageRecordJson(whole, *f.store);
+    EXPECT_TRUE(contains(wholeJson, "\"selectsObjects\":{\"layer\":\"cells\"}")) << wholeJson;
+    EXPECT_TRUE(detail::sameDeclaration(whole, detail::stageFromRecord(wholeJson.c_str(), *f.store)));
+}
+
+TEST(StageRecord, SameDeclarationComparesTheObjectRule) {
+    Fixture f;
+    const StageDefinition base = objectDefinition(f);
+    const auto same = [&](const std::function<void(StageDefinition&)>& change) {
+        StageDefinition d = base;
+        change(d);
+        return detail::sameDeclaration(base, d) && detail::sameDeclaration(d, base);
+    };
+    const OperationParameters& p = base.objectRuleParameters();
+    EXPECT_TRUE(same([](StageDefinition&) {}));
+    EXPECT_FALSE(same([&](StageDefinition& d) { d.objectRule("object.other", p); }));
+    EXPECT_FALSE(same([&](StageDefinition& d) {
+        d.objectRule("object.threshold_classes", OperationParameters(p).setString("measurement", "area"));
+    }));
+    EXPECT_FALSE(same([&](StageDefinition& d) { d.selectsObjects(ObjectQuery().layer(f.cells)); }));
+    EXPECT_FALSE(same([&](StageDefinition& d) {
+        d.selectsObjects(ObjectQuery().layer(f.nuclei).measurementAtLeast("area", 40.0));
+    }));
+    StageDefinition annotator("classify");
+    annotator.annotatesLayer(f.cells);
+    EXPECT_FALSE(detail::sameDeclaration(base, annotator));
+}
+
+TEST(StageRecord, MalformedObjectStageNamesTheMember) {
+    Fixture f;
+    const std::string json = detail::stageRecordJson(objectDefinition(f), *f.store);
+    ASSERT_NO_THROW(detail::stageFromRecord(json.c_str(), *f.store));
+    const auto expectNames = [&](const std::string& from, const std::string& to, const char* named) {
+        const std::string bad = replaced(json, from, to);
+        ASSERT_NE(bad, json) << from;
+        EXPECT_THROW(detail::stageFromRecord(bad.c_str(), *f.store), InvalidArgumentError) << bad;
+        const std::string message = messageOf([&] { detail::stageFromRecord(bad.c_str(), *f.store); });
+        EXPECT_TRUE(contains(message, named)) << message;
+    };
+    expectNames("\"pipeline\":null", "\"pipeline\":{}", "'pipeline'");
+    expectNames("\"selectsObjects\":", "\"other\":", "'selectsObjects'");
+    expectNames("\"selectsObjects\":{", "\"selectsObjects\":7,\"other\":{", "'selectsObjects'");
+    expectNames("{\"layer\":\"cells\",", "{", "'layer'");
+    expectNames("{\"layer\":\"cells\"", "{\"layer\":\"ghost_layer\"", "ghost_layer");
+    expectNames("\"objectRule\":", "\"other\":", "'objectRule'");
+    expectNames("\"objectRule\":{", "\"objectRule\":7,\"other\":{", "'objectRule'");
+    expectNames("\"name\":\"object.threshold_classes\"", "\"name\":5", "'name'");
+    expectNames("\"name\":\"object.threshold_classes\"", "\"name\":\"\"", "'name'");
+    expectNames("\"parameters\":{", "\"other\":{", "'parameters'");
+    expectNames("\"parameters\":{", "\"parameters\":7,\"other\":{", "parameters");
 }

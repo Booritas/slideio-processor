@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.27 (draft) |
-| **Date** | 2026-12-27 |
+| **Version** | 0.28 (draft) |
+| **Date** | 2026-12-28 |
 | **Status** | For review |
+
+**Changes in 0.28** — **UR-STG-14 and UR-CLS-1 added**, the first part of the
+scoring chain: a stage can select the objects of one layer and run a rule over
+them in place of a pipeline, and the first such rule sorts objects into classes
+by cutoffs of a measurement. **UR-EXE-10 amended**: a stage's counters gain the
+keys `objectsAnnotated` and `objectsSkipped`, 0 for a stage with a pipeline or an
+import. Design `superpowers/specs/2026-12-28-scoring-chain-design.md` §6.1. No
+requirement was renumbered.
 
 **Changes in 0.27** — **UR-RES-20, UR-RES-21, UR-STG-3, UR-ALG-9 and UR-EXE-10
 amended**, an
@@ -1392,6 +1400,19 @@ will contain.
   a stage that imports nothing before it creates or declares anything
   (`tests/workspace/test_stage_registry.cpp`,
   `tests/run/test_pipeline_file.cpp`, `tests/run/test_slide_run.cpp`).
+
+- **UR-STG-14 (Must)** — A stage shall be able to **select the objects of one
+  layer and run a rule over them** in place of a pipeline: the selection as an
+  object query naming the layer, the rule by catalog name with its parameters.
+  Such a stage annotates that layer only, writes nothing, reads no raster and has
+  no restriction; the declaration is part of its record, so other parameters are
+  a changed stage and mark it and its dependents stale; a rule's parameters that
+  name a layer or a stage must be declared as reads or dependencies, else the run
+  is refused naming both.
+  *Acceptance:* the record round-trips (`tests/workspace/test_stage_definition.cpp`);
+  mixed declarations are refused (`test_stage_registry.cpp`); redeclaring with
+  other parameters marks the stage stale; the run annotates exactly the selected
+  objects and goes stale with the layer's producer (`test_object_stage.cpp`).
 
 ## 11. Execution and resources
 

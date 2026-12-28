@@ -1,4 +1,4 @@
-// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-IMG-5, UR-RES-20, UR-SEG-11
+// Requirements: UR-STG-2, UR-STG-3, UR-STG-4, UR-STG-10, UR-STG-13, UR-STG-14, UR-IMG-5, UR-RES-20, UR-SEG-11
 #include <slideio/processor/workspace/stage_definition.hpp>
 
 #include <workspace/detail/stage_record.hpp>
@@ -38,6 +38,18 @@ void addOnce(std::vector<T>& list, const T& value) {
     }
 }
 
+// Why a query cannot select the objects of a declaration; empty when it can. The stage record
+// holds neither a limit nor a visibility, and cannot spell a non-finite bound.
+std::string queryObjection(const ObjectQuery& query) {
+    if (query.hasLimit()) return "a limit is not allowed";
+    if (query.visibilityValue() == StageVisibility::IncludeInFlight) return "IncludeInFlight is not allowed";
+    for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
+        const MeasurementBound bound = query.measurementBoundAt(i);
+        if (!std::isfinite(bound.value)) return std::string("bound '") + bound.name + "' is not finite";
+    }
+    return std::string();
+}
+
 } // namespace
 
 class StageDefinition::Impl {
@@ -65,6 +77,24 @@ public:
 
     void requireImport(const char* method) const {
         if (!hasImport) fail(std::string(method) + ": stage '" + name + "' imports no file");
+    }
+
+    void requireObjectRule(const char* method) const {
+        if (!hasRule) fail(std::string(method) + ": stage '" + name + "' runs no object rule");
+    }
+
+    // Drops a layer from the reads once nothing declares it any more. Called after the
+    // replaced restriction or selection is gone.
+    void dropReadUnlessDeclared(LayerId layer) {
+        const bool stillRead =
+            std::find(explicitReads.begin(), explicitReads.end(), layer) != explicitReads.end() ||
+            std::find(annotates.begin(), annotates.end(), layer) != annotates.end() ||
+            std::any_of(layerRasters.begin(), layerRasters.end(),
+                        [layer](const LayerRaster& r) { return r.layer() == layer; }) ||
+            (hasRestriction && restriction == layer);
+        if (!stillRead) {
+            allReads.erase(std::remove(allReads.begin(), allReads.end(), layer), allReads.end());
+        }
     }
 
     // Adds to the union of everything read, which keeps first-declaration order.
@@ -103,6 +133,12 @@ public:
     std::string importPath;
     ImportPolicy importPolicy = ImportPolicy::Strict;
     std::vector<LabelValue> labelValues; // ascending by value, each value once
+    bool hasSelection = false;
+    ObjectQuery selection;
+    bool annotatesBySelection = false; // the selection alone put its layer in `annotates`
+    bool hasRule = false;
+    std::string ruleName;
+    OperationParameters ruleParameters;
 };
 
 StageDefinition::StageDefinition(const char* name) : impl_(new Impl) {
@@ -135,6 +171,7 @@ StageDefinition& StageDefinition::writesLayer(LayerId layer) {
 
 StageDefinition& StageDefinition::annotatesLayer(LayerId layer) {
     addOnce(impl_->annotates, layer);
+    if (impl_->hasSelection && impl_->selection.layerValue() == layer) impl_->annotatesBySelection = false;
     impl_->noteRead(layer);
     return *this;
 }
@@ -179,17 +216,9 @@ StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, co
     if (!query.hasLayer()) {
         refuse("the query has no layer");
     }
-    if (query.hasLimit()) {
-        refuse("a limit is not allowed");
-    }
-    if (query.visibilityValue() == StageVisibility::IncludeInFlight) {
-        refuse("IncludeInFlight is not allowed");
-    }
-    for (int32_t i = 0; i < query.measurementBoundCount(); ++i) {
-        const MeasurementBound bound = query.measurementBoundAt(i);
-        if (!std::isfinite(bound.value)) {
-            refuse(std::string("bound '") + bound.name + "' is not finite");
-        }
+    const std::string objection = queryObjection(query);
+    if (!objection.empty()) {
+        refuse(objection);
     }
     impl_->addBinding(impl_->layerRasters, Impl::LayerRaster{bindingName, query, content});
     impl_->noteRead(query.layerValue());
@@ -198,20 +227,12 @@ StageDefinition& StageDefinition::readsLayerAsRaster(const char* bindingName, co
 
 StageDefinition& StageDefinition::restrictToLayer(LayerId layer) {
     Impl& i = *impl_;
-    if (i.hasRestriction && i.restriction != layer) {
-        // The replaced restriction stops being read unless another declaration still reads it.
-        const LayerId old = i.restriction;
-        const bool stillRead =
-            std::find(i.explicitReads.begin(), i.explicitReads.end(), old) != i.explicitReads.end() ||
-            std::find(i.annotates.begin(), i.annotates.end(), old) != i.annotates.end() ||
-            std::any_of(i.layerRasters.begin(), i.layerRasters.end(),
-                        [old](const Impl::LayerRaster& r) { return r.layer() == old; });
-        if (!stillRead) {
-            i.allReads.erase(std::remove(i.allReads.begin(), i.allReads.end(), old), i.allReads.end());
-        }
-    }
+    const bool replaces = i.hasRestriction && i.restriction != layer;
+    const LayerId old = i.restriction;
     i.hasRestriction = true;
     i.restriction = layer;
+    // The replaced restriction stops being read unless another declaration still reads it.
+    if (replaces) i.dropReadUnlessDeclared(old);
     i.noteRead(layer);
     return *this;
 }
@@ -249,6 +270,46 @@ StageDefinition& StageDefinition::labelValue(int64_t value, const char* label) {
     } else {
         values.insert(at, Impl::LabelValue{value, label});
     }
+    return *this;
+}
+
+StageDefinition& StageDefinition::selectsObjects(const ObjectQuery& selection) {
+    Impl& i = *impl_;
+    const auto refuse = [&](const std::string& why) { fail("selectsObjects: stage '" + i.name + "': " + why); };
+    if (!selection.hasLayer()) {
+        refuse("the selection must name a layer");
+    }
+    const std::string objection = queryObjection(selection);
+    if (!objection.empty()) {
+        refuse(objection);
+    }
+    const LayerId layer = selection.layerValue();
+    const LayerId old = i.selection.layerValue();
+    const bool replaces = i.hasSelection && old != layer;
+    i.selection = selection;
+    i.hasSelection = true;
+    if (replaces && i.annotatesBySelection) {
+        // The replaced selection's layer stops being annotated, and read unless another
+        // declaration still reads it.
+        i.annotates.erase(std::remove(i.annotates.begin(), i.annotates.end(), old), i.annotates.end());
+        i.dropReadUnlessDeclared(old);
+        i.annotatesBySelection = false;
+    }
+    if (std::find(i.annotates.begin(), i.annotates.end(), layer) == i.annotates.end()) {
+        i.annotates.push_back(layer);
+        i.annotatesBySelection = true;
+    }
+    i.noteRead(layer);
+    return *this;
+}
+
+StageDefinition& StageDefinition::objectRule(const char* name, const OperationParameters& parameters) {
+    requireText(name, "an object rule name");
+    std::string ruleName = name; // the copies may throw: made before anything changes
+    OperationParameters ruleParameters = parameters;
+    impl_->ruleName = std::move(ruleName);
+    impl_->ruleParameters = std::move(ruleParameters);
+    impl_->hasRule = true;
     return *this;
 }
 
@@ -356,7 +417,31 @@ const char* StageDefinition::labelNameAt(int32_t index) const {
     return impl_->labelValues[static_cast<size_t>(index)].label.c_str();
 }
 
+bool StageDefinition::hasObjectRule() const noexcept { return impl_->hasRule; }
+
+const ObjectQuery& StageDefinition::selection() const {
+    impl_->requireObjectRule("selection");
+    if (!impl_->hasSelection) {
+        fail("selection: stage '" + impl_->name + "' selects no objects");
+    }
+    return impl_->selection;
+}
+
+const char* StageDefinition::objectRuleName() const {
+    impl_->requireObjectRule("objectRuleName");
+    return impl_->ruleName.c_str();
+}
+
+const OperationParameters& StageDefinition::objectRuleParameters() const {
+    impl_->requireObjectRule("objectRuleParameters");
+    return impl_->ruleParameters;
+}
+
 namespace detail {
+
+bool StageDefinitionAccess::hasSelection(const StageDefinition& definition) noexcept {
+    return definition.impl_->hasSelection;
+}
 
 int32_t StageDefinitionAccess::explicitReadCount(const StageDefinition& definition) noexcept {
     return static_cast<int32_t>(definition.impl_->explicitReads.size());
