@@ -10,6 +10,7 @@ add_library(slideio-processor-workspace OBJECT
     detail/stage_record.cpp
     rules/builtin_rules.cpp
     rules/threshold_classes.cpp
+    rules/score.cpp
     stage_runner.cpp
     workspace.cpp
 )
@@ -27,5 +28,5 @@ target_link_libraries(slideio-processor-workspace
 target_include_directories(slideio-processor-workspace
     PUBLIC ${PROJECT_SOURCE_DIR}/include
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
-set_source_files_properties(rules/threshold_classes.cpp PROPERTIES
+set_source_files_properties(rules/threshold_classes.cpp rules/score.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src/algorithm)

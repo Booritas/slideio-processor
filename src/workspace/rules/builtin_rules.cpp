@@ -36,6 +36,9 @@ const LoadTimeRegistration loadTimeRegistration;
 
 } // namespace
 
-void registerBuiltinRules() { registerOne("object.threshold_classes", &makeThresholdClassesFactory); }
+void registerBuiltinRules() {
+    registerOne("object.threshold_classes", &makeThresholdClassesFactory);
+    registerOne("object.score", &makeScoreFactory);
+}
 
 } // namespace slideio::processor::detail

@@ -128,6 +128,10 @@ Creation createRecorded(const Subject& subject, const OperationParameters& bag) 
 // Gives @p bag a value for a key of an object rule whose parser checks its values against each
 // other, so that they are accepted together. False for any other key.
 bool setRulePlaceholder(OperationParameters& bag, const std::string& rule, const std::string& key) {
+    if (rule == "object.score" && key == "bins") {
+        bag.setInt("bins", 2);
+        return true;
+    }
     if (rule != "object.threshold_classes") {
         return false;
     }

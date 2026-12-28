@@ -3456,3 +3456,62 @@ lacks as workspace-local labels, which the stage's `labelsRegistered` counts.
 `missing` names is annotated like any other, and counts as annotated.
 
 **Correctness reference:** analytic, the bin rule above.
+
+### `object.score`
+
+Scores each region of a layer from the classes a stage asserted on the cells it holds.
+**Requirements:** UR-CLS-2, UR-STG-14.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `cells` | string | required | the layer of the cells |
+| `classes` | string | required | the stage that asserted the cells' classes |
+| `classMeasurement` | string | `"class"` | the asserted measurement that holds a cell's bin index |
+| `bins` | integer | required | how many bins the classifier produces, 2 or 4 |
+| `positiveFrom` | integer | `1` | the lowest bin that counts as positive, at least 1 and below `bins` |
+| `prefix` | string | required | the start of the measurement names, `<prefix>.<figure>` |
+| `minimumCells` | integer | `1` | a region with fewer classified cells gets the cell counts only |
+
+**The cells of a region** are the objects of `cells` whose anchor the region's outline
+holds (`SpatialPredicate::AnchorInside`), so a cell in a hole is not counted, and a cell
+in a region nested in another is counted by both. Only cells and assertions of complete
+stages are read (`StageVisibility::CompletedOnly`). The filters of the stage's selection
+describe regions and do not carry over to the cells.
+
+**The class of a cell** is the value of `classMeasurement` that the stage `classes`
+asserted. A value v is in bin b when b <= v < b + 1. A cell without a value, or with one
+below 0 or at or above `bins`, is unclassified: it is reported and not scored.
+
+**Creating the rule** refuses, with an `InvalidArgumentError` naming the key: an empty
+`cells`, `classes`, `classMeasurement` or `prefix`; a `prefix` that ends with a dot; a
+`bins` other than 2 or 4; a `positiveFrom` outside [1, `bins`); and a `minimumCells` that
+is negative or above 2147483647. **`validate`** refuses a `cells` that the stage does not
+name with `readsLayer`, that the workspace does not have, or that is the layer the stage
+selects; a `classes` that the stage does not name with `dependsOn` or the workspace does
+not have; and, when the stage `classes` runs `object.threshold_classes`, a `bins` other
+than the number of its cut-offs plus one, with both numbers. The bins of a stage that
+runs another rule are not checked. The two declarations put the cell layer and the
+classifier on staleness edges, so the scores go stale with either.
+
+**`prepare`** resolves the layer and the stage, and registers no label.
+
+**`apply`** checks the cancellation token, counts the region's cells per bin and has
+`ScoreSummary::fromCounts` (`07-reporting.md` 7.7a) compute the figures, as
+`scoreSummary` does for any selection of cells. It asserts on the region, all
+`Dimensionless`:
+
+| Measurement | Asserted |
+|---|---|
+| `<prefix>.cells` | always; the classified cells |
+| `<prefix>.unclassified` | always |
+| `<prefix>.positive` | with at least `minimumCells` classified cells |
+| `<prefix>.positivity` | as `positive`, when there is a classified cell |
+| `<prefix>.h_score` | as `positivity`, with four bins |
+| `<prefix>.allred` | as `positivity`, with four bins |
+
+A region with fewer than `minimumCells` classified cells counts as skipped, any other as
+annotated.
+
+**Correctness reference:** Allred, Harvey, Berardo and Clark 1998 for the Allred score and
+McCarty et al. 1985 for the H-score; the intensity score from binned cells is this
+library's definition (`docs/algorithms/scoring.md`).

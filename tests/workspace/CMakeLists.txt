@@ -23,6 +23,7 @@ add_executable(slideio_processor_workspace_tests
     test_expand_cells_stage.cpp
     test_import_stage.cpp
     test_object_stage.cpp
+    test_object_score.cpp
     test_measure_stage.cpp
     test_workspace.cpp
     test_workspace_pixel_size.cpp

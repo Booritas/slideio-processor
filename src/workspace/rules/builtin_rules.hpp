@@ -14,5 +14,7 @@ void registerBuiltinRules();
 
 // object.threshold_classes (threshold_classes.cpp).
 ObjectRuleFactoryPtr makeThresholdClassesFactory();
+// object.score (score.cpp).
+ObjectRuleFactoryPtr makeScoreFactory();
 
 } // namespace slideio::processor::detail
