@@ -20,8 +20,8 @@ class Workspace;
 
 namespace slideio::processor::detail {
 
-// The store's vocabulary. add() registers what find() does not resolve, as the import of a
-// label mask does, and counts it.
+// The store's vocabulary. add() registers what find() does not resolve as a workspace-local
+// label, and counts it.
 class StoreLabelResolver : public LabelResolver {
 public:
     explicit StoreLabelResolver(Store& store) : store_(store) {}

@@ -1,13 +1,14 @@
 // Requirements: UR-ALG-9
 //
-// The oracle of the parameter declarations: a built-in operation declares exactly the
-// keys its parser reads, with the parser's own defaults. The parser is observed through
+// The oracle of the parameter declarations: a built-in operation or object rule declares
+// exactly the keys its parser reads, with the parser's own defaults. The parser is observed through
 // the recording seam on detail::BagReader.
 //
 // A key the parser reads only after BagReader::contains() finds it counts as read. Its
 // default is not checked: the getter's fallback is never used, so it says nothing.
 #include <slideio/processor/algorithm/registry.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
@@ -34,26 +35,66 @@ namespace ts = slideio::processor::testing_support;
 
 namespace {
 
-// What the oracle checks: an operation's declarations and its parser.
+std::string parametersJson(const Operation& operation) {
+    const OperationParameters& parameters = operation.parameters();
+    const int32_t length = parameters.toJson(nullptr, 0);
+    std::string text(static_cast<size_t>(length) + 1, '\0');
+    parameters.toJson(text.data(), length + 1);
+    text.pop_back();
+    return text;
+}
+
+// What the oracle checks: the declarations of an operation or an object rule, and its parser.
 struct Subject {
     std::string name;
     std::string description;
     std::vector<ParameterDescriptor> parameters;
-    std::function<OperationPtr(const OperationParameters&)> create;
+    // Creates it and returns its parameters as JSON; empty for a rule, which reports none.
+    std::function<std::string(const OperationParameters&)> create;
 };
+
+// The description of an operation or an object rule; OperationCatalog::description() takes operations only.
+std::string describedText(const std::string& name) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const int32_t length = catalog.describe(name.c_str(), nullptr, 0);
+    std::string json(static_cast<size_t>(length) + 1, '\0');
+    catalog.describe(name.c_str(), json.data(), length + 1);
+    rapidjson::Document document;
+    document.Parse(json.c_str());
+    return document["description"].GetString();
+}
 
 Subject builtinSubject(const std::string& name) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     Subject subject;
     subject.name = name;
-    subject.description = catalog.description(name.c_str());
-    for (int32_t i = 0; i < catalog.parameterCount(name.c_str()); ++i) {
-        subject.parameters.push_back(catalog.parameterAt(name.c_str(), i));
+    subject.description = describedText(name);
+    catalog.forEachParameter(
+        name.c_str(),
+        [](const ParameterDescriptor& parameter, void* parameters) {
+            static_cast<std::vector<ParameterDescriptor>*>(parameters)->push_back(parameter);
+        },
+        &subject.parameters);
+    if (catalog.isRule(name.c_str())) {
+        subject.create = [name](const OperationParameters& bag) {
+            OperationCatalog::instance().createRule(name.c_str(), bag);
+            return std::string();
+        };
+    } else {
+        subject.create = [name](const OperationParameters& bag) {
+            return parametersJson(*OperationCatalog::instance().create(name.c_str(), bag));
+        };
     }
-    subject.create = [name](const OperationParameters& bag) {
-        return OperationCatalog::instance().create(name.c_str(), bag);
-    };
     return subject;
+}
+
+// The built-in operations, then the built-in object rules.
+std::vector<std::string> builtinAndRuleNames() {
+    std::vector<std::string> names = ts::builtinNames();
+    for (const std::string& name : ts::builtinRuleNames()) {
+        names.push_back(name);
+    }
+    return names;
 }
 
 // Records the reads of this thread into a sink for the life of the object.
@@ -67,7 +108,8 @@ public:
 
 struct Creation {
     std::vector<detail::BagRead> reads;
-    OperationPtr operation; // null when the parser refused the bag
+    bool created = false; // false when the parser refused the bag
+    std::string parameters; // what Subject::create returned
     std::string refusal;
 };
 
@@ -75,7 +117,8 @@ Creation createRecorded(const Subject& subject, const OperationParameters& bag) 
     Creation creation;
     const Recording recording(creation.reads);
     try {
-        creation.operation = subject.create(bag);
+        creation.parameters = subject.create(bag);
+        creation.created = true;
     } catch (const InvalidArgumentError& e) {
         creation.refusal = e.what();
     }
@@ -181,15 +224,6 @@ bool equalJson(const std::string& a, const std::string& b) {
     return !left.HasParseError() && !right.HasParseError() && left == right;
 }
 
-std::string parametersJson(const Operation& operation) {
-    const OperationParameters& parameters = operation.parameters();
-    const int32_t length = parameters.toJson(nullptr, 0);
-    std::string text(static_cast<size_t>(length) + 1, '\0');
-    parameters.toJson(text.data(), length + 1);
-    text.pop_back();
-    return text;
-}
-
 // Whether the parser, in @p creation, passed the key to a getter, not only to contains().
 bool readByGetter(const Creation& creation, const std::string& key) {
     return std::any_of(creation.reads.begin(), creation.reads.end(), [&key](const detail::BagRead& read) {
@@ -252,7 +286,7 @@ std::string defaultMismatch(const Subject& subject, const ParameterDescriptor& p
                    ? key + " declares no default, the parser falls back to " + fallbackJson
                    : std::string();
     }
-    if (!parameter.hasDefault() || fromDefaults.operation == nullptr) {
+    if (!parameter.hasDefault() || !fromDefaults.created) {
         return std::string();
     }
     // The parser reads this key without a fallback and takes the default from elsewhere:
@@ -260,10 +294,10 @@ std::string defaultMismatch(const Subject& subject, const ParameterDescriptor& p
     OperationParameters bag = requiredOnly(subject);
     setDefault(bag, parameter);
     const Creation given = createRecorded(subject, bag);
-    if (given.operation == nullptr) {
+    if (!given.created) {
         return key + " declares " + parameter.defaultJson() + ", which the parser refuses";
     }
-    return equalJson(parametersJson(*given.operation), parametersJson(*fromDefaults.operation))
+    return equalJson(given.parameters, fromDefaults.parameters)
                ? std::string()
                : key + " declares " + parameter.defaultJson() + ", which makes another operation than leaving it out";
 }
@@ -313,7 +347,7 @@ std::string disagreement(const Subject& subject) {
     if (!defaults.empty()) {
         problems.push_back("defaults differ: " + joined(defaults, ", "));
     }
-    if (fromDefaults.operation == nullptr) {
+    if (!fromDefaults.created) {
         problems.push_back("refused with its defaults: " + fromDefaults.refusal);
     }
     if (subject.description.empty()) {
@@ -344,10 +378,26 @@ TEST(DeclarationsOracle, EveryBuiltinDeclaresWhatItReads) {
                                << joined(lines, "\n");
 }
 
+// The rules register when the engine library is loaded, which linking it already did.
+TEST(DeclarationsOracle, EveryBuiltinRuleDeclaresWhatItReads) {
+    const std::vector<std::string> names = ts::builtinRuleNames();
+    ASSERT_FALSE(names.empty());
+    std::vector<std::string> lines;
+    for (const std::string& name : names) {
+        const std::string line = disagreement(builtinSubject(name));
+        if (!line.empty()) {
+            lines.push_back(line);
+        }
+    }
+    EXPECT_TRUE(lines.empty()) << lines.size() << " of " << names.size()
+                               << " built-in object rules differ from their declarations:\n"
+                               << joined(lines, "\n");
+}
+
 TEST(DeclarationsOracle, RequiredKeysAreRefusedWhenAbsent) {
     registerBuiltinOperations();
     int32_t checked = 0;
-    for (const std::string& name : ts::builtinNames()) {
+    for (const std::string& name : builtinAndRuleNames()) {
         const Subject subject = builtinSubject(name);
         for (const ParameterDescriptor& parameter : subject.parameters) {
             if (!parameter.isRequired()) {
@@ -355,7 +405,7 @@ TEST(DeclarationsOracle, RequiredKeysAreRefusedWhenAbsent) {
             }
             ++checked;
             const Creation without = createRecorded(subject, requiredOnly(subject, parameter.name()));
-            EXPECT_EQ(without.operation, nullptr) << name << " accepts a bag without " << parameter.name();
+            EXPECT_FALSE(without.created) << name << " accepts a bag without " << parameter.name();
             EXPECT_NE(without.refusal.find(parameter.name()), std::string::npos)
                 << name << " without " << parameter.name() << ": " << without.refusal;
         }
@@ -367,7 +417,7 @@ TEST(DeclarationsOracle, RequiredKeysAreRefusedWhenAbsent) {
 TEST(DeclarationsOracle, FilledDefaultsAreAccepted) {
     registerBuiltinOperations();
     int32_t checked = 0;
-    for (const std::string& name : ts::builtinNames()) {
+    for (const std::string& name : builtinAndRuleNames()) {
         const Subject subject = builtinSubject(name);
         ++checked;
         OperationParameters bag = requiredOnly(subject);
@@ -377,7 +427,7 @@ TEST(DeclarationsOracle, FilledDefaultsAreAccepted) {
             }
         }
         const Creation filled = createRecorded(subject, bag);
-        EXPECT_NE(filled.operation, nullptr) << name << " refuses its declared defaults: " << filled.refusal;
+        EXPECT_TRUE(filled.created) << name << " refuses its declared defaults: " << filled.refusal;
     }
     EXPECT_GT(checked, 0) << "no built-in declares a parameter";
 }
@@ -399,7 +449,7 @@ TEST(DeclarationsOracle, OracleUnionsKeysOverEnumValues) {
             bag.getDouble("limit", 0.0);
         }
         bag.finish();
-        return operation;
+        return parametersJson(*operation);
     };
     subject.parameters = {ParameterDescriptor::enumeration("mode", kSpellings, 2).defaultText("Plain")};
     EXPECT_EQ(disagreement(subject), "test.conditional: declared 1, read 3; "

@@ -28,4 +28,17 @@ inline std::vector<std::string> builtinNames() {
     return names;
 }
 
+/// The names of the registered built-in object rules, in catalog order; a test's
+/// own rule is named `object.test.*`.
+inline std::vector<std::string> builtinRuleNames() {
+    std::vector<std::string> names;
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    for (int32_t i = 0; i < catalog.ruleCount(); ++i) {
+        if (std::strncmp(catalog.ruleNameAt(i), "object.test.", 12) != 0) {
+            names.emplace_back(catalog.ruleNameAt(i));
+        }
+    }
+    return names;
+}
+
 } // namespace slideio::processor::testing_support

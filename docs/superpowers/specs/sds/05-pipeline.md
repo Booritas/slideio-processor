@@ -857,7 +857,7 @@ class LabelResolver {
 public:
     virtual ~LabelResolver();
     virtual LabelId find(const char* name) const = 0;      // invalid when absent
-    virtual LabelId add(const char* name) = 0;             // registers a workspace-local label
+    virtual LabelId add(const char* name) = 0;             // registers a workspace-local label if absent
     virtual const char* nameOf(LabelId label) const = 0;
 };
 

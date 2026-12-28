@@ -9,7 +9,6 @@
 #include <slideio/processor/storage/vocabulary_registry.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
-#include <storage/detail/vocabulary_import.hpp>
 
 #include <cstring>
 
@@ -22,9 +21,11 @@ LabelId StoreLabelResolver::find(const char* name) const {
 }
 
 LabelId StoreLabelResolver::add(const char* name) {
-    bool isNew = false;
-    const LabelId label = registerImportedLabel(store_, "StageRunner::run", name, isNew);
-    if (isNew) ++registered_;
+    LabelId label = find(name);
+    if (!label.isValid()) {
+        label = store_.vocabulary().addLocal(name);
+        ++registered_;
+    }
     return label;
 }
 

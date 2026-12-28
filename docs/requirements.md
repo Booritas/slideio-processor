@@ -1253,6 +1253,17 @@ or be able to corrupt what it writes.
   truncated position receives a documented error naming its position and the
   oldest retained sequence.
 
+## 9b. Classification and scoring
+
+- **UR-CLS-1 (Must)** — The library shall **classify the objects of a layer by a
+  measurement**: ascending cut-offs and one class per bin, asserting the class as
+  a label and the bin index as a measurement, reading the producer's value or the
+  value a named stage asserted, with a declared handling of objects that lack it.
+  *Acceptance:* nine objects of known values land in the bins the cut-offs say, a
+  value on a cut-off in the upper bin; a missing value is skipped and counted or
+  takes the named class; an undeclared source is refused before the run; a refused
+  run registers no label (`tests/workspace/test_object_stage.cpp`).
+
 ## 10. Multi-stage processing and workspaces
 
 Analysis proceeds as a sequence of named stages — for example background

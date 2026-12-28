@@ -3178,6 +3178,9 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
 stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty. Requirements 0.26 added UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 and with them `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, which makes it thirty-four.
 
+The object rules (6.11) are not among the thirty-four operations: the catalog keeps
+them apart, counts them with `ruleCount` and creates them with `createRule`.
+
 | Name | Section | Arity | Halo |
 |---|---|---|---|
 | `pixel.colour_convert` | 6.3 | Joint, uniform types | none |
@@ -3374,3 +3377,58 @@ no other module and no stored artifact. What closing it buys is the thing a
 catalog-shaped product most needs and most easily loses — a v1 whose contents
 are a decision with reasons, rather than whatever the interfaces happened to
 accumulate.
+
+## 6.11 Object rules — `workspace/rules/`
+
+An object rule computes over stored objects (`05-pipeline.md` 5.3a) and is run by an
+object stage (`04-workspace.md` 4.4). The built-in rules belong to `workspace`,
+because they work on objects and labels rather than pixels.
+`registerBuiltinRules()` (`workspace/rules/builtin_rules.hpp`, internal) registers
+them when the engine library is loaded, as 6.1 describes for the operations: per
+name, never replacing one, and dropping an exception. The rules read their
+parameters with `detail::BagReader`, so an unknown key, a missing required key and a
+value of the wrong type are refused by `createRule`, and the oracle of the
+declarations covers them (`tests/algorithm/test_declarations_oracle.cpp`, UR-ALG-9).
+
+### `object.threshold_classes`
+
+Bins a measurement by ascending cut-offs and asserts the bin's class.
+**Requirements:** UR-CLS-1, UR-STG-14.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `measurement` | string | required | the measurement read from each object |
+| `cutoffs` | array of double | required | the bin boundaries, strictly ascending, at least one |
+| `classes` | array of string | required | the label of each bin, `cutoffs` + 1 names |
+| `missing` | string | `"skip"` | what an object without the measurement gets: `"skip"` leaves it unannotated and counts it as skipped, the name of a class gives it that class |
+| `source` | string | `""` | empty: the value the object's producer wrote; a stage name: the value that stage asserted |
+
+**The bins.** With n cut-offs, bin 0 holds v < `cutoffs[0]`, bin k holds
+`cutoffs[k-1] <= v < cutoffs[k]`, and bin n holds v >= `cutoffs[n-1]`: a value on a
+cut-off is in the upper bin. One cut-off with two classes is a positive and negative
+call; three with four are the 0 to 3+ grades.
+
+**`source`.** The two values are never mixed. With `source` empty, a value another
+stage asserted is not seen. With `source` set, an object that stage asserted nothing
+about is missing the measurement even when its producer wrote one of the same name.
+The stage must be named with `dependsOn`, so that every value the rule reads lies on
+a staleness edge.
+
+**`validate`** refuses, with an `InvalidArgumentError` naming the key: an empty
+`measurement`; `cutoffs` that are empty, not finite or not strictly ascending; a
+`classes` count other than one more than the cut-offs, an empty class name, or a
+class named twice, ASCII case ignored as the vocabulary ignores it; a `missing` that
+is neither `"skip"` nor exactly one of the classes; and a `source` that the stage does
+not name with `dependsOn` or the workspace does not have. It registers nothing, so a
+refused run leaves the vocabulary as it was. Two names the vocabulary resolves to one
+label through an alias (`03-storage.md`) are not caught: both bins then assert that
+label, and `class` still tells them apart.
+
+**`prepare`** finds the label of each class and registers the ones the vocabulary
+lacks as workspace-local labels, which the stage's `labelsRegistered` counts.
+
+**`apply`** asserts the bin's label and the measurement `class`, the bin index,
+`Dimensionless`. A NaN is in no bin and counts as missing. An object given the class
+`missing` names is annotated like any other, and counts as annotated.
+
+**Correctness reference:** analytic, the bin rule above.

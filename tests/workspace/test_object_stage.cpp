@@ -1,6 +1,7 @@
-// Requirements: UR-STG-14, UR-EXE-10
+// Requirements: UR-STG-14, UR-EXE-10, UR-CLS-1
 // An object stage run by StageRunner: a catalogued rule visits the selected objects of a layer
 // and annotates them, under the transitions, counters and failure handling of a tile stage.
+// The ObjectStage tests use a rule of the tests' own, the ThresholdClasses tests the built-in one.
 #include "common/raw_sqlite.hpp"
 #include "common/temp_path.hpp"
 #include "workspace/support/score_rule.hpp"
@@ -12,6 +13,7 @@
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/event_journal.hpp>
@@ -28,9 +30,13 @@
 
 #include <gtest/gtest.h>
 
+#include <rapidjson/document.h>
+
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
+#include <map>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -44,14 +50,15 @@ namespace {
 
 constexpr const char* kLabel = "test-positive";  // not in the standard vocabulary
 
-// Nine 10 x 10 squares scored 0.1 to 0.9 from left to right.
-std::string scoredSquares() {
+// Nine 10 x 10 squares scored 0.1 to 0.9 from left to right; the one at index `unscored` has no score.
+std::string scoredSquares(int unscored = -1) {
     std::string out = R"({"type":"FeatureCollection","features":[)";
     for (int i = 0; i < 9; ++i) {
         const std::string x0 = std::to_string(10 + 50 * i), x1 = std::to_string(20 + 50 * i);
         out += (i == 0 ? "" : ",") + std::string(R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[)") +
                x0 + ",10],[" + x1 + ",10],[" + x1 + ",20],[" + x0 + ",20],[" + x0 +
-               R"(,10]]]},"properties":{"measurements.score":0.)" + std::to_string(i + 1) + "}}";
+               R"(,10]]]},"properties":{)" +
+               (i == unscored ? "" : R"("measurements.score":0.)" + std::to_string(i + 1)) + "}}";
     }
     return out + "]}";
 }
@@ -62,7 +69,9 @@ OperationParameters flagParameters(double threshold) {
 
 // A workspace whose layer `cells` the stage `import` has filled with the scored squares.
 struct Fixture {
-    explicit Fixture(const Configuration& configuration = Configuration::defaults()) : config(configuration) {
+    explicit Fixture(const Configuration& configuration = Configuration::defaults(),
+                     const std::string& squares = scoredSquares())
+        : config(configuration) {
         rule = testing_support::registerScoreFlagRule();
         fs::create_directories(dir.path());
         const fs::path slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600, 1);
@@ -70,7 +79,7 @@ struct Fixture {
             Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
         cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
         const std::string geojson = (dir.path() / "cells.geojson").u8string();
-        writeFile(fs::u8path(geojson), scoredSquares());
+        writeFile(fs::u8path(geojson), squares);
         StageDefinition def("import");
         def.writesLayer(cells).importsFile(ImportKind::GeoJson, geojson.c_str());
         producer = workspace->stages().declare(def);
@@ -129,16 +138,60 @@ Configuration batchesOf(int64_t size) {
     return ConfigurationBuilder(Configuration::defaults()).objectBatchSize(size).build();
 }
 
-// Runs the runner, expecting a StageError of the stage "flag" whose text holds `text`.
-void expectRefused(StageRunner& runner, const std::string& text) {
+// Runs the runner, expecting a StageError of the stage whose text holds `text`.
+void expectRefused(StageRunner& runner, const std::string& text, const char* stage = "flag") {
     try {
         runner.run();
         FAIL() << "no StageError";
     } catch (const StageError& e) {
-        EXPECT_STREQ(e.stageName(), "flag");
+        EXPECT_STREQ(e.stageName(), stage);
         EXPECT_NE(std::string(e.what()).find(text), std::string::npos) << e.what();
     }
 }
+
+constexpr const char* kThresholdClasses = "object.threshold_classes";
+
+OperationParameters classParameters(const std::vector<double>& cutoffs, const std::vector<const char*>& classes,
+                                    const char* measurement = "score") {
+    return OperationParameters()
+        .setString("measurement", measurement)
+        .setDoubleArray("cutoffs", cutoffs.data(), static_cast<int32_t>(cutoffs.size()))
+        .setStringArray("classes", classes.data(), static_cast<int32_t>(classes.size()));
+}
+
+// Three bins of three squares each.
+OperationParameters threeClasses() { return classParameters({0.35, 0.65}, {"low", "mid", "high"}); }
+
+// A stage `name` that runs object.threshold_classes over the whole layer.
+StageDefinition classStage(const Fixture& f, const char* name, const OperationParameters& parameters) {
+    StageDefinition def(name);
+    def.selectsObjects(ObjectQuery().layer(f.cells)).objectRule(kThresholdClasses, parameters);
+    return def;
+}
+
+// What a stage asserted, by the left edge of the object: "<label>:<class>", nothing for a skipped one.
+std::map<int64_t, std::string> classesOf(Fixture& f, StageId stage) {
+    std::map<int64_t, std::string> out;
+    const StorePtr store = f.workspace->store();
+    const AnnotationStore& notes = store->annotations();
+    const CursorPtr cursor = store->objects().query(ObjectQuery().layer(f.cells));
+    while (cursor->next()) {
+        const ObjectId id = cursor->current().id();
+        std::string text;
+        for (int32_t i = 0; i < notes.labelCount(id); ++i) {
+            if (notes.labelAssertedBy(id, i) == stage) text += store->vocabulary().name(notes.labelAt(id, i));
+        }
+        Measurement value;
+        if (notes.assertedMeasurement(id, "class", stage, value)) {
+            EXPECT_EQ(value.unit(), MeasurementUnit::Dimensionless);
+            text += ":" + std::to_string(static_cast<int>(value.value()));
+        }
+        if (!text.empty()) out[cursor->current().boundingBox().x] = text;
+    }
+    return out;
+}
+
+using Classes = std::map<int64_t, std::string>;
 
 using Report = std::tuple<std::string, double, int64_t, int64_t>;
 
@@ -364,4 +417,171 @@ TEST(ObjectStage, AnEmptySelectionCompletes) {
     EXPECT_EQ(runner.objectsAnnotated(), 0);
     EXPECT_EQ(runner.objectsSkipped(), 0);
     EXPECT_EQ(observer.reports, (std::vector<Report>{{"flag", 1.0, 0, 0}}));
+}
+
+TEST(ThresholdClasses, BinsAndAssertsLabelAndClass) {
+    Fixture f;
+    const StageId id = f.workspace->stages().declare(classStage(f, "classes", threeClasses()));
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+    EXPECT_EQ(classesOf(f, id), (Classes{{10, "low:0"},
+                                         {60, "low:0"},
+                                         {110, "low:0"},
+                                         {160, "mid:1"},
+                                         {210, "mid:1"},
+                                         {260, "mid:1"},
+                                         {310, "high:2"},
+                                         {360, "high:2"},
+                                         {410, "high:2"}}));
+    EXPECT_EQ(runner.objectsAnnotated(), 9);
+    EXPECT_EQ(runner.objectsSkipped(), 0);
+    EXPECT_EQ(runner.labelsRegistered(), 3);
+    for (const char* name : {"low", "mid", "high"}) {
+        LabelId label;
+        ASSERT_TRUE(f.vocabulary().find(name, label)) << name;
+        EXPECT_EQ(f.vocabulary().origin(label), LabelOrigin::WorkspaceLocal) << name;
+    }
+
+    StageRunner again(*f.workspace, id);
+    again.run();
+    EXPECT_EQ(again.labelsRegistered(), 0) << "the first run registered the classes";
+    EXPECT_EQ(classesOf(f, id).size(), 9u);
+}
+
+TEST(ThresholdClasses, ValueOnACutoffGoesUp) {
+    Fixture f;
+    const StageId id =
+        f.workspace->stages().declare(classStage(f, "classes", classParameters({0.4}, {"negative", "positive"})));
+    StageRunner(*f.workspace, id).run();
+    const Classes classes = classesOf(f, id);
+    ASSERT_EQ(classes.size(), 9u);
+    EXPECT_EQ(classes.at(110), "negative:0");  // 0.3
+    EXPECT_EQ(classes.at(160), "positive:1");  // 0.4
+}
+
+TEST(ThresholdClasses, MissingSkipsAndCounts) {
+    Fixture f(Configuration::defaults(), scoredSquares(4));
+    const StageId id = f.workspace->stages().declare(classStage(f, "classes", threeClasses()));
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+    const Classes classes = classesOf(f, id);
+    EXPECT_EQ(classes.size(), 8u);
+    EXPECT_EQ(classes.count(210), 0u) << "the unscored object was annotated";
+    EXPECT_EQ(runner.objectsAnnotated(), 8);
+    EXPECT_EQ(runner.objectsSkipped(), 1);
+}
+
+TEST(ThresholdClasses, MissingAssignsTheNamedClass) {
+    Fixture f(Configuration::defaults(), scoredSquares(4));
+    const StageId id =
+        f.workspace->stages().declare(classStage(f, "classes", threeClasses().setString("missing", "low")));
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+    const Classes classes = classesOf(f, id);
+    ASSERT_EQ(classes.size(), 9u);
+    EXPECT_EQ(classes.at(210), "low:0");
+    EXPECT_EQ(runner.objectsAnnotated(), 9);
+    EXPECT_EQ(runner.objectsSkipped(), 0);
+}
+
+TEST(ThresholdClasses, SourceReadsTheNamedStagesAssertion) {
+    Fixture f;
+    StageRegistry& stages = f.workspace->stages();
+    StageRunner(*f.workspace, stages.declare(classStage(f, "first", threeClasses()))).run();
+
+    // `first` asserted `class`, which no producer wrote.
+    const OperationParameters parameters =
+        classParameters({1.5}, {"negative", "positive"}, "class").setString("source", "first");
+    const StageId id = stages.declare(classStage(f, "second", parameters));
+    StageRunner refused(*f.workspace, id);
+    expectRefused(refused,
+                  "cannot run: object.threshold_classes: parameter 'source' names stage \"first\", which the stage "
+                  "does not declare with dependsOn",
+                  "second");
+
+    StageDefinition declared = classStage(f, "second", parameters);
+    declared.dependsOn("first");
+    ASSERT_EQ(stages.declare(declared), id);
+    StageRunner(*f.workspace, id).run();
+    const Classes classes = classesOf(f, id);
+    ASSERT_EQ(classes.size(), 9u);
+    EXPECT_EQ(classes.at(110), "negative:0");
+    EXPECT_EQ(classes.at(260), "negative:0");
+    EXPECT_EQ(classes.at(310), "positive:1");
+}
+
+TEST(ThresholdClasses, ProducerValueIsNotReadThroughSource) {
+    Fixture f;
+    StageRegistry& stages = f.workspace->stages();
+    StageRunner(*f.workspace, stages.declare(classStage(f, "first", threeClasses()))).run();
+    // Every object has the producer's `score`; `first` asserted none.
+    StageDefinition def = classStage(f, "second", threeClasses().setString("source", "first"));
+    def.dependsOn("first");
+    const StageId id = stages.declare(def);
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+    EXPECT_TRUE(classesOf(f, id).empty());
+    EXPECT_EQ(runner.objectsAnnotated(), 0);
+    EXPECT_EQ(runner.objectsSkipped(), 9);
+}
+
+TEST(ThresholdClasses, ValidateRefusals) {
+    Fixture f;
+    // The gate gives its "cannot run: <text>" to an InvalidArgumentError only.
+    const auto refused = [&f](const OperationParameters& parameters, const std::string& problem) {
+        SCOPED_TRACE(problem);
+        const StageId id = f.workspace->stages().declare(classStage(f, "classes", parameters));
+        StageRunner runner(*f.workspace, id);
+        expectRefused(runner, "cannot run: object.threshold_classes: parameter " + problem, "classes");
+        EXPECT_EQ(f.status(id), StageStatus::Pending);
+    };
+    refused(classParameters({0.65, 0.35}, {"low", "mid", "high"}), "'cutoffs' must be finite and strictly ascending");
+    refused(classParameters({0.35, 0.35}, {"low", "mid", "high"}), "'cutoffs' must be finite and strictly ascending");
+    refused(classParameters({}, {"low"}), "'cutoffs' must hold at least one value");
+    refused(classParameters({0.5}, {"low", "mid", "high"}), "'classes' must name one class more than there are cutoffs");
+    refused(classParameters({0.35, 0.65}, {"low", "mid", "low"}), "'classes' must not name a class twice");
+    // The vocabulary folds case, so these two would be one label.
+    refused(classParameters({0.35, 0.65}, {"low", "mid", "Low"}), "'classes' must not name a class twice");
+    refused(classParameters({0.5}, {"low", ""}), "'classes' must not hold an empty name");
+    refused(classParameters({0.5}, {"low", "high"}, ""), "'measurement' must not be empty");
+    refused(threeClasses().setString("missing", "none"), "'missing' must be \"skip\" or one of the classes");
+
+    // A bag holds no NaN, so such a cut-off never reaches the rule.
+    try {
+        classParameters({std::numeric_limits<double>::quiet_NaN()}, {"low", "high"});
+        FAIL() << "a NaN cut-off was accepted";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("'cutoffs'"), std::string::npos) << e.what();
+    }
+}
+
+TEST(ThresholdClasses, RefusedRunRegistersNoLabel) {
+    Fixture f;
+    const int32_t labels = f.vocabulary().count();
+    const StageId id =
+        f.workspace->stages().declare(classStage(f, "classes", threeClasses().setString("missing", "none")));
+    StageRunner runner(*f.workspace, id);
+    expectRefused(runner, "'missing'", "classes");
+    EXPECT_EQ(f.vocabulary().count(), labels);
+}
+
+TEST(ThresholdClasses, DescribedInTheCatalog) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    ASSERT_TRUE(catalog.isRule(kThresholdClasses));
+    const int32_t length = catalog.describe(kThresholdClasses, nullptr, 0);
+    std::string json(static_cast<size_t>(length) + 1, '\0');
+    ASSERT_EQ(catalog.describe(kThresholdClasses, json.data(), length + 1), length);
+    json.pop_back();
+    rapidjson::Document document;
+    document.Parse(json.c_str(), json.size());
+    ASSERT_FALSE(document.HasParseError()) << json;
+    EXPECT_STREQ(document["kind"].GetString(), "objectRule");
+    const rapidjson::Value& properties = document["parameters"]["properties"];
+    EXPECT_EQ(properties.MemberCount(), 5u) << json;
+    for (const char* name : {"measurement", "cutoffs", "classes", "missing", "source"}) {
+        EXPECT_TRUE(properties.HasMember(name)) << name;
+    }
+    ASSERT_TRUE(properties.HasMember("classes"));
+    EXPECT_STREQ(properties["classes"]["type"].GetString(), "array");
+    EXPECT_STREQ(properties["classes"]["items"]["type"].GetString(), "string");
 }

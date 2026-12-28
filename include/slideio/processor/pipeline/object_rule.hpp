@@ -48,9 +48,9 @@ public:
      */
     virtual LabelId find(const char* name) const = 0;
     /**
-     * @brief Registers a workspace-local label.
+     * @brief Registers a workspace-local label, unless find() already resolves the name.
      * @param name The UTF-8 label name.
-     * @return The label.
+     * @return The new label, or the existing one.
      * @throws ProcessorError Implementation-defined.
      * @par Thread-safety
      * ThreadConfined.

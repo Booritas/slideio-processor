@@ -1811,8 +1811,9 @@ pass does not change what the cursor or the rule sees.
 given. `StageRuleContext` answers from the store and the registries: the objects,
 the asserted measurements, stages and layers by name, another stage's rule from its
 definition, and the workspace's pixel size, override included. `StoreLabelResolver`
-finds labels in the vocabulary, and `add` registers one as a label mask's import
-does (`detail::registerImportedLabel`), counting it in `labelsRegistered`.
+finds labels in the vocabulary, and `add` registers one it does not find as a
+workspace-local label (`VocabularyRegistry::addLocal`), counting it in
+`labelsRegistered`: the names are the caller's own classes, not an import's.
 `DefinitionView` is the stage's declaration, in which only a `dependsOn` counts as
 a dependency. A label a rule registered stays in the vocabulary when the run then
 fails or is cancelled, as an import's does.
