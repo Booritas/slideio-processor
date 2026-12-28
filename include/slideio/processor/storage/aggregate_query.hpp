@@ -345,9 +345,10 @@ public:
 
     /**
      * @brief Refuses a query that cannot be computed: no selection; a statistic over values
-     * without a measurement; an unknown statistic; a percentile outside 0 to 100;
-     * fewer than 2 or more than 1024 histogram edges, or edges not finite and
-     * strictly ascending; a selection with a limit; RegionsOf with a selection
+     * without a measurement; an unknown statistic; Statistic::Percentile without a
+     * percentile; a percentile outside 0 to 100; Statistic::Histogram without
+     * edges; fewer than 2 or more than 1024 histogram edges, or edges not finite
+     * and strictly ascending; a selection with a limit; RegionsOf with a selection
      * polygon or with a regions query naming another layer; a pixel size not finite
      * and positive. What needs the store is checked by aggregate().
      * @throws InvalidArgumentError With text starting "AggregateQuery: " and naming the field.

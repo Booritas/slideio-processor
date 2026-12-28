@@ -268,7 +268,13 @@ void AggregateQuery::validate() const {
             refuse("percentile must be a number from 0 to 100");
         }
     }
+    if ((i.statistics & bit(Statistic::Percentile)) != 0 && i.percentiles.empty()) {
+        refuse("statistic Percentile needs at least one percentile");
+    }
     if ((i.statistics & bit(Statistic::Histogram)) != 0) {
+        if (i.edges.empty()) {
+            refuse("statistic Histogram needs histogram edges");
+        }
         if (i.edges.size() < 2) {
             refuse("histogram needs at least 2 edges");
         }

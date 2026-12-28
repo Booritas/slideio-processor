@@ -134,12 +134,17 @@ TEST(AggregateQuery, RefusalsNameTheField) {
     }
     EXPECT_NO_THROW(valid().measurement("score").percentile(0).percentile(100).validate());
 
-    expectRefusal(withEdges({}), "histogram needs at least 2 edges");
+    expectRefusal(valid().measurement("score").statistic(Statistic::Percentile),
+                  "statistic Percentile needs at least one percentile");
+    EXPECT_NO_THROW(
+        valid().measurement("score").statistic(Statistic::Percentile).percentile(50).validate());
+
+    expectRefusal(withEdges({}), "statistic Histogram needs histogram edges");
     expectRefusal(withEdges({1.0}), "histogram needs at least 2 edges");
     expectRefusal(valid().measurement("score").statistic(Statistic::Histogram),
-                  "histogram needs at least 2 edges");
+                  "statistic Histogram needs histogram edges");
     expectRefusal(valid().measurement("score").histogram(nullptr, 3),
-                  "histogram needs at least 2 edges");
+                  "statistic Histogram needs histogram edges");
     expectRefusal(withEdges({1.0, 1.0}), "histogram edges must be strictly ascending");
     expectRefusal(withEdges({2.0, 1.0}), "histogram edges must be strictly ascending");
     expectRefusal(withEdges({0.0, kNaN}), "histogram edges must be finite");
