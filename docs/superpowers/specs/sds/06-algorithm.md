@@ -3488,14 +3488,18 @@ below 0 or at or above `bins`, is unclassified: it is reported and not scored.
 is negative or above 2147483647. **`validate`** refuses a `cells` that the stage does not
 name with `readsLayer`, that the workspace does not have, or that is the layer the stage
 selects; a `classes` that the stage does not name with `dependsOn` or the workspace does
-not have; and, when the stage `classes` runs `object.threshold_classes`, a `bins` other
-than the number of its cut-offs plus one, with both numbers. The bins of a stage that
-runs another rule are not checked. The two declarations put the cell layer and the
-classifier on staleness edges, so the scores go stale with either.
+not have; and, when the stage `classes` runs `object.threshold_classes`, a
+`classMeasurement` other than `class`, the one measurement that rule asserts, and a `bins`
+other than the number of its cut-offs plus one, with both numbers. Neither is checked for
+a stage that runs another rule. A classifier that ran over a different layer than `cells`
+is not refused: it leaves every cell unclassified, and the stage completes with zero
+`cells` on every region, which the counts reveal. The two declarations put the cell layer
+and the classifier on staleness edges, so the scores go stale with either.
 
 **`prepare`** resolves the layer and the stage, and registers no label.
 
-**`apply`** checks the cancellation token, counts the region's cells per bin and has
+**`apply`** checks the cancellation token, counts the region's cells per bin, checking the
+token again every 4096 cells, and has
 `ScoreSummary::fromCounts` (`07-reporting.md` 7.7a) compute the figures, as
 `scoreSummary` does for any selection of cells. It asserts on the region, all
 `Dimensionless`:

@@ -2,11 +2,14 @@
 // The built-in rule object.score run by StageRunner: the cells whose anchor a region holds are
 // counted by the class another stage asserted, and the scores are asserted on the region.
 #include "common/temp_path.hpp"
+#include "core/fake_object_source.hpp"
 #include "pipeline/test_support/test_rules.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
@@ -271,6 +274,45 @@ void expectRefused(Fixture& f, StageId id, const std::string& text) {
     }
 }
 
+// A context over cells in memory that cancels its own token when the rule views the cell
+// numbered `cancelAt`, so that the cancellation arrives inside a region.
+class CancellingContext : public RuleContext {
+public:
+    CancellingContext(ObjectSource& cells, const AnnotationStore& notes, int64_t cancelAt)
+        : cells_(cells), notes_(notes), cancelAt_(cancelAt), token_(source_.token()) {}
+    ObjectSource& objects() const override { return cells_; }
+    ObjectView view(const ObjectRecord& record) const override {
+        if (++viewed_ == cancelAt_) source_.cancel();
+        return ObjectView(record, notes_);
+    }
+    LabelResolver& labels() override { throw InvalidArgumentError("the rule uses no labels"); }
+    StageId stageNamed(const char*) const override { return StageId(1); }
+    LayerId layerNamed(const char*) const override { return LayerId(1); }
+    bool stageRule(StageId, const char*&, OperationParameters&) const override { return false; }
+    bool pixelSizeMicrometres(double&) const override { return false; }
+    const CancellationToken& cancellation() const override { return token_; }
+    int64_t viewed() const { return viewed_; }
+
+private:
+    ObjectSource& cells_;
+    const AnnotationStore& notes_;
+    int64_t cancelAt_;
+    mutable CancellationSource source_;
+    CancellationToken token_;
+    mutable int64_t viewed_ = 0;
+};
+
+class CountingSink : public AnnotationSink {
+public:
+    void assertLabel(ObjectId, LabelId) override { ++count_; }
+    void assertMeasurement(ObjectId, const char*, double, MeasurementUnit) override { ++count_; }
+    void flush() override {}
+    int64_t assertedCount() const override { return count_; }
+
+private:
+    int64_t count_ = 0;
+};
+
 }  // namespace
 
 TEST(ObjectScore, ScoresEveryRegionAgainstHandValues) {
@@ -367,6 +409,50 @@ TEST(ObjectScore, BinsMismatchIsRefusedAtTheGate) {
     expectRefused(f, id, "object.score: parameter 'bins' is 2 but stage \"classify\" produces 4 bins");
     EXPECT_EQ(f.workspace->stages().status(id), StageStatus::Pending);
     for (const Point64 region : {kR1, kR2, kR3, kR4, kR5}) EXPECT_TRUE(f.figures(id, region).empty());
+}
+
+TEST(ObjectScore, AClassMeasurementTheClassifierDoesNotAssertIsRefusedAtTheGate) {
+    Fixture f;
+    f.classify();
+    const StageId id = f.declare(f.score(scoreParameters().setString("classMeasurement", "grade")));
+    expectRefused(f, id,
+                  "object.score: parameter 'classMeasurement' is \"grade\" but stage \"classify\" asserts \"class\"");
+    EXPECT_EQ(f.workspace->stages().status(id), StageStatus::Pending);
+    for (const Point64 region : {kR1, kR2, kR3, kR4, kR5}) EXPECT_TRUE(f.figures(id, region).empty());
+}
+
+TEST(ObjectScore, ACancelledTokenStopsTheRun) {
+    Fixture f;
+    f.classify();
+    const StageId id = f.declare(f.score());
+    CancellationSource source;
+    source.cancel();
+    StageRunner runner(*f.workspace, id);
+    runner.cancellation(source.token());
+    try {
+        runner.run();
+        ADD_FAILURE() << "no CancelledError";
+    } catch (const CancelledError& e) {
+        EXPECT_STREQ(e.stageName(), "score");
+    }
+    EXPECT_EQ(f.workspace->stages().status(id), StageStatus::Pending);
+    for (const Point64 region : {kR1, kR2, kR3, kR4, kR5}) EXPECT_TRUE(f.figures(id, region).empty());
+}
+
+TEST(ObjectScore, CancellationInsideARegionStopsTheCount) {
+    Fixture f;
+    constexpr int64_t kCells = 10000;
+    FakeObjectSource cells(std::vector<ObjectRecord>(static_cast<size_t>(kCells), rec(1, 10, 10, 10)));
+    const StorePtr store = f.workspace->store();
+    CancellingContext context(cells, store->annotations(), 100);
+    const ObjectRulePtr rule = OperationCatalog::instance().createRule(kScore, scoreParameters());
+    rule->prepare(context, ObjectQuery());
+    const ObjectRecord region = rec(2, 0, 0, 200);
+    CountingSink sink;
+    EXPECT_THROW(rule->apply(context.view(region), sink), CancelledError);
+    EXPECT_GE(context.viewed(), 100);
+    EXPECT_LE(context.viewed(), 4097) << "the count went on after the cancellation";
+    EXPECT_EQ(sink.assertedCount(), 0);
 }
 
 TEST(ObjectScore, UndeclaredCellsOrClassesAreRefusedAtTheGate) {

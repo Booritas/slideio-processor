@@ -27,6 +27,7 @@ namespace {
 
 constexpr const char* kName = "object.score";
 constexpr int64_t kMaxBins = 4;
+constexpr int64_t kCellsPerCancellationCheck = 4096;  // as storage's aggregate
 
 struct Values {
     std::string cells;
@@ -81,7 +82,7 @@ public:
         }
         const StageId classes = context.stageNamed(values_.classes.c_str());
         if (!classes.isValid()) refuse("classes", classifier + "the workspace does not have");
-        checkBins(context, classes);
+        checkClassifier(context, classes);
     }
 
     void prepare(RuleContext& context, const ObjectQuery&) override {
@@ -112,12 +113,17 @@ public:
     }
 
 private:
-    // Refuses a `bins` other than what the stage produces, when it runs object.threshold_classes.
-    void checkBins(const RuleContext& context, StageId classes) const {
+    // Refuses a `classMeasurement` or `bins` other than what the stage asserts, when it runs
+    // object.threshold_classes.
+    void checkClassifier(const RuleContext& context, StageId classes) const {
         const char* rule = nullptr;
         OperationParameters parameters;
         if (!context.stageRule(classes, rule, parameters)) return;
         if (std::strcmp(rule, "object.threshold_classes") != 0) return;
+        if (values_.classMeasurement != "class") {
+            refuse("classMeasurement", "is \"" + values_.classMeasurement + "\" but stage \"" + values_.classes +
+                                           "\" asserts \"class\"");
+        }
         const int64_t produced = int64_t{parameters.getDoubleArray("cutoffs", nullptr, 0)} + 1;
         if (values_.bins != produced) {
             refuse("bins", "is " + std::to_string(values_.bins) + " but stage \"" + values_.classes +
@@ -135,7 +141,8 @@ private:
         std::array<int64_t, kMaxBins> perBin{};
         int64_t unclassified = 0;
         const CursorPtr cursor = context_->objects().query(query);
-        while (cursor->next()) {
+        for (int64_t cell = 1; cursor->next(); ++cell) {
+            if (cell % kCellsPerCancellationCheck == 0) context_->cancellation().throwIfCancelled();
             double value = 0.0;
             const bool found = context_->view(cursor->current())
                                    .assertedMeasurement(values_.classMeasurement.c_str(), classes_, value);
