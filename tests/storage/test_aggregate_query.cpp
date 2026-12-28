@@ -909,6 +909,24 @@ TEST_F(AggregateTest, AreaFractionUsesTheObjectsAreaMeasurement) {
     EXPECT_DOUBLE_EQ(single(query).areaFraction(), 0.01);
 }
 
+TEST_F(AggregateTest, AreaFractionIsNaNWhenNoObjectHasAnArea) {
+    addRegion(0, 0, 100);    // two objects, neither with an area
+    addRegion(200, 0, 100);  // two objects, one with an area
+    addRegion(400, 0, 100);  // no object
+    addNuclei({{210, 10}});
+    ObjectWriterPtr w = store().objects().writerForStage(seg);
+    for (const int64_t x : {10, 30, 230}) w->emit(recordAt(nuclei, x, 10, 5));
+    w->flush();
+    const AggregateResult result = aggregate(store(), nucleiByRegion());
+    ASSERT_EQ(result.groupCount(), 3);
+    EXPECT_EQ(result.groupAt(0).count(), 2);
+    EXPECT_TRUE(std::isnan(result.groupAt(0).areaFraction()));
+    EXPECT_EQ(result.groupAt(1).count(), 2);
+    EXPECT_DOUBLE_EQ(result.groupAt(1).areaFraction(), 0.0025);
+    EXPECT_EQ(result.groupAt(2).count(), 0);
+    EXPECT_EQ(result.groupAt(2).areaFraction(), 0.0);
+}
+
 TEST_F(AggregateTest, SelectionPolygonGivesTheAreaWithoutRegions) {
     // 200 x 50 pixels at 0.5 um: 2500 um2, holding the nine cells of 100 square pixels.
     const Point64 ring[] = {{0, 0}, {200, 0}, {200, 50}, {0, 50}};

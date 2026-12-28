@@ -2457,7 +2457,9 @@ region are not consulted, so an imported region needs none.
 - `areaSquareMicrometres = area × pixelSize²`, NaN without a pixel size.
 - `densityPerSquareMillimetre = count / (areaSquareMicrometres / 1e6)`.
 - `areaFraction = Σ object area / area`, which needs no pixel size. An object's area is
-  its producer's `area` measurement in square pixels; an object without one adds 0.
+  its producer's `area` measurement in square pixels; an object without one adds 0. The
+  fraction is NaN when the group has objects but none carries that measurement, and 0
+  when it has no objects.
 
 **Groups.** They are ordered by key: ascending label id, or the parent's `ObjectId`.
 Objects without a key form one group, last, whose `label()` and `object()` are

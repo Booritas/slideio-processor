@@ -593,7 +593,8 @@ public:
     double densityPerSquareMillimetre() const noexcept;
     /**
      * @brief Returns the share of the group's area the objects cover.
-     * @return The fraction; NaN when undefined.
+     * @return The fraction; NaN when the group has no area, or has objects but none with an
+     * area measurement; 0 for a group with an area and no objects.
      * @throws Nothing.
      * @par Requirements
      * UR-RES-22

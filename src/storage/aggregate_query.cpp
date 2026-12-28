@@ -142,7 +142,7 @@ public:
     }
 
     void clear() {
-        count_ = measured_ = below_ = above_ = 0;
+        count_ = measured_ = withArea_ = below_ = above_ = 0;
         sum_ = sumsq_ = areaSum_ = 0.0;
         min_ = max_ = kNaN;
         values_.clear();
@@ -150,7 +150,10 @@ public:
     }
 
     void addObject() { ++count_; }
-    void addArea(double area) { areaSum_ += area; }
+    void addArea(double area) {
+        ++withArea_;
+        areaSum_ += area;
+    }
     void addValue(double v) {
         if (std::isnan(v)) return;  // not measured
         min_ = measured_ == 0 ? v : std::min(min_, v);
@@ -194,7 +197,8 @@ public:
         out.above = above_;
         out.areaSquareMicrometres = areaPixels * pixelSize * pixelSize;
         out.density = static_cast<double>(count_) / (out.areaSquareMicrometres / 1e6);
-        out.areaFraction = areaSum_ / areaPixels;
+        // Objects without any area measurement cover an unknown share; no objects cover none.
+        out.areaFraction = count_ > 0 && withArea_ == 0 ? kNaN : areaSum_ / areaPixels;
     }
 
 private:
@@ -211,6 +215,7 @@ private:
     std::vector<double> edges_;
     int64_t count_ = 0;
     int64_t measured_ = 0;
+    int64_t withArea_ = 0;  // objects with an area measurement
     double sum_ = 0.0;
     double sumsq_ = 0.0;
     double min_ = kNaN;
