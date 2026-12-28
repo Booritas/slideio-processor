@@ -1,0 +1,76 @@
+// Requirements: UR-STG-14
+#pragma once
+
+// What StageRunner gives the rule of an object stage: the workspace as an ObjectRule may read
+// it, the vocabulary as its labels, and the stage's own declaration. Not installed.
+
+#include <slideio/processor/core/control.hpp>
+#include <slideio/processor/pipeline/object_rule.hpp>
+#include <slideio/processor/workspace/stage_definition.hpp>
+
+#include <cstdint>
+#include <deque>
+#include <string>
+
+namespace slideio::processor {
+class LayerRegistry;
+class Store;
+class Workspace;
+} // namespace slideio::processor
+
+namespace slideio::processor::detail {
+
+// The store's vocabulary. add() registers what find() does not resolve, as the import of a
+// label mask does, and counts it.
+class StoreLabelResolver : public LabelResolver {
+public:
+    explicit StoreLabelResolver(Store& store) : store_(store) {}
+    LabelId find(const char* name) const override;
+    LabelId add(const char* name) override;
+    const char* nameOf(LabelId label) const override;
+    int64_t registeredCount() const noexcept { return registered_; }
+
+private:
+    Store& store_;
+    int64_t registered_ = 0;
+};
+
+// Borrows everything it is given for its whole life.
+class StageRuleContext : public RuleContext {
+public:
+    StageRuleContext(Workspace& workspace, Store& store, const CancellationToken& cancel)
+        : workspace_(workspace), store_(store), cancel_(cancel), labels_(store) {}
+    ObjectSource& objects() const override;
+    ObjectView view(const ObjectRecord& record) const override;
+    StoreLabelResolver& labels() override { return labels_; }
+    StageId stageNamed(const char* name) const override;
+    LayerId layerNamed(const char* name) const override;
+    bool stageRule(StageId stage, const char*& name, OperationParameters& parameters) const override;
+    bool pixelSizeMicrometres(double& out) const override;
+    const CancellationToken& cancellation() const override { return cancel_; }
+
+private:
+    Workspace& workspace_;
+    Store& store_;
+    const CancellationToken& cancel_;
+    StoreLabelResolver labels_;
+    // The names stageRule() gave out: a redeclaration on another thread drops the registry's own.
+    mutable std::deque<std::string> ruleNames_;
+};
+
+// The declaration of an object stage. Borrows the definition and the registry.
+class DefinitionView : public StageDeclarationView {
+public:
+    DefinitionView(const StageDefinition& definition, const LayerRegistry& layers)
+        : definition_(definition), layers_(layers) {}
+    const char* stageName() const override { return definition_.name(); }
+    bool readsLayerNamed(const char* layer) const override;
+    bool dependsOnStage(const char* stage) const override;
+    LayerId selectionLayer() const override { return definition_.selection().layerValue(); }
+
+private:
+    const StageDefinition& definition_;
+    const LayerRegistry& layers_;
+};
+
+} // namespace slideio::processor::detail

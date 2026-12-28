@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-RES-9
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-STG-14, UR-EXE-10, UR-RES-9
 #include <slideio/processor/run/slide_run_result.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -25,6 +25,8 @@ public:
         int64_t objectsImported = 0;
         int64_t labelsRegistered = 0;
         int64_t featuresSkipped = 0;
+        int64_t objectsAnnotated = 0;
+        int64_t objectsSkipped = 0;
     };
     struct Export {
         std::string file;
@@ -111,6 +113,14 @@ int64_t SlideRunResult::stageFeaturesSkipped(int32_t index) const {
     return impl_->stages[checked(index, stageCount(), "stage")].featuresSkipped;
 }
 
+int64_t SlideRunResult::stageObjectsAnnotated(int32_t index) const {
+    return impl_->stages[checked(index, stageCount(), "stage")].objectsAnnotated;
+}
+
+int64_t SlideRunResult::stageObjectsSkipped(int32_t index) const {
+    return impl_->stages[checked(index, stageCount(), "stage")].objectsSkipped;
+}
+
 int32_t SlideRunResult::exportCount() const noexcept {
     return impl_ ? static_cast<int32_t>(impl_->exports.size()) : 0;
 }
@@ -126,11 +136,11 @@ int64_t SlideRunResult::exportBytes(int32_t index) const {
 void SlideRunResult::addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
                               int64_t droppedPixels, int64_t removedObjects, int64_t keptWholeObjects,
                               int64_t oversizeObjects, int64_t objectsImported, int64_t labelsRegistered,
-                              int64_t featuresSkipped) {
+                              int64_t featuresSkipped, int64_t objectsAnnotated, int64_t objectsSkipped) {
     if (!impl_) impl_ = std::make_unique<Impl>();
     impl_->stages.push_back(Impl::Stage{name, ran, objectsWritten, truncatedObjects, droppedPixels, removedObjects,
                                         keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered,
-                                        featuresSkipped});
+                                        featuresSkipped, objectsAnnotated, objectsSkipped});
 }
 
 void SlideRunResult::addExport(const char* file, int64_t bytes) {

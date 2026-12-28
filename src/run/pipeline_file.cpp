@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-RES-11
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-STG-14, UR-RES-11
 #include <slideio/processor/run/pipeline_file.hpp>
 #include "core/detail/diagnostics.hpp"
 
@@ -9,6 +9,7 @@
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
 
@@ -247,10 +248,11 @@ public:
         const std::string where = "a stage entry";
         const rapidjson::Value& object = objectEntry(entry, where);
         const rapidjson::Value& version = member(object, "stageRecordVersion", where);
-        if (!version.IsInt() || (version.GetInt() != 1 && version.GetInt() != 2)) {
-            fail(where + ": stageRecordVersion is not 1 or 2");
+        if (!version.IsInt() || version.GetInt() < 1 || version.GetInt() > 3) {
+            fail(where + ": stageRecordVersion is not 1, 2 or 3");
         }
         const bool isImport = version.GetInt() == 2;
+        const bool isObjectStage = version.GetInt() == 3;
         StageEntry stage;
         stage.name = stringMember(object, "stage", where);
         if (stage.name.empty()) {
@@ -266,23 +268,32 @@ public:
         if (isImport && !pipeline.IsNull()) {
             fail(named + " has a 'pipeline' that is not null beside its import");
         }
-        if (!isImport && !pipeline.IsObject()) {
+        if (isObjectStage && !pipeline.IsNull()) {
+            fail(named + " has a 'pipeline' that is not null beside its object rule");
+        }
+        if (!isImport && !isObjectStage && !pipeline.IsObject()) {
             fail(named + " has a 'pipeline' that is not an object");
         }
-        const rapidjson::Value* import = isImport ? &member(object, "import", named) : nullptr;
+        // What the stage does: its import, its object rule or its pipeline.
+        const char* const what = isImport ? "import" : isObjectStage ? "object rule" : "pipeline";
+        const rapidjson::Value& body = isImport        ? member(object, "import", named)
+                                       : isObjectStage ? member(object, "objectRule", named)
+                                                       : pipeline;
         try {
-            if (import != nullptr) {
-                detail::checkImportJson(compact(*import).c_str());
+            if (isImport) {
+                detail::checkImportJson(compact(body).c_str());
+            } else if (isObjectStage) {
+                StageDefinition unused("rule");
+                detail::objectRuleFromJson(compact(body).c_str(), unused);
             } else {
-                PipelineSpec::fromJson(compact(pipeline).c_str());
+                PipelineSpec::fromJson(compact(body).c_str());
             }
         } catch (const InvalidArgumentError& e) {
             ErrorContext context;
             const std::string causeText = detail::diagnosticText(e);
             context.cause = causeText.c_str();
             context.stageName = stage.name.c_str();
-            throw InvalidArgumentError(("PipelineFile: the " + std::string(isImport ? "import" : "pipeline") + " of " +
-                                        named + " does not parse")
+            throw InvalidArgumentError(("PipelineFile: the " + std::string(what) + " of " + named + " does not parse")
                                            .c_str(),
                                        context);
         }
@@ -339,6 +350,13 @@ public:
             for (const rapidjson::Value& v : list->GetArray()) {
                 requireLayer(entryMember(v, "readsLayersAsRaster", "layer"), "readsLayersAsRaster");
             }
+        }
+        if (isObjectStage) {
+            const rapidjson::Value& selection = member(object, "selectsObjects", named);
+            if (!selection.IsObject()) {
+                fail(named + " has a 'selectsObjects' that is not an object");
+            }
+            requireLayer(member(selection, "layer", named + "'s 'selectsObjects'"), "selectsObjects");
         }
         if (const rapidjson::Value* raster = optionalMember(object, "writesRaster")) {
             if (!raster->IsNull()) requireRaster(*raster, "writesRaster");

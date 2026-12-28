@@ -1,8 +1,9 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-6, UR-SEG-11, UR-SEG-14
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-STG-14, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-6, UR-SEG-11, UR-SEG-14
 #include "core/detail/diagnostics.hpp"
 
 #include <slideio/processor/workspace/stage_runner.hpp>
 
+#include <workspace/detail/rule_context.hpp>
 #include <workspace/detail/run_fault.hpp>
 #include <workspace/detail/run_slot.hpp>
 #include <workspace/detail/stage_record.hpp>
@@ -15,6 +16,7 @@
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/masks/scene_raster_source.hpp>
+#include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
@@ -227,7 +229,11 @@ public:
         // binding, null for a plain one. Declared before `sources`, which borrow them.
         std::vector<std::shared_ptr<ObjectSource>> filtered;
         std::vector<TileRasterSourcePtr> sources;  // the layer-backed first, then the stored; or a label mask
-        std::unique_ptr<Pipeline> pipeline;  // null for a GeoJSON import, which has none
+        std::unique_ptr<Pipeline> pipeline;  // null for a GeoJSON import and an object stage
+        // An object stage's; null for any other. The rule may keep what the context gave it, so
+        // it is declared after it and destroyed first.
+        std::unique_ptr<detail::StageRuleContext> context;
+        ObjectRulePtr rule;
     };
 
     // The last refusal (decision 6): the stage's Pipeline is built, bound to its written
@@ -239,6 +245,7 @@ public:
     // consult them.
     Prepared prepare() const {
         std::string cancelled = "\" was cancelled";  // an import's names its file, as execute()'s does
+        std::string failure = "\" cannot run: preparing its pipeline failed";
         try {
             Prepared prepared;
             prepared.definition.emplace(workspace.stages().definition(stage));
@@ -255,6 +262,12 @@ public:
                     checkImportFile(definition.importPath());
                     checkGeoJsonContent(*prepared.store, definition);
                 }
+                cancel.throwIfCancelled();  // one that arrived during the checks
+                return prepared;
+            }
+            if (definition.hasObjectRule()) {
+                failure = "\" cannot run: preparing its object rule failed";
+                prepareObjects(prepared);
                 cancel.throwIfCancelled();  // one that arrived during the checks
                 return prepared;
             }
@@ -304,9 +317,9 @@ public:
         } catch (const CancelledError& e) {
             // The GeoJSON file check has already named this stage and its file.
             if (name == e.stageName()) throw;
-            rethrowForStage("\" cannot run: preparing its pipeline failed", cancelled.c_str());
+            rethrowForStage(failure.c_str(), cancelled.c_str());
         } catch (...) {
-            rethrowForStage("\" cannot run: preparing its pipeline failed", cancelled.c_str());
+            rethrowForStage(failure.c_str(), cancelled.c_str());
         }
     }
 
@@ -324,6 +337,33 @@ public:
             pipeline.bindLayer(layers.name(definition.writtenLayerAt(i)), definition.writtenLayerAt(i));
         }
         return pipeline;
+    }
+
+    // Creates and validates an object stage's rule and what it reads the workspace through.
+    // Writes nothing: the rule registers its labels in runObjects(). What the rule or the
+    // catalog objects to is the refusal's own text, not its cause.
+    void prepareObjects(Prepared& prepared) const {
+        const StageDefinition& definition = *prepared.definition;
+        const std::string refusal = "stage \"" + name + "\" cannot run: ";
+        const LayerRegistry& layers = workspace.layers();
+        const ObjectQuery& selection = definition.selection();
+        const LayerId layer = selection.layerValue();
+        if (!layers.exists(layer) || layers.kind(layer) != LayerKind::Semantic) {  // declare() refused it too
+            throwStage(name, refusal + "its selection's layer is not a semantic layer");
+        }
+        try {
+            prepared.rule = OperationCatalog::instance().createRule(definition.objectRuleName(),
+                                                                    definition.objectRuleParameters());
+            if (selection.hasLabel() && !prepared.store->vocabulary().isRecognised(selection.labelValue())) {
+                throwStage(name, refusal + "its selection filters on label " +
+                                     std::to_string(selection.labelValue().value()) +
+                                     ", which this library's vocabulary does not know");
+            }
+            prepared.context = std::make_unique<detail::StageRuleContext>(workspace, *prepared.store, cancel);
+            prepared.rule->validate(*prepared.context, detail::DefinitionView(definition, layers));
+        } catch (const InvalidArgumentError& e) {
+            throwStage(name, refusal + causeOf(e));
+        }
     }
 
     // A label mask as its file describes it.
@@ -619,6 +659,8 @@ public:
         imported = 0;
         registered = 0;
         skipped = 0;
+        annotated = 0;
+        unannotated = 0;
     }
 
     // Decision 5, best effort: each step is tried whatever the one before did, and a step
@@ -703,6 +745,8 @@ public:
         put("objectsImported", imported);
         put("labelsRegistered", registered);
         put("featuresSkipped", skipped);
+        put("objectsAnnotated", annotated);
+        put("objectsSkipped", unannotated);
         writer.EndObject();
         return std::string(buffer.GetString(), buffer.GetSize());
     }
@@ -867,6 +911,39 @@ public:
         skipped = result.featuresSkipped();
     }
 
+    // The run of an object stage: its rule prepared once, then applied to each selected object
+    // on this thread. The stage's own annotations stay invisible until it is Complete, so the
+    // batches the writer commits on the way do not change what the cursor or the rule sees.
+    void runObjects(const Prepared& prepared) {
+        Store& store = *prepared.store;
+        detail::StageRuleContext& context = *prepared.context;
+        ObjectRule& rule = *prepared.rule;
+        const ObjectQuery selection =
+            ObjectQuery(prepared.definition->selection()).visibility(StageVisibility::CompletedOnly);
+        rule.prepare(context, selection);
+
+        const AnnotationWriterPtr notes = store.annotations().writerForStage(stage);
+        const int64_t batch = notes->batchSizeAnnotations();
+        const int64_t total = store.objects().count(selection);
+        const auto report = [&](int64_t visited) {
+            if (progress != nullptr) {
+                const double fraction =
+                    visited < total ? static_cast<double>(visited) / static_cast<double>(total) : 1.0;
+                progress->onProgress(name.c_str(), fraction, visited, total);
+            }
+            cancel.throwIfCancelled();
+        };
+        const CursorPtr cursor = store.objects().query(selection);
+        int64_t visited = 0;
+        while (cursor->next()) {
+            ++(rule.apply(context.view(cursor->current()), *notes) ? annotated : unannotated);
+            if (++visited % batch == 0 && visited < total) report(visited);
+        }
+        report(visited);
+        notes->flush();
+        registered = context.labels().registeredCount();
+    }
+
     // The run of a stage importing a label mask: its pipeline as any other's, then the labels
     // its values map to. The labels are resolved first, before the mask is traced; one Strict
     // refuses has already refused the run (prepareMaskImport()).
@@ -970,6 +1047,8 @@ public:
                 runMaskImport(prepared, rasterWriter);
             } else if (definition.hasImport()) {
                 runImport(prepared);
+            } else if (definition.hasObjectRule()) {
+                runObjects(prepared);
             } else {
                 runTiles(prepared, rasterWriter);
             }
@@ -1004,6 +1083,8 @@ public:
     int64_t imported = 0;
     int64_t registered = 0;
     int64_t skipped = 0;
+    int64_t annotated = 0;
+    int64_t unannotated = 0;
 };
 
 StageRunner::StageRunner(Workspace& workspace, StageId stage) : impl_(std::make_unique<Impl>(workspace, stage)) {}
@@ -1059,5 +1140,9 @@ int64_t StageRunner::objectsImported() const noexcept { return impl_->imported; 
 int64_t StageRunner::labelsRegistered() const noexcept { return impl_->registered; }
 
 int64_t StageRunner::featuresSkipped() const noexcept { return impl_->skipped; }
+
+int64_t StageRunner::objectsAnnotated() const noexcept { return impl_->annotated; }
+
+int64_t StageRunner::objectsSkipped() const noexcept { return impl_->unannotated; }
 
 } // namespace slideio::processor

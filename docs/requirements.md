@@ -1516,9 +1516,12 @@ will contain.
   `CancelledError`; a cancellation after the run starts leaves it `Cancelled`.
   The counters are integers under the keys `objectsWritten`, `edgesAsserted`,
   `derivedEdges`, `truncatedObjects`, `droppedPixels`, `removedObjects`,
-  `keptWholeObjects`, `oversizeObjects`, `objectsImported`, `labelsRegistered`
-  and `featuresSkipped`; the last three are 0 for a stage with a pipeline. A
-  stage completed before the import counters existed keeps the first eight.
+  `keptWholeObjects`, `oversizeObjects`, `objectsImported`, `labelsRegistered`,
+  `featuresSkipped`, `objectsAnnotated` and `objectsSkipped`; `objectsImported`
+  and `featuresSkipped` are 0 for a stage with a pipeline or an object rule,
+  `labelsRegistered` is 0 for a stage with a pipeline, `objectsAnnotated` and
+  `objectsSkipped` are 0 for a stage with a pipeline or an import. A stage
+  completed before the import counters existed keeps the first eight.
   `Cancelled` behaves as `Failed` for dependents and for re-running. Status,
   outcome and counters are part of the store format (version 3), and a writable
   open of an older store migrates it.

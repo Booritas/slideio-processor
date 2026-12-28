@@ -1132,7 +1132,8 @@ transaction, and a missing one fails the batch, which rolls back and drops its
 pending rows, with an `InvalidArgumentError` naming the object. A stage may only
 annotate layers it declared with `annotatesLayer` (`04-workspace.md` 4.2), checked by
 `StageRunner` before the run so the failure arrives before the work does — the
-same two-place treatment `writesLayer` already gets.
+same two-place treatment `writesLayer` already gets. An object stage's rule asserts through
+its stage's writer too, on the objects of the layer it selects (`04-workspace.md` 4.4).
 
 **Visibility follows the asserting stage, not the object's.** An annotation
 becomes queryable under the rules of 3.5: `StageVisibility::CompletedOnly` by

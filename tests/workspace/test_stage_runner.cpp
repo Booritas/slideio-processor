@@ -1198,7 +1198,8 @@ TEST(StageRunner, CompletionStoresTheCounters) {
         {"droppedPixels", runner.droppedPixels()},       {"removedObjects", runner.removedObjects()},
         {"keptWholeObjects", runner.keptWholeObjects()}, {"oversizeObjects", runner.oversizeObjects()},
         {"objectsImported", runner.objectsImported()},   {"labelsRegistered", runner.labelsRegistered()},
-        {"featuresSkipped", runner.featuresSkipped()}};
+        {"featuresSkipped", runner.featuresSkipped()},   {"objectsAnnotated", runner.objectsAnnotated()},
+        {"objectsSkipped", runner.objectsSkipped()}};
     std::vector<std::pair<std::string, int64_t>> stored;
     for (const auto& member : counters.GetObject()) {
         ASSERT_TRUE(member.value.IsInt64()) << member.name.GetString();
@@ -1209,6 +1210,9 @@ TEST(StageRunner, CompletionStoresTheCounters) {
     EXPECT_EQ(runner.objectsImported(), 0);
     EXPECT_EQ(runner.labelsRegistered(), 0);
     EXPECT_EQ(runner.featuresSkipped(), 0);
+    // Nor does it run a rule.
+    EXPECT_EQ(runner.objectsAnnotated(), 0);
+    EXPECT_EQ(runner.objectsSkipped(), 0);
 }
 
 // The cancellation comes after the pipeline finished and handed its objects to the store:

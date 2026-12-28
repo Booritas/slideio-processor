@@ -1213,6 +1213,8 @@ classDiagram
         +objectsImported() int64_t
         +labelsRegistered() int64_t
         +featuresSkipped() int64_t
+        +objectsAnnotated() int64_t
+        +objectsSkipped() int64_t
     }
 
     class StalenessGraph {
@@ -1280,6 +1282,7 @@ classDiagram
     StageRunner ..> TileMaskSource : makeLayerMaskSource, binds
     StageRunner ..> TileRasterSource : makeLayerRasterSource, or makeSceneRasterSource for a label mask, binds
     StageRunner ..> GeoJsonImporter : an import stage's GeoJSON file
+    StageRunner ..> ObjectRule : an object stage's, applied to each selected object
     StageRunner ..> RasterWriter : writerForStage, flush last, abandon on failure
     StageRunner ..> StageRegistry : markAffectedStale along the staleness graph on re-run, clearStale on success
     StageRunner ..> ObjectStore : discardStage on re-run and on failure
@@ -2939,6 +2942,8 @@ classDiagram
         +stageKeptWholeObjects(int32_t) int64_t
         +stageOversizeObjects(int32_t) int64_t
         +stageObjectsImported(int32_t) int64_t
+        +stageObjectsAnnotated(int32_t) int64_t
+        +stageObjectsSkipped(int32_t) int64_t
         +exportFile(int32_t) cstr
         +exportBytes(int32_t) int64_t
     }

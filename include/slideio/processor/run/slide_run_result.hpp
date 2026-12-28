@@ -212,11 +212,11 @@ public:
      */
     int64_t stageObjectsImported(int32_t index) const;
     /**
-     * @brief Returns the labels an import stage registered in the vocabulary
-     * (StageRunner::labelsRegistered()): always 0 under ImportPolicy::Strict, and a
-     * label an earlier run registered is not counted again.
+     * @brief Returns the labels an import stage or an object rule registered in the
+     * vocabulary (StageRunner::labelsRegistered()): always 0 for an import under
+     * ImportPolicy::Strict, and a label an earlier run registered is not counted again.
      * @param index Position in file order, from 0 to stageCount() - 1.
-     * @return The count; 0 for a stage that did not run or imports no file.
+     * @return The count; 0 for a stage that did not run or has a pipeline.
      * @throws InvalidArgumentError When index is out of range.
      * @par Thread-safety
      * Safe to call concurrently on a const result.
@@ -236,6 +236,30 @@ public:
      * UR-API-2, UR-STG-13
      */
     int64_t stageFeaturesSkipped(int32_t index) const;
+    /**
+     * @brief Returns the selected objects an object stage's rule annotated
+     * (StageRunner::objectsAnnotated()).
+     * @param index Position in file order, from 0 to stageCount() - 1.
+     * @return The count; 0 for a stage that did not run or runs no object rule.
+     * @throws InvalidArgumentError When index is out of range.
+     * @par Thread-safety
+     * Safe to call concurrently on a const result.
+     * @par Requirements
+     * UR-API-2, UR-STG-14, UR-EXE-10
+     */
+    int64_t stageObjectsAnnotated(int32_t index) const;
+    /**
+     * @brief Returns the selected objects an object stage's rule skipped
+     * (StageRunner::objectsSkipped()).
+     * @param index Position in file order, from 0 to stageCount() - 1.
+     * @return The count; 0 for a stage that did not run or runs no object rule.
+     * @throws InvalidArgumentError When index is out of range.
+     * @par Thread-safety
+     * Safe to call concurrently on a const result.
+     * @par Requirements
+     * UR-API-2, UR-STG-14, UR-EXE-10
+     */
+    int64_t stageObjectsSkipped(int32_t index) const;
 
     /**
      * @brief Returns the number of exports written: those of the pipeline file.
@@ -275,7 +299,8 @@ private:
     void addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
                   int64_t droppedPixels, int64_t removedObjects, int64_t keptWholeObjects,
                   int64_t oversizeObjects, int64_t objectsImported,
-                  int64_t labelsRegistered, int64_t featuresSkipped);
+                  int64_t labelsRegistered, int64_t featuresSkipped,
+                  int64_t objectsAnnotated, int64_t objectsSkipped);
     void addExport(const char* file, int64_t bytes);
     class Impl;
     std::unique_ptr<Impl> impl_;

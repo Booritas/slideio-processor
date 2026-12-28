@@ -1,9 +1,13 @@
-// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-RES-11
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-STG-14, UR-RES-11
 #include "workspace/support/test_slide.hpp"
+
+#include <workspace/detail/stage_record.hpp>
 
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/object_query.hpp>
+#include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/run/run.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
@@ -193,13 +197,88 @@ TEST(PipelineFile, RoundTripsAnImportStageRecord) {
               std::string::npos);
 }
 
-TEST(PipelineFile, RefusesRecordVersionThree) {
-    std::string stage = importRecord(kMaskImport);
-    const std::string two = "\"stageRecordVersion\":2";
-    stage.replace(stage.find(two), two.size(), "\"stageRecordVersion\":3");
+// An object stage's record (stageRecordVersion 3) over the layer "cells", as the stage registry
+// writes it; `selection` and `rule` are the JSON values of its "selectsObjects" and "objectRule".
+static std::string objectRecord(const std::string& selection, const std::string& rule) {
+    return "{\"stageRecordVersion\":3,\"stage\":\"classify\",\"readsLayers\":[],\"writesLayers\":[],"
+           "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+           "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,\"selectsObjects\":" + selection +
+           ",\"objectRule\":" + rule + "}";
+}
+
+static const char* const kSelection = "{\"layer\":\"cells\"}";
+static const char* const kRule = "{\"name\":\"object.test.flag\",\"parameters\":{\"label\":\"positive\"}}";
+
+TEST(PipelineFile, ObjectStageRoundTrips) {
+    const std::string cells = "{\"name\":\"cells\"}";
+    const std::string stage = objectRecord(kSelection, kRule);
+    const PipelineFile f = PipelineFile::fromJson(file(cells, "", stage, "").c_str());
+    ASSERT_EQ(f.stageCount(), 1);
+    EXPECT_STREQ(f.stageName(0), "classify");
+    const std::string text = jsonOf(f);
+    EXPECT_NE(text.find(stage), std::string::npos) << text;
+    EXPECT_TRUE(PipelineFile::fromJson(text.c_str()).equals(f));
+
+    // A file taken from a workspace holds the record the registry stored, and it reads back.
+    TempDirectory dir;
+    std::filesystem::create_directories(dir.path());
+    const std::filesystem::path slide = writeTestSlide(dir.path() / "slide.tif", 300, 200);
+    WorkspacePtr ws = Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0,
+                                        Configuration::defaults());
+    const LayerId layer = ws->layerLifecycle().declareSemantic("cells", ws->layers().pixelLayer());
+    StageDefinition classify("classify");
+    classify.selectsObjects(ObjectQuery().layer(layer))
+        .objectRule("object.test.flag", OperationParameters().setString("label", "positive"));
+    const StageId declared = ws->stages().declare(classify);
+    const PipelineFile taken = PipelineFile::fromWorkspace(*ws);
+    ASSERT_EQ(taken.stageCount(), 1);
+    EXPECT_STREQ(taken.stageRecord(0), ws->stages().configuration(declared));
+    const PipelineFile again = PipelineFile::fromJson(jsonOf(taken).c_str());
+    EXPECT_TRUE(again.equals(taken));
+
+    const StageDefinition read = detail::stageFromRecord(again.stageRecord(0), *ws->store());
+    ASSERT_TRUE(read.hasObjectRule());
+    EXPECT_EQ(read.selection().layerValue(), layer);
+    EXPECT_STREQ(read.objectRuleName(), "object.test.flag");
+    EXPECT_STREQ(read.objectRuleParameters().getString("label", ""), "positive");
+    ws->close();
+}
+
+TEST(PipelineFile, ObjectStageWithAPipelineIsRefused) {
+    std::string stage = objectRecord(kSelection, kRule);
+    stage.replace(stage.find("\"pipeline\":null"), 15, "\"pipeline\":{}");
     const std::string message =
         refusal([&] { PipelineFile::fromJson(file("{\"name\":\"cells\"}", "", stage, "").c_str()); });
-    EXPECT_NE(message.find("stageRecordVersion is not 1 or 2"), std::string::npos) << message;
+    EXPECT_NE(message.find("stage 'classify' has a 'pipeline' that is not null beside its object rule"),
+              std::string::npos)
+        << message;
+}
+
+TEST(PipelineFile, MalformedObjectStageIsRefused) {
+    const auto messageOf = [](const std::string& stage) {
+        return refusal([&] { PipelineFile::fromJson(file("{\"name\":\"cells\"}", "", stage, "").c_str()); });
+    };
+    for (const std::string& rule : {std::string("null"), std::string("{\"parameters\":{}}"),
+                                    std::string("{\"name\":\"\",\"parameters\":{}}"),
+                                    std::string("{\"name\":\"object.test.flag\"}")}) {
+        const std::string message = messageOf(objectRecord(kSelection, rule));
+        EXPECT_NE(message.find("the object rule of stage 'classify'"), std::string::npos) << message;
+    }
+    EXPECT_NE(messageOf(objectRecord("[]", kRule)).find("stage 'classify' has a 'selectsObjects' that is not an object"),
+              std::string::npos);
+    EXPECT_NE(messageOf(objectRecord("{}", kRule)).find("lacks the member 'layer'"), std::string::npos);
+    EXPECT_NE(messageOf(objectRecord("{\"layer\":\"nuclei\"}", kRule))
+                  .find("stage 'classify' names in 'selectsObjects' a layer the file does not declare"),
+              std::string::npos);
+}
+
+TEST(PipelineFile, RefusesUnknownRecordVersion) {
+    std::string stage = importRecord(kMaskImport);
+    const std::string two = "\"stageRecordVersion\":2";
+    stage.replace(stage.find(two), two.size(), "\"stageRecordVersion\":4");
+    const std::string message =
+        refusal([&] { PipelineFile::fromJson(file("{\"name\":\"cells\"}", "", stage, "").c_str()); });
+    EXPECT_NE(message.find("stageRecordVersion is not 1, 2 or 3"), std::string::npos) << message;
 }
 
 TEST(PipelineFile, DefaultsApply) {

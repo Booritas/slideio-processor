@@ -1,4 +1,4 @@
-// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11, UR-SEG-14
+// Requirements: UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11, UR-SEG-14, UR-STG-14
 #pragma once
 
 /**
@@ -83,14 +83,33 @@ namespace slideio::processor {
  * is refused under Strict and registered under Permissive, as above, whether or not the mask
  * has its value; the vocabulary's own policy is neither consulted nor changed.
  *
+ * An object stage (StageDefinition::selectsObjects() and objectRule()) runs under the same
+ * refusals, order and outcomes, with an ObjectRule in place of a pipeline. In place of the
+ * Pipeline's, its last refusals are, in this order: a selection whose layer is not semantic; a
+ * rule OperationCatalog::createRule() cannot create, because no rule has the name or its
+ * parameters are not acceptable; a selection filtering on a label the vocabulary does not
+ * recognise (VocabularyRegistry::isRecognised()); and a rule whose ObjectRule::validate()
+ * throws InvalidArgumentError, as one does whose parameter names a layer or a stage the
+ * stage does not declare. The message carries the text of the error. The run calls
+ * ObjectRule::prepare() once, then ObjectRule::apply() once for each object of the
+ * selection that a Complete stage produced, all on the thread that called run(). The
+ * cancellation token is checked, and progress reported as objects visited of the
+ * selection's count, after every AnnotationWriter::batchSizeAnnotations() objects and at the
+ * end. A re-run discards the stage's annotations and leaves the objects, which are other
+ * stages'. A label the rule registers stays in the vocabulary when the run then fails or is
+ * cancelled; a refused run registers none.
+ *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
  * it wraps, else its message, cut to at most 4096 bytes. The stored counters
  * (StageStateReader::counters()) of a Complete stage are one JSON object of integers, its
  * keys objectsWritten, edgesAsserted, derivedEdges, truncatedObjects, droppedPixels,
- * removedObjects, keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered and
- * featuresSkipped, in that order: the values of the accessors below. The last three are 0
- * for a stage with a pipeline. A Failed or Cancelled stage has the empty object, and a
+ * removedObjects, keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered,
+ * featuresSkipped, objectsAnnotated and objectsSkipped, in that order: the values of the
+ * accessors below. objectsImported and featuresSkipped are 0 for a stage with a pipeline or
+ * an object rule, labelsRegistered is 0 for a stage with a pipeline, and objectsAnnotated and
+ * objectsSkipped are 0 for a stage with a pipeline or an import. A Failed or Cancelled stage
+ * has the empty object, and a
  * Running one the empty text: setting it Running clears the previous run's counters.
  *
  * Every error leaving run(), but std::bad_alloc, names the stage in the message and in
@@ -101,7 +120,7 @@ namespace slideio::processor {
  * ThreadConfined; one runner at a time per workspace.
  * @par Requirements
  * UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5,
- * UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-14
+ * UR-EXE-10, UR-RES-20, UR-RES-21, UR-SEG-14, UR-STG-14
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS StageRunner {
 public:
@@ -130,7 +149,7 @@ public:
     /**
      * @brief Sets the observer that receives the run's progress, each report naming the
      * stage. Borrowed, may be null, must outlive run(). The observer is called from the
-     * run's worker threads.
+     * run's worker threads, or for an object stage from the thread that called run().
      * @param observer The observer, or null for none.
      * @return This runner, for chaining.
      * @throws Nothing.
@@ -161,7 +180,8 @@ public:
      * writes a raster another stage populated, or the stage's bound Pipeline cannot be
      * built or fails validate(), or the stage's import file is refused (above): missing,
      * unopenable or unparseable, naming under Strict a label the vocabulary lacks, or a label
-     * mask of the wrong type, channel count or size; nothing is changed, and when the Pipeline
+     * mask of the wrong type, channel count or size, or the stage's object rule is refused
+     * (above); nothing is changed, and when the Pipeline
      * is at fault the cause is the pipeline's error, whose operation, when it names one, is
      * copied. Also when reading the stage's state fails before that (a closed workspace),
      * with the original error as the cause. Also for every ProcessorError of the run itself,
@@ -175,7 +195,8 @@ public:
      * before the flushes (the stage is left Cancelled with no objects, best effort); it
      * names the stage. A cancellation that
      * arrives once the flushes have begun is not seen and the stage completes, except that a
-     * label-mask import sees it until its labels are flushed.
+     * label-mask import sees it until its labels are flushed, and an object stage until the
+     * last objects' annotations are.
      * @throws IoError When a std::system_error (std::filesystem::filesystem_error
      * included) or a std::ios_base::failure that is not a ProcessorError escapes the run,
      * with its text as the cause; the stage is left Failed, or, at the gate, unchanged.
@@ -188,7 +209,7 @@ public:
      * ThreadConfined.
      * @par Requirements
      * UR-STG-3, UR-STG-5, UR-STG-10, UR-EXE-1, UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-20,
-     * UR-RES-21
+     * UR-RES-21, UR-STG-14
      */
     void run();
 
@@ -314,7 +335,8 @@ public:
     /**
      * @brief The objects the last run imported from the stage's file
      * (ImportResult::objectsImported(), or the regions of a label mask); 0 before run(),
-     * after a failed run and for a stage with a pipeline. objectsWritten() counts them too.
+     * after a failed run and for a stage with a pipeline or an object rule. objectsWritten()
+     * counts them too.
      * @return The count; each run reports its own, not a sum.
      * @throws Nothing.
      * @par Thread-safety
@@ -325,8 +347,9 @@ public:
     int64_t objectsImported() const noexcept;
     /**
      * @brief The labels the last run registered in the vocabulary
-     * (ImportResult::labelsRegistered()): always 0 under ImportPolicy::Strict, and 0 before
-     * run(), after a failed run and for a stage with a pipeline.
+     * (ImportResult::labelsRegistered(), or those an object rule added): always 0 for an
+     * import under ImportPolicy::Strict, and 0 before run(), after a failed run and for a
+     * stage with a pipeline.
      *
      * A label an earlier run registered is known to the next, so a re-run does not count
      * it again.
@@ -335,13 +358,13 @@ public:
      * @par Thread-safety
      * ThreadConfined.
      * @par Requirements
-     * UR-RES-19, UR-RES-20
+     * UR-RES-19, UR-RES-20, UR-STG-14
      */
     int64_t labelsRegistered() const noexcept;
     /**
      * @brief The features of the stage's file the last run skipped for their geometry
      * (ImportResult::featuresSkipped()), or for a label mask truncatedObjects(); 0 before
-     * run(), after a failed run and for a stage with a pipeline.
+     * run(), after a failed run and for a stage with a pipeline or an object rule.
      * @return The count; each run reports its own, not a sum.
      * @throws Nothing.
      * @par Thread-safety
@@ -350,6 +373,31 @@ public:
      * UR-RES-20
      */
     int64_t featuresSkipped() const noexcept;
+    /**
+     * @brief The selected objects the last run's rule annotated (ObjectRule::apply()
+     * returned true); 0 before run(), after a failed run and for a stage with a pipeline or
+     * an import.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-EXE-10
+     */
+    int64_t objectsAnnotated() const noexcept;
+    /**
+     * @brief The selected objects the last run's rule skipped (ObjectRule::apply() returned
+     * false); 0 before run(), after a failed run and for a stage with a pipeline or an import.
+     *
+     * With objectsAnnotated() it adds up to the objects the selection matched.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-EXE-10
+     */
+    int64_t objectsSkipped() const noexcept;
 
 private:
     class Impl;

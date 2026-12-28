@@ -1,6 +1,7 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13, UR-STG-14
 #include "algorithm/support/disks_operation.hpp"
 #include "run/csv_columns.hpp"
+#include "workspace/support/score_rule.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/algorithm/segment/segment.hpp>
@@ -765,6 +766,81 @@ TEST(SlideRun, ImportStageRunsFromAFile) {
     EXPECT_EQ(third.stageLabelsRegistered(0), 1);
     EXPECT_EQ(third.stageFeaturesSkipped(1), 0);
     EXPECT_EQ(third.stageLabelsRegistered(1), 0);
+}
+
+// A file of two stages: "import", reading `path` into the layer "cells", and "flag", an object
+// stage running `rule` over that layer.
+PipelineFile objectStageFile(const std::string& path, const std::string& rule) {
+    const std::string common = "\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+                               "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,";
+    const std::string import =
+        "{\"stageRecordVersion\":2,\"stage\":\"import\",\"readsLayers\":[],\"writesLayers\":[\"cells\"],"
+        "\"annotatesLayers\":[]," + common + "\"import\":{\"kind\":\"GeoJson\",\"path\":" + jsonText(path) +
+        ",\"policy\":\"Strict\",\"labelValues\":{}}}";
+    const std::string flag =
+        "{\"stageRecordVersion\":3,\"stage\":\"flag\",\"readsLayers\":[],\"writesLayers\":[],"
+        "\"annotatesLayers\":[]," + common + "\"selectsObjects\":{\"layer\":\"cells\"},\"objectRule\":" + rule + "}";
+    return PipelineFile::fromJson(("{\"formatVersion\":1,\"requires\":[],\"layers\":[{\"name\":\"cells\"}],"
+                                   "\"rasters\":[],\"stages\":[" + import + "," + flag + "],\"exports\":[]}")
+                                      .c_str());
+}
+
+TEST(SlideRun, ObjectStageCountersAppearOnTheResult) {
+    ts::registerScoreFlagRule();
+    Fixture f;
+    const fs::path geojson = f.dir.path() / "cells.geojson";
+    {
+        std::ofstream out(geojson, std::ios::binary);
+        out << R"({"type":"FeatureCollection","features":[)";
+        for (int i = 0; i < 9; ++i) {
+            const int x0 = 10 + 50 * i, x1 = x0 + 10;
+            out << (i == 0 ? "" : ",") << R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[)" << x0
+                << ",10],[" << x1 << ",10],[" << x1 << ",20],[" << x0 << ",20],[" << x0
+                << R"(,10]]]},"properties":{"measurements.score":0.)" << i + 1 << "}}";
+        }
+        out << "]}";
+    }
+    const PipelineFile file = objectStageFile(
+        geojson.u8string(), R"({"name":"object.test.flag","parameters":{"label":"test-positive","threshold":0.45}})");
+    const SlideRunResult first = f.run(file);
+    ASSERT_EQ(first.stageCount(), 2);
+    EXPECT_TRUE(ran(first, "import"));
+    EXPECT_TRUE(ran(first, "flag"));
+    EXPECT_EQ(first.stageObjectsAnnotated(1), 5);
+    EXPECT_EQ(first.stageObjectsSkipped(1), 4);
+    EXPECT_EQ(first.stageLabelsRegistered(1), 1);
+    EXPECT_EQ(first.stageObjectsWritten(1), 0);
+    EXPECT_EQ(first.stageObjectsAnnotated(0), 0);
+    EXPECT_EQ(first.stageObjectsSkipped(0), 0);
+    EXPECT_THROW(first.stageObjectsAnnotated(2), InvalidArgumentError);
+    EXPECT_THROW(first.stageObjectsSkipped(-1), InvalidArgumentError);
+
+    // Current, the stage does not run again and counts nothing.
+    const SlideRunResult second = f.run(file);
+    EXPECT_FALSE(ran(second, "flag"));
+    EXPECT_EQ(second.stageObjectsAnnotated(1), 0);
+}
+
+// Checked before the workspace is created, as an operation is.
+TEST(SlideRun, UnusableObjectRuleFailsFirst) {
+    ts::registerScoreFlagRule();
+    Fixture f;
+    const auto messageOf = [&f](const std::string& rule) {
+        try {
+            f.run(objectStageFile("none.geojson", rule));
+        } catch (const InvalidArgumentError& e) {
+            return std::string(e.what());
+        }
+        ADD_FAILURE() << "expected InvalidArgumentError";
+        return std::string();
+    };
+    const std::string unknown = messageOf(R"({"name":"object.test.unknown","parameters":{}})");
+    EXPECT_NE(unknown.find("stage 'flag' uses the object rule 'object.test.unknown', which is not registered"),
+              std::string::npos)
+        << unknown;
+    const std::string missing = messageOf(R"({"name":"object.test.flag","parameters":{}})");
+    EXPECT_NE(missing.find("the parameter 'label' is missing"), std::string::npos) << missing;
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
 }
 
 // One file for two slides' workspaces, each with its own mask.

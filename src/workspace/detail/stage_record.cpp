@@ -455,14 +455,7 @@ void writeObjectRule(Writer& w, const Namer& namer, const StageDefinition& d, co
     w.EndObject();
 }
 
-void readObjectRule(const rapidjson::Value& record, const Store& store, StageDefinition& def) {
-    const rapidjson::Value& selection = member(record, "selectsObjects", "the record");
-    if (!selection.IsObject()) {
-        fail("'selectsObjects' is not an object");
-    }
-    const std::string layer = stringOf(member(selection, "layer", "the 'selectsObjects'"), "the selection's 'layer'");
-    def.selectsObjects(readQuery(selection, layerNamed(store.layers(), layer), store));
-    const rapidjson::Value& rule = member(record, "objectRule", "the record");
+void readRule(const rapidjson::Value& rule, StageDefinition& def) {
     if (!rule.IsObject()) {
         fail("'objectRule' is not an object");
     }
@@ -472,6 +465,16 @@ void readObjectRule(const rapidjson::Value& record, const Store& store, StageDef
     }
     def.objectRule(name.c_str(), parametersFromJson(member(rule, "parameters", "the 'objectRule'"),
                                                     "stage record: the 'objectRule'"));
+}
+
+void readObjectRule(const rapidjson::Value& record, const Store& store, StageDefinition& def) {
+    const rapidjson::Value& selection = member(record, "selectsObjects", "the record");
+    if (!selection.IsObject()) {
+        fail("'selectsObjects' is not an object");
+    }
+    const std::string layer = stringOf(member(selection, "layer", "the 'selectsObjects'"), "the selection's 'layer'");
+    def.selectsObjects(readQuery(selection, layerNamed(store.layers(), layer), store));
+    readRule(member(record, "objectRule", "the record"), def);
 }
 
 // The object rule of two definitions; a selection without a rule cannot be declared.
@@ -834,6 +837,15 @@ void checkImportJson(const char* json) {
     }
     StageDefinition unused("import");
     readImport(doc, unused);
+}
+
+void objectRuleFromJson(const char* json, StageDefinition& definition) {
+    rapidjson::Document doc;
+    doc.Parse<rapidjson::kParseFullPrecisionFlag | rapidjson::kParseIterativeFlag>(json);
+    if (doc.HasParseError()) {
+        fail("the object rule does not parse");
+    }
+    readRule(doc, definition);
 }
 
 bool sameDeclaration(const StageDefinition& a, const StageDefinition& b) {

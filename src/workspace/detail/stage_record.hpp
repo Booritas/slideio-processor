@@ -59,6 +59,10 @@ SLIDEIO_PROCESSOR_ENGINE_TEST_EXPORTS StageDefinition stageFromRecord(const char
 // store. Throws InvalidArgumentError as it does.
 void checkImportJson(const char* json);
 
+// Gives `definition` the rule and parameters of the JSON of a version 3 record's "objectRule",
+// read as stageFromRecord() reads it, without a store. Throws InvalidArgumentError as it does.
+void objectRuleFromJson(const char* json, StageDefinition& definition);
+
 // A deterministic text of every filter of a query except its layer: stage, label, label
 // filter, attachment, rectangle, polygon (rings, hole flags, vertices) and predicate, and the
 // measurement bounds sorted by (name, lower or upper, value). Equal texts mean the same

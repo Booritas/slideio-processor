@@ -41,7 +41,7 @@ A versioned JSON document describing one slide run completely, naming no slide.
   "layers":  [ { "name": "tissue" },
                { "name": "nuclei", "parent": "tissue", "kind": "semantic" } ],
   "rasters": [ { "name": "prob", "type": "Float32", "planes": 1, "compression": "Deflate" } ],
-  "stages":  [ <stage record of SDS 04 §4.2, stageRecordVersion 1 or 2> ],
+  "stages":  [ <stage record of SDS 04 §4.2, stageRecordVersion 1, 2 or 3> ],
   "exports": [ { "kind": "csv", "file": "nuclei.csv", "layer": "nuclei", "measurements": ["area"] },
                { "kind": "geojson", "file": "nuclei.geojson", "layer": "nuclei" },
                { "kind": "labelMask", "file": "nuclei-mask.ome.tif", "layer": "nuclei" },
@@ -59,7 +59,8 @@ A versioned JSON document describing one slide run completely, naming no slide.
 - **Stages** are kept as the records they are, unknown keys included (the
   optional `nondeterministicOperations` of SDS 04 among them). Every layer and
   raster a record names (in `readsLayers`, `writesLayers`, `annotatesLayers`,
-  `restrictToLayer`, `readsLayersAsRaster`, `writesRaster` and `readsRasters`)
+  `restrictToLayer`, `readsLayersAsRaster`, `selectsObjects`, `writesRaster` and
+  `readsRasters`)
   must be one the file declares, the pixel layer excepted: a run declares only
   the file's layers and rasters (9.3 step 3), so an undeclared name would
   otherwise fail after the workspace was created. The names are resolved to ids
@@ -72,6 +73,9 @@ A versioned JSON document describing one slide run completely, naming no slide.
   Such a path can carry a patient identifier in its file name (PHI under HIPAA,
   personal data under GDPR), so review it before sharing a pipeline file taken
   from a workspace.
+- **An object stage** (UR-STG-14) is a record of version 3: `pipeline` is null,
+  `selectsObjects` names the layer and filters of its objects, and `objectRule` the
+  rule and its parameters (SDS 04 §4.2).
 
 `class PipelineFile` (copyable, pimpl): `fromJson(const char*)`,
 `load(const char* path)`, `toJson(char*, int32_t)` sized as
@@ -92,9 +96,11 @@ measurements by count and index; built through a named constructor per kind
 a missing, mistyped or unknown member; an unknown export kind; duplicate layer,
 raster, stage or export-file names (export files compared case-insensitively);
 a layer parent that is not an earlier layer; a stage record whose version is not
-1 or 2; a stage whose `pipeline` does not
+1, 2 or 3; a stage whose `pipeline` does not
 parse with `PipelineSpec::fromJson`; an import stage whose `pipeline` is not null
-or whose `import` is malformed (the message names the member); an export `file` that is empty, `.` or
+or whose `import` is malformed (the message names the member); an object stage whose
+`pipeline` is not null, whose `selectsObjects` names no layer or whose `objectRule`
+is malformed; an export `file` that is empty, `.` or
 `..`, contains `/`, `\`, `:` or a control character, ends in `.`, a space or
 `.partial` (any case: the writers' temporary name), or is a Windows device name
 (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, any case, with or without an
@@ -167,6 +173,8 @@ and refuses only null or empty paths and a negative scene index.
    directory. Validation must come before declaration (step 3): an operation
    unregistered when its stage is declared counts as deterministic, so its
    stage record would lack the `nondeterministicOperations` key (SDS 04).
+   An object stage's rule is validated the same way, with
+   `OperationCatalog::isRule` and `createRule`.
    An import stage has no operations to validate. Every `importPath()` must name
    an import stage of the file; another name is a `StageError` naming it.
 2. **Open or create the workspace.** The workspace exists when its directory
@@ -315,7 +323,10 @@ Copyable, pimpl, count-and-index accessors:
   object counted once, so independent of the tile size (SDS 05, 5.5).
   `stageObjectsImported` (`StageRunner::objectsImported()`) is the number of
   objects an import stage stored, equal to its `stageObjectsWritten`, and 0 for a
-  stage with a pipeline or one that did not run;
+  stage with a pipeline or one that did not run. `stageObjectsAnnotated` and
+  `stageObjectsSkipped` (`StageRunner::objectsAnnotated()` and `objectsSkipped()`)
+  are the selected objects an object stage's rule annotated and skipped, 0 for any
+  other stage and one that did not run;
 - per export, in file order: `exportFile` (the plain name of the file) and
   `exportBytes` (`ExportResult::bytesWritten()`, the file's size).
 

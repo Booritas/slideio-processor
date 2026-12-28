@@ -1146,13 +1146,15 @@ public:
     int64_t objectsImported() const noexcept;    // an import stage's; else 0
     int64_t labelsRegistered() const noexcept;
     int64_t featuresSkipped() const noexcept;
+    int64_t objectsAnnotated() const noexcept;   // an object stage's; else 0
+    int64_t objectsSkipped() const noexcept;
 };
 ```
 
 **Thread-safety:** ThreadConfined; one runner at a time per workspace.
 **Requirements:** UR-STG-3, UR-STG-5, UR-STG-6, UR-STG-7, UR-STG-10, UR-EXE-1,
 UR-EXE-4, UR-EXE-5, UR-EXE-10, UR-RES-19, UR-RES-20, UR-RES-21, UR-SEG-11,
-UR-SEG-14.
+UR-SEG-14, UR-STG-14.
 
 `run()` binds the definition's layer restriction to a mask source, constructs
 a `Pipeline` from the definition's `PipelineSpec`, binds the stage's declared
@@ -1489,6 +1491,7 @@ message, in six cases, checked in this order:
    a file that is missing, cannot be opened or cannot be parsed; under
    `ImportPolicy::Strict`, a label the vocabulary lacks, whether a GeoJSON
    classification or a label mask's `labelValue`; or an unusable label mask.
+   For an object stage it is the check of its rule ("Object stages" below).
 
 The cancellation token is checked after these refusals, before the preparations
 of case 6, and again after them. A token found cancelled at either check, or by
@@ -1763,6 +1766,57 @@ workspace takes from `masks`. It is resolved inside the engine library, and
 and `pixel.from_auxiliary` are reached by name through the catalog, as every
 operation is, so the workspace still does not link `algorithm`.
 
+### Object stages (UR-STG-14)
+
+A stage declared with `selectsObjects` and `objectRule` (4.2) runs an
+`ObjectRule` (`05-pipeline.md`) over stored objects. It has the same gate, re-run
+preparation and recording of success, failure and cancellation as a tile stage. It
+builds no pipeline and reads no pixel.
+
+**The gate.** In place of the pipeline's checks (case 6 above), in this order:
+
+1. the selection's layer exists and is semantic (`declare` checked it too);
+2. `OperationCatalog::createRule` creates the rule from its name and parameters. A
+   name no rule has is refused, and the text says so when it is an operation's;
+3. a label the selection filters on is one the vocabulary recognises
+   (`VocabularyRegistry::isRecognised`). `declare` already refuses a label the
+   store does not hold, so this case is a standard label a newer library wrote;
+4. `ObjectRule::validate(context, view)` accepts the workspace and the stage's
+   declaration. A rule whose parameter names a layer or a stage checks here that
+   the stage declares it with `readsLayer` or `dependsOn`, so the staleness graph
+   is never narrower than what the rule reads.
+
+An `InvalidArgumentError` of cases 2 and 4 becomes a `StageError` whose message is
+`stage "<name>" cannot run: ` and the error's own text, for example
+`stage "flag" cannot run: parameter 'source' names stage "x", which the stage does
+not declare with dependsOn`. A refusal changes nothing: the status, the earlier
+annotations and the vocabulary stay as they were.
+
+**The run.** After the re-run preparation, whose `discardAnnotationsOfStage`
+removes what the stage asserted before and leaves the objects:
+
+1. `rule.prepare(context, selection)`, once. The rule registers its labels here;
+2. one cursor over the selection, objects of `Complete` stages only, and
+   `rule.apply(view, writer)` for each object, with the stage's
+   `AnnotationWriter` as the sink;
+3. the writer's flush, then the counters and `Complete`.
+
+Everything runs on the thread that called `run()`. After every
+`batchSizeAnnotations()` objects, and at the end, the runner reports the objects
+visited of the selection's count and checks the cancellation token. The stage's own
+annotations are invisible until it is `Complete`, so a batch committed during the
+pass does not change what the cursor or the rule sees.
+
+**The context.** `workspace/detail/rule_context.hpp` implements what a rule is
+given. `StageRuleContext` answers from the store and the registries: the objects,
+the asserted measurements, stages and layers by name, another stage's rule from its
+definition, and the workspace's pixel size, override included. `StoreLabelResolver`
+finds labels in the vocabulary, and `add` registers one as a label mask's import
+does (`detail::registerImportedLabel`), counting it in `labelsRegistered`.
+`DefinitionView` is the stage's declaration, in which only a `dependsOn` counts as
+a dependency. A label a rule registered stays in the vocabulary when the run then
+fails or is cancelled, as an import's does.
+
 ### Outcome and counters (UR-EXE-10)
 
 The store keeps, beside each stage's status, how its last run ended
@@ -1779,13 +1833,18 @@ The store keeps, beside each stage's status, how its last run ended
 The counters of a `Complete` stage are one JSON object of integers with the keys
 `objectsWritten`, `edgesAsserted`, `derivedEdges`, `truncatedObjects`,
 `droppedPixels`, `removedObjects`, `keptWholeObjects`, `oversizeObjects`,
-`objectsImported`, `labelsRegistered` and `featuresSkipped`, in that order: the
-values of the runner's accessors. The last three are 0 for a stage with a
-pipeline. For an import `objectsWritten` equals `objectsImported`;
+`objectsImported`, `labelsRegistered`, `featuresSkipped`, `objectsAnnotated` and
+`objectsSkipped`, in that order: the values of the runner's accessors.
+`objectsImported` and `featuresSkipped` are 0 for a stage with a pipeline or an
+object rule, `labelsRegistered` is 0 for a stage with a pipeline, and
+`objectsAnnotated` and `objectsSkipped` are 0 for a stage with a pipeline or an
+import. For an object stage the two add up to the objects its selection matched.
+For an import `objectsWritten` equals `objectsImported`;
 `labelsRegistered` counts the labels this run added to the vocabulary, so a re-run
 does not count them again; and `featuresSkipped` is the features GeoJSON's
 importer skipped for their geometry, or for a label mask `truncatedObjects`. A
-stage completed before the import counters existed has the first eight keys.
+stage completed before the import counters existed has the first eight keys, and one
+completed before the object-stage counters the first eleven.
 Recording a failure is best
 effort, as above.
 
@@ -1862,6 +1921,13 @@ The edges come from the in-memory definitions, never from
 `LayerRegistry::writerStageAt`, which keeps a writer a redeclaration dropped.
 An unreadable stage contributes its pinned edges with reason
 `StageDependency`.
+
+**An object stage (UR-STG-14)** gets its edges the same way. Its selection implies
+`annotatesLayer`, and so `readsLayer`, so it has a `LayerRead` edge from every
+writer of the selection's layer, one the selection names by `stage` included. Every
+other layer it reads and every stage in `dependsOn` add theirs. A selection that
+filters on labels also depends on the stages that assert them, which no edge
+derives: name those with `dependsOn`.
 
 **The staleness graph is acyclic (plan C, decision 1, amended by the final
 review).** A cycle would never settle: re-running either stage on it would mark

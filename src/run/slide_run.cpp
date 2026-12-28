@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13, UR-SEG-11
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13, UR-STG-14, UR-SEG-11
 #include <slideio/processor/run/slide_run.hpp>
 #include <slideio/processor/run/workspace_export.hpp>
 #include "core/detail/diagnostics.hpp"
@@ -13,6 +13,7 @@
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include <slideio/processor/workspace/stage_runner.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
@@ -66,30 +67,51 @@ void requirePath(const char* value, const char* what) {
     }
 }
 
-// True for the record of an import stage, stageRecordVersion 2.
-bool isImport(const rapidjson::Document& record) {
-    if (record.HasParseError() || !record.IsObject()) return false;
+// The stageRecordVersion of a record: 2 for an import stage, 3 for an object stage; 0 without one.
+int recordVersion(const rapidjson::Document& record) {
+    if (record.HasParseError() || !record.IsObject()) return 0;
     const auto version = record.FindMember("stageRecordVersion");
-    return version != record.MemberEnd() && version->value.IsInt() && version->value.GetInt() == 2;
+    return version != record.MemberEnd() && version->value.IsInt() ? version->value.GetInt() : 0;
 }
 
-// The pipeline of a stage record, as PipelineSpec JSON; an import record has none, so its
-// pipeline is empty. PipelineFile has checked that the record is an object whose pipeline
-// or import parses.
+bool isImport(const rapidjson::Document& record) { return recordVersion(record) == 2; }
+
+bool isObjectStage(const rapidjson::Document& record) { return recordVersion(record) == 3; }
+
+std::string textOf(const rapidjson::Value& value) {
+    rapidjson::StringBuffer buffer;
+    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
+    value.Accept(writer);
+    return std::string(buffer.GetString(), buffer.GetSize());
+}
+
+// The pipeline of a stage record, as PipelineSpec JSON; an import and an object record have
+// none, so their pipeline is empty. PipelineFile has checked that the record is an object
+// whose pipeline, import or object rule parses.
 PipelineSpec pipelineOf(const char* stageName, const char* record) {
     rapidjson::Document doc;
     doc.Parse(record);
-    if (isImport(doc)) return PipelineSpec();
+    if (isImport(doc) || isObjectStage(doc)) return PipelineSpec();
     if (doc.HasParseError() || !doc.IsObject() || !doc.HasMember("pipeline") || !doc["pipeline"].IsObject()) {
         refuse(std::string("the record of stage '") + stageName + "' has no pipeline");
     }
-    rapidjson::StringBuffer buffer;
-    rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
-    doc["pipeline"].Accept(writer);
-    return PipelineSpec::fromJson(buffer.GetString());
+    return PipelineSpec::fromJson(textOf(doc["pipeline"]).c_str());
 }
 
-// Step 1: every operation is registered, then each builds from its parameters.
+// The file's object stages, each with its name and rule alone.
+std::vector<StageDefinition> objectStagesOf(const PipelineFile& file) {
+    std::vector<StageDefinition> stages;
+    for (int32_t i = 0; i < file.stageCount(); ++i) {
+        rapidjson::Document doc;
+        doc.Parse<rapidjson::kParseFullPrecisionFlag>(file.stageRecord(i));
+        if (!isObjectStage(doc)) continue;
+        stages.emplace_back(file.stageName(i));
+        detail::objectRuleFromJson(textOf(doc["objectRule"]).c_str(), stages.back());
+    }
+    return stages;
+}
+
+// Step 1: every operation and object rule is registered, then each builds from its parameters.
 void validateOperations(const PipelineFile& file) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     std::vector<PipelineSpec> pipelines;
@@ -110,10 +132,24 @@ void validateOperations(const PipelineFile& file) {
             }
         }
     }
+    const std::vector<StageDefinition> objectStages = objectStagesOf(file);
+    for (const StageDefinition& stage : objectStages) {
+        if (!catalog.isRule(stage.objectRuleName())) {
+            ErrorContext context;
+            context.stageName = stage.name();
+            throw InvalidArgumentError(("SlideRun: stage '" + std::string(stage.name()) + "' uses the object rule '" +
+                                        stage.objectRuleName() + "', which is not registered")
+                                           .c_str(),
+                                       context);
+        }
+    }
     for (const PipelineSpec& spec : pipelines) {
         for (int32_t j = 0; j < spec.operationCount(); ++j) {
             catalog.create(spec.operationName(j), spec.operationParameters(j));
         }
+    }
+    for (const StageDefinition& stage : objectStages) {
+        catalog.createRule(stage.objectRuleName(), stage.objectRuleParameters());
     }
 }
 
@@ -261,6 +297,8 @@ void SlideRun::Impl::runStages(Workspace& workspace, const std::vector<StageId>&
     std::vector<int64_t> imported(stages.size(), 0);
     std::vector<int64_t> registered(stages.size(), 0);
     std::vector<int64_t> skipped(stages.size(), 0);
+    std::vector<int64_t> annotated(stages.size(), 0);
+    std::vector<int64_t> unannotated(stages.size(), 0);
     for (;;) {
         size_t next = stages.size();
         size_t firstPending = stages.size();
@@ -313,10 +351,13 @@ void SlideRun::Impl::runStages(Workspace& workspace, const std::vector<StageId>&
         imported[next] = runner.objectsImported();
         registered[next] = runner.labelsRegistered();
         skipped[next] = runner.featuresSkipped();
+        annotated[next] = runner.objectsAnnotated();
+        unannotated[next] = runner.objectsSkipped();
     }
     for (size_t i = 0; i < stages.size(); ++i) {
         result.addStage(file.stageName(static_cast<int32_t>(i)), ran[i], objects[i], truncated[i], dropped[i],
-                        removed[i], keptWhole[i], oversize[i], imported[i], registered[i], skipped[i]);
+                        removed[i], keptWhole[i], oversize[i], imported[i], registered[i], skipped[i],
+                        annotated[i], unannotated[i]);
     }
 }
 
