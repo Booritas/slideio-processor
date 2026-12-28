@@ -668,11 +668,11 @@ that are set, by name: `stage` and `label` (the stage's and the label's names
 in the store, as every other name in the record), `labelFilter`
 (`"LabelledOnly"` or `"UnlabelledOnly"`), `attachment` (`"AttachedOnly"` or
 `"UnattachedOnly"`), `intersecting` (`[x, y, width, height]` at level 0),
-`within` (`{"predicate": "ContainedBy"|"Intersects"|"AnchorInside", "rings": [ {"hole":
-bool, "points": [[x, y], ...]}, ... ]}`), and `atLeast` and `atMost`, each an
-array of `{"name", "value"}` in the order the bounds were declared. The key is
-written only when the query has a filter beyond its layer, so every record
-written before it, and every record of a binding declared with a layer alone,
+`within` (`{"predicate": "ContainedBy"|"Intersects"|"AnchorInside",
+"rings": [ {"hole": bool, "points": [[x, y], ...]}, ... ]}`), and `atLeast` and
+`atMost`, each an array of `{"name", "value"}` in the order the bounds were
+declared. The key is written only when the query has a filter beyond its layer,
+so every record written before it, and every record of a binding declared with a layer alone,
 stays byte-identical and `stageRecordVersion` stays 1; loading a record with
 the key rebuilds the query through the store's stage and label registries, and
 a name the store does not hold, a bound that is not a number or a malformed

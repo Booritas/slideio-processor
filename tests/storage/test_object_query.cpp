@@ -425,13 +425,23 @@ TEST_F(ObjectQueryTest, AnchorInsideAHoleIsOutside) {
 }
 
 TEST_F(ObjectQueryTest, AnchorOnASharedEdgeBelongsToOneRegion) {
-    write(a, {rec(cells, 50, 10, 5)});
+    write(a, {rec(cells, 50, 10, 5), rec(nuclei, 3, 3, 1)});
     setStatus(a, StageStatus::Complete);
 
-    // Polygon::contains tests the pixel's centre, so the region the pixel lies in owns it:
-    // here the right-hand one.
-    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(square(0, 0, 50), SpatialPredicate::AnchorInside)), 0);
-    EXPECT_EQ(agreedCount(ObjectQuery().withinPolygon(square(50, 0, 50), SpatialPredicate::AnchorInside)), 1);
+    // No tie here: Polygon::contains tests the pixel's centre (50.5, 10.5), which is off the
+    // shared edge x = 50, so the region the pixel lies in owns it, here the right-hand one.
+    EXPECT_EQ(agreedCount(ObjectQuery().layer(cells).withinPolygon(square(0, 0, 50), SpatialPredicate::AnchorInside)),
+              0);
+    EXPECT_EQ(agreedCount(ObjectQuery().layer(cells).withinPolygon(square(50, 0, 50), SpatialPredicate::AnchorInside)),
+              1);
+
+    // A tie: the centre (3.5, 3.5) lies on the diagonal shared by the two halves of a square.
+    // The even-odd rule counts only crossings strictly to the right of the centre, so the
+    // half to the right of the diagonal (the lower one, in y) owns it.
+    const Polygon lower = polygonOf({{0, 0}, {10, 0}, {10, 10}});
+    const Polygon upper = polygonOf({{0, 0}, {10, 10}, {0, 10}});
+    EXPECT_EQ(agreedCount(ObjectQuery().layer(nuclei).withinPolygon(lower, SpatialPredicate::AnchorInside)), 1);
+    EXPECT_EQ(agreedCount(ObjectQuery().layer(nuclei).withinPolygon(upper, SpatialPredicate::AnchorInside)), 0);
 }
 
 TEST_F(ObjectQueryTest, NoFalseNegativesBeyondFloatPrecision) {  // Review Focus 4
