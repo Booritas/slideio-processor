@@ -2696,6 +2696,7 @@ classDiagram
         <<free functions>>
         +materialise(Store, ObjectQuery, int64_t maxObjects) ObjectArrayPtr
         +makeLabelMaskSource(Store, ObjectQuery) TileRasterSourcePtr
+        +scoreSummary(Store, ObjectQuery, StageId, int32_t bins, int32_t positiveFrom) ScoreSummary
     }
 
     class GeoJsonWriter {
@@ -2728,6 +2729,7 @@ classDiagram
     GeoJsonExporter ..> GeoJsonWriter : one emitter in the library
     reportingFunctions ..> ObjectArray : the only materialising call
     reportingFunctions ..> Store
+    reportingFunctions ..> ScoreSummary : one aggregate pass
 ```
 
 Four writers with the same shape, because three rules hold for all of them:

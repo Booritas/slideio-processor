@@ -2,6 +2,7 @@
 #include <slideio/processor/reporting/scores.hpp>
 
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/storage/aggregate_query.hpp>
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace slideio::processor {
 
@@ -176,6 +178,38 @@ int32_t ScoreSummary::toJson(char* buffer, int32_t capacity) const {
         buffer[n] = '\0';
     }
     return length;
+}
+
+ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells, StageId classes, int32_t bins,
+                          int32_t positiveFrom, const char* classMeasurement,
+                          const CancellationToken& token) {
+    if (bins != 2 && bins != kMaxBins) refuse("scoreSummary: bins must be 2 or 4");
+    if (positiveFrom < 1 || positiveFrom >= bins)
+        refuse("scoreSummary: positiveFrom must be at least 1 and below bins");
+    if (classMeasurement == nullptr || *classMeasurement == '\0')
+        refuse("scoreSummary: classMeasurement must not be empty");
+
+    std::array<double, kMaxBins + 1> edges{};
+    for (int32_t b = 0; b <= bins; ++b) edges[static_cast<size_t>(b)] = b;
+    AggregateQuery query;
+    query.selection(cells)
+        .measurement(classMeasurement)
+        .assertedBy(classes)
+        .statistic(Statistic::Count)
+        .statistic(Statistic::Histogram)
+        .histogram(edges.data(), bins + 1);
+    const AggregateResult result = aggregate(store, query, token);
+
+    // One group, since the query is not grouped. What no bin took is unclassified:
+    // a cell without a value, or with one outside [0, bins).
+    const AggregateGroup& group = result.groupAt(0);
+    std::array<int64_t, kMaxBins> perBin{};
+    int64_t unclassified = group.count();
+    for (int32_t b = 0; b < bins; ++b) {
+        perBin[static_cast<size_t>(b)] = group.binAt(b);
+        unclassified -= group.binAt(b);
+    }
+    return ScoreSummary::fromCounts(perBin.data(), bins, unclassified, positiveFrom, 1);
 }
 
 } // namespace slideio::processor

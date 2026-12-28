@@ -4,14 +4,20 @@
 /**
  * @file scores.hpp
  * @brief ScoreSummary: cell counts per class turned into positivity, H-score and Allred.
+ * scoreSummary() counts the cells of a store and returns one.
  */
 
+#include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/export.hpp>
+#include <slideio/processor/core/ids.hpp>
+#include <slideio/processor/core/object_query.hpp>
 
 #include <cstdint>
 #include <memory>
 
 namespace slideio::processor {
+
+class Store;
 
 /**
  * @brief The scores of a set of cells, computed from their counts per intensity bin.
@@ -208,5 +214,39 @@ private:
     const Impl& view() const noexcept;
     std::unique_ptr<Impl> impl_;
 };
+
+/**
+ * @brief Counts the selected cells per intensity bin and scores them.
+ *
+ * One aggregate() pass over a histogram of classMeasurement, as asserted by the stage
+ * `classes` and visible under the selection's visibility(). A value v is in bin b when
+ * b <= v < b + 1. A selected cell with no such value, or with one below 0 or at or
+ * above bins, is unclassified. The summary's minimumCells() is 1. A classifier that
+ * has not completed is invisible under StageVisibility::CompletedOnly, so every cell
+ * is then unclassified.
+ * @param store The store; read only.
+ * @param cells The selection of cells.
+ * @param classes The stage whose assertions of classMeasurement are read.
+ * @param bins The number of bins, 2 or 4.
+ * @param positiveFrom The lowest positive bin, at least 1 and below bins.
+ * @param classMeasurement The measurement holding a cell's bin; not empty.
+ * @param token Cancels the query.
+ * @return The summary.
+ * @throws InvalidArgumentError Before the store is read, when bins is not 2 or 4,
+ * positiveFrom is outside [1, bins) or classMeasurement is null or empty; from
+ * aggregate(), when classes is not declared or the selection is refused.
+ * @throws CancelledError When the token is cancelled.
+ * @throws IoError When the store is closed or cannot be read.
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * ThreadSafe: it may run beside other calls on the same store, as aggregate() may.
+ * @par Requirements
+ * UR-CLS-2
+ */
+SLIDEIO_PROCESSOR_DATA_EXPORTS ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells,
+                                                        StageId classes, int32_t bins,
+                                                        int32_t positiveFrom,
+                                                        const char* classMeasurement = "class",
+                                                        const CancellationToken& token = {});
 
 } // namespace slideio::processor

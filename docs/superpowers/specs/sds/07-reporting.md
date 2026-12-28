@@ -650,7 +650,7 @@ internal code path can reach for it by accident.
 `ScoreSummary` turns the number of cells in each intensity bin into the figures a
 pathologist reads: the positivity, the H-score and the Allred score. It holds the
 arithmetic only, so that every caller that counts cells scores them the same way.
-It reads no store.
+It reads no store; `scoreSummary` below is what counts the cells of one.
 
 ```cpp
 class ScoreSummary {   // pimpl, copyable, movable
@@ -724,6 +724,46 @@ writes at most `capacity - 1` characters and a terminator, and only measures whe
 | `positivity` | number | when it is a number |
 | `hScore` | number | when it is a number |
 | `allred` | number, written as a double (`7.0`) | when it is a number |
+
+### `scoreSummary`
+
+```cpp
+ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells, StageId classes,
+                          int32_t bins, int32_t positiveFrom,
+                          const char* classMeasurement = "class",
+                          const CancellationToken& token = {});
+```
+
+It scores any selection of cells. The bin of a cell is the value of
+`classMeasurement` that the stage `classes` asserted. Another stage's value, and
+the producer's, are not read. The summary's `minimumCells` is 1.
+
+**Counting.** One `aggregate()` pass (SDS 03 §3.13) over the selection, with
+`assertedBy(classes)`, the count and a histogram with the edges `0, 1, …, bins`.
+The histogram's bins are half open, so a value `v` is in bin `floor(v)` when
+`0 <= v < bins`: 1.5 is in bin 1. `unclassified` is the group's count less the
+sum over the bins. It therefore holds the cells with no value from that stage and
+those with a value below 0 or at or above `bins`.
+
+**Visibility.** The value is read under the selection's `visibility()`. A
+classifier that is still `Running` is invisible under `CompletedOnly`, so every
+selected cell is then `unclassified` and the summary is not `scored()`. No error
+says so. `IncludeInFlight` reads what the classifier has committed so far.
+
+**Refusals.** Before the store is touched, `InvalidArgumentError` with a text
+starting `scoreSummary: `: `bins` other than 2 or 4, `positiveFrom` outside
+`[1, bins)`, and a null or empty `classMeasurement`. An undeclared `classes` and a
+bad selection are `aggregate()`'s refusals, passed through. So are
+`CancelledError` for a cancelled token and `IoError` for a closed store.
+
+**Time.** The budget is one million cells summarised in under 20 s, in a Release
+build. Measured once, on 2026-12-28, on a development machine under Windows: a
+layer of one million cells took 1.90 s. The test that checks the budget is
+disabled by default. To run it:
+
+```
+build/bin/Release/slideio_processor_reporting_tests.exe --gtest_also_run_disabled_tests --gtest_filter=ScoreSummaryStore.DISABLED_MillionCellsSummarisedWithinBudget
+```
 
 **Requirements:** UR-CLS-2.
 
