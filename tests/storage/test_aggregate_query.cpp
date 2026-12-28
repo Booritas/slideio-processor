@@ -13,10 +13,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <iostream>
+#include <iterator>
 #include <limits>
 #include <string>
 #include <thread>
@@ -181,6 +184,14 @@ void expectStoreRefusal(Store& store, const AggregateQuery& query, const char* p
         EXPECT_EQ(what.rfind("aggregate: ", 0), 0u) << what;
         EXPECT_NE(what.find(part), std::string::npos) << what;
     }
+}
+
+// The whole JSON text of a result.
+std::string jsonOf(const AggregateResult& result) {
+    std::string text(static_cast<size_t>(result.toJson(nullptr, 0)) + 1, '\0');
+    result.toJson(text.data(), static_cast<int32_t>(text.size()));
+    text.pop_back();
+    return text;
 }
 
 } // namespace
@@ -1051,4 +1062,184 @@ TEST_F(AggregateTest, CancelledTokenRefusesBeforeReading) {
     EXPECT_THROW(aggregate(store(), query, source.token()), CancelledError);
     store().close();
     EXPECT_THROW(aggregate(store(), query, source.token()), CancelledError);
+}
+
+TEST_F(AggregateTest, ToJsonMatchesTheGolden) {
+    const ObjectId region = addRegion(20, 20, 50);
+    {
+        const std::pair<Point64, double> scored[] = {
+            {{30, 30}, 0.25}, {{40, 30}, 0.5}, {{30, 40}, 0.5}, {{40, 40}, 0.75}, {{200, 200}, 0.9}};
+        ObjectWriterPtr w = store().objects().writerForStage(seg);
+        for (const auto& [anchor, score] : scored) {
+            ObjectRecord record = recordAt(nuclei, anchor.x, anchor.y, 5);
+            record.measurements().set("score", score, MeasurementUnit::Dimensionless);
+            w->emit(record);
+        }
+        w->flush();
+    }
+    const double edges[] = {0.25, 0.55, 0.85};
+    AggregateQuery query = nucleiByRegion();
+    query.measurement("score")
+        .statistic(Statistic::Mean)
+        .percentile(50)
+        .histogram(edges, 3)
+        .statistic(Statistic::Density)
+        .pixelSizeMicrometres(1.0);
+    const std::string golden =
+        R"({"measurement":"score","groupBy":"RegionsOf",)"
+        R"("statistics":["Count","Mean","Percentile","Histogram","Density"],)"
+        R"("areaUnit":"um2","densityUnit":"per_mm2","groups":[)"
+        R"({"key":{"object":{"layer":)" +
+        std::to_string(region.layer().value()) +
+        R"(,"anchor":[20,20]}},"count":4,"measured":4,"mean":0.5,"percentiles":[{"p":50.0,"value":0.5}],)"
+        R"("histogram":{"edges":[0.25,0.55,0.85],"counts":[3,1],"below":0,"above":0},)"
+        R"("areaSquareMicrometres":2500.0,"densityPerSquareMillimetre":1600.0},)"
+        R"({"key":null,"count":1,"measured":1,"mean":0.9,"percentiles":[{"p":50.0,"value":0.9}],)"
+        R"("histogram":{"edges":[0.25,0.55,0.85],"counts":[0,0],"below":0,"above":1}}]})";
+    EXPECT_EQ(jsonOf(aggregate(store(), query)), golden);
+
+    // Without a pixel size there are no unit keys; an area needs one, a fraction does not.
+    AggregateQuery byLabel = overCells();
+    byLabel.groupByProducerLabel()
+        .statistic(Statistic::Sum)
+        .statistic(Statistic::Min)
+        .statistic(Statistic::Max)
+        .statistic(Statistic::Density)
+        .statistic(Statistic::AreaFraction);
+    EXPECT_EQ(jsonOf(aggregate(store(), byLabel.statistic(Statistic::StdDev).includeUngrouped(true)
+                                            .selection(ObjectQuery().layer(cells).withinPolygon(square(), SpatialPredicate::Intersects)))),
+              R"({"measurement":"score","groupBy":"ProducerLabel",)"
+              R"("statistics":["Count","Sum","StdDev","Min","Max","Density","AreaFraction"],"groups":[)"
+              R"({"key":{"label":"ki67 positive"},"count":1,"measured":1,"sum":0.1,"stdDev":0.0,)"
+              R"("min":0.1,"max":0.1,"areaFraction":1.0}]})");
+    byLabel = overCells();
+    byLabel.groupByProducerLabel().statistic(Statistic::Min).statistic(Statistic::Max);
+    EXPECT_EQ(jsonOf(aggregate(store(), byLabel)),
+              R"({"measurement":"score","groupBy":"ProducerLabel","statistics":["Count","Min","Max"],"groups":[)"
+              R"({"key":{"label":"ki67 positive"},"count":3,"measured":3,"min":0.1,"max":0.3},)"
+              R"({"key":{"label":"ki67 negative"},"count":2,"measured":2,"min":0.4,"max":0.5},)"
+              R"({"key":null,"count":4,"measured":4,"min":0.6,"max":0.9}]})");
+}
+
+TEST_F(AggregateTest, ToJsonLeavesOutWhatIsUndefined) {
+    const double edges[] = {0.0, 1.0};
+    AggregateQuery query = overCells("absent");
+    query.statistic(Statistic::Mean).percentile(50).histogram(edges, 2);
+    EXPECT_EQ(jsonOf(aggregate(store(), query)),
+              R"({"measurement":"absent","groupBy":"None",)"
+              R"("statistics":["Count","Mean","Percentile","Histogram"],"groups":[)"
+              R"({"key":null,"count":9,"measured":0,"histogram":{"edges":[0.0,1.0],"counts":[0],"below":0,"above":0}}]})");
+
+    // JSON has no infinity: the field is left out as a NaN is.
+    ObjectWriterPtr w = store().objects().writerForStage(seg);
+    ObjectRecord record = recordAt(nuclei, 0, 100, 10);
+    record.measurements().set("unbounded", kInfinity, MeasurementUnit::Dimensionless);
+    w->emit(record);
+    w->flush();
+    AggregateQuery unbounded;
+    unbounded.selection(ObjectQuery().layer(nuclei)).measurement("unbounded").statistic(Statistic::Max).percentile(50);
+    EXPECT_EQ(jsonOf(aggregate(store(), unbounded)),
+              R"({"measurement":"unbounded","groupBy":"None","statistics":["Count","Max","Percentile"],"groups":[)"
+              R"({"key":null,"count":1,"measured":1,"percentiles":[{"p":50.0}]}]})");
+
+    EXPECT_EQ(jsonOf(AggregateResult()), R"({"groupBy":"None","statistics":["Count"],"groups":[]})");
+}
+
+TEST_F(AggregateTest, ToJsonReportsTheLengthAndTruncates) {
+    const AggregateResult result = aggregate(store(), overCells());
+    const std::string whole = jsonOf(result);
+    const int32_t length = static_cast<int32_t>(whole.size());
+    char buffer[16];
+    std::fill(std::begin(buffer), std::end(buffer), 'x');
+    EXPECT_EQ(result.toJson(buffer, 0), length);
+    EXPECT_EQ(buffer[0], 'x');
+    EXPECT_EQ(result.toJson(nullptr, 100), length);
+    EXPECT_EQ(result.toJson(buffer, 8), length);
+    EXPECT_STREQ(buffer, whole.substr(0, 7).c_str());
+    EXPECT_EQ(buffer[8], 'x');
+}
+
+namespace {
+
+constexpr int64_t kGridPerRow = 1000;
+
+// Writes `count` 4 x 4 squares, 10 apart in rows of 1000, into `layer`; square i has score
+// (i mod 100) / 100.
+void writeGrid(Store& store, StageId stage, LayerId layer, int64_t count) {
+    ObjectWriterPtr w = store.objects().writerForStage(stage);
+    for (int64_t i = 0; i < count; ++i) {
+        const int64_t x = i % kGridPerRow * 10;
+        const int64_t y = i / kGridPerRow * 10;
+        const Point64 ring[] = {{x, y}, {x + 4, y}, {x + 4, y + 4}, {x, y + 4}};
+        Polygon polygon;
+        polygon.addRing(ring, 4, false);
+        ObjectRecord record;
+        record.setLayer(layer);
+        record.setGeometry(polygon);
+        record.measurements().set("score", static_cast<double>(i % 100) / 100.0, MeasurementUnit::Dimensionless);
+        w->emit(record);
+        if ((i + 1) % 10000 == 0) w->flush();
+    }
+    w->flush();
+}
+
+// Mean, median and a 10-edge histogram of the grid's scores.
+AggregateQuery gridSummary(LayerId layer) {
+    double edges[10];
+    for (int k = 0; k < 10; ++k) edges[k] = (10 * k + 5) / 100.0;
+    AggregateQuery query;
+    query.selection(ObjectQuery().layer(layer))
+        .measurement("score")
+        .statistic(Statistic::Mean)
+        .percentile(50)
+        .histogram(edges, 10);
+    return query;
+}
+
+// The figures of a grid of `count` squares, a multiple of 100.
+void expectGridFigures(const AggregateResult& result, int64_t count) {
+    ASSERT_EQ(result.groupCount(), 1);
+    const AggregateGroup& group = result.groupAt(0);
+    EXPECT_EQ(group.count(), count);
+    EXPECT_EQ(group.measured(), count);
+    EXPECT_NEAR(group.mean(), 0.495, 1e-9);
+    ASSERT_EQ(group.percentileCount(), 1);
+    EXPECT_EQ(group.percentileAt(0), 0.49);  // rank count / 2, the last of the 49s
+    EXPECT_EQ(group.belowFirstEdge(), count / 100 * 5);
+    ASSERT_EQ(group.binCount(), 9);
+    for (int32_t i = 0; i < group.binCount(); ++i) EXPECT_EQ(group.binAt(i), count / 100 * 10) << i;
+    EXPECT_EQ(group.aboveLastEdge(), count / 100 * 5);
+}
+
+} // namespace
+
+TEST_F(AggregateTest, TwentyThousandObjectsSummarised) {
+    const LayerId grid = store().layers().declareSemantic("grid", store().layers().pixelLayer());
+    writeGrid(store(), seg, grid, 20000);
+    expectGridFigures(aggregate(store(), gridSummary(grid)), 20000);
+}
+
+// The design's budget: a million objects in under 20 s. The second figure, with a selection
+// polygon covering the grid, is printed only: SQLite then sorts the geometry blobs too.
+// Run: --gtest_also_run_disabled_tests --gtest_filter=AggregateTest.DISABLED_Million*
+TEST_F(AggregateTest, DISABLED_MillionObjectsSummarisedWithinBudget) {
+    constexpr int64_t kCount = 1000000;
+    const LayerId grid = store().layers().declareSemantic("grid", store().layers().pixelLayer());
+    writeGrid(store(), seg, grid, kCount);
+    const auto timed = [&](const AggregateQuery& query, const char* name) {
+        const auto start = std::chrono::steady_clock::now();
+        const AggregateResult result = aggregate(store(), query);
+        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        std::cout << name << ": " << seconds << " s" << std::endl;
+        expectGridFigures(result, kCount);
+        return seconds;
+    };
+    AggregateQuery query = gridSummary(grid);
+    EXPECT_LT(timed(query, "aggregate of 1,000,000 objects"), 20.0);
+
+    const Point64 ring[] = {{0, 0}, {10010, 0}, {10010, 10010}, {0, 10010}};
+    Polygon cover;
+    cover.addRing(ring, 4, false);
+    query.selection(ObjectQuery().layer(grid).withinPolygon(cover, SpatialPredicate::Intersects));
+    timed(query, "the same within a covering polygon");
 }

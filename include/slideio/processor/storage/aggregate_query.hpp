@@ -686,6 +686,13 @@ public:
     const AggregateGroup& groupAt(int32_t index) const;
     /**
      * @brief Writes the result as one JSON object, UTF-8, no insignificant whitespace.
+     *
+     * The members, in order: "measurement" (when one was named), "groupBy", "statistics",
+     * "areaUnit" and "densityUnit" (when the query had a pixel size) and "groups". A group has
+     * "key", "count", "measured" and, as asked for, "sum", "mean", "stdDev", "min", "max",
+     * "percentiles", "histogram", "areaSquareMicrometres" (with Density or AreaFraction),
+     * "densityPerSquareMillimetre" and "areaFraction". A value that is NaN or infinite is left
+     * out, and so is "percentiles" when nothing is measured. SDS 03 3.13 shows the form.
      * @param buffer Receives the text and a terminator; null queries the length.
      * @param capacity The buffer capacity in bytes, terminator included. A shorter buffer
      * receives a truncated, terminated text.
@@ -707,7 +714,9 @@ private:
 /**
  * @brief Summarises the objects a query selects.
  *
- * Calls query.validate() first.
+ * Calls query.validate() first. The objects are read from one snapshot of the store; the
+ * regions of a RegionsOf grouping are read in a snapshot taken just before the objects', so a
+ * commit between the two can change the objects but not the regions.
  * @param store The store to read.
  * @param query What to summarise.
  * @param token Cancels the call.

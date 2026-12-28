@@ -72,6 +72,8 @@ public:
     double      pixelSizeMicrons() const noexcept;     // in effect; 0 when unknown
     bool        pixelSizeOverridden() const noexcept;  // true: a stored override
     void        clearPixelSize();                      // back to the slide's value
+    AggregateResult aggregate(const AggregateQuery&,   // with that pixel size (below)
+                              const CancellationToken& token = CancellationToken());
 
     StorePtr          store() noexcept;
     std::shared_ptr<slideio::Scene> scene() noexcept;  // SlideIO's ScenePtr is a macro
@@ -217,6 +219,11 @@ and y.
   noexcept, ThreadSafe, and answer after `close()` with the last value. They report the value
   as of the open (or of this object's own last change): a read-only workspace does not see
   another process's later change. Exports read the stored value at export time instead.
+- *Aggregates (UR-RES-22).* `Workspace::aggregate(query, token)` runs `aggregate` (03 3.13)
+  on the store. When the query sets no pixel size and `pixelSizeMicrons()` is finite and
+  above 0, a copy of the query gets it, so densities and areas in square micrometres are
+  defined with the override, else with the slide's own value; a query that sets its own keeps
+  it. It is ThreadSafe and works on a read-only workspace; a closed one throws `IoError`.
 - *Changing it.* On a writable `create` or `open` with a value v, compared with the stored
   override (exact `double` equality):
 

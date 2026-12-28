@@ -10,6 +10,7 @@
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/memory_budget.hpp>
 #include <slideio/processor/pipeline/export.hpp>
+#include <slideio/processor/storage/aggregate_query.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/layer_lifecycle.hpp>
@@ -366,6 +367,28 @@ public:
      * UR-SEG-6
      */
     double pixelSizeMicrons() const noexcept;
+    /**
+     * @brief Summarises the objects a query selects, as aggregate() does on store(), with the
+     * workspace's pixel size.
+     *
+     * When the query sets no pixel size and pixelSizeMicrons() is finite and above 0, a copy of
+     * the query gets that value; a query that sets its own keeps it. The caller's query is not
+     * changed.
+     * @param query What to summarise.
+     * @param token Cancels the call.
+     * @return The groups.
+     * @throws InvalidArgumentError When the query is refused, by validate() or against the store.
+     * @throws CancelledError When the token is cancelled; nothing partial is returned.
+     * @throws IoError When the workspace is closed or the store cannot be read.
+     * @throws InternalError When a stored geometry is corrupt.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-RES-22
+     */
+    AggregateResult aggregate(const AggregateQuery& query,
+                              const CancellationToken& token = CancellationToken());
     /**
      * @brief Tells whether pixelSizeMicrons() comes from a stored override.
      * @return True when an override was stored as of the open or this object's own last change

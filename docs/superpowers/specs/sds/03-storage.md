@@ -2422,7 +2422,35 @@ AggregateResult aggregate(Store& store, const AggregateQuery& query,
 ThreadCompatible, and `aggregate` may be called from any thread.
 **Requirements:** UR-RES-22.
 
-**Not implemented yet:** `toJson` is declared only.
+**The JSON form.** `toJson` writes one object, UTF-8, without insignificant
+whitespace, under the length and truncation contract of `OperationParameters::toJson`.
+Below, a `RegionsOf` query with a pixel size of 1 asked for the mean, the median, a
+histogram and the density; line breaks and comments are added here.
+
+```jsonc
+{"measurement":"score",               // left out when none was named
+ "groupBy":"RegionsOf",               // the GroupBy name
+ "statistics":["Count","Mean","Percentile","Histogram","Density"],  // in enum order
+ "areaUnit":"um2","densityUnit":"per_mm2",  // only when the query had a pixel size
+ "groups":[
+  {"key":{"object":{"layer":3,"anchor":[20,20]}},  // a region or a parent
+   "count":4,"measured":4,"mean":0.5,
+   "percentiles":[{"p":50.0,"value":0.5}],         // in the order asked for
+   "histogram":{"edges":[0.25,0.55,0.85],"counts":[3,1],"below":0,"above":0},
+   "areaSquareMicrometres":2500.0,"densityPerSquareMillimetre":1600.0},
+  {"key":null,                        // the objects in no region, and the one group of None
+   "count":1,"measured":1,"mean":0.9,
+   "percentiles":[{"p":50.0,"value":0.9}],
+   "histogram":{"edges":[0.25,0.55,0.85],"counts":[0,0],"below":0,"above":1}}]}
+```
+
+A label group's key is `{"label":"<name>"}`. A group's members come in this order:
+`key`, `count`, `measured`, `sum`, `mean`, `stdDev`, `min`, `max`, `percentiles`,
+`histogram`, `areaSquareMicrometres`, `densityPerSquareMillimetre`, `areaFraction`.
+All but the first three appear only when asked for; the area appears with `Density` or
+`AreaFraction`. A value that is NaN or infinite is left out, since JSON has neither,
+and `percentiles` is left out whole when nothing is measured. Numbers keep full double
+precision.
 
 **The value of an object** is its producer's measurement of that name when it has
 one. Otherwise it is the value asserted by the *visible* stage that completed most

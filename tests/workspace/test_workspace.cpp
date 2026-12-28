@@ -11,7 +11,9 @@
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
+#include <slideio/processor/storage/aggregate_query.hpp>
 #include <slideio/processor/storage/object_store.hpp>
+#include <slideio/processor/storage/stage_state_writer.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 #include <slideio/processor/workspace/stage_runner.hpp>
@@ -608,4 +610,50 @@ TEST(Workspace, RefusedSceneLeavesAVersion1StoreUnmigrated) {
         const StorePtr store = Store::open((ws / "workspace.store").u8string().c_str(), OpenMode::ReadOnly, config);
         EXPECT_EQ(store->formatVersion(), 1);
     }
+}
+
+TEST(Workspace, AggregateForwardsThePixelSize) {
+    const Prepared t;
+    WorkspacePtr ws =
+        Workspace::create(t.workspaceUtf8().c_str(), t.slideUtf8().c_str(), 0, t.config, 0.5);
+    const LayerId nuclei = ws->layerLifecycle().declareSemantic("nuclei", ws->layers().pixelLayer());
+    const StageId stage = ws->store()->stageStateWriter().declare("seg", "");
+    {
+        ObjectWriterPtr w = ws->store()->objects().writerForStage(stage);
+        for (const int64_t x : {int64_t{10}, int64_t{50}}) {
+            const Point64 ring[] = {{x, 10}, {x + 5, 10}, {x + 5, 15}, {x, 15}};
+            Polygon polygon;
+            polygon.addRing(ring, 4, false);
+            ObjectRecord record;
+            record.setLayer(nuclei);
+            record.setGeometry(polygon);
+            w->emit(record);
+        }
+        w->flush();
+    }
+    ws->store()->stageStateWriter().setStatus(stage, StageStatus::Complete);
+
+    const Point64 ring[] = {{0, 0}, {100, 0}, {100, 100}, {0, 100}};
+    Polygon area;
+    area.addRing(ring, 4, false);
+    AggregateQuery query;
+    query.selection(ObjectQuery().layer(nuclei).withinPolygon(area, SpatialPredicate::Intersects)).statistic(Statistic::Density);
+
+    // 100 x 100 pixels of 0.5 um are 2500 um2.
+    const AggregateResult forwarded = ws->aggregate(query);
+    ASSERT_EQ(forwarded.groupCount(), 1);
+    EXPECT_DOUBLE_EQ(forwarded.groupAt(0).areaSquareMicrometres(), 2500.0);
+    EXPECT_DOUBLE_EQ(forwarded.groupAt(0).densityPerSquareMillimetre(), 800.0);
+    EXPECT_FALSE(query.hasPixelSize());  // the caller's query is not changed
+
+    query.pixelSizeMicrometres(2.0);
+    const AggregateResult own = ws->aggregate(query);
+    EXPECT_DOUBLE_EQ(own.groupAt(0).areaSquareMicrometres(), 40000.0);
+    EXPECT_DOUBLE_EQ(own.groupAt(0).densityPerSquareMillimetre(), 50.0);
+
+    CancellationSource source;
+    source.cancel();
+    EXPECT_THROW(ws->aggregate(query, source.token()), CancelledError);
+    ws->close();
+    EXPECT_THROW(ws->aggregate(query), IoError);
 }

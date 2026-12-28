@@ -673,6 +673,16 @@ double Workspace::pixelSizeMicrons() const noexcept {
 
 bool Workspace::pixelSizeOverridden() const noexcept { return impl_->overrideMicrons.load() > 0.0; }
 
+AggregateResult Workspace::aggregate(const AggregateQuery& query, const CancellationToken& token) {
+    AggregateQuery sized(query);
+    const double pixelSize = pixelSizeMicrons();
+    if (!sized.hasPixelSize() && std::isfinite(pixelSize) && pixelSize > 0.0) {
+        sized.pixelSizeMicrometres(pixelSize);
+    }
+    // Qualified: the member hides the free function. A closed store refuses with IoError.
+    return slideio::processor::aggregate(*impl_->store, sized, token);
+}
+
 void Workspace::clearPixelSize() {
     constexpr const char* kOperation = "Workspace::clearPixelSize";
     if (impl_->readOnly) {

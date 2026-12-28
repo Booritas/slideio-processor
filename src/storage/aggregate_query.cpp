@@ -2,6 +2,7 @@
 #include <slideio/processor/storage/aggregate_query.hpp>
 
 #include "storage/detail/aggregate_builder.hpp"
+#include "storage/detail/aggregate_json.hpp"
 #include "storage/detail/errors.hpp"
 #include "storage/detail/object_lookup.hpp"
 #include "storage/detail/store_impl.hpp"
@@ -19,6 +20,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <string>
 #include <unordered_set>
@@ -115,12 +117,14 @@ public:
 
 class AggregateResult::Impl {
 public:
+    AggregateQuery query;  // what made the groups; toJson() names it
     std::vector<AggregateGroup> groups;
 };
 
 // The way aggregate() fills a group and a result.
 struct detail::AggregateAccess {
     static AggregateGroup::Impl& of(AggregateGroup& group) { return *group.impl_; }
+    static AggregateQuery& queryOf(AggregateResult& result) { return result.impl_->query; }
     static std::vector<AggregateGroup>& groupsOf(AggregateResult& result) { return result.impl_->groups; }
 };
 
@@ -675,6 +679,26 @@ const AggregateGroup& AggregateResult::groupAt(int32_t index) const {
     return elementAt(view().groups, index, "aggregate group index out of range");
 }
 
+int32_t AggregateResult::toJson(char* buffer, int32_t capacity) const {
+    std::string json;
+    try {
+        json = detail::aggregateJson(view().query, *this);
+    } catch (const std::bad_alloc&) {
+        throw;
+    } catch (const std::exception& e) {
+        ErrorContext context;
+        context.cause = e.what();
+        throw InternalError("AggregateResult::toJson: serialisation failed", context);
+    }
+    const int32_t length = static_cast<int32_t>(json.size());
+    if (buffer != nullptr && capacity > 0) {
+        const int32_t n = std::min(length, capacity - 1);
+        std::memcpy(buffer, json.data(), static_cast<size_t>(n));
+        buffer[n] = '\0';
+    }
+    return length;
+}
+
 // --- aggregate ---
 
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
@@ -693,6 +717,7 @@ AggregateResult aggregate(Store& store, const AggregateQuery& query, const Cance
         query.groupBy() == GroupBy::RegionsOf ? openRegions(store, query, kOperation) : nullptr;
 
     AggregateResult result;
+    detail::AggregateAccess::queryOf(result) = query;
     std::vector<AggregateGroup>& groups = detail::AggregateAccess::groupsOf(result);
     detail::storeImplOf(store).withReadConnection(kOperation, [&](sqlite3* db) {
         // The stage check and the rows from one snapshot; the pool rolls the transaction
