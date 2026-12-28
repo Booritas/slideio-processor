@@ -1,4 +1,5 @@
 add_library(slideio-processor-storage OBJECT
+    aggregate_query.cpp
     annotation_store.cpp
     annotation_writer.cpp
     edge_store.cpp
