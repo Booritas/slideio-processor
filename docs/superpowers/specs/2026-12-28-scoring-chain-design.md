@@ -444,7 +444,7 @@ refused otherwise with both numbers. `prepare` is empty. `apply`, for each regio
    is 0 for 0 %, 1 for under 1 %, 2 for 1 to 10 %, 3 for over 10 to 33 %, 4 for over 33
    to 66 %, 5 for over 66 % positive, and the intensity score is 0 with no positive
    cell, else the mean bin of the positive cells rounded half up, clamped to 1 to 3
-   (Allred, Harvey and Clark 1998; the intensity score from binned cells is this
+   (Allred, Harvey, Berardo and Clark 1998; the intensity score from binned cells is this
    design's definition and is documented as such).
 4. Return true when any figure beyond the counts was asserted, else false (the
    region is counted skipped).

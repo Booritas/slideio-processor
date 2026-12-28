@@ -1303,11 +1303,12 @@ or be able to corrupt what it writes.
 
 - **UR-CLS-2 (Must)** — The library shall **score the regions of a layer from the
   classes asserted on a cell layer**: for each region, the cells whose anchor
-  pixel its outline holds are counted per class and the counts, the positive
-  fraction, the H-score and the Allred score are stored on the region as
-  measurements of the scoring stage, which goes stale with the cell layer, the
-  classifier and the parameters; the same figures are available for any
-  selection of cells in one call.
+  pixel its outline holds are counted per class, and the classified,
+  unclassified and positive cell counts, the positive fraction, the H-score and
+  the Allred score are stored on the region as measurements of the scoring
+  stage, which goes stale with the cell layer, the classifier and the
+  parameters; the same figures are available for any selection of cells in one
+  call.
   *Acceptance:* five regions of known cells, one nested, one with a hole, each
   figure against hand values including H-score 0, 300 and a fractional one; the
   Allred table's boundaries at exactly 1 %, 10 %, 33 % and 66 % and the rounding

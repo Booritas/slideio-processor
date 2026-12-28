@@ -39,7 +39,7 @@ asserted.
 Only the value the named classifying stage asserted is read. A value of the same
 name from another stage, or from the cell's producer, is ignored.
 
-A value `v` is in bin `b` when `b <= v < b + 1`, so 1.5 is in bin 1.
+A class value `v` is in bin `b` when `b <= v < b + 1`, so 1.5 is in bin 1.
 
 ## 3. Which cells a region scores
 
