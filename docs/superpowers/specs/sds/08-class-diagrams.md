@@ -2678,6 +2678,20 @@ classDiagram
         +at(int64_t) ObjectRecord
     }
 
+    class ScoreSummary {
+        <<ThreadCompatible>>
+        +fromCounts(perBin, bins, unclassified, positiveFrom, minimumCells) ScoreSummary
+        +binCount(int32_t bin) int64_t
+        +cells() int64_t
+        +unclassified() int64_t
+        +positive() int64_t
+        +scored() bool
+        +positivity() double
+        +hScore() double
+        +allred() double
+        +toJson(char* buf, int32_t cap) int32_t
+    }
+
     class reportingFunctions {
         <<free functions>>
         +materialise(Store, ObjectQuery, int64_t maxObjects) ObjectArrayPtr

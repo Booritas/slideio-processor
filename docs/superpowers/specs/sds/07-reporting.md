@@ -645,6 +645,88 @@ It lives in `reporting` rather than `storage` because it is a convenience for
 consumers, not a storage capability, and keeping it out of `storage` means no
 internal code path can reach for it by accident.
 
+## 7.7a Scores — `reporting/scores.hpp`
+
+`ScoreSummary` turns the number of cells in each intensity bin into the figures a
+pathologist reads: the positivity, the H-score and the Allred score. It holds the
+arithmetic only, so that every caller that counts cells scores them the same way.
+It reads no store.
+
+```cpp
+class ScoreSummary {   // pimpl, copyable, movable
+public:
+    ScoreSummary();    // empty: bins() == 0, every score NaN, scored() == false
+    static ScoreSummary fromCounts(const int64_t* perBin, int32_t bins,
+                                   int64_t unclassified, int32_t positiveFrom,
+                                   int32_t minimumCells);
+
+    int32_t bins() const noexcept;
+    int32_t positiveFrom() const noexcept;
+    int32_t minimumCells() const noexcept;
+    int64_t binCount(int32_t bin) const;
+    int64_t cells() const noexcept;          // classified: the sum over the bins
+    int64_t unclassified() const noexcept;
+    int64_t positive() const noexcept;
+    bool scored() const noexcept;            // cells() >= minimumCells()
+    double positivity() const noexcept;      // NaN when there is none
+    double hScore() const noexcept;
+    double allred() const noexcept;
+
+    int32_t toJson(char* buffer, int32_t capacity) const;
+};
+```
+
+`fromCounts` refuses, with `InvalidArgumentError` and a text starting
+`ScoreSummary::fromCounts: `: `bins` other than 2 or 4, a null `perBin`, a
+negative count (`unclassified` included), `positiveFrom` outside `[1, bins)` and
+a negative `minimumCells`. `binCount` refuses a bin outside `[0, bins())` with
+`ScoreSummary: bin index out of range`. A moved-from summary reads as the empty
+one.
+
+**Formulas.** With `n_b` the count in bin `b`, `N` the sum of `n_b` and
+`positive` the sum of `n_b` for `b >= positiveFrom`:
+
+- `positivity = positive / N`, 0 to 1.
+- With four bins only, `hScore = sum of b x 100 x n_b / N`, 0 to 300.
+- With four bins only, `allred` = proportion score + intensity score, 0 to 8.
+
+| Proportion score | Condition, tested in this order, in integers |
+|---|---|
+| 0 | `positive == 0` |
+| 1 | `100 x positive < N` |
+| 2 | `10 x positive <= N` |
+| 3 | `100 x positive <= 33 x N` |
+| 4 | `100 x positive <= 66 x N` |
+| 5 | otherwise |
+
+The intensity score is 0 when `positive == 0`. Otherwise it is the mean bin of
+the positive cells, rounded half up and clamped to 1 to 3:
+`clamp(floor(meanBin + 0.5), 1, 3)`, with `meanBin` the sum of `b x n_b` over the
+positive bins divided by `positive`. A mean of 1.5 scores 2.
+
+With `N < minimumCells` the summary is not `scored()`: only `cells`,
+`unclassified` and `positive` are numbers. With `N == 0` every score is NaN, even
+when `minimumCells` is 0. With two bins `hScore` and `allred` are NaN.
+
+**JSON.** `toJson` follows `AggregateResult::toJson`: it returns the full length,
+writes at most `capacity - 1` characters and a terminator, and only measures when
+`buffer` is null or `capacity` is 0. The keys, in this order:
+
+| Key | Value | Present |
+|---|---|---|
+| `bins` | integer | always |
+| `positiveFrom` | integer | always |
+| `minimumCells` | integer | always |
+| `cells` | integer | always |
+| `unclassified` | integer | always |
+| `counts` | array of `bins` integers | always |
+| `positive` | integer | always |
+| `positivity` | number | when it is a number |
+| `hScore` | number | when it is a number |
+| `allred` | number, written as a double (`7.0`) | when it is a number |
+
+**Requirements:** UR-CLS-2.
+
 ## 7.8 What is deliberately absent
 
 | Not here | Where instead | Why |
