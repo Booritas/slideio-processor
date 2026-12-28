@@ -409,6 +409,8 @@ TEST_F(ScoreSummaryStore, Refusals) {
     EXPECT_EQ(prefix + "classMeasurement must not be empty", refusalOf(unknown, 4, 1, ""));
     EXPECT_EQ(prefix + "classMeasurement must not be empty", refusalOf(unknown, 4, 1, nullptr));
     EXPECT_EQ("aggregate: stage 999 is not declared", refusalOf(unknown, 4, 1, "class"));
+    // An invalid id would clear assertedBy() and score whatever value is visible.
+    EXPECT_EQ(prefix + "classes must be a valid stage", refusalOf(StageId(), 4, 1, "class"));
 }
 
 TEST_F(ScoreSummaryStore, CancellationBeforeTheQueryThrows) {

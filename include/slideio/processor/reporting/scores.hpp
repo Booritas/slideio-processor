@@ -233,8 +233,9 @@ private:
  * @param token Cancels the query.
  * @return The summary.
  * @throws InvalidArgumentError Before the store is read, when bins is not 2 or 4,
- * positiveFrom is outside [1, bins) or classMeasurement is null or empty; from
- * aggregate(), when classes is not declared or the selection is refused.
+ * positiveFrom is outside [1, bins), classMeasurement is null or empty or classes is
+ * not a valid id; from aggregate(), when classes is not declared or the selection is
+ * refused.
  * @throws CancelledError When the token is cancelled.
  * @throws IoError When the store is closed or cannot be read.
  * @throws std::bad_alloc When memory is exhausted.

@@ -752,7 +752,10 @@ says so. `IncludeInFlight` reads what the classifier has committed so far.
 
 **Refusals.** Before the store is touched, `InvalidArgumentError` with a text
 starting `scoreSummary: `: `bins` other than 2 or 4, `positiveFrom` outside
-`[1, bins)`, and a null or empty `classMeasurement`. An undeclared `classes` and a
+`[1, bins)`, a null or empty `classMeasurement`, and an invalid `classes` id
+(`scoreSummary: classes must be a valid stage`). The last one matters because
+`assertedBy` reads an invalid id as unset and would score whatever value is
+visible. An undeclared `classes` and a
 bad selection are `aggregate()`'s refusals, passed through. So are
 `CancelledError` for a cancelled token and `IoError` for a closed store.
 

@@ -188,6 +188,9 @@ ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells, StageId classe
         refuse("scoreSummary: positiveFrom must be at least 1 and below bins");
     if (classMeasurement == nullptr || *classMeasurement == '\0')
         refuse("scoreSummary: classMeasurement must not be empty");
+    // AggregateQuery::assertedBy() reads an invalid id as unset, which would score
+    // another stage's values.
+    if (!classes.isValid()) refuse("scoreSummary: classes must be a valid stage");
 
     std::array<double, kMaxBins + 1> edges{};
     for (int32_t b = 0; b <= bins; ++b) edges[static_cast<size_t>(b)] = b;
