@@ -1548,6 +1548,7 @@ classDiagram
 
     class StandardMeasurements {
         <<free functions>>
+        +applyStandardMeasurements(Polygon level0, const IntensityPartial* p, int32_t n, MeasurementSet& out) void
         +applyStandardMeasurements(Polygon level0, const IntensityPartial* p, int32_t n, MeasurementSet& out, double integratedLevelScale) void
     }
 

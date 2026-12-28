@@ -28,7 +28,8 @@ TEST(PipelineUmbrella, ExposesTheWholeModule) {
     Histogram64 histogram(4, 0.0, 1.0);                                     // reduction.hpp
     EXPECT_EQ(histogram.totalCount(), 0);
     (void)sizeof(SeamMerger);                                               // seam_merger.hpp
-    (void)&applyStandardMeasurements;                                       // standard_measurements.hpp
+    (void)static_cast<void (*)(const Polygon&, const IntensityPartial*, int32_t, MeasurementSet&)>(
+        &applyStandardMeasurements); // standard_measurements.hpp
     (void)sizeof(TileGrid);                                                 // tile_grid.hpp
     (void)&defaultTileSize;                                                 // tile_grid.hpp
 }

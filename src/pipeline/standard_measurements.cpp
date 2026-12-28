@@ -11,6 +11,11 @@
 namespace slideio::processor {
 
 void applyStandardMeasurements(const Polygon& level0Polygon, const IntensityPartial* partials,
+                               int32_t partialCount, MeasurementSet& out) {
+    applyStandardMeasurements(level0Polygon, partials, partialCount, out, 0.0);
+}
+
+void applyStandardMeasurements(const Polygon& level0Polygon, const IntensityPartial* partials,
                                int32_t partialCount, MeasurementSet& out, double integratedLevelScale) {
     if (!std::isfinite(integratedLevelScale) || integratedLevelScale < 0.0) {
         throw InvalidArgumentError(

@@ -611,8 +611,12 @@ is called once per plane, each call a single-plane input told apart by its
 void applyStandardMeasurements(const Polygon& level0Polygon,
                                const IntensityPartial* partials,
                                int32_t partialCount,
+                               MeasurementSet& out);
+void applyStandardMeasurements(const Polygon& level0Polygon,
+                               const IntensityPartial* partials,
+                               int32_t partialCount,
                                MeasurementSet& out,
-                               double integratedLevelScale = 0.0);
+                               double integratedLevelScale);
 ```
 
 **Thread-safety:** Reentrant; `out` is ThreadCompatible. **Requirements:**
@@ -633,11 +637,11 @@ rather than a scene channel (`MeasurementKind::PlaneMean`, `06-algorithm.md`
 6.8), only `plane.<−channel − 1>.mean` = sum / count, in `Intensity`. A partial
 with count 0 contributes nothing.
 
-When `integratedLevelScale` is positive, each partial with a positive count also
+When the second form's `integratedLevelScale` is positive, each partial with a positive count also
 sets the integrated intensity, sum × `integratedLevelScale`² in `Intensity`
 (the sum of the samples over the object's level-0 pixel area):
 `intensity.<channel>.integrated`, or `plane.<−channel − 1>.integrated` for a
-negative channel. It is 0 by default, which sets neither, so the kind stays
+negative channel. The first form passes 0, which sets neither, so the kind stays
 opt-in (`MeasurementKind::IntensityIntegrated`, `06-algorithm.md` 6.8). A
 segmenter passes the level scale for its whole objects when it selects the kind;
 for merged objects the run passes it to the merger for the layers whose
