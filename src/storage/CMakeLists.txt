@@ -20,6 +20,7 @@ add_library(slideio-processor-storage OBJECT
     store.cpp
     store_format.cpp
     vocabulary_registry.cpp
+    detail/aggregate_builder.cpp
     detail/errors.cpp
     detail/event_log.cpp
     detail/file_io.cpp

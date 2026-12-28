@@ -15,13 +15,22 @@
 
 namespace slideio::processor::detail {
 
-void decodeRowGeometry(const Statement& row, Polygon& out) {
+void decodeRowGeometry(const Statement& row, Polygon& out, int geometryColumn) {
     const int64_t anchor = row.columnInt64(2);
     char name[96];
     std::snprintf(name, sizeof(name), "object (layer %lld, anchor %lld, %lld)",
                   static_cast<long long>(row.columnInt64(1)), static_cast<long long>(anchor & 0x7FFFFFFF),
                   static_cast<long long>(anchor >> 31));
-    decodePolygon(row.columnBlob(5), row.columnBytes(5), out, name);
+    decodePolygon(row.columnBlob(geometryColumn), row.columnBytes(geometryColumn), out, name);
+}
+
+bool matchesPolygon(const BuiltQuery& built, const Polygon& geometry) {
+    switch (built.predicate) {
+        case SpatialPredicate::ContainedBy: return polygonContainedBy(geometry, built.polygon);
+        case SpatialPredicate::AnchorInside: return built.polygon.contains(geometry.anchor());
+        case SpatialPredicate::Intersects: break;
+    }
+    return polygonsIntersect(geometry, built.polygon);
 }
 
 ObjectRecord recordFromRow(const Statement& row, const Polygon& geometry, Statement& measurements) {
@@ -80,7 +89,7 @@ public:
         if (!built_.hasLimit || matched_ < built_.limit) {
             while (select_->step()) {
                 decodeRowGeometry(*select_, geometry_);
-                if (built_.hasPolygon && !passesPolygon()) continue;
+                if (built_.hasPolygon && !matchesPolygon(built_, geometry_)) continue;
                 ++matched_;
                 return true;
             }
@@ -101,15 +110,6 @@ public:
     }
 
 private:
-    bool passesPolygon() const {
-        switch (built_.predicate) {
-            case SpatialPredicate::ContainedBy: return polygonContainedBy(geometry_, built_.polygon);
-            case SpatialPredicate::AnchorInside: return built_.polygon.contains(geometry_.anchor());
-            case SpatialPredicate::Intersects: break;
-        }
-        return polygonsIntersect(geometry_, built_.polygon);
-    }
-
     // Declaration order is destruction order in reverse: statements finalise before the
     // lease returns the connection.
     std::optional<ReadLease> lease_;

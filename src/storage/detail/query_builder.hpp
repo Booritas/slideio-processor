@@ -35,6 +35,24 @@ struct QueryValue {
     int64_t integer = 0;
     double real = 0.0;
     std::string text;
+
+    static QueryValue ofInt64(int64_t v) {
+        QueryValue value;
+        value.integer = v;
+        return value;
+    }
+    static QueryValue ofDouble(double v) {
+        QueryValue value;
+        value.type = Type::Double;
+        value.real = v;
+        return value;
+    }
+    static QueryValue ofText(const char* v) {
+        QueryValue value;
+        value.type = Type::Text;
+        value.text = v;
+        return value;
+    }
 };
 
 // An ObjectQuery as SQL, plus the filters SQL cannot apply exactly.
@@ -44,7 +62,11 @@ struct BuiltQuery {
     std::string rowsSql;
     // SELECT COUNT(*) over the same rows. Exact only when hasPolygon is false.
     std::string countSql;
-    std::vector<QueryValue> values;  // bound in order, to either statement
+    // The selection alone, for a statement with other columns or joins: " FROM ..." with the
+    // objects as `o`, and " WHERE ...", which holds every parameter except the limit's.
+    std::string fromSql;
+    std::string whereSql;
+    std::vector<QueryValue> values;  // bound in order, to rowsSql or countSql
     bool hasPolygon = false;
     Polygon polygon;
     SpatialPredicate predicate = SpatialPredicate::Intersects;
@@ -66,9 +88,15 @@ double floatUp(int64_t v) noexcept;
 
 // ---- Defined in object_cursor.cpp ---------------------------------------------------
 
-// Decodes the geometry of the row `row` is on (kObjectColumns). Throws InternalError
-// naming the object when the blob is corrupt; std::bad_alloc.
-void decodeRowGeometry(const Statement& row, Polygon& out);
+// Decodes the geometry of the row `row` is on, whose columns 1 and 2 are the object's
+// layer_id and anchor_id and whose column `geometryColumn` is its geometry (by default as in
+// kObjectColumns). Throws InternalError naming the object when the blob is corrupt;
+// std::bad_alloc.
+void decodeRowGeometry(const Statement& row, Polygon& out, int geometryColumn = 5);
+
+// Tells whether an object with `geometry` passes the polygon predicate of `built`, which
+// has one (hasPolygon).
+bool matchesPolygon(const BuiltQuery& built, const Polygon& geometry);
 
 // Rebuilds the record of the row `row` is on (kObjectColumns) from its decoded geometry,
 // with its measurements read through `measurements` (kMeasurementSelect, on the same

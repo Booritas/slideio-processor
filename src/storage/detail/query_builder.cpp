@@ -35,23 +35,9 @@ public:
         sql_ += " AND ";
         sql_ += clause;
     }
-    void bind(int64_t v) {
-        QueryValue value;
-        value.integer = v;
-        values_.push_back(std::move(value));
-    }
-    void bindReal(double v) {
-        QueryValue value;
-        value.type = QueryValue::Type::Double;
-        value.real = v;
-        values_.push_back(std::move(value));
-    }
-    void bindText(const char* v) {
-        QueryValue value;
-        value.type = QueryValue::Type::Text;
-        value.text = v;
-        values_.push_back(std::move(value));
-    }
+    void bind(int64_t v) { values_.push_back(QueryValue::ofInt64(v)); }
+    void bindReal(double v) { values_.push_back(QueryValue::ofDouble(v)); }
+    void bindText(const char* v) { values_.push_back(QueryValue::ofText(v)); }
     std::string& sql() { return sql_; }
     std::vector<QueryValue>& values() { return values_; }
 
@@ -126,7 +112,7 @@ BuiltQuery buildObjectQuery(const ObjectQuery& query, const char* operation) {
 
     std::string from = spatial ? " FROM object_rtree r CROSS JOIN objects o ON o.rowid = r.rowid" : " FROM objects o";
     if (query.visibilityValue() == StageVisibility::CompletedOnly) from += " JOIN stages s ON s.id = o.stage_id";
-    b.sql() = from + " WHERE 1";
+    b.sql() = " WHERE 1";
 
     // An empty rectangle or polygon admits nothing.
     if ((hasRect && rect.isEmpty()) || (hasPolygon && polygon.isEmpty())) b.where("0");
@@ -229,8 +215,10 @@ BuiltQuery buildObjectQuery(const ObjectQuery& query, const char* operation) {
         limit = " LIMIT ?";
         b.bind(built.limit);
     }
-    built.rowsSql = std::string("SELECT ") + kObjectColumns + b.sql() + " ORDER BY o.layer_id, o.anchor_id" + limit;
-    built.countSql = "SELECT COUNT(*) FROM (SELECT o.rowid" + b.sql() + limit + ")";
+    built.rowsSql = std::string("SELECT ") + kObjectColumns + from + b.sql() + " ORDER BY o.layer_id, o.anchor_id" + limit;
+    built.countSql = "SELECT COUNT(*) FROM (SELECT o.rowid" + from + b.sql() + limit + ")";
+    built.fromSql = std::move(from);
+    built.whereSql = std::move(b.sql());
     built.values = std::move(b.values());
     return built;
 }

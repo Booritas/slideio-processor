@@ -2363,3 +2363,127 @@ holding exactly: 69,477 queries from a second process during an active
 ten-million-object write, zero errors, no measurable writer slowdown. The event
 journal and the concurrent-reader guarantee rest on the same SQLite instance
 and are covered by the same result.
+
+## 3.13 Aggregate queries — `storage/aggregate_query.hpp`
+
+```cpp
+enum class Statistic : int32_t { Count, Sum, Mean, StdDev, Min, Max, Percentile,
+                                 Histogram, Density, AreaFraction };
+enum class GroupBy : int32_t { None, ProducerLabel, LabelsOfStage, Parent, RegionsOf };
+
+class AggregateQuery {                 // setters return *this
+public:
+    AggregateQuery& selection(const ObjectQuery& query);      // required
+    AggregateQuery& measurement(const char* name);
+    AggregateQuery& statistic(Statistic statistic);
+    AggregateQuery& percentile(double p);                     // repeatable
+    AggregateQuery& histogram(const double* edges, int32_t count);
+    AggregateQuery& groupByProducerLabel();
+    AggregateQuery& groupByLabelsOf(StageId stage);
+    AggregateQuery& groupByParent();
+    AggregateQuery& groupByRegionsOf(LayerId layer, const ObjectQuery& regions = ObjectQuery());
+    AggregateQuery& includeUngrouped(bool include);           // default true
+    AggregateQuery& pixelSizeMicrometres(double size);
+    void validate() const;             // and one accessor per setting
+};
+
+class AggregateGroup {
+public:
+    GroupBy kind() const noexcept;
+    LabelId label() const noexcept;    // ProducerLabel, LabelsOfStage
+    const char* labelName() const noexcept;
+    ObjectId object() const noexcept;  // Parent, RegionsOf
+    int64_t count() const noexcept;
+    int64_t measured() const noexcept;
+    double sum() const noexcept;       // and mean, stdDev, min, max
+    int32_t percentileCount() const noexcept;
+    double percentileAt(int32_t index) const;
+    int32_t binCount() const noexcept;
+    int64_t binAt(int32_t index) const;
+    int64_t belowFirstEdge() const noexcept;
+    int64_t aboveLastEdge() const noexcept;
+    double areaSquareMicrometres() const noexcept;
+    double densityPerSquareMillimetre() const noexcept;
+    double areaFraction() const noexcept;
+};
+
+class AggregateResult {
+public:
+    int32_t groupCount() const noexcept;
+    const AggregateGroup& groupAt(int32_t index) const;
+    int32_t toJson(char* buffer, int32_t capacity) const;
+};
+
+AggregateResult aggregate(Store& store, const AggregateQuery& query,
+                          const CancellationToken& token = CancellationToken());
+```
+
+**Thread-safety:** `AggregateQuery` is ThreadConfined, the two result classes are
+ThreadCompatible, and `aggregate` may be called from any thread.
+**Requirements:** UR-RES-22.
+
+**Not implemented yet:** `aggregate` refuses `RegionsOf` with `InternalError`, the
+area, density and area fraction are NaN, and `toJson` is declared only.
+
+**The value of an object** is its producer's measurement of that name when it has
+one. Otherwise it is the value asserted by the *visible* stage that completed most
+recently, the larger stage id deciding a tie. Visible means as in the selection's
+`visibility()`: under `CompletedOnly` a `Complete` stage, under `IncludeInFlight`
+any stage. An object with no such value counts in `count()` and not in `measured()`.
+An unknown measurement name is therefore no error: `measured()` is 0 everywhere.
+
+**Formulas**, in double, over the `n = measured()` values of a group:
+
+- Mean: `sum / n`. Standard deviation: `sqrt(max(0, sumsq / n - mean²))`, the
+  population deviation.
+- Percentile: nearest rank, `sorted[ceil(p × n / 100) - 1]`; `p = 0` gives the
+  minimum. The product is taken before the division, because `p / 100` is inexact and
+  could lift a whole rank to the next one.
+- Histogram: bin `i` counts `edges[i] <= v < edges[i + 1]`. `belowFirstEdge()` counts
+  `v < edges[0]`, and `aboveLastEdge()` counts `v >= edges[last]`.
+- With `n = 0` the sum is 0, every bin is 0 and every other statistic is NaN.
+
+Sum, mean, deviation, minimum and maximum are filled in whether asked for or not.
+
+**Groups.** They are ordered by key: ascending label id, or the parent's `ObjectId`.
+Objects without a key form one group, last, whose `label()` and `object()` are
+invalid; `includeUngrouped(false)` leaves it out.
+
+- `None` always gives exactly one group, also for an empty selection. The other
+  groupings give no group for one.
+- `ProducerLabel` keys by the label on the object row.
+- `LabelsOfStage` keys by each label the stage asserted, so an object with two labels
+  counts in both groups. The labels of a stage that is not visible group nothing.
+- `Parent` keys by the visible parent edge. As for `attachment()`, the edge alone
+  decides, not the parent's own visibility.
+
+`labelName()` is copied from the vocabulary when the aggregate runs.
+
+**SQL shape.** One statement per query, spelled by `detail::buildAggregate` around the
+`FROM` and `WHERE` that `buildObjectQuery` makes for the selection:
+
+```sql
+SELECT o.rowid, o.layer_id, o.anchor_id,
+       <key> AS group_key, <parent anchor or NULL> AS group_anchor,
+       COALESCE(<producer's value>, <latest visible assertion>) AS group_value,
+       <producer's area in square pixels> AS object_area
+       [, o.geometry]                       -- only with a selection polygon
+FROM <selection> [LEFT JOIN <label_assertions or parent_edges>]
+WHERE <selection>
+ORDER BY group_key IS NULL, group_key, group_anchor, group_value, o.layer_id, o.anchor_id
+```
+
+The rows are reduced in one pass in C++. Values arrive sorted, so a percentile indexes
+into them; they are buffered, one group at a time, only when percentiles are asked for.
+The object id ends the ordering so that sums do not depend on the order of arrival
+(UR-QA-3). A selection polygon is tested exactly in C++, with the cursor's predicate.
+The statement and the stage check read one snapshot.
+
+**Refusals** are `InvalidArgumentError`. `validate()`, which `aggregate` calls first,
+starts its text `AggregateQuery: ` and refuses what is wrong without a store. Against
+the store the text starts `aggregate: `, as in `aggregate: stage 99 is not declared`
+for `LabelsOfStage`. A closed store throws `IoError`.
+
+**Cancellation.** The token is checked before the store is read and every 4096 rows,
+and throws `CancelledError`; nothing partial is returned. SQLite sorts before it yields
+the first row, and that sort is not interrupted.

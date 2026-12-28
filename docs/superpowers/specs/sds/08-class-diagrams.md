@@ -1015,6 +1015,49 @@ classDiagram
         +policyApplied() ImportPolicy
     }
 
+    class AggregateQuery {
+        <<ThreadConfined>>
+        +selection(ObjectQuery) AggregateQuery
+        +measurement(cstr) AggregateQuery
+        +statistic(Statistic) AggregateQuery
+        +percentile(double) AggregateQuery
+        +histogram(const double*, int32_t) AggregateQuery
+        +groupByProducerLabel() AggregateQuery
+        +groupByLabelsOf(StageId) AggregateQuery
+        +groupByParent() AggregateQuery
+        +groupByRegionsOf(LayerId, ObjectQuery) AggregateQuery
+        +includeUngrouped(bool) AggregateQuery
+        +pixelSizeMicrometres(double) AggregateQuery
+        +validate() void
+    }
+
+    class AggregateGroup {
+        <<ThreadCompatible>>
+        +kind() GroupBy
+        +label() LabelId
+        +labelName() cstr
+        +object() ObjectId
+        +count() int64_t
+        +measured() int64_t
+        +sum() double
+        +mean() double
+        +stdDev() double
+        +min() double
+        +max() double
+        +percentileAt(int32_t) double
+        +binAt(int32_t) int64_t
+        +areaSquareMicrometres() double
+        +densityPerSquareMillimetre() double
+        +areaFraction() double
+    }
+
+    class AggregateResult {
+        <<ThreadCompatible>>
+        +groupCount() int32_t
+        +groupAt(int32_t) AggregateGroup
+        +toJson(char*, int32_t) int32_t
+    }
+
     ObjectSource <|.. ObjectStore
     ObjectSink <|.. ObjectWriter
     EdgeSink <|.. EdgeWriter
@@ -1035,6 +1078,9 @@ classDiagram
     GeoJsonImporter ..> ObjectWriter : attributed to the import stage
     GeoJsonImporter ..> ImportResult
     GeoJsonImporter ..> GeoJsonReader : one parser in the library
+    AggregateQuery ..> AggregateResult : aggregate(Store, query, token)
+    AggregateResult *-- AggregateGroup
+    AggregateQuery ..> ObjectStore : selects its objects
 ```
 
 **The writer owns the stage.** `writerForStage(StageId)` is the only way to get
