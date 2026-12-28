@@ -124,14 +124,13 @@ public:
      * pipeline or lacks a selectsObjects naming a layer or a well-formed objectRule; when a
      * stage's record names, in readsLayers, writesLayers, annotatesLayers, restrictToLayer,
      * readsLayersAsRaster, selectsObjects, writesRaster or readsRasters, a layer or raster the
-     * file does not
-     * declare (the pixel layer needs no declaration);
-     * or when an export names a layer or raster the file does not declare.
+     * file does not declare (the pixel layer needs no declaration); or when an
+     * export names a layer or raster the file does not declare.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
      * @par Requirements
-     * UR-API-2, UR-STG-4, UR-STG-13
+     * UR-API-2, UR-STG-4, UR-STG-13, UR-STG-14
      */
     static PipelineFile fromJson(const char* json);
     /**

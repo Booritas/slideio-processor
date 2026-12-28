@@ -51,6 +51,12 @@ namespace slideio::processor {
  *    stage is declared from its record, an import stage with its importPath() when the
  *    run has one. An identical declaration changes nothing; a
  *    changed one makes the stage and its dependents stale (StageRegistry::declare()).
+ *    Every stage is declared before any runs, and a label a stage selects by is resolved
+ *    here. So on a new workspace an object stage cannot select by a label, other than a
+ *    standard one, that a stage of the same file registers: the declaration is refused with
+ *    InvalidArgumentError. Select by the measurement the classifying stage asserts instead,
+ *    such as `class`, with ObjectQuery::measurementAtLeast() and measurementAtMost(), and
+ *    name that stage with StageDefinition::dependsOn().
  * 4. **Run stages.** Repeatedly, the first stage in file order that is not Complete, or
  *    is stale, and is runnable, runs with a StageRunner. When stages still need to run
  *    but none is runnable, the first of them is refused with its RunBlocker. Workspace

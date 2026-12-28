@@ -1,7 +1,7 @@
 // Requirements: UR-STG-14, UR-EXE-10, UR-CLS-1
 // An object stage run by StageRunner: a catalogued rule visits the selected objects of a layer
 // and annotates them, under the transitions, counters and failure handling of a tile stage.
-// The ObjectStage tests use a rule of the tests' own, the ThresholdClasses tests the built-in one.
+// The ObjectStage tests use rules of the tests' own, the ThresholdClasses tests the built-in one.
 #include "common/raw_sqlite.hpp"
 #include "common/temp_path.hpp"
 #include "workspace/support/score_rule.hpp"
@@ -13,8 +13,10 @@
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/event_journal.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
@@ -35,10 +37,14 @@
 #include <algorithm>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <map>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace slideio::processor;
@@ -67,14 +73,81 @@ OperationParameters flagParameters(double threshold) {
     return OperationParameters().setString("label", kLabel).setDouble("threshold", threshold);
 }
 
+constexpr const char* kProbe = "object.test.probe";
+
+// What the running test has the probing rule do, called with the runner's own context and
+// declaration view on the test's thread. Reset when the test's Probe goes out of scope.
+struct Probe {
+    Probe() { current = this; }
+    ~Probe() { current = nullptr; }
+    Probe(const Probe&) = delete;
+    Probe& operator=(const Probe&) = delete;
+
+    std::function<void(const RuleContext&, const StageDeclarationView&)> validate;
+    std::function<void(RuleContext&)> prepare;
+    std::function<bool(const ObjectView&, AnnotationSink&)> apply;  // without one, objects are skipped
+
+    static Probe* current;
+};
+Probe* Probe::current = nullptr;
+
+// Runs the test's Probe, after refusing a `layer` the stage does not read.
+class ProbeRule : public ObjectRule {
+public:
+    explicit ProbeRule(std::string layer) : layer_(std::move(layer)) {}
+    const char* name() const noexcept override { return kProbe; }
+    void validate(const RuleContext& context, const StageDeclarationView& stage) override {
+        if (!layer_.empty() && !stage.readsLayerNamed(layer_.c_str())) {
+            throw InvalidArgumentError(("parameter 'layer' names layer \"" + layer_ +
+                                        "\", which the stage does not declare with readsLayer")
+                                           .c_str());
+        }
+        if (Probe::current != nullptr && Probe::current->validate) Probe::current->validate(context, stage);
+    }
+    void prepare(RuleContext& context, const ObjectQuery&) override {
+        if (Probe::current != nullptr && Probe::current->prepare) Probe::current->prepare(context);
+    }
+    bool apply(const ObjectView& object, AnnotationSink& sink) override {
+        return Probe::current != nullptr && Probe::current->apply && Probe::current->apply(object, sink);
+    }
+
+private:
+    std::string layer_;
+};
+
+class ProbeRuleFactory : public ObjectRuleFactory {
+public:
+    const char* name() const override { return kProbe; }
+    ObjectRulePtr create(const OperationParameters& parameters) const override {
+        return std::make_unique<ProbeRule>(parameters.getString("layer", ""));
+    }
+    const char* description() const override { return "Runs what the test asks."; }
+    void forEachParameter(void (*visit)(const ParameterDescriptor&, void*), void* context) const override {
+        visit(layer_, context);
+    }
+    const char* correctnessReference() const override { return "Analytic"; }
+
+private:
+    ParameterDescriptor layer_ = ParameterDescriptor::text("layer");
+};
+
+std::string jsonOf(const OperationParameters& parameters) {
+    const int32_t length = parameters.toJson(nullptr, 0);
+    std::string text(static_cast<size_t>(length) + 1, '\0');
+    parameters.toJson(text.data(), length + 1);
+    text.pop_back();
+    return text;
+}
+
 // A workspace whose layer `cells` the stage `import` has filled with the scored squares.
 struct Fixture {
     explicit Fixture(const Configuration& configuration = Configuration::defaults(),
-                     const std::string& squares = scoredSquares())
+                     const std::string& squares = scoredSquares(), double dotsPerInch = 0)
         : config(configuration) {
         rule = testing_support::registerScoreFlagRule();
+        testing_support::registerRuleOnce(std::make_shared<ProbeRuleFactory>());
         fs::create_directories(dir.path());
-        const fs::path slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600, 1);
+        const fs::path slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600, 1, dotsPerInch);
         workspace =
             Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
         cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
@@ -95,6 +168,13 @@ struct Fixture {
         return def;
     }
     StageId declareFlag(double threshold) { return workspace->stages().declare(flag(flagParameters(threshold))); }
+
+    // The stage `probe`: the probing rule over the whole layer.
+    StageDefinition probe(const OperationParameters& parameters = OperationParameters()) {
+        StageDefinition def("probe");
+        def.selectsObjects(ObjectQuery().layer(cells)).objectRule(kProbe, parameters);
+        return def;
+    }
 
     StageStatus status(StageId stage) { return workspace->stages().status(stage); }
     const StageStateReader& states() { return workspace->store()->stageStates(); }
@@ -397,6 +477,202 @@ TEST(ObjectStage, UnknownLabelInSelectionIsRefusedAtTheGate) {
     EXPECT_EQ(f.status(id), StageStatus::Pending);
 }
 
+TEST(ObjectStage, ARuleNamingAnUndeclaredLayerIsRefusedAtTheGate) {
+    Fixture f;
+    const LayerId x = f.workspace->layerLifecycle().declareSemantic("x", f.workspace->layers().pixelLayer());
+    const OperationParameters parameters = OperationParameters().setString("layer", "x");
+    const StageId id = f.workspace->stages().declare(f.probe(parameters));
+    StageRunner refused(*f.workspace, id);
+    expectRefused(refused,
+                  "stage \"probe\" cannot run: parameter 'layer' names layer \"x\", which the stage does not "
+                  "declare with readsLayer",
+                  "probe");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+
+    // Declared, it runs.
+    StageDefinition declared = f.probe(parameters);
+    declared.readsLayer(x);
+    ASSERT_EQ(f.workspace->stages().declare(declared), id);
+    StageRunner(*f.workspace, id).run();
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+
+    // A name no layer has is refused the same way.
+    f.workspace->stages().declare(f.probe(OperationParameters().setString("layer", "nowhere")));
+    StageRunner unknown(*f.workspace, id);
+    expectRefused(unknown, "parameter 'layer' names layer \"nowhere\"", "probe");
+}
+
+TEST(ObjectStage, TheRuleSeesTheWorkspaceAndTheDeclaration) {
+    Fixture f;
+    LabelId positive;
+    ASSERT_TRUE(f.vocabulary().find("positive", positive));
+    const int32_t labels = f.vocabulary().count();
+    int validated = 0, prepared = 0;
+    Probe probe;
+    probe.validate = [&](const RuleContext& context, const StageDeclarationView& stage) {
+        ++validated;
+        EXPECT_STREQ(stage.stageName(), "probe");
+        EXPECT_EQ(stage.selectionLayer(), f.cells);
+        EXPECT_TRUE(stage.readsLayerNamed("cells")) << "the selection's layer is read";
+        EXPECT_TRUE(stage.dependsOnStage("import"));
+        EXPECT_FALSE(stage.dependsOnStage("nowhere"));
+        EXPECT_EQ(context.layerNamed("cells"), f.cells);
+        EXPECT_FALSE(context.layerNamed("nowhere").isValid());
+        EXPECT_EQ(context.stageNamed("import"), f.producer);
+        EXPECT_FALSE(context.stageNamed("nowhere").isValid());
+    };
+    probe.prepare = [&](RuleContext& context) {
+        ++prepared;
+        LabelResolver& resolver = context.labels();
+        EXPECT_EQ(resolver.find("positive"), positive);
+        EXPECT_STREQ(resolver.nameOf(positive), "positive");
+        EXPECT_FALSE(resolver.find("probe-new").isValid());
+        EXPECT_EQ(resolver.add("positive"), positive);
+        const LabelId added = resolver.add("probe-new");
+        EXPECT_EQ(resolver.add("probe-new"), added);
+        EXPECT_STREQ(resolver.nameOf(added), "probe-new");
+        EXPECT_EQ(f.vocabulary().origin(added), LabelOrigin::WorkspaceLocal);
+    };
+    StageDefinition def = f.probe();
+    def.dependsOn("import");
+    StageRunner runner(*f.workspace, f.workspace->stages().declare(def));
+    runner.run();
+    EXPECT_EQ(validated, 1);
+    EXPECT_EQ(prepared, 1);
+    EXPECT_EQ(runner.labelsRegistered(), 1) << "a label add() finds is not registered";
+    EXPECT_EQ(f.vocabulary().count(), labels + 1);
+    EXPECT_EQ(runner.objectsSkipped(), 9);
+}
+
+TEST(ObjectStage, ARuleReadsTheRuleOfAnotherStage) {
+    Fixture f;
+    StageRegistry& stages = f.workspace->stages();
+    const StageId classes = stages.declare(classStage(f, "classes", threeClasses()));
+    const StageId flag = f.declareFlag(0.45);
+    int prepared = 0;
+    Probe probe;
+    probe.prepare = [&](RuleContext& context) {
+        ++prepared;
+        const char* first = nullptr;
+        OperationParameters parameters;
+        ASSERT_TRUE(context.stageRule(classes, first, parameters));
+        EXPECT_STREQ(first, kThresholdClasses);
+        EXPECT_EQ(jsonOf(parameters), jsonOf(threeClasses()));
+
+        const char* second = nullptr;
+        ASSERT_TRUE(context.stageRule(flag, second, parameters));
+        EXPECT_STREQ(second, f.rule);
+        EXPECT_EQ(jsonOf(parameters), jsonOf(flagParameters(0.45)));
+        EXPECT_STREQ(first, kThresholdClasses) << "a later call invalidated an earlier name";
+
+        // An import runs no rule: nothing is written.
+        const char* const before = second;
+        EXPECT_FALSE(context.stageRule(f.producer, second, parameters));
+        EXPECT_EQ(second, before);
+        EXPECT_EQ(jsonOf(parameters), jsonOf(flagParameters(0.45)));
+    };
+    StageRunner(*f.workspace, stages.declare(f.probe())).run();
+    EXPECT_EQ(prepared, 1);
+}
+
+TEST(ObjectStage, ARuleReadsThePixelSize) {
+    // The size the rule reads, or -1 when it is told there is none.
+    const auto sizeRead = [](Fixture& f) {
+        double read = 0.0;
+        Probe probe;
+        probe.prepare = [&read](RuleContext& context) {
+            double size = -1.0;
+            const bool known = context.pixelSizeMicrometres(size);
+            EXPECT_EQ(known, size != -1.0) << "an unknown size must leave the argument unchanged";
+            read = size;
+        };
+        StageRunner(*f.workspace, f.workspace->stages().declare(f.probe())).run();
+        return read;
+    };
+    Fixture calibrated(Configuration::defaults(), scoredSquares(), 72.0);
+    EXPECT_DOUBLE_EQ(sizeRead(calibrated), 25400.0 / 72.0);
+
+    // The workspace's override replaces the slide's.
+    const std::string path = (calibrated.dir.path() / "ws").u8string();
+    calibrated.workspace->close();
+    calibrated.workspace = Workspace::open(path.c_str(), calibrated.config, 0.25);
+    StageRunner(*calibrated.workspace, calibrated.producer).run();  // the new size made it stale
+    EXPECT_DOUBLE_EQ(sizeRead(calibrated), 0.25);
+
+    Fixture uncalibrated;
+    EXPECT_DOUBLE_EQ(sizeRead(uncalibrated), -1.0);
+}
+
+TEST(ObjectStage, ARuleThatThrowsFailsTheStage) {
+    Fixture f(batchesOf(2));
+    LabelId positive;
+    ASSERT_TRUE(f.vocabulary().find("positive", positive));
+    const AnnotationStore& notes = f.workspace->store()->annotations();
+    const StageId id = f.workspace->stages().declare(f.probe());
+    const auto labelIt = [positive](const ObjectView& object, AnnotationSink& sink) {
+        sink.assertLabel(object.id(), positive);
+        return true;
+    };
+    const auto expectFailed = [&](const std::string& text) {
+        SCOPED_TRACE(text);
+        StageRunner runner(*f.workspace, id);
+        try {
+            runner.run();
+            ADD_FAILURE() << "the rule's exception was lost";
+        } catch (const ProcessorError& e) {
+            EXPECT_STREQ(e.stageName(), "probe");
+            EXPECT_NE(std::string(e.what()).find(text), std::string::npos) << e.what();
+        }
+        EXPECT_EQ(f.status(id), StageStatus::Failed);
+        EXPECT_NE(std::string(f.states().outcome(id)).find(text), std::string::npos) << f.states().outcome(id);
+        EXPECT_STREQ(f.states().counters(id), "{}");
+        EXPECT_EQ(notes.labelAnnotationCount(), 0) << "annotations of a failed run were kept";
+        EXPECT_EQ(runner.objectsAnnotated(), 0);
+        EXPECT_EQ(runner.objectsSkipped(), 0);
+        EXPECT_EQ(f.objectCount(), 9);
+    };
+
+    Probe probe;
+    probe.apply = labelIt;
+    probe.prepare = [](RuleContext&) { throw std::runtime_error("the probe broke in prepare"); };
+    expectFailed("the probe broke in prepare");
+
+    // Five objects in, two batches of labels are committed.
+    probe.prepare = nullptr;
+    int applied = 0;
+    probe.apply = [&](const ObjectView& object, AnnotationSink& sink) {
+        if (++applied == 6) {
+            EXPECT_TRUE(f.journalHolds(EventKind::ObjectsAnnotated)) << "no batch was committed before the failure";
+            throw InvalidArgumentError("the probe broke in apply");
+        }
+        return labelIt(object, sink);
+    };
+    expectFailed("the probe broke in apply");
+
+    probe.apply = labelIt;
+    StageRunner(*f.workspace, id).run();
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    EXPECT_EQ(notes.labelAnnotationCount(), 9);
+}
+
+TEST(ObjectStage, SelectsByALabelAnotherStageAsserted) {
+    Fixture f;
+    StageRunner(*f.workspace, f.declareFlag(0.65)).run();  // labels 0.7, 0.8 and 0.9
+    LabelId label;
+    ASSERT_TRUE(f.vocabulary().find(kLabel, label));
+
+    StageDefinition def("second");
+    def.selectsObjects(ObjectQuery().layer(f.cells).label(label))
+        .objectRule(kThresholdClasses, classParameters({0.75}, {"weak", "strong"}))
+        .dependsOn("flag");
+    const StageId id = f.workspace->stages().declare(def);
+    StageRunner runner(*f.workspace, id);
+    runner.run();
+    EXPECT_EQ(classesOf(f, id), (Classes{{310, "weak:0"}, {360, "strong:1"}, {410, "strong:1"}}));
+    EXPECT_EQ(runner.objectsAnnotated(), 3) << "only the labelled objects are visited";
+    EXPECT_EQ(runner.objectsSkipped(), 0);
+}
+
 TEST(ObjectStage, ProgressReportsVisitedOverTotal) {
     Fixture f(batchesOf(4));
     const StageId id = f.declareFlag(0.45);
@@ -543,6 +819,8 @@ TEST(ThresholdClasses, ValidateRefusals) {
     // The vocabulary folds case, so these two would be one label.
     refused(classParameters({0.35, 0.65}, {"low", "mid", "Low"}), "'classes' must not name a class twice");
     refused(classParameters({0.5}, {"low", ""}), "'classes' must not hold an empty name");
+    // `missing` could never name it.
+    refused(classParameters({0.5}, {"skip", "high"}), "'classes' must not name a class \"skip\"");
     refused(classParameters({0.5}, {"low", "high"}, ""), "'measurement' must not be empty");
     refused(threeClasses().setString("missing", "none"), "'missing' must be \"skip\" or one of the classes");
 

@@ -543,7 +543,9 @@ Operations are named rather than passed as objects, and resolved against
 linking `algorithm`: the catalog is a leaf nothing depends on, so its contents
 can change without touching this module (design 4). The spec preserves that —
 it stores names and parameter bags, never `OperationPtr`s, even when built
-through `PipelineSpec::then` from a typed factory.
+through `PipelineSpec::then` from a typed factory. One use of `algorithm` remains: the
+built-in object rules (`06-algorithm.md` 6.11) read their parameters through its
+internal `detail::BagReader`, which the engine library resolves without a link.
 
 `writesLayer` is the authority on which layers a stage may write, and
 `writtenLayerCount` / `writtenLayerAt` are what `StageRunner` validates each
@@ -1927,8 +1929,9 @@ An unreadable stage contributes its pinned edges with reason
 `annotatesLayer`, and so `readsLayer`, so it has a `LayerRead` edge from every
 writer of the selection's layer, one the selection names by `stage` included. Every
 other layer it reads and every stage in `dependsOn` add theirs. A selection that
-filters on labels also depends on the stages that assert them, which no edge
-derives: name those with `dependsOn`.
+filters on a label, or bounds a measurement, that another stage asserts also depends
+on that stage, and no edge derives it: name the asserting stage with `dependsOn`, or
+this stage does not become stale when that one runs again.
 
 **The staleness graph is acyclic (plan C, decision 1, amended by the final
 review).** A cycle would never settle: re-running either stage on it would mark

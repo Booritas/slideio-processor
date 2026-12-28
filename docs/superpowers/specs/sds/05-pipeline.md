@@ -775,8 +775,10 @@ public:
 UR-ALG-6, UR-ALG-8, UR-EXT-5.
 
 The registry is what keeps `algorithm` a leaf: `workspace` resolves stages
-against it by name and never links the catalog (design 4). A user-defined
-operation registers the same way a built-in does (UR-EXT-5).
+against it by name and never links the catalog (design 4). Its built-in object
+rules only read their parameters through `algorithm`'s internal reader
+(`06-algorithm.md` 6.11). A user-defined operation registers the same way a
+built-in does (UR-EXT-5).
 
 `writeSupportMatrix` is the build step UR-IMG-12 requires — the published
 matrix is generated from the same declarations the runtime enforces, so

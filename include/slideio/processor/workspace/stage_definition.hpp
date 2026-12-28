@@ -289,6 +289,18 @@ public:
      * import, no written layer or raster, no raster input and no restriction, which
      * StageRegistry::declare() checks. It may read other layers (readsLayer()) and depend on
      * other stages (dependsOn()).
+     *
+     * The layer makes the stage depend on every stage that writes it, but not on a stage that
+     * only annotates its objects. When the selection filters on a label, or bounds a
+     * measurement, that another stage asserts, name that stage with dependsOn(): otherwise
+     * this stage does not become stale when that one runs again.
+     *
+     * A label must be in the vocabulary when the stage is declared. SlideRun declares every
+     * stage of a pipeline file before it runs any, so on a new workspace a file cannot select
+     * by a label, other than a standard one, that a stage of the same file registers. Select
+     * by the measurement the classifying stage asserts instead, such as the `class` of
+     * `object.threshold_classes`, with ObjectQuery::measurementAtLeast() and
+     * ObjectQuery::measurementAtMost(), and name that stage with dependsOn().
      * @param selection The selection. It must name a layer, set no limit and not ask for
      * StageVisibility::IncludeInFlight. Copied.
      * @return This definition. A later call replaces the selection; the layer the replaced one

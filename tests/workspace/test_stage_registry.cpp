@@ -1574,7 +1574,7 @@ TEST(StageRegistry, PipelineAndRuleAreRefusedTogether) {
     Fixture f;
     const char* reason = "runs an object rule and has a pipeline; an object stage has none";
     expectObjectStageRefused(f, [](StageDefinition& d) { d.pipeline(blurSpec(1.0)); }, reason);
-    // Channels alone make a pipeline too: the record could not keep them.
+    // An analysis level alone makes a pipeline too: the record could not keep them.
     expectObjectStageRefused(f, [](StageDefinition& d) { d.pipeline(PipelineSpec().analysisLevel(1)); }, reason);
 }
 

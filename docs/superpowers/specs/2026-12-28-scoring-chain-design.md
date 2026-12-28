@@ -257,8 +257,9 @@ missing; a stage name, the measurement is the one that stage asserted, and the s
 must be in `dependsOn` (the gate refuses otherwise). This keeps every value a rule
 reads on a staleness edge. As built (plan 1), `ObjectView::measurement` has no
 producer-then-latest resolution: it reads the producer's value only. It asserts the bin's label and
-the measurement `class` (Dimensionless, the bin index). `validate` checks the class
-names; the run registers the classes the vocabulary lacks as workspace-local labels
+the measurement `class` (Dimensionless, the bin index). Creating the rule checks its
+values, the class names included (as built; `validate` checks only `source`); the run
+registers the classes the vocabulary lacks as workspace-local labels
 after the gate and before the pass, as the mask import does, so a refusal or a
 pre-run cancellation leaves no label behind. `prepare` is empty.
 
@@ -319,9 +320,9 @@ AggregateResult Workspace::aggregate(const AggregateQuery& query, const Cancella
 Semantics:
 
 - `Count` counts the selection's objects; every other statistic runs over the objects
-  that have the measurement, producer measurement first, else the most recently
-  asserted one (`ObjectView::measurement`, as built in plan 1, reads the producer's
-  value only, 6.1); `measured()` says how many.
+  that have the measurement as their producer wrote it; a value only a stage asserted
+  does not count, as `ObjectView::measurement` reads it (6.1, as built (plan 1));
+  `measured()` says how many.
 - Exact: mean and standard deviation in double over the values (population deviation,
   as the intensity kinds), percentiles by the nearest-rank method on the sorted values
   (documented), histogram counts for `edges[i] <= v < edges[i+1]`, with the two

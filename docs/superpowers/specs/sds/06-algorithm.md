@@ -2,8 +2,10 @@
 
 **Module:** `algorithm` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `pipeline`
 
-The catalog. A leaf module — nothing depends on it — compiled against public
-headers only, so UR-EXT-2 holds for every entry rather than for one
+The catalog. A leaf module — nothing depends on its operations, and only the
+parameter reader is used from outside, by `workspace`'s object rules (6.11) —
+compiled against public headers only, so UR-EXT-2 holds for every entry rather
+than for one
 demonstration filter.
 
 Conventions in [00-conventions.md](00-conventions.md).
@@ -26,7 +28,9 @@ void registerMeasurementOperations();
 
 **Thread-safety:** ThreadSafe. **Requirements:** UR-EXT-5, UR-IMG-12.
 
-This is the module's entire coupling to the rest of the library. Operations
+This is the coupling of the module's operations to the rest of the library.
+`workspace` also reads the parameters of its built-in object rules through the
+module's internal `detail::BagReader` (6.11). Operations
 self-register by name; `workspace` resolves stages against the catalog and
 never links this module. That is what makes the catalog a leaf, and what let
 its contents be settled last (6.10) without touching anything above it.
@@ -3389,6 +3393,9 @@ name, never replacing one, and dropping an exception. The rules read their
 parameters with `detail::BagReader`, so an unknown key, a missing required key and a
 value of the wrong type are refused by `createRule`, and the oracle of the
 declarations covers them (`tests/algorithm/test_declarations_oracle.cpp`, UR-ALG-9).
+The reader is internal to `algorithm` (`src/algorithm/detail/bag.hpp`) and is
+resolved in the engine library, which holds both modules. It stays there and not in
+`pipeline/detail`, which the operations must not reach (6.1).
 
 ### `object.threshold_classes`
 
@@ -3414,13 +3421,16 @@ about is missing the measurement even when its producer wrote one of the same na
 The stage must be named with `dependsOn`, so that every value the rule reads lies on
 a staleness edge.
 
-**`validate`** refuses, with an `InvalidArgumentError` naming the key: an empty
+**Creating the rule** refuses, with an `InvalidArgumentError` naming the key: an empty
 `measurement`; `cutoffs` that are empty, not finite or not strictly ascending; a
-`classes` count other than one more than the cut-offs, an empty class name, or a
-class named twice, ASCII case ignored as the vocabulary ignores it; a `missing` that
-is neither `"skip"` nor exactly one of the classes; and a `source` that the stage does
-not name with `dependsOn` or the workspace does not have. It registers nothing, so a
-refused run leaves the vocabulary as it was. Two names the vocabulary resolves to one
+`classes` count other than one more than the cut-offs, an empty class name, a class
+named `"skip"`, which `missing` could never choose, or a class named twice, ASCII case
+ignored as the vocabulary ignores it; and a `missing` that is neither `"skip"` nor
+exactly one of the classes. None of this needs a workspace, so `SlideRun` refuses such a
+file before it creates anything (`09-run.md` 9.3). **`validate`** refuses a `source` that
+the stage does not name with `dependsOn` or the workspace does not have. Neither
+registers a label, so a refused run leaves the vocabulary as it was.
+Two names the vocabulary resolves to one
 label through an alias (`03-storage.md`) are not caught: both bins then assert that
 label, and `class` still tells them apart.
 

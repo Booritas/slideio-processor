@@ -174,7 +174,9 @@ and refuses only null or empty paths and a negative scene index.
    unregistered when its stage is declared counts as deterministic, so its
    stage record would lack the `nondeterministicOperations` key (SDS 04).
    An object stage's rule is validated the same way, with
-   `OperationCatalog::isRule` and `createRule`.
+   `OperationCatalog::isRule` and `createRule`. A rule named in a pipeline and an
+   operation named as an `objectRule` are refused as being of the other kind, not as
+   unregistered.
    An import stage has no operations to validate. Every `importPath()` must name
    an import stage of the file; another name is a `StageError` naming it.
 2. **Open or create the workspace.** The workspace exists when its directory
@@ -212,6 +214,14 @@ and refuses only null or empty paths and a negative scene index.
    has one, and declared with `StageRegistry::declare`. An
    identical declaration changes nothing; a changed one rewrites the record and
    marks the stage and its dependents stale, by the existing rules (SDS 04 §4.3).
+   *Known limit.* Every stage is declared before any runs, and `stageFromRecord`
+   resolves the label an object stage selects by. On a new workspace a file whose
+   object stage selects by a label that a stage of the same file registers is
+   therefore refused here with an `InvalidArgumentError`, and a retry is refused the
+   same way, because the classifying stage never runs. Standard labels are not
+   affected. The way around it is to select by the measurement `class` that the
+   classifying stage asserts (`measurementAtLeast` and `measurementAtMost` see
+   asserted values) and to name that stage with `dependsOn`.
 4. **Run stages.** Repeatedly, the first stage in file order that is not
    `Complete`, or is stale, and is runnable runs with a `StageRunner`. When
    stages still need running but none is runnable, the first of them is refused
