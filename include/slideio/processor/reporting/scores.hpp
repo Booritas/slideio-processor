@@ -25,10 +25,11 @@ class Store;
  * Immutable apart from assignment. Over the per-bin counts n_b, with N their sum and
  * positive the sum from positiveFrom() up: positivity is positive / N; with four bins,
  * the H-score is the sum of b x 100 x n_b / N and Allred is the proportion score plus
- * the intensity score. The proportion score is 0 without a positive cell, 1 below 1 %,
- * 2 up to 10 %, 3 up to 33 %, 4 up to 66 % and 5 above. The intensity score is the
- * mean bin of the positive cells rounded half up, within 1 to 3, and 0 without a
- * positive cell. With fewer than minimumCells() cells the summary is not scored().
+ * the intensity score. The proportion score is 0 without a positive cell, 1 below 1/100,
+ * 2 up to 1/10, 3 up to 1/3, 4 up to 2/3 and 5 above; 1/10, 1/3 and 2/3 belong to the
+ * band they end. The intensity score is the mean bin of the positive cells rounded half
+ * up, within 1 to 3, and 0 without a positive cell. With fewer than minimumCells() cells
+ * the summary is not scored().
  * After move construction or move assignment the source is a default summary.
  * @par Thread-safety
  * ThreadCompatible: concurrent const calls are safe.
@@ -188,7 +189,9 @@ public:
      */
     double hScore() const noexcept;
     /**
-     * @brief Returns the Allred score.
+     * @brief Returns the Allred score, the proportion score plus the intensity score.
+     *
+     * Exactly one third of the cells positive has proportion score 3, exactly two thirds 4.
      * @return 0 to 8, a whole number; NaN when not scored(), cells() is 0 or bins()
      * is not 4.
      * @throws Nothing.

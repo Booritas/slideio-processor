@@ -25,13 +25,14 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
     throw InvalidArgumentError(message);
 }
 
-// The Allred proportion score, by integers so that no rounding decides a boundary.
+// The Allred proportion score, by integers so that no rounding decides a boundary. The bands
+// end at 1/100, 1/10, 1/3 and 2/3.
 int64_t proportionScore(int64_t positive, int64_t cells) {
     if (positive == 0) return 0;
     if (100 * positive < cells) return 1;
     if (10 * positive <= cells) return 2;
-    if (100 * positive <= 33 * cells) return 3;
-    if (100 * positive <= 66 * cells) return 4;
+    if (3 * positive <= cells) return 3;
+    if (3 * positive <= 2 * cells) return 4;
     return 5;
 }
 

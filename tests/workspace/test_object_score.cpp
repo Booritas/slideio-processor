@@ -460,7 +460,7 @@ TEST(ObjectScore, TheSummaryEqualsTheWholeLayerRegion) {
     StageRunner(*f.workspace, id).run();
 
     const Figures region = f.figures(id, slide, {0, 0});
-    expectFigures(region, fourBins(21, 2, 14, 14.0 / 21.0, 3400.0 / 21.0, 7), "the slide");
+    expectFigures(region, fourBins(21, 2, 14, 14.0 / 21.0, 3400.0 / 21.0, 6), "the slide");
     const ScoreSummary summary =
         scoreSummary(*f.workspace->store(), ObjectQuery().layer(f.cells), classes, 4, 1);
     expectFigures(region,

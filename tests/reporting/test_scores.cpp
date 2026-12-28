@@ -120,10 +120,33 @@ TEST(ScoreSummary, HScoreZeroAndThreeHundred) {
 TEST(ScoreSummary, AllredProportionBoundaries) {
     // Every positive cell is in bin 1: the intensity score is 1.
     const std::pair<int64_t, double> cases[] = {{0, 0.0},   {9, 2.0},   {10, 3.0},
-                                                {100, 3.0}, {101, 4.0}, {330, 4.0},
-                                                {331, 5.0}, {660, 5.0}, {661, 6.0}};
+                                                {100, 3.0}, {101, 4.0}, {333, 4.0},
+                                                {334, 5.0}, {666, 5.0}, {667, 6.0}};
     for (const auto& [positive, allred] : cases)
         EXPECT_DOUBLE_EQ(allred, four(1000 - positive, positive, 0, 0).allred()) << positive;
+}
+
+TEST(ScoreSummary, AllredProportionBandsEndAtOneThirdAndTwoThirds) {
+    struct Case {
+        int64_t positive;
+        int64_t cells;
+        double proportion;
+    };
+    const Case cases[] = {{1, 3, 3.0},    {2, 3, 4.0},    {10, 30, 3.0},  {11, 30, 4.0}, {20, 30, 4.0},
+                          {21, 30, 5.0},  {33, 100, 3.0}, {34, 100, 4.0}, {66, 100, 4.0}, {67, 100, 5.0}};
+    // Every positive cell is in bin 1: the intensity score is 1.
+    for (const Case& c : cases)
+        EXPECT_DOUBLE_EQ(c.proportion + 1.0, four(c.cells - c.positive, c.positive, 0, 0).allred())
+            << c.positive << " of " << c.cells;
+}
+
+TEST(ScoreSummary, CountsBeyondInt32) {
+    const ScoreSummary s = four(3'000'000'000, 0, 0, 3'000'000'000);
+    EXPECT_EQ(6'000'000'000, s.cells());
+    EXPECT_EQ(3'000'000'000, s.positive());
+    EXPECT_DOUBLE_EQ(0.5, s.positivity());
+    EXPECT_DOUBLE_EQ(150.0, s.hScore());
+    EXPECT_DOUBLE_EQ(4.0 + 3.0, s.allred());
 }
 
 TEST(ScoreSummary, AllredIntensityRoundsHalfUp) {

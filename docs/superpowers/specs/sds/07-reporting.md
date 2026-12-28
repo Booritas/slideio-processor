@@ -695,9 +695,12 @@ one.
 | 0 | `positive == 0` |
 | 1 | `100 x positive < N` |
 | 2 | `10 x positive <= N` |
-| 3 | `100 x positive <= 33 x N` |
-| 4 | `100 x positive <= 66 x N` |
+| 3 | `3 x positive <= N` |
+| 4 | `3 x positive <= 2 x N` |
 | 5 | otherwise |
+
+The bands end at 1/100, 1/10, 1/3 and 2/3, as Allred, Harvey, Berardo and Clark 1998
+define them: exactly one third scores 3 and exactly two thirds scores 4.
 
 The intensity score is 0 when `positive == 0`. Otherwise it is the mean bin of
 the positive cells, rounded half up and clamped to 1 to 3:
