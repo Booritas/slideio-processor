@@ -83,6 +83,17 @@ TEST(ParameterDescriptor, OtherTypesToJson) {
     EXPECT_EQ(jsonOf(weights), R"({"type":"array","items":{"type":"number"},"default":[1.0,2.5]})");
 }
 
+TEST(ParameterDescriptor, StringArrayToJson) {
+    ParameterDescriptor classes = ParameterDescriptor::stringArray("classes");
+    classes.required();
+    EXPECT_EQ(classes.type(), ParameterType::StringArray);
+    EXPECT_EQ(jsonOf(classes), R"({"type":"array","items":{"type":"string"}})");
+    expectRefusal([] { ParameterDescriptor::stringArray("classes").defaultText("a"); }, "'classes'");
+    expectRefusal([] { ParameterDescriptor::stringArray("classes").defaultRealArray(nullptr, 0); }, "'classes'");
+    expectRefusal([] { ParameterDescriptor::stringArray("classes").minimum(0); }, "'classes'");
+    expectRefusal([] { ParameterDescriptor::stringArray(""); }, "stringArray");
+}
+
 TEST(ParameterDescriptor, EnumToJsonListsSpellingsAndDefault) {
     ParameterDescriptor method = ParameterDescriptor::enumeration("method", kMethods, 2);
     method.defaultText("Otsu");

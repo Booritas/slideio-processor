@@ -14,8 +14,9 @@ void parametersToJson(const OperationParameters& parameters,
                       rapidjson::Writer<rapidjson::StringBuffer>& writer);
 
 /// Reads a bag from a JSON object: an integer reads as int, a number with a
-/// fraction or exponent as double, an array as a double array. Throws
-/// InvalidArgumentError naming @p where and the key.
+/// fraction or exponent as double, an array of strings as a string array, an array
+/// of numbers (or an empty one) as a double array. Throws InvalidArgumentError
+/// naming @p where and the key.
 OperationParameters parametersFromJson(const rapidjson::Value& value, const char* where);
 
 /// Same keys, same types, same values (== on doubles, element-wise on arrays).

@@ -16,7 +16,7 @@
 namespace slideio::processor::detail {
 
 // One read of a BagReader getter: the key and the fallback it was given, as JSON text.
-// The fallback is null for getString(key, nullptr) and for getDoubleArray, and the
+// The fallback is null for getString(key, nullptr) and for the array getters, and the
 // spelling, as a JSON string, for getEnum. An empty fallback, which is no JSON text,
 // marks a presence check: contains() was asked for the key.
 struct BagRead {

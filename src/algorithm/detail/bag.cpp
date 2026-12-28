@@ -119,7 +119,7 @@ bool BagReader::getDoubleArray(const char* key, std::vector<double>& out) {
         double asDouble = 0.0;
         bool asBool = false;
         if (parameters_.getInt(key, asInt) || parameters_.getDouble(key, asDouble) || parameters_.getBool(key, asBool) ||
-            parameters_.getString(key, nullptr) != nullptr) {
+            parameters_.getString(key, nullptr) != nullptr || parameters_.getStringArray(key, nullptr, 0) != 0) {
             throwBadValue(key, "must be an array of doubles");
         }
         out.clear();
@@ -127,6 +127,33 @@ bool BagReader::getDoubleArray(const char* key, std::vector<double>& out) {
     }
     std::vector<double> values(static_cast<size_t>(count));
     parameters_.getDoubleArray(key, values.data(), count);
+    out.swap(values);
+    return true;
+}
+
+bool BagReader::getStringArray(const char* key, std::vector<std::string>& out) {
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+    recordBagReadForTesting(key, static_cast<const char*>(nullptr));
+#endif
+    if (!markRead(key)) {
+        return false;
+    }
+    const int32_t count = parameters_.getStringArray(key, nullptr, 0);
+    if (count == 0) {
+        // An empty array and a key of another type both report 0 elements.
+        int64_t asInt = 0;
+        double asDouble = 0.0;
+        bool asBool = false;
+        if (parameters_.getInt(key, asInt) || parameters_.getDouble(key, asDouble) || parameters_.getBool(key, asBool) ||
+            parameters_.getString(key, nullptr) != nullptr || parameters_.getDoubleArray(key, nullptr, 0) != 0) {
+            throwBadValue(key, "must be an array of strings");
+        }
+        out.clear();
+        return true;
+    }
+    std::vector<const char*> elements(static_cast<size_t>(count));
+    parameters_.getStringArray(key, elements.data(), count);
+    std::vector<std::string> values(elements.begin(), elements.end());
     out.swap(values);
     return true;
 }

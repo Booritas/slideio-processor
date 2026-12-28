@@ -104,6 +104,11 @@ void setPlaceholder(OperationParameters& bag, const ParameterDescriptor& paramet
         bag.setDoubleArray(key, identity, 9);
         break;
     }
+    case ParameterType::StringArray: {
+        const char* const names[] = {"x"};
+        bag.setStringArray(key, names, 1);
+        break;
+    }
     case ParameterType::MeasurementSelection:
         bag.setString(key, "Area");
         break;
@@ -136,6 +141,14 @@ void setDefault(OperationParameters& bag, const ParameterDescriptor& parameter) 
             elements.push_back(element.GetDouble());
         }
         bag.setDoubleArray(key, elements.data(), static_cast<int32_t>(elements.size()));
+        break;
+    }
+    case ParameterType::StringArray: {
+        std::vector<const char*> elements;
+        for (const rapidjson::Value& element : value.GetArray()) {
+            elements.push_back(element.GetString());
+        }
+        bag.setStringArray(key, elements.data(), static_cast<int32_t>(elements.size()));
         break;
     }
     case ParameterType::String:
@@ -423,18 +436,56 @@ TEST(DeclarationsOracle, RecorderKeepsEachGettersKeyAndFallback) {
         bag.getString("text", "a\"b");
         bag.getString("none", nullptr);
         bag.getDoubleArray("array", values);
+        std::vector<std::string> names;
+        bag.getStringArray("names", names);
         bag.getEnum<int32_t>("mode", 0, kSpellings, 2);
     }
     bag.getInt("afterwards", 0);
 
     const std::vector<std::vector<std::string>> expected = {{"count", "3"},       {"sigma", "1.5"}, {"on", "true"},
                                                             {"text", "\"a\\\"b\""}, {"none", "null"}, {"array", "null"},
-                                                            {"mode", "\"A\""}};
+                                                            {"names", "null"}, {"mode", "\"A\""}};
     ASSERT_EQ(reads.size(), expected.size());
     for (size_t i = 0; i < expected.size(); ++i) {
         EXPECT_EQ(reads[i].key, expected[i][0]);
         EXPECT_EQ(reads[i].fallbackJson, expected[i][1]) << reads[i].key;
     }
+}
+
+TEST(BagReader, StringAndDoubleArraysAreNotEachOther) {
+    const char* const names[] = {"a", ""};
+    const double numbers[] = {1.0};
+    OperationParameters parameters;
+    parameters.setStringArray("names", names, 2)
+        .setStringArray("noNames", nullptr, 0)
+        .setDoubleArray("numbers", numbers, 1)
+        .setDoubleArray("noNumbers", nullptr, 0)
+        .setString("text", "a");
+    detail::BagReader bag("test.arrays", parameters);
+
+    std::vector<std::string> strings = {"untouched"};
+    EXPECT_FALSE(bag.getStringArray("absent", strings));
+    EXPECT_EQ(strings, std::vector<std::string>{"untouched"});
+    ASSERT_TRUE(bag.getStringArray("names", strings));
+    EXPECT_EQ(strings, (std::vector<std::string>{"a", ""}));
+    // An empty array has no element type: a recorded "[]" replays as either.
+    ASSERT_TRUE(bag.getStringArray("noNumbers", strings));
+    EXPECT_TRUE(strings.empty());
+    std::vector<double> doubles = {7.0};
+    ASSERT_TRUE(bag.getDoubleArray("noNames", doubles));
+    EXPECT_TRUE(doubles.empty());
+
+    const auto refused = [](const auto& read, const char* key) {
+        try {
+            read();
+            ADD_FAILURE() << "no refusal for " << key;
+        } catch (const InvalidArgumentError& e) {
+            EXPECT_NE(std::string(e.what()).find(std::string("'") + key + "'"), std::string::npos) << e.what();
+        }
+    };
+    refused([&] { bag.getStringArray("numbers", strings); }, "numbers");
+    refused([&] { bag.getStringArray("text", strings); }, "text");
+    refused([&] { bag.getDoubleArray("names", doubles); }, "names");
 }
 
 TEST(DeclarationsOracle, RecorderKeepsPresenceChecksApartFromFallbacks) {

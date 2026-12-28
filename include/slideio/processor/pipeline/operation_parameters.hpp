@@ -19,15 +19,17 @@ namespace slideio::processor {
  *
  * Operations are resolved by name from the catalog, so their parameters must
  * round-trip through the stage configuration recorded in the store; toJson()
- * produces that record. A value is one of int64, double, bool, string or
- * array of double. Keys are UTF-8, non-null and non-empty, and are kept in
+ * produces that record. A value is one of int64, double, bool, string,
+ * array of double or array of string. Keys are UTF-8, non-null and non-empty, and are kept in
  * ascending bytewise order, so two bags with the same entries are equal and
  * serialise identically whatever order they were set in. Setting an existing
  * key replaces it, type included. Getters never coerce: getInt() on a
  * double-typed key reports false.
  *
  * In JSON an integer is written as an integer and a double always with a
- * fraction or exponent, so the type survives a round trip. Doubles must be
+ * fraction or exponent, so the type survives a round trip. An empty array has
+ * no element type: it is written as [], reads as empty through both array
+ * getters, and equals any other empty array. Doubles must be
  * finite, because JSON cannot hold anything else and a recorded stage must
  * replay.
  * @par Thread-safety
@@ -163,6 +165,23 @@ public:
      * UR-STG-4, UR-RES-11
      */
     OperationParameters& setDoubleArray(const char* key, const double* values, int32_t count);
+    /**
+     * @brief Sets an array-of-string value, replacing any value of the key.
+     * @param key UTF-8 key, non-null and non-empty.
+     * @param values The elements, UTF-8, copied; none may be null, empty text
+     * is allowed. May be null only when @p count is 0.
+     * @param count The element count; 0 stores an empty array.
+     * @return This bag, for chaining.
+     * @throws InvalidArgumentError When the key is null or empty, @p count is
+     * negative, @p values is null with a positive @p count, or an element is
+     * null; the message names the setter and the key. The bag is unchanged.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-STG-4, UR-RES-11
+     */
+    OperationParameters& setStringArray(const char* key, const char* const* values, int32_t count);
 
     /**
      * @brief Reads an integer value.
@@ -233,6 +252,24 @@ public:
      * UR-STG-4
      */
     int32_t getDoubleArray(const char* key, double* buffer, int32_t capacity) const;
+    /**
+     * @brief Reads an array-of-string value, following the fill-caller-buffer
+     * convention.
+     * @param key The key; null reads as absent.
+     * @param buffer Receives up to @p capacity pointers to the stored texts,
+     * each valid until the next non-const call on this bag; null queries the
+     * count.
+     * @param capacity The buffer capacity in elements.
+     * @return The stored element count, whatever @p capacity is; 0 when the key
+     * is absent or holds another type.
+     * @throws Nothing in practice; declared without noexcept to match the
+     * convention.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-STG-4
+     */
+    int32_t getStringArray(const char* key, const char** buffer, int32_t capacity) const;
 
     /**
      * @brief Returns the number of entries.
@@ -260,7 +297,7 @@ public:
      *
      * Integers are written as integers; doubles always with a fraction or
      * exponent (shortest form that round-trips); booleans, strings and arrays
-     * of numbers as JSON does. UTF-8, no insignificant whitespace.
+     * of numbers or strings as JSON does. UTF-8, no insignificant whitespace.
      * @param buffer Receives the text and a terminator; null queries the length.
      * @param capacity The buffer capacity in bytes, terminator included. A
      * shorter buffer receives a truncated, terminated text.

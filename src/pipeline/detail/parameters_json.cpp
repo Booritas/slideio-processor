@@ -3,6 +3,7 @@
 
 #include <slideio/processor/core/error.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -20,6 +21,32 @@ namespace {
 
 bool hasEmbeddedNul(const rapidjson::Value& s) {
     return std::strlen(s.GetString()) != static_cast<size_t>(s.GetStringLength());
+}
+
+/// The elements of a string array, empty when the key holds anything else.
+std::vector<const char*> stringElements(const OperationParameters& parameters, const char* key) {
+    std::vector<const char*> elements(static_cast<size_t>(parameters.getStringArray(key, nullptr, 0)));
+    if (!elements.empty()) {
+        parameters.getStringArray(key, elements.data(), static_cast<int32_t>(elements.size()));
+    }
+    return elements;
+}
+
+/// Reads a non-empty JSON array whose first element is a string.
+void setStringArray(OperationParameters& result, const std::string& key, const rapidjson::Value& array,
+                    const char* where) {
+    std::vector<const char*> values;
+    values.reserve(array.Size());
+    for (const rapidjson::Value& e : array.GetArray()) {
+        if (!e.IsString()) {
+            fail(where, key, "holds an array that mixes strings with other values");
+        }
+        if (hasEmbeddedNul(e)) {
+            fail(where, key, "holds a string with an embedded NUL");
+        }
+        values.push_back(e.GetString());
+    }
+    result.setStringArray(key.c_str(), values.data(), static_cast<int32_t>(values.size()));
 }
 
 } // namespace
@@ -40,6 +67,12 @@ void parametersToJson(const OperationParameters& parameters, rapidjson::Writer<r
             writer.Bool(bv);
         } else if (const char* sv = parameters.getString(key, nullptr)) {
             writer.String(sv, static_cast<rapidjson::SizeType>(std::strlen(sv)));
+        } else if (const std::vector<const char*> strings = stringElements(parameters, key); !strings.empty()) {
+            writer.StartArray();
+            for (const char* s : strings) {
+                writer.String(s, static_cast<rapidjson::SizeType>(std::strlen(s)));
+            }
+            writer.EndArray();
         } else {
             std::vector<double> values(static_cast<size_t>(parameters.getDoubleArray(key, nullptr, 0)));
             if (!values.empty()) {
@@ -83,6 +116,8 @@ OperationParameters parametersFromJson(const rapidjson::Value& value, const char
                 fail(where, key, "holds a non-finite number");
             }
             result.setDouble(key.c_str(), v.GetDouble());
+        } else if (v.IsArray() && !v.Empty() && v[0].IsString()) {
+            setStringArray(result, key, v, where);
         } else if (v.IsArray()) {
             std::vector<double> values;
             values.reserve(v.Size());
@@ -94,7 +129,7 @@ OperationParameters parametersFromJson(const rapidjson::Value& value, const char
             }
             result.setDoubleArray(key.c_str(), values.data(), static_cast<int32_t>(values.size()));
         } else {
-            fail(where, key, "holds a value that is not a number, bool, string or array of numbers");
+            fail(where, key, "holds a value that is not a number, bool, string, array of numbers or array of strings");
         }
     }
     return result;
@@ -141,6 +176,13 @@ bool parametersEqual(const OperationParameters& a, const OperationParameters& b)
                 b.getDoubleArray(key, bv.data(), n);
             }
             if (av != bv) {
+                return false;
+            }
+            // Both counts above are 0 for a string array, so its elements are compared here.
+            const std::vector<const char*> aStrings = stringElements(a, key);
+            const std::vector<const char*> bStrings = stringElements(b, key);
+            if (!std::equal(aStrings.begin(), aStrings.end(), bStrings.begin(), bStrings.end(),
+                            [](const char* x, const char* y) { return std::strcmp(x, y) == 0; })) {
                 return false;
             }
         }

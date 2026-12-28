@@ -41,6 +41,10 @@ public:
     /// A key of another type throws InvalidArgumentError.
     bool getDoubleArray(const char* key, std::vector<double>& out);
 
+    /// An array-of-string key, read as getDoubleArray() reads its own type. An
+    /// empty array has no element type, so either getter accepts it.
+    bool getStringArray(const char* key, std::vector<std::string>& out);
+
     /// A string key holding one of @p count enumerator spellings; the result is
     /// the enumerator whose index the matching spelling has. Any other text
     /// throws InvalidArgumentError.

@@ -27,7 +27,8 @@ namespace slideio::processor {
 
 class OperationParameters::Impl {
 public:
-    using Value = std::variant<int64_t, double, bool, std::string, std::vector<double>>;
+    using Value = std::variant<int64_t, double, bool, std::string, std::vector<double>,
+                               std::vector<std::string>>;
     // std::string orders bytewise (char_traits<char>). The transparent comparator
     // finds a const char* without building a std::string, so the noexcept getters
     // do not allocate.
@@ -140,6 +141,25 @@ OperationParameters& OperationParameters::setDoubleArray(const char* key, const 
     return *this;
 }
 
+OperationParameters& OperationParameters::setStringArray(const char* key, const char* const* values, int32_t count) {
+    requireKey(key, "setStringArray");
+    if (count < 0 || (values == nullptr && count > 0)) {
+        throw InvalidArgumentError((std::string("OperationParameters::setStringArray: '") + key +
+                                    "' has a negative count or a null array with a positive count").c_str());
+    }
+    for (int32_t i = 0; i < count; ++i) {
+        if (values[i] == nullptr) {
+            throw InvalidArgumentError((std::string("OperationParameters::setStringArray: '") + key +
+                                        "' has a null element").c_str());
+        }
+    }
+    if (!impl_) {
+        impl_ = std::make_unique<Impl>();
+    }
+    impl_->entries[key] = std::vector<std::string>(values, values + count);
+    return *this;
+}
+
 bool OperationParameters::getInt(const char* key, int64_t& out) const noexcept {
     const Impl::Value* v = impl_ ? impl_->find(key) : nullptr;
     if (v == nullptr || !std::holds_alternative<int64_t>(*v)) {
@@ -184,6 +204,21 @@ int32_t OperationParameters::getDoubleArray(const char* key, double* buffer, int
     if (buffer != nullptr && capacity > 0) {
         const size_t n = std::min(array.size(), static_cast<size_t>(capacity));
         std::copy(array.begin(), array.begin() + static_cast<std::ptrdiff_t>(n), buffer);
+    }
+    return static_cast<int32_t>(array.size());
+}
+
+int32_t OperationParameters::getStringArray(const char* key, const char** buffer, int32_t capacity) const {
+    const Impl::Value* v = impl_ ? impl_->find(key) : nullptr;
+    if (v == nullptr || !std::holds_alternative<std::vector<std::string>>(*v)) {
+        return 0;
+    }
+    const std::vector<std::string>& array = std::get<std::vector<std::string>>(*v);
+    if (buffer != nullptr && capacity > 0) {
+        const size_t n = std::min(array.size(), static_cast<size_t>(capacity));
+        for (size_t i = 0; i < n; ++i) {
+            buffer[i] = array[i].c_str();
+        }
     }
     return static_cast<int32_t>(array.size());
 }

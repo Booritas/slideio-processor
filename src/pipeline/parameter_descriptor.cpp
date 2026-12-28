@@ -134,6 +134,7 @@ const char* schemaType(ParameterType type) {
     case ParameterType::Bool:
         return "boolean";
     case ParameterType::DoubleArray:
+    case ParameterType::StringArray:
         return "array";
     case ParameterType::String:
     case ParameterType::Enum:
@@ -243,6 +244,10 @@ ParameterDescriptor ParameterDescriptor::enumeration(const char* name, const cha
 
 ParameterDescriptor ParameterDescriptor::realArray(const char* name) {
     return ParameterDescriptor(declare<Impl>(name, ParameterType::DoubleArray, "realArray"));
+}
+
+ParameterDescriptor ParameterDescriptor::stringArray(const char* name) {
+    return ParameterDescriptor(declare<Impl>(name, ParameterType::StringArray, "stringArray"));
 }
 
 ParameterDescriptor ParameterDescriptor::measurementSelection(const char* name) {
@@ -433,11 +438,11 @@ int32_t ParameterDescriptor::toJson(char* buffer, int32_t capacity) const {
             writer.StartObject();
             writer.Key("type");
             writer.String(schemaType(type()));
-            if (type() == ParameterType::DoubleArray) {
+            if (type() == ParameterType::DoubleArray || type() == ParameterType::StringArray) {
                 writer.Key("items");
                 writer.StartObject();
                 writer.Key("type");
-                writer.String("number");
+                writer.String(type() == ParameterType::StringArray ? "string" : "number");
                 writer.EndObject();
             }
             if (!impl_) {

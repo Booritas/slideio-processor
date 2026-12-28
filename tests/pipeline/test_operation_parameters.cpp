@@ -212,3 +212,113 @@ TEST(OperationParameters, ToJsonFollowsC4) {
     EXPECT_EQ(small[4], '\0');
     EXPECT_EQ(OperationParameters().toJson(nullptr, 0), 2);
 }
+
+TEST(OperationParameters, StringArrayIsCopiedAndReadInOrder) {
+    OperationParameters p;
+    {
+        std::string first = "negative";
+        const char* names[] = {first.c_str(), "positive", ""};
+        p.setStringArray("classes", names, 3);
+        first.assign("overwritten");
+    }
+    EXPECT_EQ(p.getStringArray("classes", nullptr, 0), 3);
+    const char* out[3] = {nullptr, nullptr, nullptr};
+    EXPECT_EQ(p.getStringArray("classes", out, 2), 3);
+    EXPECT_STREQ(out[0], "negative");
+    EXPECT_STREQ(out[1], "positive");
+    EXPECT_EQ(out[2], nullptr);
+    EXPECT_EQ(p.getStringArray("classes", out, 3), 3);
+    EXPECT_STREQ(out[2], "");
+    p.setStringArray("e", nullptr, 0);
+    EXPECT_EQ(p.count(), 2);
+    EXPECT_EQ(p.getStringArray("e", out, 3), 0);
+}
+
+TEST(OperationParameters, StringArrayGettersNeverCoerce) {
+    OperationParameters p;
+    const char* names[] = {"a"};
+    const double numbers[] = {1.0};
+    p.setStringArray("s", names, 1).setDoubleArray("d", numbers, 1).setString("t", "a");
+    const char* out[1] = {nullptr};
+    EXPECT_EQ(p.getStringArray("missing", out, 1), 0);
+    EXPECT_EQ(p.getStringArray(nullptr, out, 1), 0);
+    EXPECT_EQ(p.getStringArray("d", out, 1), 0);
+    EXPECT_EQ(p.getStringArray("t", out, 1), 0);
+    EXPECT_EQ(out[0], nullptr);
+    EXPECT_EQ(p.getDoubleArray("s", nullptr, 0), 0);
+    EXPECT_STREQ(p.getString("s", "fb"), "fb");
+}
+
+TEST(OperationParameters, StringArrayRefusesBadInputAndLeavesTheBagAlone) {
+    OperationParameters p;
+    p.setInt("classes", 1);
+    const char* bad[] = {"a", nullptr};
+    try {
+        p.setStringArray("classes", bad, 2);
+        FAIL();
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_NE(std::string(e.what()).find("setStringArray: 'classes' has a null element"), std::string::npos)
+            << e.what();
+    }
+    EXPECT_THROW(p.setStringArray("classes", nullptr, 2), InvalidArgumentError);
+    EXPECT_THROW(p.setStringArray("classes", bad, -1), InvalidArgumentError);
+    EXPECT_THROW(p.setStringArray("", bad, 1), InvalidArgumentError);
+    EXPECT_THROW(p.setStringArray(nullptr, bad, 1), InvalidArgumentError);
+    int64_t i = 0;
+    EXPECT_TRUE(p.getInt("classes", i));
+    EXPECT_EQ(p.count(), 1);
+}
+
+TEST(OperationParameters, StringArrayRoundTripsThroughJson) {
+    using slideio::processor::detail::parametersEqual;
+    using slideio::processor::detail::parametersFromJson;
+    const char* names[] = {"negative", "positive", ""};
+    OperationParameters p;
+    p.setStringArray("classes", names, 3).setStringArray("empty", nullptr, 0);
+    const std::string text = jsonOf(p);
+    EXPECT_EQ(text, R"({"classes":["negative","positive",""],"empty":[]})");
+    rapidjson::Document doc;
+    doc.Parse(text.c_str());
+    ASSERT_FALSE(doc.HasParseError());
+    // "[]" reads back as a double array; an empty array has no element type.
+    const OperationParameters back = parametersFromJson(doc, "test");
+    EXPECT_TRUE(parametersEqual(p, back));
+    EXPECT_TRUE(parametersEqual(back, p));
+    EXPECT_EQ(jsonOf(back), text);
+    EXPECT_EQ(back.getStringArray("classes", nullptr, 0), 3);
+}
+
+TEST(OperationParameters, StringArrayEqualityComparesElementsAndType) {
+    using slideio::processor::detail::parametersEqual;
+    const char* ab[] = {"a", "b"};
+    const char* ac[] = {"a", "c"};
+    const double numbers[] = {1.0, 2.0};
+    OperationParameters p, q, shorter, other, doubles, empty;
+    p.setStringArray("k", ab, 2);
+    q.setStringArray("k", ab, 2);
+    other.setStringArray("k", ac, 2);
+    shorter.setStringArray("k", ab, 1);
+    doubles.setDoubleArray("k", numbers, 2);
+    empty.setDoubleArray("k", nullptr, 0);
+    EXPECT_TRUE(parametersEqual(p, q));
+    for (const OperationParameters* different : {&other, &shorter, &doubles, &empty}) {
+        EXPECT_FALSE(parametersEqual(p, *different));
+        EXPECT_FALSE(parametersEqual(*different, p));
+    }
+}
+
+TEST(OperationParameters, FromJsonRefusesMixedAndBadStringArrays) {
+    using slideio::processor::detail::parametersFromJson;
+    for (const char* text : {R"({"classes":["a",1]})", R"({"classes":[1,"a"]})", R"({"classes":["a",null]})",
+                             R"({"classes":[true]})", "{\"classes\":[\"a\\u0000b\"]}"}) {
+        rapidjson::Document doc;
+        doc.Parse(text);
+        ASSERT_FALSE(doc.HasParseError()) << text;
+        try {
+            parametersFromJson(doc, "w");
+            ADD_FAILURE() << "accepted " << text;
+        } catch (const InvalidArgumentError& e) {
+            EXPECT_NE(std::string(e.what()).find("'classes'"), std::string::npos) << e.what();
+        }
+    }
+}

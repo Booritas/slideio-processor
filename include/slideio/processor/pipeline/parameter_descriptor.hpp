@@ -27,7 +27,8 @@ enum class ParameterType : int32_t {
     DoubleArray, ///< An array of finite floating-point numbers.
     MeasurementSelection, ///< A comma-separated MeasurementKind list.
     LayerBinding, ///< The name of a layer bound to the stage.
-    RasterBinding ///< The name of an auxiliary raster binding.
+    RasterBinding, ///< The name of an auxiliary raster binding.
+    StringArray ///< An array of strings.
 };
 
 /**
@@ -132,6 +133,20 @@ public:
      * UR-ALG-9
      */
     static ParameterDescriptor realArray(const char* name);
+    /**
+     * @brief Declares an array-of-string parameter. It takes no default and no
+     * range.
+     * @param name UTF-8 name, non-null and non-empty.
+     * @return The declaration.
+     * @throws InvalidArgumentError When the name is null or empty; the message
+     * names the factory.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-ALG-9
+     */
+    static ParameterDescriptor stringArray(const char* name);
     /**
      * @brief Declares a measurement-selection parameter.
      * @param name UTF-8 name, non-null and non-empty.

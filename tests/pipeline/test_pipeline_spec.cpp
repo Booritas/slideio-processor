@@ -276,3 +276,35 @@ TEST(PipelineSpec, CopyAndMove) {
     EXPECT_TRUE(a.equals(moved));
     EXPECT_TRUE(b.equals(PipelineSpec()));  // moved-from is the default state
 }
+
+TEST(PipelineSpec, StringArrayParameterRoundTrips) {
+    const char* names[] = {"a", "b"};
+    OperationParameters params;
+    params.setStringArray("classes", names, 2);
+    PipelineSpec s;
+    s.operation("n", params);
+    const std::string json = jsonOf(s);
+    EXPECT_NE(json.find(R"({"classes":["a","b"]})"), std::string::npos) << json;
+    const PipelineSpec copy = PipelineSpec::fromJson(json.c_str());
+    EXPECT_TRUE(copy.equals(s));
+    EXPECT_EQ(jsonOf(copy), json);
+    const char* out[2] = {nullptr, nullptr};
+    ASSERT_EQ(copy.operationParameters(0).getStringArray("classes", out, 2), 2);
+    EXPECT_STREQ(out[0], "a");
+    EXPECT_STREQ(out[1], "b");
+}
+
+TEST(PipelineSpec, MixedArrayIsRefusedNamingTheKey) {
+    const char* names[] = {"a", "b"};
+    OperationParameters params;
+    params.setStringArray("classes", names, 2);
+    PipelineSpec s;
+    s.operation("n", params);
+    std::string json = jsonOf(s);
+    const size_t at = json.find(R"(["a","b"])");
+    ASSERT_NE(at, std::string::npos) << json;
+    json.replace(at, 9, R"(["a",1])");
+    std::string message;
+    ASSERT_TRUE(throwsInvalid(json.c_str(), &message));
+    EXPECT_NE(message.find("'classes'"), std::string::npos) << message;
+}
