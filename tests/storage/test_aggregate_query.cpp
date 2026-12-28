@@ -112,6 +112,12 @@ protected:
         w->flush();
         setStatus(stage, StageStatus::Complete);
     }
+    void assertRunning(StageId stage, const char* name, double value, int count) {
+        setStatus(stage, StageStatus::Running);
+        AnnotationWriterPtr w = store().annotations().writerForStage(stage);
+        for (int i = 0; i < count; ++i) w->assertMeasurement(cell(i), name, value, MeasurementUnit::Dimensionless);
+        w->flush();
+    }
 
     // Writes one `side` x `side` nucleus with the area of its square at each anchor, by `seg`.
     void addNuclei(const std::vector<Point64>& anchors, int64_t side = 5) {
@@ -551,6 +557,26 @@ TEST_F(AggregateTest, AssertedValueComesFromTheLatestCompletedStage) {
     EXPECT_EQ(single(overCells("class")).sum(), 9.0);
     AggregateQuery inFlight = overCells("class");
     inFlight.selection(ObjectQuery().layer(cells).visibility(StageVisibility::IncludeInFlight));
+    EXPECT_EQ(single(inFlight).sum(), 12.0);
+}
+
+TEST_F(AggregateTest, RunningStageOutranksEveryCompletedOneUnderIncludeInFlight) {
+    // A stage that never completed keeps completion time 0; it must not rank below the
+    // completed stage it is superseding when the observer opted into in-flight work.
+    const StageId completed = declare("completed");
+    const StageId running = declare("running");
+    assertAndComplete(completed, "class", 1.0, kCells);
+    assertRunning(running, "class", 2.0, 3);
+    ASSERT_EQ(store().stageStates().completedAtUnixMs(running), 0);
+
+    EXPECT_EQ(single(overCells("class")).sum(), 9.0);  // CompletedOnly: the running stage is invisible
+    AggregateQuery inFlight = overCells("class");
+    inFlight.selection(ObjectQuery().layer(cells).visibility(StageVisibility::IncludeInFlight));
+    EXPECT_EQ(single(inFlight).sum(), 12.0);  // 6 x 1 + 3 x 2
+
+    // Once it completes it is the latest completed stage and wins under either view.
+    setStatus(running, StageStatus::Complete);
+    EXPECT_EQ(single(overCells("class")).sum(), 12.0);
     EXPECT_EQ(single(inFlight).sum(), 12.0);
 }
 

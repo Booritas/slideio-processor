@@ -23,13 +23,18 @@ BuiltAggregate buildAggregate(const AggregateQuery& query, const char* operation
     std::string value = "NULL";
     if (*query.measurementName() != '\0') {
         const std::string named = "name_id = (SELECT id FROM measurement_names WHERE name = ?)";
+        // A stage that never completed has completion time 0; under IncludeInFlight a Running
+        // stage is the newest work on the name and ranks first, so a running classifier's value
+        // supersedes the completed one it replaces. Under CompletedOnly the status filter
+        // leaves only Complete stages and the Running test is a constant.
         value = "COALESCE((SELECT m.value FROM measurements m WHERE m.object_rowid = o.rowid AND m." + named +
                 "), (SELECT t.value FROM measurement_assertions t JOIN stages sa ON sa.id = t.stage_id "
                 "WHERE t.object_rowid = o.rowid AND t." + named + (completedOnly ? " AND sa.status = ?" : "") +
-                " ORDER BY sa.completed_at_ms DESC, sa.id DESC LIMIT 1))";
+                " ORDER BY sa.status = ? DESC, sa.completed_at_ms DESC, sa.id DESC LIMIT 1))";
         values.push_back(QueryValue::ofText(query.measurementName()));
         values.push_back(QueryValue::ofText(query.measurementName()));
         bindVisibility();
+        values.push_back(QueryValue::ofInt64(static_cast<int64_t>(StageStatus::Running)));
     }
     const std::string area = "(SELECT m.value FROM measurements m WHERE m.object_rowid = o.rowid AND "
                              "m.name_id = (SELECT id FROM measurement_names WHERE name = 'area') AND m.unit = ?)";

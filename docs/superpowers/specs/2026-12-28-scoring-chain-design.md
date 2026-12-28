@@ -324,8 +324,9 @@ SDS 03 §3.13 is the reference. Three decisions, as planned (plan 2):
 1. **Measurement source, as planned (plan 2).** The value of an object is its
    producer's measurement of that name when it has one; otherwise it is the value
    asserted by the visible stage that completed most recently
-   (`completed_at_ms DESC, id DESC`). Visible means as in the selection's
-   `visibility()`. A value only a stage asserted therefore counts.
+   (`completed_at_ms DESC, id DESC`), a `Running` stage ranking first under
+   `IncludeInFlight` (`status = Running DESC` ahead of both). Visible means as in the
+   selection's `visibility()`. A value only a stage asserted therefore counts.
 2. **Pixel size on the query, as planned (plan 2).**
    `AggregateQuery::pixelSizeMicrometres(double)` carries it, so `aggregate()` takes
    no optional. `Workspace::aggregate` fills it with the workspace's pixel size when

@@ -2459,8 +2459,10 @@ recently, the larger stage id deciding a tie. Visible means as in the selection'
 `visibility()`: under `CompletedOnly` a `Complete` stage, under `IncludeInFlight`
 any stage. An object with no such value counts in `count()` and not in `measured()`.
 An unknown measurement name is therefore no error: `measured()` is 0 everywhere.
-Under `IncludeInFlight` a stage that never completed has completion time 0 and ranks
-last; a stage running again keeps its previous completion time and ranks by it.
+Under `IncludeInFlight` a `Running` stage ranks before every other, since the observer
+opted into its work and a restart cleared what it asserted before, so a running
+classifier's value supersedes the completed one it replaces (ties by the larger id);
+the rest rank by completion time, a stage that never completed holding 0.
 
 **Formulas**, in double, over the `n = measured()` values of a group:
 
