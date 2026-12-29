@@ -632,11 +632,11 @@ makes the result NaN, and between −0 and +0, which compare equal, the first me
 is kept. On NaN-free input it equals OpenCV's result.
 
 **Output types.** No operation here rounds or saturates silently (UR-IMG-11).
-Gaussian, bilateral, Sobel, Scharr and Laplacian compute in `double` and write
-`Float32` for every input type except `Float64`, which writes `Float64`; an
-integer image smoothed or differentiated has fractional and negative values,
-and writing them back into the input type would lose them. A `Float32` result
-is the double rounded to nearest. Median, erode, dilate, open and close write
+Gaussian, bilateral, Sobel, Scharr, Laplacian and `pixel.blob_response` compute
+in `double` and write `Float32` for every input type except `Float64`, which
+writes `Float64`; an integer image smoothed or differentiated has fractional and
+negative values, and writing them back into the input type would lose them. A
+`Float32` result is the double rounded to nearest. Median, erode, dilate, open and close write
 the input type: they select existing samples and create no value. Canny writes
 `Byte`, 255 on an edge and 0 elsewhere.
 
@@ -649,24 +649,27 @@ its bit pattern. Morphology accepts `Byte`, `UInt16`, `Int16`, `Float32` and
 Another type is refused before any tile runs, with
 `UnsupportedDataTypeError` naming the operation.
 
-**Fixed-order evaluation.** The Gaussian, Sobel, Scharr and Laplacian, and
-`pixel.threshold_adaptive` (6.5), share one private separable evaluator. For
-each output pixel it forms each window row's weighted sum left to right with
+**Fixed-order evaluation.** The Gaussian, Sobel, Scharr, Laplacian and
+`pixel.blob_response`, and `pixel.threshold_adaptive` (6.5), share one private
+separable evaluator. For each output pixel it forms each window row's weighted sum left to right with
 the horizontal kernel, then weights the column of those row sums top to bottom
 with the vertical kernel, in `double`. Row sums may be shared between the
 pixels of a tile, but each is a function of its own row's samples alone, so
 every value is exactly what the per-pixel order gives and does not depend on
 the tiling. The Laplacian is two such passes, d²/dx² and d²/dy², added per
-pixel with the x term first. The bilateral filter sums over its disc in its own
-fixed order, row by row and left to right. The algorithm library and its tests
+pixel with the x term first. The evaluator's centre-subtracting mode, which the
+blob response's second-derivative passes use, subtracts the centre sample inside
+each weighted sum, in the same order. The bilateral filter sums over its disc in
+its own fixed order, row by row and left to right. The algorithm library and its tests
 are compiled with `-ffp-contract=off` on GCC and Clang, and MSVC's default
 `/fp:precise` does not contract, so a multiply and an add are never fused into
 one rounding in one place and kept apart in another.
 
-**Non-finite samples in the sums.** In the Gaussian, Sobel, Scharr and
-Laplacian a NaN in a pixel's window makes it NaN; an infinity makes it +∞ or
-−∞, or NaN where it meets a zero coefficient or an infinity of the opposite
-sign. They are plain weighted sums, and nothing is skipped. The bilateral
+**Non-finite samples in the sums.** In the Gaussian, Sobel, Scharr, Laplacian
+and `pixel.blob_response` a NaN in a pixel's window makes it NaN; an infinity
+makes it +∞ or −∞, or NaN where it meets a zero coefficient or an infinity of
+the opposite sign, or, in the centre-subtracting mode, is itself the centre
+sample. They are plain weighted sums, and nothing is skipped. The bilateral
 filter, whose rule differs, is described below.
 
 **Kernels, sizes and halos.** Every halo is the same on all four sides except
@@ -846,10 +849,10 @@ writes two planes. For a scale σ the response is the scale-normalised Laplacian
 of Gaussian, σ² · (g″σ(x) gσ(y) + gσ(x) g″σ(y)) applied to the plane, negated for
 `polarity` `"Bright"`, so a blob of the chosen polarity has a positive maximum at
 its centre. Output plane 0 is the largest response over the `scales` scales,
-σₖ = `sigmaMinPx` · (`sigmaMaxPx` / `sigmaMinPx`)^(k / (`scales` − 1)); plane 1 is
-the σ that gave it, the smallest on a tie. The factor σ² makes the scales
-comparable: a disc of radius *R* responds most at σ = *R* / √2, and a Gaussian
-blob at its own standard deviation. It accepts every type but the 64-bit
+σₖ = `sigmaMinPx` · (`sigmaMaxPx` / `sigmaMinPx`)^(k / (`scales` − 1)); with one
+scale, σ₀ = `sigmaMinPx`. Plane 1 is the σ that gave it, the smallest on a tie.
+The factor σ² makes the scales comparable: a disc of radius *R* responds most at
+σ = *R* / √2, and a Gaussian blob at its own standard deviation. It accepts every type but the 64-bit
 integers and writes `Float32`, or `Float64` for `Float64`.
 
 **The kernels.** Both have 2·⌈3σ⌉ + 1 samples. gσ is the Gaussian of
