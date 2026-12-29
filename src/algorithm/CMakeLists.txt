@@ -6,6 +6,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/builtin_factory.cpp
     detail/colour_math.cpp
     detail/cv_plane.cpp
+    detail/gaussian_kernel.cpp
     detail/histogram_threshold.cpp
     detail/measurement_finish.cpp
     detail/region_emit.cpp
@@ -20,6 +21,7 @@ add_library(slideio-processor-algorithm OBJECT
     measure/measure.cpp
     measure/measure_intensity.cpp
     pixel/bilateral_filter.cpp
+    pixel/blob_response.cpp
     pixel/canny.cpp
     pixel/colour_convert.cpp
     pixel/convert_type.cpp

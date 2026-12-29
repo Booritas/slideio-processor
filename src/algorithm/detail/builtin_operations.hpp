@@ -68,6 +68,9 @@ OperationFactoryPtr makeScharrFactory();
 /// pixel.laplacian
 OperationFactoryPtr makeLaplacianFactory();
 
+/// pixel.blob_response
+OperationFactoryPtr makeBlobResponseFactory();
+
 /// pixel.morph_erode
 OperationFactoryPtr makeErodeFactory();
 

@@ -1,17 +1,19 @@
-// Requirements: UR-PIX-3, UR-PIX-4, UR-PIX-7, UR-PIX-8, UR-PIX-9, UR-EXT-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-8, UR-SEG-11
+// Requirements: UR-PIX-3, UR-PIX-4, UR-PIX-7, UR-PIX-8, UR-PIX-9, UR-PIX-13, UR-EXT-3, UR-QA-2, UR-IMG-11, UR-ALG-6, UR-ALG-8, UR-SEG-11
 #pragma once
 
 /**
  * @file filter.hpp
  * @brief Neighbourhood filters and morphology: BorderMode, the Gaussian,
- * median, Sobel, Scharr, Laplacian, Canny and bilateral filters, the distance
- * transform, hole filling, removal of large objects, StructuringShape, StructuringElement, and erode, dilate, open and
+ * median, Sobel, Scharr, Laplacian, Canny and bilateral filters, BlobPolarity
+ * and the blob response, the distance transform, hole filling, removal of large
+ * objects, StructuringShape, StructuringElement, and erode, dilate, open and
  * close.
  *
- * Every operation here is PerChannel with a halo derived from its
- * parameters. The framework supplies exactly that border context, reading
- * pixels beyond the level as zero, so each operation except Canny produces
- * the same whole-slide output at any tile size as one tile covering the level.
+ * Every operation here is PerChannel, except the blob response, which is
+ * Joint, and has a halo derived from its parameters. The framework supplies
+ * exactly that border context, reading pixels beyond the level as zero, so each
+ * operation except Canny produces the same whole-slide output at any tile size
+ * as one tile covering the level.
  */
 
 #include <slideio/processor/pipeline/export.hpp>
@@ -375,6 +377,73 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeScharr(int32_t dx, int32_t dy)
  * UR-PIX-3, UR-QA-2, UR-IMG-11, UR-ALG-6
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeLaplacian(int32_t kernelSize);
+
+/**
+ * @brief Which blobs give `pixel.blob_response` a positive response.
+ *
+ * Stored in the operation's parameters as its enumerator spelling, `"Bright"`
+ * or `"Dark"`.
+ * @par Requirements
+ * UR-PIX-13
+ */
+enum class BlobPolarity : int32_t {
+    Bright, ///< Blobs brighter than their surroundings.
+    Dark    ///< Blobs darker than their surroundings.
+};
+
+/**
+ * @brief Creates `pixel.blob_response`: Joint, reading plane 0 and ignoring the
+ * others, halo ceil(3 * sigmaMaxPx) on every side, every input type except
+ * `Int64` and `UInt64`, two output planes of `Float32`, or `Float64` for
+ * `Float64` input.
+ *
+ * For each scale s the response is the scale-normalised Laplacian of Gaussian,
+ * s^2 times the sum of the second derivatives in x and in y of plane 0 smoothed
+ * with a Gaussian of standard deviation s, negated for BlobPolarity::Bright so
+ * that a blob of the chosen polarity peaks at its centre with a positive value.
+ * Output plane 0 is the largest response over the scales and output plane 1 the
+ * scale that gave it, in pixels, the smallest on a tie. The @p scales scales run
+ * geometrically from @p sigmaMinPx to @p sigmaMaxPx, both included. The
+ * normalisation makes responses comparable across scales: a disc of radius R
+ * responds most at R / sqrt(2), a Gaussian blob at its own standard deviation.
+ *
+ * Each kernel is sampled at 2 * ceil(3 * s) + 1 points, the Gaussian normalised
+ * to sum 1 and the second derivative adjusted at its centre to sum 0, and is
+ * applied so that equal samples give exactly 0. Pixels beyond the level read as
+ * zero, so the level's edge responds. Everything is computed in double in one
+ * fixed order from the pixel's own window, so the result does not depend on the
+ * tiling. A NaN in the window of any scale makes the response NaN, plane 1 then
+ * holding the smallest scale that saw it; an infinity can make it infinite or
+ * NaN.
+ *
+ * Output planes take their source channels by the framework's rule for a Joint
+ * operation: plane 0 that of input plane 0, plane 1 that of input plane 1, or of
+ * input plane 0 when it is the only one.
+ *
+ * Its parameters are `sigmaMinPx` and `sigmaMaxPx` (doubles; 2.0 when created by
+ * name without them), `scales` (an integer; 1 by default) and `polarity` (a
+ * string; `"Bright"` by default), and Operation::parameters() always holds all
+ * four. Creating it by name with the same values gives equal parameters. By
+ * name, an unknown key, a value of the wrong type or a value out of range throws
+ * InvalidArgumentError naming the key, never the value.
+ * @param sigmaMinPx The smallest scale in pixels; finite, at least 0.5.
+ * @param sigmaMaxPx The largest scale in pixels; finite, at least
+ * @p sigmaMinPx, equal to it when @p scales is 1, and small enough that its
+ * kernel is at most 1025 samples.
+ * @param scales The number of scales, from 1 to 16.
+ * @param polarity Which blobs respond positively.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When a parameter breaks its rule above; the
+ * message names the operation and the parameter, never the value.
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. The operation's apply() may run concurrently on
+ * different contexts.
+ * @par Requirements
+ * UR-PIX-13, UR-QA-2, UR-IMG-11, UR-ALG-6
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeBlobResponse(double sigmaMinPx, double sigmaMaxPx, int32_t scales,
+                                                               BlobPolarity polarity);
 
 /**
  * @brief Creates `pixel.canny`: PerChannel, halo apertureSize / 2 + 1 + 32 on

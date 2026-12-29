@@ -172,6 +172,10 @@ the operation and the parameter.
 | | `kernelSize` | int | 3 | 1, 3, 5 or 7 |
 | `pixel.scharr` | `dx`, `dy` | int | 1, 0 | (1, 0) or (0, 1) |
 | `pixel.laplacian` | `kernelSize` | int | 1 | 1, 3, 5 or 7 |
+| `pixel.blob_response` | `sigmaMinPx` | double | 2.0 | finite, at least 0.5; with `scales` 1 the only scale |
+| | `sigmaMaxPx` | double | 2.0 | finite, at least `sigmaMinPx`, equal to it when `scales` is 1; small enough that the derived size 2·⌈3·`sigmaMaxPx`⌉ + 1 is at most 1025 |
+| | `scales` | int | 1 | 1 to 16: the scales, spaced geometrically from `sigmaMinPx` to `sigmaMaxPx` inclusive |
+| | `polarity` | string | `"Bright"` | `"Bright"`, `"Dark"`: the blobs that respond positively |
 | `pixel.canny` | `lowThreshold` | double | 50.0 | finite, at least 0, at most `highThreshold` |
 | | `highThreshold` | double | 150.0 | finite, at least 0 |
 | | `apertureSize` | int | 3 | 3, 5 or 7 |
@@ -304,6 +308,7 @@ beside it saying which buffers it counts:
 | `pixel.threshold_otsu` | `accumulate()` packs the tile's admitted samples into one row, at most 8 bytes per pixel; `apply()` allocates nothing | one channel's histogram and its local copy (16 bytes per bin; without a range, the largest per-value histogram of 65,536 bins) and its bookkeeping, whatever the number of channels |
 | `pixel.threshold_multi_otsu`, `pixel.threshold_percentile` | as `pixel.threshold_otsu` | as `pixel.threshold_otsu`; in the instance's state, the search's working arrays for multi-class Otsu (two rows of 1,024 doubles, up to five rows of 1,024 `int32` choices, two prefix-sum arrays of 1,025 eight-byte entries) |
 | `pixel.gaussian_blur`, `pixel.sobel`, `pixel.scharr`, `pixel.laplacian` | the tile's values as doubles (and one more pass's for a derivative that sums two) and the separable filter's row of samples and ring of row sums, one pass at a time | the allocator's overhead on those buffers |
+| `pixel.blob_response` | the running maximum and the two passes' values as doubles (24), the index of the winning scale (1), and the separable filter's row and ring for the largest kernel, ⌈8 · (*b* + 1) / *b*⌉ for its side *b*, one pass at a time | the allocator's overhead on those six buffers |
 | `pixel.median_blur` | one sort key per pixel on the module's own path; the backend's destination and bordered copy on the `Byte` path | the larger of the window's copy (grows with the kernel's area) and the backend's per-column histograms on the `Byte` path |
 | `pixel.distance_transform` | the module's own two passes, all metered: the column distances of the tile's rows as `uint16`, at most 2 bytes per pixel of the halo'd rect, and two rows of the rect's width (the running column distances, `uint16`, and the envelope's columns, `int64`), at most 10 / (2 · `maximumDistancePx` + 1) bytes per pixel; no backend buffer | the three vectors' allocator blocks |
 | `pixel.distance_weight` | the distance transform's figure (the row above) plus one `float` per pixel (4) as headroom, the distance being written into the output plane and weighed in place; so 2 + ⌈10 / (2 · `maximumDistancePx` + 1)⌉ + 4 | the three vectors' allocator blocks |
@@ -533,7 +538,7 @@ planar with a `DataType` per plane for exactly this reason (`01-core.md` 1.8).
 ```cpp
 enum class BorderMode : int32_t { Reflect, Replicate, Constant };
 
-/// All PerChannel. Halo derives from kernel size.
+/// All PerChannel but makeBlobResponse, which is Joint. Halo derives from kernel size.
 OperationPtr makeGaussianBlur(double sigma, int32_t kernelSize);
 OperationPtr makeMedianBlur(int32_t kernelSize);
 OperationPtr makeDistanceTransform(int32_t maximumDistancePx);
@@ -543,6 +548,9 @@ OperationPtr makeRemoveLargeObjects(int32_t maximumObjectSizePx);
 OperationPtr makeSobel(int32_t dx, int32_t dy, int32_t kernelSize);
 OperationPtr makeScharr(int32_t dx, int32_t dy);
 OperationPtr makeLaplacian(int32_t kernelSize);
+enum class BlobPolarity : int32_t { Bright, Dark };
+OperationPtr makeBlobResponse(double sigmaMinPx, double sigmaMaxPx,
+                              int32_t scales, BlobPolarity polarity);
 OperationPtr makeCanny(double lowThreshold, double highThreshold,
                        int32_t apertureSize);
 OperationPtr makeBilateralFilter(int32_t diameter,
@@ -759,7 +767,7 @@ open question 15 in `requirements.md` and needs a requirements amendment
 rather than a silent reinterpretation here.
 
 Everything else in 6.4 and 6.5 is genuinely local. Gaussian, median, Sobel,
-Scharr, Laplacian, bilateral, the distance transform, hole filling, removal of large objects and all four morphology operations depend on a
+Scharr, Laplacian, the blob response, bilateral, the distance transform, hole filling, removal of large objects and all four morphology operations depend on a
 bounded neighbourhood, so the declared halo makes them exact, and Otsu is
 global by construction rather than by accident (6.5).
 
@@ -829,6 +837,55 @@ Verified by `tests/algorithm/test_distance_weight.cpp`
 `DistanceWeight.NaNGivesZeroAndNegativeKeepsItsSign`,
 `DistanceWeight.TiledEqualsSingleTile`, `DistanceWeight.ParametersAndRefusals`) and,
 for the declared working set, `WorkingSetFilter.DistanceWeightDeclarationBoundsTheMeasuredPeak`.
+
+### Blob response
+
+`pixel.blob_response` says how strongly each pixel looks like the centre of a
+blob, and of what size. It is Joint: it reads plane 0, ignores the others and
+writes two planes. For a scale σ the response is the scale-normalised Laplacian
+of Gaussian, σ² · (g″σ(x) gσ(y) + gσ(x) g″σ(y)) applied to the plane, negated for
+`polarity` `"Bright"`, so a blob of the chosen polarity has a positive maximum at
+its centre. Output plane 0 is the largest response over the `scales` scales,
+σₖ = `sigmaMinPx` · (`sigmaMaxPx` / `sigmaMinPx`)^(k / (`scales` − 1)); plane 1 is
+the σ that gave it, the smallest on a tie. The factor σ² makes the scales
+comparable: a disc of radius *R* responds most at σ = *R* / √2, and a Gaussian
+blob at its own standard deviation. It accepts every type but the 64-bit
+integers and writes `Float32`, or `Float64` for `Float64`.
+
+**The kernels.** Both have 2·⌈3σ⌉ + 1 samples. gσ is the Gaussian of
+`pixel.gaussian_blur`, normalised to sum 1. g″σ is the sampled analytic second
+derivative, (d² − σ²) / σ⁴ times the same weight, with its sum taken from the
+centre weight, so it sums to zero on paper. The sum is not zero in floating
+point, so the derivative pass computes Σ kᵢ (Iᵢ − I_centre): every term is 0 over
+equal samples, and a constant plane gives exactly 0. Ending the kernel at 3σ and
+moving its residue to the centre lowers the response a little: a Gaussian blob
+of amplitude 100 and width 3 px gives 47.8 at σ = 3, where the continuous figure
+is 50.
+
+**What is not finite.** A NaN in the window of any scale makes the response NaN,
+plane 1 then holding the smallest scale that saw it; an infinity can make it
+infinite or NaN. Pixels beyond the level read as zero, so the level's edge
+responds as it does for every filter.
+
+**Source channels.** The framework gives output plane *j* of a Joint operation
+the source channel of input plane *j*, or of the last input plane when there are
+fewer. Both planes carry the channel of plane 0 when the input has one plane;
+with more, plane 1 carries that of input plane 1.
+
+**Why it is exact at any tile size.** The halo is ⌈3 · `sigmaMaxPx`⌉, the reach
+of the largest kernel. Every value is computed in double from the pixel's own
+window in one fixed order, and the maximum is taken per pixel over the scales in
+the same order, so tiled output is bitwise equal to one tile.
+
+Verified by `tests/algorithm/test_blob_response.cpp`
+(`BlobResponse.ConstantPlaneIsExactlyZero`,
+`BlobResponse.GaussianBlobPeaksAtItsOwnScale`,
+`BlobResponse.DiscPeaksNearRadiusOverRootTwo`,
+`BlobResponse.MatchesTheDirectTwoDimensionalSum`,
+`BlobResponse.ReadsPlaneZeroAlone`, `BlobResponse.NaNGivesNaNWhereverAScaleSeesIt`,
+`BlobResponse.TiledEqualsSingleTile`, `BlobResponse.FactoryEqualsNamePath`,
+`BlobResponse.Refusals`) and, for the declared working set,
+`WorkingSetFilter.BlobResponseDeclarationBoundsTheMeasuredPeak`.
 
 ### Hole filling
 

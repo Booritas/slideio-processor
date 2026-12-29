@@ -4,9 +4,16 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.30 (draft) |
-| **Date** | 2026-12-28 |
+| **Version** | 0.31 (draft) |
+| **Date** | 2026-12-29 |
 | **Status** | For review |
+
+**Changes in 0.31** — **UR-PIX-13 and UR-SEG-15 added**, the seeding of nuclei
+from intensity structure: a scale-normalised blob response of a plane over one or
+more scales, and its local maxima as one-pixel objects, which a watershed can take
+as markers through the existing raster binding. Design
+`superpowers/specs/2026-12-29-blob-seeding-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.30** — **UR-CLS-2 added**, the third part of the scoring chain:
 the regions of a layer are scored from the classes asserted on a cell layer, and
@@ -701,6 +708,17 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   an intensity measurement after it is refused before any pixel is computed
   (`tests/algorithm/test_from_auxiliary.cpp`,
   `tests/pipeline/test_tile_evaluator.cpp`).
+
+- **UR-PIX-13 (Must)** — The library shall provide a **blob response** of a
+  plane: the scale-normalised Laplacian of Gaussian over one or more
+  caller-given scales, for bright or for dark blobs, giving at each pixel the
+  largest response over the scales and the scale that attained it. A constant
+  plane shall respond with exactly 0 away from the level's edge.
+  *Acceptance:* the response equals a direct double-precision sum of the
+  definition; a constant plane gives exactly 0; a Gaussian blob responds most at
+  its own width and a disc of radius R at the scale nearest R / √2, the second
+  plane naming that scale; output is identical at three tile sizes
+  (`tests/algorithm/test_blob_response.cpp`).
 
 ## 8. Segmentation and object extraction
 

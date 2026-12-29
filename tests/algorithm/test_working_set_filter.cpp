@@ -146,6 +146,21 @@ TEST(WorkingSetFilter, DerivativeDeclarationsBoundTheMeasuredPeak) {
     }
 }
 
+TEST(WorkingSetFilter, BlobResponseDeclarationBoundsTheMeasuredPeak) {
+    // pixel.blob_response: the default, the smallest kernel, several scales and
+    // the largest kernels, on every type.
+    for (DataType type : kFloatFilterTypes) {
+        expectApplyBounded("blob_response default",
+                           [] { return createOperation("pixel.blob_response", OperationParameters()); }, {type});
+        expectApplyBounded("blob_response 0.5", [] { return makeBlobResponse(0.5, 0.5, 1, BlobPolarity::Bright); },
+                           {type});
+        expectApplyBounded("blob_response 2 to 8",
+                           [] { return makeBlobResponse(2.0, 8.0, 4, BlobPolarity::Bright); }, {type});
+        expectApplyBounded("blob_response 100 to 170",
+                           [] { return makeBlobResponse(100.0, 170.0, 2, BlobPolarity::Bright); }, {type});
+    }
+}
+
 TEST(WorkingSetFilter, MedianBlurDeclarationBoundsTheMeasuredPeak) {
     // pixel.median_blur: the default on every type; OpenCV's Byte paths (the
     // sorting network, the histogram paths); the largest kernel on the

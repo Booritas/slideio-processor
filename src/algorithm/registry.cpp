@@ -75,6 +75,7 @@ void registerPixelOperations() {
     registerOne("pixel.sobel", &detail::makeSobelFactory);
     registerOne("pixel.scharr", &detail::makeScharrFactory);
     registerOne("pixel.laplacian", &detail::makeLaplacianFactory);
+    registerOne("pixel.blob_response", &detail::makeBlobResponseFactory);
     registerOne("pixel.morph_erode", &detail::makeErodeFactory);
     registerOne("pixel.morph_dilate", &detail::makeDilateFactory);
     registerOne("pixel.morph_open", &detail::makeOpenFactory);

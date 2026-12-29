@@ -31,6 +31,7 @@ add_executable(slideio_processor_algorithm_tests
     test_gaussian_blur.cpp
     test_separable.cpp
     test_derivatives.cpp
+    test_blob_response.cpp
     test_median_blur.cpp
     test_distance_transform.cpp
     test_distance_weight.cpp

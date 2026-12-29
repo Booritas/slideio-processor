@@ -6,6 +6,7 @@
 #include "detail/bag.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
+#include "detail/gaussian_kernel.hpp"
 #include "detail/separable.hpp"
 #include "detail/working_set.hpp"
 
@@ -19,7 +20,7 @@ namespace slideio::processor {
 namespace {
 
 constexpr const char* kName = "pixel.gaussian_blur";
-constexpr int32_t kMaximumKernel = 1025;
+constexpr int32_t kMaximumKernel = detail::kMaximumGaussianKernel;
 // The smallest sigma accepted. Below it 2 * sigma^2 may underflow to 0 and
 // every weight become 0 / 0; at it every off-centre weight is already 0.
 constexpr double kMinimumSigma = 1e-6;
@@ -39,12 +40,11 @@ int32_t checkedKernelSize(double sigma, int32_t kernelSize) {
         throwParameter("sigma", "must be finite and at least 1e-6");
     }
     if (kernelSize == 0) {
-        // Compared before the conversion, so a large sigma cannot overflow it.
-        const double reach = std::ceil(3.0 * sigma);
-        if (reach > (kMaximumKernel - 1) / 2) {
+        const int32_t derived = detail::derivedGaussianSize(sigma);
+        if (derived == 0) {
             throwParameter("sigma", "with kernelSize 0 must derive a kernel no larger than 1025");
         }
-        return 2 * static_cast<int32_t>(reach) + 1;
+        return derived;
     }
     if (kernelSize < 1 || kernelSize > kMaximumKernel || kernelSize % 2 == 0) {
         throwParameter("kernelSize", "must be an odd integer from 1 to 1025, or 0");
@@ -52,27 +52,11 @@ int32_t checkedKernelSize(double sigma, int32_t kernelSize) {
     return kernelSize;
 }
 
-// exp(-d^2 / 2 sigma^2) for d from -size / 2 to size / 2, normalised to sum 1.
-std::vector<double> gaussianKernel(double sigma, int32_t size) {
-    const int32_t r = size / 2;
-    std::vector<double> weights(static_cast<size_t>(size));
-    double sum = 0.0;
-    for (int32_t d = -r; d <= r; ++d) {
-        const double w = std::exp(-static_cast<double>(d) * d / (2.0 * sigma * sigma));
-        weights[static_cast<size_t>(d + r)] = w;
-        sum += w;
-    }
-    for (double& w : weights) {
-        w /= sum;
-    }
-    return weights;
-}
-
 class GaussianBlurOperation : public Operation {
 public:
     GaussianBlurOperation(double sigma, int32_t kernelSize)
         : size_(checkedKernelSize(sigma, kernelSize)),
-          filter_(gaussianKernel(sigma, size_), gaussianKernel(sigma, size_)) {
+          filter_(detail::gaussianKernel(sigma, size_), detail::gaussianKernel(sigma, size_)) {
         parameters_.setDouble("sigma", sigma).setInt("kernelSize", kernelSize);
     }
 
