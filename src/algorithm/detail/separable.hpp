@@ -10,19 +10,26 @@
 
 namespace slideio::processor::detail {
 
+/// How one pass of a SeparableFilter weights its samples v_i: Plain sums
+/// k_i * v_i; CentreSubtracting sums k_i * (v_i - v_centre), the same on paper
+/// for a kernel summing to zero, and exactly 0.0 on equal finite samples.
+enum class PassMode { Plain, CentreSubtracting };
+
 /// Evaluates a separable kernel over one plane in one fixed order, in double.
 /// For each output pixel, each window row's weighted sum is formed left to
 /// right with the horizontal kernel, then the column of those row sums is
-/// weighted top to bottom with the vertical kernel. Row sums are shared
-/// between the pixels of a tile, but each is a function of its own row's
-/// samples alone, so every output value is exactly what the per-pixel order
-/// gives and does not depend on the tiling. Immutable once built; apply() may
-/// run concurrently.
+/// weighted top to bottom with the vertical kernel, each pass in its PassMode.
+/// Row sums are shared between the pixels of a tile, but each is a function of
+/// its own row's samples alone, so every output value is exactly what the
+/// per-pixel order gives and does not depend on the tiling. Immutable once
+/// built; apply() may run concurrently.
 class SeparableFilter {
 public:
     /// Both kernels must have odd, non-zero lengths; else InternalError. The
-    /// weights are used as given, with no normalisation.
-    SeparableFilter(std::vector<double> horizontal, std::vector<double> vertical);
+    /// weights are used as given, with no normalisation. The horizontal mode
+    /// applies to each window row, the vertical one to the column of row sums.
+    SeparableFilter(std::vector<double> horizontal, std::vector<double> vertical,
+                    PassMode horizontalMode = PassMode::Plain, PassMode verticalMode = PassMode::Plain);
 
     /// Half the horizontal kernel's length.
     int32_t horizontalRadius() const noexcept;
@@ -53,6 +60,8 @@ public:
 private:
     std::vector<double> horizontal_;
     std::vector<double> vertical_;
+    PassMode horizontalMode_;
+    PassMode verticalMode_;
 };
 
 /// Writes @p values (output.height() rows of output.width() doubles, rows

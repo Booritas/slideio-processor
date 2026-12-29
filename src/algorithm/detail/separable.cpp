@@ -41,8 +41,10 @@ float toFloat(double value) noexcept {
 
 } // namespace
 
-SeparableFilter::SeparableFilter(std::vector<double> horizontal, std::vector<double> vertical)
-    : horizontal_(std::move(horizontal)), vertical_(std::move(vertical)) {
+SeparableFilter::SeparableFilter(std::vector<double> horizontal, std::vector<double> vertical,
+                                 PassMode horizontalMode, PassMode verticalMode)
+    : horizontal_(std::move(horizontal)), vertical_(std::move(vertical)), horizontalMode_(horizontalMode),
+      verticalMode_(verticalMode) {
     if (horizontal_.size() % 2 == 0 || vertical_.size() % 2 == 0) {
         throwInternal("a kernel's length must be odd");
     }
@@ -65,6 +67,8 @@ int64_t SeparableFilter::workingSetBytesPerPixel() const noexcept {
 // left to right, are kept for the rows the current output row needs, in a
 // ring. Output (x, y) is the sum over dy of w[dy] * H(y + dy, x), top to bottom:
 // exactly the per-pixel order, since a row's sums depend on its samples alone.
+// A centre-subtracting pass takes the window's middle sample (row sum) from
+// each sample (row sum) before weighting it, in the same order.
 void SeparableFilter::apply(const BlockView& input, int32_t plane, const Rect64& haloRectAtLevel,
                             const Rect64& tileRectAtLevel, double* out, int64_t outStride) const {
     const DataType type = input.planeType(plane);
@@ -102,13 +106,25 @@ void SeparableFilter::apply(const BlockView& input, int32_t plane, const Rect64&
             samples[static_cast<size_t>(x)] = sampleAsDouble(readSample(row, originX + x, type));
         }
         double* sums = ring.data() + (j % bv) * width;
-        for (int64_t x = 0; x < width; ++x) {
-            const double* s = samples.data() + x;
-            double sum = 0.0;
-            for (int64_t dx = 0; dx < bh; ++dx) {
-                sum += h[dx] * s[dx];
+        if (horizontalMode_ == PassMode::CentreSubtracting) {
+            for (int64_t x = 0; x < width; ++x) {
+                const double* s = samples.data() + x;
+                const double centre = s[bh / 2];
+                double sum = 0.0;
+                for (int64_t dx = 0; dx < bh; ++dx) {
+                    sum += h[dx] * (s[dx] - centre);
+                }
+                sums[x] = sum;
             }
-            sums[x] = sum;
+        } else {
+            for (int64_t x = 0; x < width; ++x) {
+                const double* s = samples.data() + x;
+                double sum = 0.0;
+                for (int64_t dx = 0; dx < bh; ++dx) {
+                    sum += h[dx] * s[dx];
+                }
+                sums[x] = sum;
+            }
         }
     };
 
@@ -118,12 +134,24 @@ void SeparableFilter::apply(const BlockView& input, int32_t plane, const Rect64&
     for (int64_t y = 0; y < height; ++y) {
         computeRow(y + bv - 1);
         double* outRow = out + y * outStride;
-        for (int64_t x = 0; x < width; ++x) {
-            double sum = 0.0;
-            for (int64_t dy = 0; dy < bv; ++dy) {
-                sum += w[dy] * ring[static_cast<size_t>(((y + dy) % bv) * width + x)];
+        if (verticalMode_ == PassMode::CentreSubtracting) {
+            const double* centres = ring.data() + ((y + bv / 2) % bv) * width;
+            for (int64_t x = 0; x < width; ++x) {
+                const double centre = centres[x];
+                double sum = 0.0;
+                for (int64_t dy = 0; dy < bv; ++dy) {
+                    sum += w[dy] * (ring[static_cast<size_t>(((y + dy) % bv) * width + x)] - centre);
+                }
+                outRow[x] = sum;
             }
-            outRow[x] = sum;
+        } else {
+            for (int64_t x = 0; x < width; ++x) {
+                double sum = 0.0;
+                for (int64_t dy = 0; dy < bv; ++dy) {
+                    sum += w[dy] * ring[static_cast<size_t>(((y + dy) % bv) * width + x)];
+                }
+                outRow[x] = sum;
+            }
         }
     }
 }

@@ -29,6 +29,7 @@ add_executable(slideio_processor_algorithm_tests
     test_threshold_multi_otsu.cpp
     test_threshold_adaptive.cpp
     test_gaussian_blur.cpp
+    test_separable.cpp
     test_derivatives.cpp
     test_median_blur.cpp
     test_distance_transform.cpp
@@ -74,6 +75,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/refine_pieces.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/ring_simplify.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/separable.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/segment/detail/region_graph.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/operation_context_state.cpp
 )
