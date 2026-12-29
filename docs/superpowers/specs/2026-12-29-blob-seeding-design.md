@@ -1,6 +1,6 @@
 # Blob seeding: `pixel.blob_response` and `segment.local_maxima` (roadmap 1.2)
 
-Date 2026-12-29. Status: design, for the plan. Repository: slideio-processor
+Date 2026-12-29. Status: design, for the plan; builder check applied (§11). Repository: slideio-processor
 (library); the example and README changes are a bindings plan that follows the
 library merge, as the scoring chain did.
 
@@ -12,9 +12,14 @@ touching nuclei has one distance maximum, or maxima with no dip between them, so
 the watershed yields one object where there are several. Roadmap item 1.2 moves
 the seeds to intensity structure: a scale-normalised blob response of the
 nuclear plane (the hematoxylin optical density in brightfield, the nuclear
-channel in fluorescence) peaks once per nucleus even when the nuclei touch,
-because each nucleus is a bright blob of roughly known size whatever its mask
-looks like.
+channel in fluorescence) peaks once per nucleus when each nucleus is a bright
+blob of roughly known size with a dip in intensity between it and its
+neighbour, however the thresholded mask joins them. That premise is the
+feature's limit: on a mask-like plane with no dip, two discs that overlap so
+far that the distance transform has one maximum give the response one maximum
+too (the builder check measured it), so the gain is exactly where chromatin or
+the nuclear stain is denser at the centre than at the shared boundary, which is
+the usual case in H&E, IHC counterstain and DAPI.
 
 The seeds become a layer. A first stage computes the blob response and emits one
 point object per local maximum; the second stage runs today's mask chain and
@@ -107,9 +112,18 @@ OperationPtr makeBlobResponse(double sigmaMinPx, double sigmaMaxPx, int32_t scal
 
 **What it computes.** For each scale σ, the scale-normalised Laplacian of
 Gaussian `σ² ∇²(G_σ ⊛ I)` of plane 0, as the sum of two separable passes,
-`g''_σ(x) g_σ(y)` and `g_σ(x) g''_σ(y)`, each kernel `2 ceil(3σ) + 1` samples,
-the Gaussian normalised to sum 1 and its second derivative the exact derivative
-of that discrete kernel (so a constant plane gives exactly 0). With `"Bright"`
+`g''_σ(x) g_σ(y)` and `g_σ(x) g''_σ(y)`, each kernel `2 ceil(3σ) + 1` samples.
+The Gaussian is the sampled `exp(-d² / 2σ²)` normalised to sum 1, as
+`pixel.gaussian_blur` builds it. The second-derivative kernel is the sampled
+analytic `g''_σ` on the same support with its sum subtracted from the centre
+tap, so it sums to zero on paper, and the derivative pass computes
+`Σ k_i (I_i − I_centre)`: for a row of equal values every term is 0, so a
+constant plane gives exactly 0 in floating point, and the Gaussian pass of a
+constant is the same value in every row, so the other order is exactly 0 too.
+A linear ramp gives 0 up to rounding, by the kernel's symmetry. This is not
+`detail::SeparableFilter` as it stands, which has no centre subtraction: the
+operation gets its own two-pass filter, or `SeparableFilter` gains the option
+(the builder's choice); the halo stays `ceil(3σ)`. With `"Bright"`
 the sign is flipped, so a bright blob's centre is a positive maximum. Plane 0 of
 the output is the maximum over the scales; plane 1 is the σ that attained it,
 the smallest on a tie. With one scale, plane 1 is that σ everywhere. The
@@ -117,10 +131,12 @@ normalisation makes the responses of one blob comparable across scales: a disc
 of radius R responds most at σ = R / √2, which is how the example sizes the
 scales (§5).
 
-**Types.** Input any numeric type; the arithmetic is in `double` and the output
-`Float32` for every input type up to 32 bits and `Float64` for 64-bit ones, as
-`detail::floatFilterOutputType` gives the other filters. Planes beyond 0 are
-ignored, as the segmenters ignore them.
+**Types.** As the other filters: `detail::floatFilterTypes()`, which excludes
+the 64-bit integers, and `detail::floatFilterOutputType`, so `Float32` out for
+every input but `Float64`, which stays `Float64`; the arithmetic is in
+`double`. Planes beyond 0 are ignored, as the segmenters ignore them. Both
+output planes carry plane 0's source channel, so a measurement under plane 1
+reads the same scene channel as one under plane 0.
 
 **Halo and working set.** Halo `Halo::uniform(ceil(3 * sigmaMaxPx))`. Per halo'd
 pixel: the running maximum and its scale (8 + 4) and `detail::SeparableFilter`'s
@@ -131,8 +147,9 @@ pattern) measures and the declaration must bound it.
 
 **Refusals**, `InvalidArgumentError` naming the operation and the key: a sigma
 out of range, `sigmaMaxPx` below `sigmaMinPx`, `scales` out of range, `scales`
-1 with the two sigmas unequal, a kernel over 1025 samples (σ above 170.5), an
-unknown polarity spelling. Consistent with `pixel.gaussian_blur`'s rules.
+1 with the two sigmas unequal, a kernel over 1025 samples (σ above 512 / 3),
+an unknown polarity spelling, an unsupported input type. Consistent with
+`pixel.gaussian_blur`'s rules.
 
 ### 4.2 `segment.local_maxima` — `algorithm/segment/segment.hpp`
 
@@ -140,10 +157,12 @@ unknown polarity spelling. Consistent with `pixel.gaussian_blur`'s rules.
 struct LocalMaximaParameters {
     LocalMaximaParameters& minimumDistancePx(int32_t);          // default 5
     LocalMaximaParameters& minimumValue(double);                // default 0.0
-    LocalMaximaParameters& measurements(const MeasurementSelection&);  // default standard()
+    LocalMaximaParameters& measurements(const MeasurementSelection&);  // default geometryOnly()
+    LocalMaximaParameters& targetLayer(const char*);                    // as every segmenter
 };
 /// segment.local_maxima — Joint; plane 0 is the response, up to three more are
-/// measured; halo minimumDistancePx; every numeric type; writes objects.
+/// measured; halo minimumDistancePx; every numeric type; one Int32 plane out;
+/// writes objects.
 OperationPtr makeLocalMaxima(const LocalMaximaParameters&);
 ```
 
@@ -151,27 +170,37 @@ OperationPtr makeLocalMaxima(const LocalMaximaParameters&);
 |---|---|---|---|
 | `minimumDistancePx` | int | 5 | 1 to 4096: two maxima closer than this (Chebyshev) are one |
 | `minimumValue` | double | 0.0 | finite: a candidate must be above it |
-| `measurements` | string | `"Area,Perimeter,Centroid,BoundingBox,Shape,..."` (standard) | a `MeasurementSelection` spelling, as the other segmenters |
+| `measurements` | string | `"Area,Perimeter,Centroid,BoundingBox,Shape"` (geometryOnly) | a `MeasurementSelection` spelling, as the other segmenters; geometry by default because a one-pixel object's scene-intensity summary is one sample, and the response and scale come through `PlaneMean` |
+| `targetLayer` | string | `""` | as every segmenter |
 
 **The rule is the watershed's.** A pixel is a maximum when its value is above
 `minimumValue` and it comes before every other pixel within `minimumDistancePx`
 (Chebyshev): greater, or equal and above it, or equal on the same row and to its
-left. A plateau therefore gives its topmost, then leftmost, pixel. Pixels of the
-run's restriction mask that are excluded are not candidates and do not
-suppress. Values are compared as doubles, exactly for every type but 64-bit
-integers beyond 2⁵³. NaN is never a candidate and never suppresses.
+left. A plateau therefore gives its topmost, then leftmost, pixel. The
+detector reads no restriction mask, as the watershed's does not: an excluded
+pixel suppresses like any other, and the framework's anchor filter drops a
+maximum outside the restriction, so a restricted run's seeds are exactly the
+unrestricted run's seeds that fall inside it. Values are compared as doubles,
+exactly for every type but 64-bit integers beyond 2⁵³. NaN is never a
+candidate and never suppresses. Zero is an ordinary value: a maximum of 0 with
+`minimumValue` below 0 is a seed. `Flood::detectMaxima` skips zeros and admits
+equality with the floor, so it is not shared; the new detector is its own
+(the sliding-window maxima may share code).
 
-**What it emits.** One object per maximum: the one-pixel square polygon of that
-level pixel, in level-0 coordinates as every segmenter emits, so its anchor is
-that pixel and `ObjectAnchor` rasterises it back onto the same level pixel at
-the same analysis level. The standard measurements apply as to any object
-(area one level pixel, centroid the pixel centre); `PlaneMean`, opt-in, records
-the value of each measured plane at the pixel, so on the response raster of §4.1
-a seed carries `plane_0.mean` the response and `plane_1.mean` the scale, a size
-estimate for the nucleus. `IntensityIntegrated` likewise. The finisher and
-emission are the shared ones (`detail::emitRegions` over a label raster holding
-one label per maximum, or a direct emission of one-pixel objects; the builder's
-choice, with the shared finisher either way).
+**What it emits.** One `Int32` output plane, a distinct label at each maximum
+and 0 elsewhere, as the other segmenters write their region labels (so a
+`segment.refine_objects` chain may end in it). One object per maximum: the
+one-pixel square polygon of that level pixel, in level-0 coordinates as every
+segmenter emits, so its anchor is that pixel and `ObjectAnchor` rasterises it
+back onto the same level pixel at the same analysis level. The geometric
+measurements apply as to any object (area one level pixel, centroid the pixel
+centre); `PlaneMean`, opt-in, records the value of each measured plane at the
+pixel, so on the response raster of §4.1 a seed carries `plane.0.mean` the
+response and `plane.1.mean` the scale, a size estimate for the nucleus. The
+finisher is the shared one. Emission is whole-object, never through
+`detail::emitRegions`, which hands any region touching the tile edge to the
+seam merger: a one-pixel object is emitted complete by the tile that owns the
+pixel (`emitWholeRegions` or a direct emission; the builder's choice).
 
 **Why it is exact at any tile size.** Each tile pixel's window lies inside the
 halo'd context, so the decision for a tile's own pixels is the same whatever the
@@ -241,7 +270,9 @@ registration alone.
 Library tests, `tests/algorithm/`:
 
 - `test_blob_response.cpp`: factories equal name paths and record complete bags;
-  refusals for every rule of §4.1; a constant plane gives exactly 0; a Gaussian
+  refusals for every rule of §4.1; a constant plane gives exactly 0 at every
+  interior pixel (pixels beyond the level read as 0, so the slide's edge
+  responds, as it does for every filter, and is not asserted); a Gaussian
   blob of width s on a flat background has its maximum response at the scale
   nearest s (and the sign follows the polarity); a disc of radius R over scales
   bracketing R / √2 attains its maximum at the scale nearest R / √2, with plane 1
@@ -249,17 +280,21 @@ Library tests, `tests/algorithm/`:
   (the `Derivatives.TiledEqualsSingleTile` pattern); the working-set meter is
   within the declaration.
 - `test_local_maxima.cpp`: the plateau rule (topmost, then leftmost); a maximum
-  at or below `minimumValue` is not emitted and does not suppress; NaN never
-  wins or suppresses; the restriction mask excludes candidates; objects are one
+  at or below `minimumValue` is not emitted; a pixel at or below the floor still
+  suppresses a lower neighbour; NaN never wins or suppresses; a restricted run
+  emits exactly the unrestricted seeds inside the restriction; objects are one
   pixel with the pixel's anchor and, with `PlaneMean`, the planes' values at it;
   tiling invariant at three tile sizes, including a maximum on a tile edge
   decided by the tile that owns the pixel; the working-set meter.
-- `test_nuclei_chain.cpp`: two touching discs whose distance transform has one
-  maximum (centres closer than the sum of the radii minus one pixel) that the
-  distance seeding merges and the blob seeding, through a seed layer bound as
-  `ObjectAnchor` and `AuxiliaryRaster` markers, separates into two objects at
-  three tile sizes; and a stained area without a seed is dropped under `"Drop"`
-  with the count reported.
+- `test_nuclei_chain.cpp`: one round stained area holding two intensity
+  centres (two domes, say Gaussian profiles of width 4 px centred 10 px apart,
+  over a threshold low enough that the mask is a single convex blob), whose
+  distance transform has one maximum, so the distance seeding yields one
+  object; the blob seeding, through a seed layer bound as `ObjectAnchor` and
+  `AuxiliaryRaster` markers, yields two, at three tile sizes with identical
+  outlines; and a stained area whose response stays below a positive
+  `minimumValue` gets no seed and is dropped under `"Drop"`, with the dropped
+  pixel count reported through `countDroppedPixels`.
 
 Bindings (second plan): `--seeds blob` on the synthetic test slide yields the
 same count as `distance` on separated nuclei and more on the touching fixture;
@@ -293,15 +328,33 @@ the README catalog rows; the example's printed lines.
 - The example's `--seed-floor` default, once the user has judged seeds on their
   slides; a floor derived from the threshold's own value is the candidate.
 
-## 10. Left to the builder
+## 10. Calls made after the builder check
 
-- Whether `segment.local_maxima` emits through a label raster and
-  `detail::emitRegions` or directly; the shared finisher applies either way.
+1. The feature's premise is an intensity dip between touching nuclei (§1); the
+   acceptance fixture is one convex mask with two intensity centres (§7).
+2. The derivative kernel is the sampled analytic second derivative with its sum
+   moved into the centre tap, applied as `Σ k_i (I_i − I_centre)`, so a constant
+   plane is exactly 0 (§4.1); halo unchanged.
+3. Types follow the other filters: no 64-bit integers; `Float64` out only for
+   `Float64` in (§4.1).
+4. The detector reads no mask; the anchor filter applies the restriction (§4.2).
+5. `segment.local_maxima` writes one `Int32` label plane and has `targetLayer`
+   (§4.2).
+6. Its default `measurements` is `geometryOnly()`; the response and scale come
+   through `PlaneMean` as `plane.0.mean` and `plane.1.mean`; both output planes
+   of the response carry plane 0's source channel (§4.1, §4.2).
+7. Emission is whole-object, so the seam merger never sees a seed (§4.2).
+8. The `"Drop"` test uses a positive floor (§7).
+
+## 11. Left to the builder
+
+- Whether `segment.local_maxima` emits through `emitWholeRegions` over its label
+  plane or directly; the shared finisher applies either way.
 - The exact per-pixel and per-tile working-set constants, measured by the meter
   and bounded by the declaration, as every operation documents in its header
   comment.
-- The discrete second-derivative kernel: the exact derivative of the normalised
-  discrete Gaussian, so a constant plane is exactly 0 and a linear ramp is
-  exactly 0 too; `cv::getDerivKernels` is not it and is not used.
+- Whether the centre-subtracting derivative pass is an option of
+  `detail::SeparableFilter` or the operation's own filter; `cv::getDerivKernels`
+  is not used.
 - Test fixture values (disc radii, scales), chosen so that the maximum scale is
   unambiguous.
