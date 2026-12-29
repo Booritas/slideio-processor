@@ -21,12 +21,15 @@ too (the builder check measured it), so the gain is exactly where chromatin or
 the nuclear stain is denser at the centre than at the shared boundary, which is
 the usual case in H&E, IHC counterstain and DAPI.
 
-The seeds become a layer. A first stage computes the blob response and emits one
-point object per local maximum; the second stage runs today's mask chain and
-distance transform, and its watershed takes the seeds through the existing
-`AuxiliaryRaster` marker mode, bound as the seed layer's `ObjectAnchor` raster.
-The object boundaries stay exactly as today; only the markers change. The same
-two operations serve roadmap 3.2 (spots and puncta per nucleus), which depends
+The seeds become a layer. One stage runs today's mask chain and stores the
+stained areas; a second computes the blob response and emits one point object per
+local maximum; the third floods the nuclear plane inside the mask, its watershed
+taking the seeds through the existing `AuxiliaryRaster` marker mode, bound as the
+seed layer's `ObjectAnchor` raster. The markers change, and with them the cuts
+between touching nuclei, which now follow the intensity valley; the outer outline
+stays the mask's, within the limits §4.3 states. (Amended 2026-12-29 from two
+stages over the distance transform with unchanged boundaries; §4.3 says why.) The
+same two operations serve roadmap 3.2 (spots and puncta per nucleus), which depends
 on this item.
 
 ## 2. Goals, non-goals, anti-goals
@@ -84,6 +87,10 @@ Anti-goals.
    the distance transform. Boundaries are unchanged; two stages and a persisted
    seed layer, one point object per nucleus. It is the roadmap item as written
    and what spot counting (3.2) needs.
+   *Amended 2026-12-29:* the watershed floods the masked intensity, not the
+   distance transform, so the cuts between touching nuclei do change, and the mask
+   is a stage of its own, which makes three stages and two persisted layers
+   besides the nuclei (§4.3).
 3. **A watershed marker mode that reads maxima of a bound response raster.** It
    would spare the seed layer but puts a second detector inside the watershed,
    whose halo would then depend on a raster it does not flood, and the seeds
@@ -240,11 +247,25 @@ premise assumes. The distance transform cannot serve: a convex clump has one
 distance peak, and the basin that reaches it first floods the whole clump down
 to the other seed's level (two markers in one catchment basin cannot share it;
 measured on the verification fixture as 604 pixels against 9, at every tile
-size, with no distance cap changing it). The object union is therefore the mask
-as before, bar a mask pixel whose intensity is exactly 0, which the watershed
-leaves out; with a positive `Above` threshold only a filled hole or an opened-in
-pixel can be one. Only the cuts between touching nuclei move, from the distance
-ridge to the intensity valley. A caller wanting a smoother surface puts
+size, with no distance cap changing it).
+
+The object union is the mask's pixels that are neither 0 nor NaN in the nuclear
+plane and that a seed reaches through side neighbours within
+`maximumMarkerSpacingPx` (Chebyshev). So the outer outline is the mask's, except
+where:
+
+- a mask pixel is exactly 0 or NaN in the plane, and so background to the
+  watershed; with a positive `Above` threshold only a pixel that hole filling
+  added can be one;
+- a patch is attached to the rest only diagonally: the flood is 4-connected and
+  `segment.connected_components` 8-connected by default, so the patch needs a
+  seed of its own;
+- a pixel lies farther than the spacing from every seed that could claim it: under
+  `"Drop"` it is left out, in a seeded object too, and under `"Fail"` it stops the
+  run.
+
+Between touching nuclei the cuts move from the distance ridge to the intensity
+valley. A caller wanting a smoother surface puts
 `pixel.gaussian_blur` before the multiply; `pixel.distance_weight` after it adds
 the depth term back and splits the fixture the same way.
 

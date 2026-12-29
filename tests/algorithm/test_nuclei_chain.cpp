@@ -563,6 +563,42 @@ TEST(NucleiChain, BlobSeedsSeparateWhatDistanceSeedingMerges) {
     }
 }
 
+TEST(NucleiChain, SeededCutFollowsTheIntensityValley) {
+    // A disc of even intensity but for one darker column, x = 53, still above
+    // the threshold; the seeds lie at x = 44 and 56, so halfway between them is
+    // x = 50. The cut follows the dark column, not the halfway line.
+    constexpr int64_t kValley = 53;
+    const auto scene = ts::makeSyntheticScene(
+        {{kSeedWidth, kSeedHeight, 0, 0}}, {slideio::DataType::DT_Float32}, [](int, int64_t x, int64_t y) {
+            return !inDomedDisc(x, y) ? 0.0 : x == kValley ? 100.0 : 200.0;
+        });
+    const ts::EagerRun mask = ts::runEagerAll(scene, maskChain(), 128, 4);
+    ASSERT_EQ(mask.objects.size(), 1u) << "the dark column is part of the mask";
+    ts::AnchorSource membership = membershipOf(mask);
+    ts::AnchorSource anchors([](int64_t x, int64_t y) -> int64_t {
+        return y != kLeftDome.y ? -1 : x == kLeftDome.x ? 0 : x == kRightDome.x ? 1 : -1;
+    });
+    const std::vector<std::pair<std::string, TileRasterSource*>> rasters{{"mask", &membership}, {"seeds", &anchors}};
+    const PipelineSpec spec = blobSeededChain(WatershedUnreached::Drop);
+
+    const std::vector<ObjectRecord> reference = ts::runWithRasters(scene, spec, 128, rasters);
+    ASSERT_EQ(reference.size(), 2u);
+    for (const int32_t tile : {60, 37}) {
+        expectSameObjects(reference, ts::runWithRasters(scene, spec, tile, rasters),
+                          std::to_string(tile) + "-pixel tiles");
+    }
+    const bool leftFirst = reference[0].boundingBox().x < reference[1].boundingBox().x;
+    const ObjectRecord& left = reference[leftFirst ? 0 : 1];
+    const ObjectRecord& right = reference[leftFirst ? 1 : 0];
+    // Both sides of the column are equally bright, and the tie goes to the left one.
+    EXPECT_EQ(left.boundingBox().x + left.boundingBox().width - 1, kValley);
+    EXPECT_EQ(right.boundingBox().x, kValley + 1);
+    EXPECT_EQ(measurement(left, "area"),
+              static_cast<double>(pixelsIn([](int64_t x, int64_t y) { return inDomedDisc(x, y) && x <= kValley; })));
+    EXPECT_EQ(measurement(right, "area"),
+              static_cast<double>(pixelsIn([](int64_t x, int64_t y) { return inDomedDisc(x, y) && x > kValley; })));
+}
+
 TEST(NucleiChain, UnseededAreaDroppedAndCounted) {
     const auto scene = seedingScene();
     const std::vector<ObjectRecord> seeds = ts::runEagerObjects(scene, blobSeedChain(), 128, 4);
@@ -574,6 +610,7 @@ TEST(NucleiChain, UnseededAreaDroppedAndCounted) {
 
     // Drop: the plain disc has no seed, so it is left out and its pixels counted.
     const int64_t plainPixels = pixelsIn(inPlainDisc);
+    std::vector<ObjectRecord> reference; // of the 128-pixel tiles, the first
     for (const int32_t tile : {128, 60, 37}) {
         int64_t dropped = -1;
         const std::vector<ObjectRecord> objects = ts::runWithRasters(
@@ -584,6 +621,11 @@ TEST(NucleiChain, UnseededAreaDroppedAndCounted) {
             EXPECT_TRUE(inDomedDisc(anchor.x, anchor.y)) << anchor.x << ", " << anchor.y;
         }
         EXPECT_EQ(dropped, plainPixels) << tile << "-pixel tiles";
+        if (tile == 128) {
+            reference = objects;
+        } else {
+            expectSameObjects(reference, objects, std::to_string(tile) + "-pixel tiles");
+        }
     }
 
     // Fail: the run stops at a pixel of that disc.

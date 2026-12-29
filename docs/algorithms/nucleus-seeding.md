@@ -80,13 +80,25 @@ markers cannot share its single hill: the basin that reaches the peak first floo
 the whole clump down to the other seed's level. On the same fixture that gives 604
 pixels against 9, at every distance clamp tried.
 
-**What changes against distance seeding.** Only the cuts between touching nuclei
-move. The outer outline stays the mask's, except that a mask pixel whose intensity
-is exactly 0, such as one in a filled hole, is background to the watershed. On a
-noisy plane a `pixel.gaussian_blur` before the multiplication smooths the cuts.
+**What changes against distance seeding.** The cuts between touching nuclei move
+to the intensity valley. On a noisy plane a `pixel.gaussian_blur` before the
+multiplication smooths them.
 
-An object no seed reaches is governed by `unreachedForeground`: `"Fail"` stops the
-run and names a pixel, `"Drop"` leaves the object out and counts its pixels.
+**Which pixels the nuclei cover.** Together they are the mask's pixels that are
+neither 0 nor NaN in the plane and that a seed reaches through side neighbours
+within `maximumMarkerSpacingPx` (Chebyshev). The outer outline is therefore the
+mask's, except where:
+
+- a mask pixel is exactly 0, such as one in a filled hole, or NaN: the watershed
+  takes it as background;
+- a patch touches the rest only diagonally: the flood is 4-connected, while
+  `segment.connected_components` is 8-connected by default, so the patch needs a
+  seed of its own;
+- a pixel is farther than the spacing from every seed that could claim it, even in
+  an object that has a seed.
+
+Foreground no seed reaches is governed by `unreachedForeground`: `"Fail"` stops the
+run and names a pixel, `"Drop"` leaves those pixels out and counts them.
 
 ## 5. Exactness under tiling
 
@@ -121,6 +133,7 @@ the outer edge of the clump, because it answers to the clump as well.
 | Response equal to the direct sum, and bitwise tile-invariant | `BlobResponse.MatchesTheDirectTwoDimensionalSum`, `BlobResponse.TiledEqualsSingleTile` |
 | Maxima equal to a brute force, and identical at three tile sizes | `LocalMaxima.TilingInvariantAtThreeSizes` |
 | Two intensity centres in one convex mask separated, identically at three tile sizes | `NucleiChain.BlobSeedsSeparateWhatDistanceSeedingMerges` |
+| The cut in the intensity valley, not halfway between the seeds | `NucleiChain.SeededCutFollowsTheIntensityValley` |
 | An object without a seed dropped and counted, or failing the run | `NucleiChain.UnseededAreaDroppedAndCounted` |
 
 ## References
