@@ -907,10 +907,9 @@ of the whole slide at level 0 is 32 GB, and one tile's worth is a megabyte.
 
 `makeLayerRasterSource` lives in `core` on exactly the argument that put
 `makeLayerMaskSource` here — it needs an `ObjectSource`, an `ObjectQuery` and
-the rasteriser of 1.17, all of which are `core`. The alternative placement,
-`reporting::makeLabelMaskSource` (`07-reporting.md` 7.6), is unreachable from the
-module that needs it: `workspace` does not depend on `reporting` and must not
-start to, so the export-side rasteriser stays an export-side concern.
+the rasteriser of 1.17, all of which are `core`. The alternative placement was
+beside `reporting::makeLabelMaskSource` (`07-reporting.md` 7.6), but `reporting`
+exports finished results, and that rasteriser stays an export-side concern.
 
 **`makeFilteredObjectSource` is how a raster reads only the objects a query
 selects.** `makeLayerRasterSource(filtered, layer, content)` over a filtered

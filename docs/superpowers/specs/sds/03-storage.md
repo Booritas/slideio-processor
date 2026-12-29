@@ -1379,11 +1379,9 @@ viewer's data library, against design 5.1; that is the reason the raster code is
 not built on SlideIO. The files are nevertheless standard tiled pyramidal
 BigTIFFs (below), so SlideIO and any GDAL-based reader is expected to open them (untested, S54). The two
 libtiff copies, ours and SlideIO's, are both static and private, so their
-versions need not match. The alternative placement was `reporting`, and it fails
-on the same point `makeLayerRasterSource` failed on — `workspace` does not
-depend on `reporting` and must not start to. Persistence with stage attribution,
-lifecycle and discard is this module's subject; `reporting` exports finished
-results to consumers.
+versions need not match. The alternative placement was `reporting`, but
+persistence with stage attribution, lifecycle and discard is this module's
+subject, while `reporting` exports finished results to consumers.
 
 **Build (S40).** Conan `libtiff/4.7.1`, with `zlib` on and `jpeg`, `jbig`,
 `lzma`, `zstd`, `webp`, `libdeflate` and `cxx` off; the recipe has no `lerc`

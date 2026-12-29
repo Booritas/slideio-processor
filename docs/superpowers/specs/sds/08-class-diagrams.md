@@ -71,6 +71,7 @@ flowchart TB
     workspace --> pipeline
     workspace --> storage
     workspace --> masks
+    workspace --> reporting
     masks --> core
     masks --> config
     masks --> storage
@@ -88,6 +89,11 @@ flowchart TB
 which reads an imported label mask as a raster (`04-workspace.md` 4.4). `masks`
 does not depend on `workspace`, so there is no cycle.
 
+`workspace` reaches `reporting` for the scores of `07-reporting.md` 7.7a:
+`Workspace::scoreSummary` returns a `ScoreSummary`, and the rule `object.score`
+shares the summary's arithmetic. `reporting` depends on `core`, `config` and
+`storage` only, so there is no cycle here either.
+
 `run` (D.10, SDS 09) sits on top: it drives `workspace`, `masks` and
 `reporting` for a whole slide and, like `workspace`, reaches `algorithm` only by
 name through the catalog.
@@ -98,9 +104,8 @@ the store (`03-storage.md` 3.8), and the SlideIO libraries embed OpenCV statical
 which design 5.1 keeps out of the viewer's data library. The files are standard
 tiled BigTIFFs that SlideIO is expected to open (not yet tested; `03-storage.md`
 3.8). The alternative home was
-`reporting`, which fails because `workspace` does not depend on it and must not
-start to; persistence with attribution and discard is `storage`'s subject, while
-`reporting` exports finished results.
+`reporting`, but persistence with attribution and discard is `storage`'s subject,
+while `reporting` exports finished results.
 
 An arrow is *depends on*. Three absences carry the design:
 
@@ -1143,6 +1148,8 @@ classDiagram
         +pixelSizeMicrons() double
         +pixelSizeOverridden() bool
         +clearPixelSize() void
+        +aggregate(AggregateQuery, CancellationToken) AggregateResult
+        +scoreSummary(ObjectQuery, StageId, int32_t bins, int32_t positiveFrom, cstr classMeasurement, CancellationToken) ScoreSummary
         +store() StorePtr
         +scene() ScenePtr
         +configuration() Configuration
@@ -2689,6 +2696,8 @@ classDiagram
         +positivity() double
         +hScore() double
         +allred() double
+        +classifier() cstr
+        +classMeasurement() cstr
         +toJson(char* buf, int32_t cap) int32_t
     }
 

@@ -1,6 +1,6 @@
 # SDS 04 — `workspace`
 
-**Module:** `workspace` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `pipeline`, `storage`, `masks` (the raster source of a label-mask import, 4.4)
+**Module:** `workspace` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `pipeline`, `storage`, `masks` (the raster source of a label-mask import, 4.4), `reporting` (the scores of `07-reporting.md` 7.7a)
 
 Stage semantics: declaration, execution, re-run, staleness, layer lifecycle.
 Holds no schema of its own — everything durable goes through `storage`.
