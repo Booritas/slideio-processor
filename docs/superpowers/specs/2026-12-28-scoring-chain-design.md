@@ -503,6 +503,12 @@ Also as planned (plan 3):
 - `validate` refuses a `classMeasurement` other than `"class"` when the classifier
   runs `object.threshold_classes`.
 
+7. **The summary names its classifier, as built.** The `ScoreSummary` that
+   `scoreSummary` returns carries the classifier stage's name and the class
+   measurement, as `classifier()` and `classMeasurement()`. `toJson` writes them
+   after `allred`, each only when it is not empty, so a saved total says what it was
+   computed from.
+
 ### 6.5 Bindings
 
 Following the cell-scoring bindings plan's spellings where it had them, re-based on

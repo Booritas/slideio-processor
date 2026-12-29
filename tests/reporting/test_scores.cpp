@@ -248,6 +248,17 @@ TEST(ScoreSummary, ToJsonGolden) {
     EXPECT_EQ(length, s.toJson(nullptr, 100));
 }
 
+TEST(ScoreSummary, FromCountsHasNoClassifier) {
+    const ScoreSummary s = four(4, 2, 2, 6);
+    EXPECT_STREQ("", s.classifier());
+    EXPECT_STREQ("", s.classMeasurement());
+    const std::string text = json(s);
+    EXPECT_EQ(std::string::npos, text.find("\"classifier\""));
+    EXPECT_EQ(std::string::npos, text.find("\"classMeasurement\""));
+    EXPECT_STREQ("", ScoreSummary().classifier());
+    EXPECT_STREQ("", ScoreSummary().classMeasurement());
+}
+
 namespace {
 
 Polygon boxPolygon(int64_t x, int64_t y, int64_t width, int64_t height) {
@@ -382,6 +393,23 @@ TEST_F(ScoreSummaryStore, NamesTheStage) {
     const StageId other = assertClasses("other", std::vector<double>(kFixtureCells, 3.0));
     expectWholeLayer(scoreSummary(store(), allCells(), classify, 4, 1));
     expectCounts(scoreSummary(store(), allCells(), other, 4, 1), {0, 0, 0, 20}, 0);
+}
+
+TEST_F(ScoreSummaryStore, NamesTheClassifierInTheJson) {
+    const ScoreSummary s = scoreSummary(store(), allCells(), classify, 4, 1);
+    EXPECT_STREQ("classify", s.classifier());
+    EXPECT_STREQ("class", s.classMeasurement());
+    const std::string text = json(s);
+    EXPECT_NE(std::string::npos,
+              text.find("\"allred\":6.0,\"classifier\":\"classify\",\"classMeasurement\":\"class\"}"))
+        << text;
+
+    ScoreSummary copy(s);
+    EXPECT_STREQ("classify", copy.classifier());
+    const ScoreSummary moved(std::move(copy));
+    EXPECT_STREQ("class", moved.classMeasurement());
+    EXPECT_STREQ("", copy.classifier());
+    EXPECT_STREQ("", copy.classMeasurement());
 }
 
 TEST_F(ScoreSummaryStore, ClassValuesOutsideTheBinsAreUnclassified) {

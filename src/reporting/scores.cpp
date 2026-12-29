@@ -3,6 +3,8 @@
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/storage/aggregate_query.hpp>
+#include <slideio/processor/storage/stage_state_reader.hpp>
+#include <slideio/processor/storage/store.hpp>
 
 #include <rapidjson/stringbuffer.h>
 #include <rapidjson/writer.h>
@@ -12,6 +14,7 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
+#include <string>
 #include <utility>
 
 namespace slideio::processor {
@@ -51,6 +54,15 @@ public:
     double positivity = kNaN;
     double hScore = kNaN;
     double allred = kNaN;
+    std::string classifier;
+    std::string classMeasurement;
+};
+
+struct ScoreSummarySource {
+    static void set(ScoreSummary& summary, const char* classifier, const char* classMeasurement) {
+        summary.impl_->classifier = classifier;
+        summary.impl_->classMeasurement = classMeasurement;
+    }
 };
 
 ScoreSummary::ScoreSummary() : impl_(std::make_unique<Impl>()) {}
@@ -141,6 +153,8 @@ bool ScoreSummary::scored() const noexcept { return view().scored; }
 double ScoreSummary::positivity() const noexcept { return view().positivity; }
 double ScoreSummary::hScore() const noexcept { return view().hScore; }
 double ScoreSummary::allred() const noexcept { return view().allred; }
+const char* ScoreSummary::classifier() const noexcept { return view().classifier.c_str(); }
+const char* ScoreSummary::classMeasurement() const noexcept { return view().classMeasurement.c_str(); }
 
 int32_t ScoreSummary::toJson(char* buffer, int32_t capacity) const {
     const Impl& s = view();
@@ -156,6 +170,12 @@ int32_t ScoreSummary::toJson(char* buffer, int32_t capacity) const {
         json.Key(name);
         json.Double(value);
     };
+    // Writes the member, or nothing when there is no name.
+    const auto string = [&json](const char* name, const std::string& value) {
+        if (value.empty()) return;
+        json.Key(name);
+        json.String(value.data(), static_cast<rapidjson::SizeType>(value.size()));
+    };
     json.StartObject();
     integer("bins", s.bins);
     integer("positiveFrom", s.positiveFrom);
@@ -170,6 +190,8 @@ int32_t ScoreSummary::toJson(char* buffer, int32_t capacity) const {
     number("positivity", s.positivity);
     number("hScore", s.hScore);
     number("allred", s.allred);
+    string("classifier", s.classifier);
+    string("classMeasurement", s.classMeasurement);
     json.EndObject();
 
     const int32_t length = static_cast<int32_t>(text.GetSize());
@@ -213,7 +235,10 @@ ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells, StageId classe
         perBin[static_cast<size_t>(b)] = group.binAt(b);
         unclassified -= group.binAt(b);
     }
-    return ScoreSummary::fromCounts(perBin.data(), bins, unclassified, positiveFrom, 1);
+    ScoreSummary summary = ScoreSummary::fromCounts(perBin.data(), bins, unclassified, positiveFrom, 1);
+    // aggregate() has refused an undeclared stage. The name is the store's, so it is copied.
+    ScoreSummarySource::set(summary, store.stageStates().name(classes), classMeasurement);
+    return summary;
 }
 
 } // namespace slideio::processor

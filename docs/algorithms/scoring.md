@@ -147,6 +147,8 @@ running it is invisible under `CompletedOnly`, so every cell is unclassified and
 no error says so. `IncludeInFlight` reads what the classifier has committed.
 
 `ScoreSummary::toJson` writes the figures; the keys are listed in SDS 07 §7.7a.
+The summary also names the classifier stage and the class measurement it read,
+as `classifier()` and `classMeasurement()` and as JSON keys of the same names.
 
 ## 7. Staleness and traceability
 

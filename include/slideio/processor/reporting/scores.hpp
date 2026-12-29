@@ -200,9 +200,28 @@ public:
      */
     double allred() const noexcept;
     /**
+     * @brief Returns the name of the classifier stage whose assertions scoreSummary() read.
+     * @return A null-terminated UTF-8 string, empty when the summary did not come from
+     * scoreSummary(); never null. Valid until the summary is assigned to or destroyed.
+     * @throws Nothing.
+     * @par Requirements
+     * UR-CLS-2
+     */
+    const char* classifier() const noexcept;
+    /**
+     * @brief Returns the measurement scoreSummary() read as a cell's bin.
+     * @return A null-terminated UTF-8 string, empty when the summary did not come from
+     * scoreSummary(); never null. Valid until the summary is assigned to or destroyed.
+     * @throws Nothing.
+     * @par Requirements
+     * UR-CLS-2
+     */
+    const char* classMeasurement() const noexcept;
+    /**
      * @brief Writes the summary as JSON: bins, positiveFrom, minimumCells, cells,
      * unclassified, counts, positive, then positivity, hScore and allred, each only when
-     * it is a number.
+     * it is a number, then the strings classifier and classMeasurement, each only when
+     * it is not empty.
      * @param buffer Receives up to capacity - 1 characters and a terminator; may be null.
      * @param capacity The size of buffer; 0 only measures.
      * @return The full length of the JSON, without the terminator.
@@ -213,6 +232,9 @@ public:
     int32_t toJson(char* buffer, int32_t capacity) const;
 
 private:
+    // Lets scoreSummary() fill classifier() and classMeasurement(). A friend function
+    // declaration would lose the export attribute.
+    friend struct ScoreSummarySource;
     class Impl;
     const Impl& view() const noexcept;
     std::unique_ptr<Impl> impl_;
@@ -226,7 +248,8 @@ private:
  * b <= v < b + 1. A selected cell with no such value, or with one below 0 or at or
  * above bins, is unclassified. The summary's minimumCells() is 1. A classifier that
  * has not completed is invisible under StageVisibility::CompletedOnly, so every cell
- * is then unclassified.
+ * is then unclassified. The summary names `classes` and classMeasurement in
+ * classifier() and classMeasurement().
  * @param store The store; read only.
  * @param cells The selection of cells.
  * @param classes The stage whose assertions of classMeasurement are read.

@@ -727,6 +727,8 @@ writes at most `capacity - 1` characters and a terminator, and only measures whe
 | `positivity` | number | when it is a number |
 | `hScore` | number | when it is a number |
 | `allred` | number, written as a double (`7.0`) | when it is a number |
+| `classifier` | string, the name of the stage `scoreSummary` read | when it is not empty |
+| `classMeasurement` | string, the measurement `scoreSummary` read | when it is not empty |
 
 ### `scoreSummary`
 
@@ -740,6 +742,11 @@ ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells, StageId classe
 It scores any selection of cells. The bin of a cell is the value of
 `classMeasurement` that the stage `classes` asserted. Another stage's value, and
 the producer's, are not read. The summary's `minimumCells` is 1.
+
+**Provenance.** The summary names its input: `classifier()` is the name of the
+stage `classes` and `classMeasurement()` the measurement. Both are copies, so they
+outlive the store, and `toJson` writes them. A summary from `fromCounts` or the
+default constructor returns `""` for both and writes neither key.
 
 **Counting.** One `aggregate()` pass (SDS 03 §3.13) over the selection, with
 `assertedBy(classes)`, the count and a histogram with the edges `0, 1, …, bins`.
