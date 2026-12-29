@@ -66,17 +66,23 @@ In the `nuclei` stage `pixel.math` multiplies the plane by the mask (`operation`
 `"Multiply"`, `operand` `"Auxiliary"`, `auxiliaryName` `"mask"`, `outputType`
 `"Float32"`). The result is the masked intensity: 0 outside the mask, which the
 watershed takes as background, and the plane's own value inside. The watershed
-then takes `markers` `"AuxiliaryRaster"` and `auxiliaryName` `"seeds"`. A seed's
-anchor is its pixel, so at the same level the raster marks that pixel and holds
--1 elsewhere. One seed is one basin, and a seed outside the mask is ignored.
+then takes `markers` `"AuxiliaryRaster"` and `auxiliaryName` `"seeds"`. The raster
+holds a seed's anchor where it marks the seed and -1 elsewhere. One seed is one
+basin, and a seed outside the mask is ignored.
+
+**Which pixels a seed marks.** A seed is one pixel of its stage's level. Read at
+the same level, at an integer level scale the raster marks exactly that pixel; at any other it can also mark
+adjacent pixels, all with the seed's value, and which ones can depend on the tile
+size. The cause is described in SDS `01-core.md`, "The view overload works on a
+rounded grid".
 
 The flood takes the highest pixel first, so each basin grows down its own
 intensity hill, and two of them meet in the valley between the nuclei. In the test
 fixture, a disc of 613 pixels holding two intensity centres, that gives objects of
 321 and 292 pixels.
 
-**Why not the distance transform.** A convex clump has one distance peak, and two
-markers cannot share its single hill: the basin that reaches the peak first floods
+**Why not the distance transform.** A compact convex clump has one distance peak,
+and two markers cannot share its single hill: the basin that reaches the peak first floods
 the whole clump down to the other seed's level. On the same fixture that gives 604
 pixels against 9, at every distance clamp tried.
 
@@ -120,6 +126,7 @@ With *d* the typical and *D* the largest nucleus diameter, in analysis-level pix
 | `sigmaMaxPx` | 0.35 · *D* | the same for the largest |
 | `scales` | 3, or 1 when the two sigmas round equal | about √(*D* / 0.6 *d*) per step |
 | `minimumDistancePx` | max(1, ⌊0.6 *d* / 2⌋) | two seeds closer than this are one nucleus |
+| `maximumMarkerSpacingPx` | at least *D* | the largest nucleus width or height; with `"Drop"`, pixels farther than it from every seed are removed |
 | `minimumValue` | 0, or a positive floor in the plane's units | a floor suppresses weak texture maxima; the right value depends on the stain |
 
 A scale much larger than the nuclei moves the seeds of touching ones apart, toward

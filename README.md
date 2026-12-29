@@ -117,12 +117,14 @@ The project builds two shared libraries:
   scene) and the `algorithm` module (the operation catalog and its registry:
   so far the fixed, Otsu, multi-class Otsu, percentile and adaptive thresholds, type conversion, colour
   conversion, stain deconvolution, the Gaussian, median, Sobel, Scharr,
-  Laplacian, Canny and bilateral filters, erode, dilate, open and close,
+  Laplacian, Canny and bilateral filters, a blob response
+  (`pixel.blob_response`), erode, dilate, open and close,
   arithmetic on planes (`pixel.math`), rescaling against a whole-slide range
   (`pixel.rescale`), a bound raster as the chain's planes
   (`pixel.from_auxiliary`), contours of a label raster (`segment.contours`, whose
   `valueMode` keeps touching values apart or joins them and whose
-  `valueMeasurement` stores each region's value), and intensity measured under
+  `valueMeasurement` stores each region's value), local maxima as one-pixel
+  objects (`segment.local_maxima`), and intensity measured under
   the objects of another layer (`measure.intensity`), registered when the library
   loads), with `workspace` to join it later. It
   links `slideio-processor-data` and

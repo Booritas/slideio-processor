@@ -463,11 +463,13 @@ private:
  * doubles, exactly for every type but 64-bit integers beyond 2^53 in magnitude.
  *
  * Each maximum is one object, the square of that pixel in level-0 coordinates,
- * whose anchor is the pixel's: read back as a LayerRasterContent::ObjectAnchor
- * raster at the same level it marks the same pixel, so a layer of maxima can
- * seed `segment.watershed`. An object is emitted whole by the tile holding its
- * pixel and never merged, so the result does not depend on the tiling. A
- * restriction is not read by the search: a restricted run keeps the
+ * whose anchor is the pixel's, so a layer of maxima, read back as a
+ * LayerRasterContent::ObjectAnchor raster at the same level, can seed
+ * `segment.watershed`. At an integer level scale the raster marks exactly that
+ * pixel; at any other it can also mark adjacent pixels, all with the seed's
+ * value, and which ones can depend on the tile size. An object is emitted whole
+ * by the tile holding its pixel and never merged, so the result does not depend
+ * on the tiling. A restriction is not read by the search: a restricted run keeps the
  * unrestricted run's maxima that lie inside it.
  *
  * With MeasurementKind::PlaneMean an object carries the value of each input

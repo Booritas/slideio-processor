@@ -9,8 +9,8 @@
  * objects, StructuringShape, StructuringElement, and erode, dilate, open and
  * close.
  *
- * Every operation here is PerChannel, except the blob response, which is
- * Joint, and has a halo derived from its parameters. The framework supplies
+ * Every operation here is PerChannel except the blob response, which is Joint.
+ * Each has a halo derived from its parameters. The framework supplies
  * exactly that border context, reading pixels beyond the level as zero, so each
  * operation except Canny produces the same whole-slide output at any tile size
  * as one tile covering the level.

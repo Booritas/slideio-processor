@@ -200,8 +200,10 @@ equality with the floor, so it is not shared; the new detector is its own
 and 0 elsewhere, as the other segmenters write their region labels (so a
 `segment.refine_objects` chain may end in it). One object per maximum: the
 one-pixel square polygon of that level pixel, in level-0 coordinates as every
-segmenter emits, so its anchor is that pixel and `ObjectAnchor` rasterises it
-back onto the same level pixel at the same analysis level. The geometric
+segmenter emits, so its anchor is that pixel. Rasterised as `ObjectAnchor` at the
+same analysis level, at an integer level scale the raster marks exactly that
+pixel; at any other it can also mark adjacent pixels, all with the seed's value,
+and which ones can depend on the tile size (§9). The geometric
 measurements apply as to any object (area one level pixel, centroid the pixel
 centre); `PlaneMean`, opt-in, records the value of each measured plane at the
 pixel, so on the response raster of §4.1 a seed carries `plane.0.mean` the
@@ -243,8 +245,8 @@ watershed treats as background (its foreground is every pixel that is neither 0
 nor NaN), and the nuclear plane's value inside. The flood takes the highest
 pixel first, so each seed's basin grows down its own intensity hill and the cut
 between two seeds falls in the intensity valley between them, the dip §1's
-premise assumes. The distance transform cannot serve: a convex clump has one
-distance peak, and the basin that reaches it first floods the whole clump down
+premise assumes. The distance transform cannot serve: a compact convex clump has
+one distance peak, and the basin that reaches it first floods the whole clump down
 to the other seed's level (two markers in one catchment basin cannot share it;
 measured on the verification fixture as 604 pixels against 9, at every tile
 size, with no distance cap changing it).
@@ -414,6 +416,12 @@ the README catalog rows; the example's printed lines.
 - A `method = "DoG"` parameter if a caller wants it.
 - The example's `--seed-floor` default, once the user has judged seeds on their
   slides; a floor derived from the threshold's own value is the candidate.
+- The exact level grid for `ObjectAnchor` rasters of one-pixel objects, in place
+  of the one derived from each view's rounded rect, so that a seed marks exactly
+  its own pixel at a non-integer level scale too (§4.2).
+- A workspace test beside `tests/workspace/test_expand_cells_stage.cpp` that runs
+  the three stages of §4.3 through stored layers at an integer scale above 1. The
+  chain tests of §7 paint exact rasters, so they do not cover the rasteriser.
 
 ## 10. Calls made after the builder check
 

@@ -2011,8 +2011,11 @@ when it is the first of its own window. The watershed's detector slides the same
 window (`detail::slidingFirst`).
 
 **What it emits.** Each maximum is the one-pixel square of its level pixel,
-mapped to level 0 as every outline is, so its anchor is that pixel's and an
-`ObjectAnchor` raster at the same level marks the same pixel. `PlaneMean` gives
+mapped to level 0 as every outline is, so its anchor is that pixel's. Read back
+as an `ObjectAnchor` raster at the same level, at an integer level scale the
+raster marks exactly that pixel; at any other it can also mark adjacent pixels,
+all with the seed's value, and which ones can depend on the tile size
+(`01-core.md`, "The view overload works on a rounded grid"). `PlaneMean` gives
 `plane.<i>.mean`, the value of input plane *i* there. The output plane holds a
 label at each maximum, 1 upwards row by row, and 0 elsewhere.
 
