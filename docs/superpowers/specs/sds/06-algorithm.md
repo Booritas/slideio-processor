@@ -3050,7 +3050,8 @@ machinery, and have no consumer that does not also use the catalog.
 **The segmenters measure their own objects.** A selection is
 a parameter of the operations that produce objects with intensity —
 `segment.connected_components`, `segment.watershed`, `segment.multiresolution`,
-`segment.refine_objects` and `segment.expand_cells`, bag key `measurements` (6.2), `standard()` by default — and their objects are measured
+`segment.refine_objects` and `segment.expand_cells`, bag key `measurements` (6.2), `standard()` by default, and
+`segment.local_maxima` (`geometryOnly()` by default) — and their objects are measured
 as they are finished (6.7). An earlier draft had a separate
 `measure.object_measurements` operation over the run's intensity channels. It
 could not have worked as a chain step: the objects it would measure are
@@ -3107,8 +3108,9 @@ object merged across a seam equals that of one finished inside a tile. It is not
 changes; only `addAll()` and an explicit `"PlaneMean"` select it. It raises the
 declared working set of `segment.connected_components` by 96 bytes per level
 pixel and of `segment.watershed`, `segment.multiresolution` and
-`segment.refine_objects` by 192 (6.2); `segment.expand_cells` declares nothing
-more for it, and emits its compartment means under every selection (6.7).
+`segment.refine_objects` by 192 (6.2); `segment.local_maxima` and
+`segment.expand_cells` declare nothing more for it, and `segment.expand_cells`
+emits its compartment means under every selection (6.7).
 `segment.refine_objects`' stage selects it
 on the raw stage's watershed so that a junk selection can bound `plane.0.mean`
 (6.7).
@@ -3258,6 +3260,7 @@ that the result is right.
 | Colour conversion | Analytic, round-trip within documented tolerance |
 | Stain deconvolution | Synthetic image composed from known vectors; recovers component intensities |
 | Gaussian, Sobel, Scharr, Laplacian | Analytic response to synthetic input |
+| Blob response | Analytic response of a Gaussian blob and of a disc; the definition summed per pixel |
 | Median, bilateral | Published definition, small-image reference |
 | Canny | Published definition; OpenCV's `Canny` on one tile; tiling within the declared hysteresis reach |
 | Morphology | Analytic on synthetic binary shapes |
@@ -3269,6 +3272,7 @@ that the result is right.
 | Bound raster as planes | Identity with the bound raster |
 | Intensity under another layer's objects | Analytic: per-object sums in double precision over the pixels the anchor raster assigns |
 | Tissue detect | Labelled test corpus, area within documented tolerance; in v1 analytic on synthetic tissue and glass (below) |
+| Local maxima | Published definition; the rule evaluated by brute force over every pixel's window |
 | Watershed | Synthetic touching discs of known centres and radii; recovered count, area and centroid within tolerance |
 | Multiresolution segmentation | Published fusion-factor definition applied to a supplied partition, on a synthetic mosaic of known regions; region count and per-region area exact |
 | Distance weight | Published definition (exact Euclidean distance) times the sample; brute force over the background pixels |
@@ -3292,6 +3296,7 @@ The operations that exist state their reference through
 | `pixel.convert_type` | Analytic: the documented rounding and overflow rules at each type's minimum, maximum and overflow | Exact bit patterns, including ties to even and the `Float16` limit |
 | `pixel.gaussian_blur` | Analytic: a normalised Gaussian kernel's response to constant, linear and impulse images | A constant image unchanged exactly and a linear ramp reproduced within 10⁻⁹, away from the level's edge; an impulse gives the outer product of the 1-D kernel within 10⁻¹⁵; random `Float64` equal bit for bit to a direct per-pixel computation in the stated order; size 1 the identity; tiled output bitwise equal to one tile on `Float32` and `UInt16` |
 | `pixel.sobel`, `pixel.scharr`, `pixel.laplacian` | Analytic: responses to polynomial images; the coefficients of OpenCV's `getDerivKernels` (Scharr [3 10 3] × [−1 0 1]) | Exact: Sobel 8 on x, y and x², Sobel of size 1 2 on x, Scharr 32 on x, Laplacian of size 1 4 on x² + y² and of size 3 8 on x²; the impulse response equals the coefficients' outer product, which equals OpenCV's `Sobel`, `Scharr` and `Laplacian` exactly, for every order and size; tiled output bitwise equal to one tile |
+| `pixel.blob_response` | Analytic: the scale-normalised Laplacian of Gaussian of a Gaussian blob and of a disc (Lindeberg, *Int J Comput Vis* 30:79–116 (1998)); the definition summed directly over each pixel's window | A Gaussian blob of amplitude A and width s answers A/2 at scale s in the continuum: with A = 100 and s = 3 the response is within 5% of 50 (the discrete kernel, ending at 3σ, gives 47.85), the scale reported is exactly s, and the sign follows the polarity; a disc of radius 8 peaks at its centre at the scale nearest R/√2; a patterned plane equal to the direct sum within 10⁻⁹, the winning scale exactly; a constant plane exactly 0 away from the level's edge; a NaN where any scale's window holds one; tiled output bitwise equal to one tile at tile sizes 64, 100 and 257, both planes |
 | `pixel.median_blur` | Published definition: the middle value of the sorted window, against a direct sort | Exact: equal to the direct sort on random `Byte`, `UInt16`, `Float32` and full-range `Int64`; `Byte` through OpenCV equal to `UInt16` through the module's own selection; a constant sample kept bit for bit in all eleven types; NaN above every number; tiled output bitwise equal to one tile on `Byte` and `Float32` |
 | `pixel.distance_transform` | Published definition: exact Euclidean distance (Felzenszwalb and Huttenlocher, *Theory of Computing* 8:415–428 (2012)); brute force over all background pixels | Exact: equal to the brute-force distance, clamped at the maximum, on random 0/1 `Byte` masks at maximums 3, 8 and 32, the level's edge counting as background; the centre of a disc equal to the brute force; a NaN sample background and a negative one foreground; output `Float32` for every input type; at maximums 300 and 1000 on sparse masks; over the 4096-pixel row of a context 8192 pixels wide, at maximum 2048 the final review's case (background 545 and 568 rows away at columns 4481 and 6081, where a `float` breakpoint gives √949889 for √949888) and sparse background at maximums 2048 and 4096; tiled output bitwise equal to one tile on `Byte` and `Float32`, at maximum 600 on a sparse mask, and at maximum 1100 on a sparse 3000 by 2600 level whose distances run to the maximum, at tiles 1000 and 1536, the single tile equal to the brute force on a lattice |
 | `pixel.fill_holes` | Published definition: background components enclosed within the declared size; a brute-force flood fill | Exact: equal to the flood fill, over the whole image, on random masks (60 by 50, 55% foreground) at sizes 2, 4 and 8 with the area absent and 6; a hole of 5 by 5 filled and one of 6 by 6 not at size 5; an area of 16 filled and of 15 not; a U open to the level edge unfilled; a ring closed only diagonally filled; nested rings; NaN background; output `Byte` 255 for `UInt16` and `Float32`; tiled output bitwise equal to one tile at tiles 64, 100 and 257 on `Byte` and `Float32`, with holes across the seams |
@@ -3301,6 +3306,7 @@ The operations that exist state their reference through
 | `pixel.canny` | Canny, *IEEE TPAMI* 8:679–698 (1986); OpenCV's `Canny` on one tile | Exact on one tile against `cv::Canny` of the zero-padded level, at apertures 3, 5 and 7; tiled output equal to one tile where every edge is strong; on a weak chain longer than the reach, the pixels tiling changes there are dropped ones, each further than 32 pixels from every strong one; thresholds beyond every reachable magnitude, up to 10¹², give no edges; the complexity note states the bound verbatim |
 | `segment.connected_components` | Analytic: known rectangles, rings with holes and diagonal chains | Exact counts, rings, areas, perimeters, centroids, bounding boxes, calibrated twins and intensity statistics; diagonal neighbours one object 8-connected and two 4-connected; NaN and 0 background in every type; NaN intensity samples skipped, the mean, minimum and maximum exact and the standard deviation within 10⁻⁹ relative of a direct computation; objects identical to one tile at tile sizes 64, 100 and 257, both connectivities — geometry and integer intensities exact, `Float32` intensities within 10⁻¹² relative; an object across four tiles with a hole cut by both seams, and an 8-connected chain across a tile corner, each one object equal to one tile; an area bound applied to merged objects; a filtered run storing fewer objects |
 | `segment.contours` | Analytic: label rasters of touching regions, holes filled by other labels or by background, `Float32` labels one ulp apart | Exact counts, shared rings, areas and perimeters; `Float32` labels compared exactly, -0 and NaN background; fragments keyed by their value; objects identical to one tile at tile sizes 64, 100 and 257 with regions of different values touching across seams, and at 25, 50 and 64 on a checkerboard of two adjacent `Float32` labels |
+| `segment.local_maxima` | Published definition: the rule of 6.7 evaluated by brute force over every pixel's whole window; known peaks and plateaus | Exact: the set of maxima equal to the brute force over a 300 × 260 level at distances 2, 5 and 40, floors of 0 and below; a plateau giving its topmost, then leftmost, pixel; a value at the floor no maximum, and one that is not a maximum still suppressing; NaN never a maximum and suppressing nothing; area, centroid, plane means and integrated intensities of a seed exact at level scales 1 and 2; a restricted run keeping exactly the maxima inside it; objects identical to one tile at tile sizes 64, 100 and 257, with maxima on the seams, and none handed to the seam merger |
 | `segment.watershed` | Analytic: two touching discs of radius 10, centres 16 apart, whose distance transform is flooded | Two objects, each with an area within 5% of the disc less half the shared lens and a centroid within 1 pixel of the analytic one, their areas summing exactly to the union; plateau markers at their topmost-leftmost pixel; anchor-raster markers; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 over thirty pairs of touching discs; a region beyond the spacing fails with the reach error at every tile size, never a partial segmentation. With `unreachedForeground` `"Drop"`: a strip longer than the spacing keeps the part within reach and drops the rest, an unmarked object is dropped whole, the dropped count equals the analytic one, Drop equals Fail on every input Fail runs at every tile size, and the random-input harness of 6.7 finds tiled Drop identical to single-tile Drop and to a whole-image model |
 | `segment.tissue_detect` | Analytic: pink ellipses with one-pixel holes on grey-noise glass with dust | Detected area within 1% of the ellipses' analytic area at level 0, the holes closed; a 2-pixel gap bridged at radius 2 and left open at 0; at analysis level 2 areas in level-0 pixels (16 per level-2 pixel) within the staircase bound 16 · 4 · (a + b + 1) of the analytic area; calibrated area and perimeter exact; objects identical to one tile, exactly, at tile sizes 64, 100 and 257 and closing radii 0, 2 and 5, across bars and gaps on seams at every phase; `UInt16` samples (the `Byte` slide × 257) giving the same objects as `Byte`; fluorescence: two blobs bright in different channels over 0 to 4 glass noise and an exact-zero band give the blobs' area within 1% with a fixed and a triangle cut-off, the triangle equal to OpenCV's on `Byte` (random and shaped histograms), identical objects at tile sizes 64, 100 and 257 and 1 or 4 workers, only admitted pixels counted, the empty histogram finding nothing, `UInt16` with just two values (0 and 1000) found as `Byte` with 0 and 200 is and as `"Fixed"` at 500, a single counted value under a polygon restriction giving exactly the restricted rectangle in `Byte` and `UInt16`, `Float32` accepted with `"Fixed"` and refused with `"Triangle"` by validation, before any tile runs |
 | `segment.multiresolution` | Baatz and Schäpe, *Angewandte Geographische Informationsverarbeitung XII*, 2000:12–23; the published fusion factor applied to a supplied partition (the 10-pixel lattice cells of a 120 × 80 four-block mosaic with an off-lattice 20 × 20 patch), against the test's own region growing, which rebuilds every region's aggregates from the image's pixels at every iteration | Exact: region count and the sorted per-region areas equal to the reference at scales 30 and 300, both merging and the larger more; the fusion factor by hand and a brute-force growth over random cells (`RegionGraph`); on a 240 × 200 four-block mosaic at seed scale 10, four objects of exactly 12000 pixels, each block's mean colour within 10⁻⁹, no background pixel; objects identical, exactly, at tile sizes 64, 100 and 257 on a mosaic whose blocks split off the tile grid, on a textured staircase (and at 1 worker) and with a supplied partition, and at 1, 4 and 8 workers; region count non-increasing over scales 2, 8, 30, 120 and 1000; each rejection with its own error; a one-pixel edge tile accepting a partition at the declared density; a derived seed scale validating when given explicitly and the next finer one refused |
@@ -3349,6 +3355,7 @@ them apart, counts them with `ruleCount` and creates them with `createRule`.
 | `pixel.sobel` | 6.4 | PerChannel | max(1, `kernelSize`/2) |
 | `pixel.scharr` | 6.4 | PerChannel | 1 |
 | `pixel.laplacian` | 6.4 | PerChannel | max(1, `kernelSize`/2) |
+| `pixel.blob_response` | 6.4 | Joint: reads plane 0, two planes out | ⌈3 · `sigmaMaxPx`⌉ |
 | `pixel.canny` | 6.4 | PerChannel | `apertureSize`/2 + 1 + 32, **bounded approximation** |
 | `pixel.bilateral_filter` | 6.4 | PerChannel | `diameter`/2 |
 | `pixel.morph_erode` | 6.4 | PerChannel | `iterations`·(`elementWidth`/2) left and right, `iterations`·(`elementHeight`/2) top and bottom |
@@ -3370,6 +3377,7 @@ them apart, counts them with `ruleCount` and creates them with `createRule`.
 | `pixel.from_auxiliary` | 6.6 | Joint; reads no scene input; the planes are an auxiliary raster | none |
 | `segment.tissue_detect` | 6.7 | Joint, planes of one type: three (RGB) in brightfield mode, one or more in fluorescence mode; global context with the triangle method | 2 · `closingRadiusPx` + 1 |
 | `segment.connected_components` | 6.7 | Joint: plane 0 segmented, up to three planes measured | none |
+| `segment.local_maxima` | 6.7 | Joint: plane 0 searched, up to three planes measured | `minimumDistancePx` |
 | `segment.watershed` | 6.7 | Joint: plane 0 flooded, up to three planes measured | 2 · `maximumMarkerSpacingPx` + 1; 4 · `maximumMarkerSpacingPx` + 1 with `unreachedForeground` `"Drop"` |
 | `segment.contours` | 6.7 | PerChannel | none |
 | `segment.multiresolution` | 6.7 | Joint, uniform types, one to four planes, global context | 2 · `maximumMarkerSpacingPx` + 2; 1 with `AuxiliaryRaster` |
@@ -3418,6 +3426,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-PIX-10 per-pixel arithmetic on planes | `pixel.math` |
 | UR-PIX-11 rescaling against a whole-slide range | `pixel.rescale`, with the `MinMax` reduction (`05-pipeline.md` 5.8) |
 | UR-PIX-12 a bound raster as the planes of a chain | `pixel.from_auxiliary`; the run without decoding is a framework mechanism (`05-pipeline.md` 5.5) |
+| UR-PIX-13 blob response over scales | `pixel.blob_response` |
 | UR-IMG-13 explicit type conversion | `pixel.convert_type` |
 | UR-SEG-1 tissue versus background | `segment.tissue_detect` |
 | UR-SEG-2 connected components | `segment.connected_components` |
@@ -3432,6 +3441,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-12 growth of objects into cells | `segment.expand_cells`; the parent edge from a nucleus to its cell and the admission of a cell at its nucleus's anchor are framework mechanisms (`05-pipeline.md` 5.1, 5.5; `04-workspace.md` 4.4) |
 | UR-SEG-13 contours of values or of a foreground | `valueMode` and `valueMeasurement` of `segment.contours` |
 | UR-SEG-14 intensity under another layer's objects | `measure.intensity`; the raster of the layer and the annotation are framework mechanisms (`04-workspace.md` 4.2) |
+| UR-SEG-15 local maxima as one-pixel objects | `segment.local_maxima` |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already

@@ -265,7 +265,10 @@ TEST(LocalMaxima, OnePixelObjectsWithPlaneMeans) {
                                               [blob](int, int64_t x, int64_t y) { return blob(x, y); });
     const OperationPtr response = makeBlobResponse(1.5, 6.0, 5, BlobPolarity::Bright);
     MeasurementSelection selection;
-    selection.add(MeasurementKind::Area).add(MeasurementKind::Centroid).add(MeasurementKind::PlaneMean);
+    selection.add(MeasurementKind::Area)
+        .add(MeasurementKind::Centroid)
+        .add(MeasurementKind::PlaneMean)
+        .add(MeasurementKind::IntensityIntegrated);
     for (const int32_t level : {0, 1}) {
         PipelineSpec responseOnly;
         responseOnly.then(response).analysisLevel(level);
@@ -287,7 +290,12 @@ TEST(LocalMaxima, OnePixelObjectsWithPlaneMeans) {
         EXPECT_EQ(measurement(seed, "plane.0.mean"), planes.at(0, 30, 33));
         EXPECT_GT(measurement(seed, "plane.0.mean"), 45.0);
         EXPECT_EQ(measurement(seed, "plane.1.mean"), 3.0);
-        EXPECT_EQ(seed.measurements().count(), 5) << "only the selected kinds";
+        // Integrated over the pixel's level-0 area: planes 0 and 1, and the scene channel of plane 1.
+        const auto pixelArea = static_cast<double>(scale * scale);
+        EXPECT_EQ(measurement(seed, "plane.0.integrated"), measurement(seed, "plane.0.mean") * pixelArea);
+        EXPECT_EQ(measurement(seed, "plane.1.integrated"), 3.0 * pixelArea);
+        EXPECT_EQ(measurement(seed, "intensity.0.integrated"), blob(30, 33) * pixelArea);
+        EXPECT_EQ(seed.measurements().count(), 8) << "only the selected kinds";
     }
 
     // A second plane's scene samples under the intensity kinds.

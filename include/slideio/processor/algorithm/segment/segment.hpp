@@ -458,8 +458,9 @@ private:
  * plateau thus gives its topmost, then leftmost, pixel, and a pixel that is not
  * a maximum still suppresses its lower neighbours. Zero is an ordinary value; a
  * NaN is never a maximum and suppresses nothing, and neither does anything
- * beyond the level. Values are compared as doubles, exactly for every type but
- * 64-bit integers beyond 2^53 in magnitude.
+ * beyond the level. When the level's rect is unknown, in a context built outside
+ * a run, the zeros the halo holds there do count. Values are compared as
+ * doubles, exactly for every type but 64-bit integers beyond 2^53 in magnitude.
  *
  * Each maximum is one object, the square of that pixel in level-0 coordinates,
  * whose anchor is the pixel's: read back as a LayerRasterContent::ObjectAnchor
