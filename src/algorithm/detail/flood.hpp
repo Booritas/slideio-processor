@@ -1,6 +1,8 @@
 // Requirements: UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7, UR-SEG-8, UR-ALG-6, UR-ALG-8
 #pragma once
 
+#include "detail/sliding_first.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
@@ -57,16 +59,18 @@ public:
         // first of those.
         std::vector<int32_t> rowFirst(seeds_.size(), -1);
         std::vector<int32_t> window(static_cast<size_t>(std::max(width_, height_)));
+        const auto before = [this](int32_t a, int32_t b) { return precedes(a, b); };
         for (int64_t y = 0; y < height_; ++y) {
             const int64_t row = y * width_;
             slidingFirst(
-                width_, distance, window,
+                width_, distance, window, before,
                 [&](int64_t x) { return isForeground(row + x) ? static_cast<int32_t>(row + x) : -1; },
                 [&](int64_t x, int32_t first) { rowFirst[static_cast<size_t>(row + x)] = first; });
         }
         for (int64_t x = distance; x < width_ - distance; ++x) {
             slidingFirst(
-                height_, distance, window, [&](int64_t y) { return rowFirst[static_cast<size_t>(y * width_ + x)]; },
+                height_, distance, window, before,
+                [&](int64_t y) { return rowFirst[static_cast<size_t>(y * width_ + x)]; },
                 [&](int64_t y, int32_t first) {
                     const int64_t i = y * width_ + x;
                     if (first == i && (!floor || values_[static_cast<size_t>(i)] >= *floor)) {
@@ -161,33 +165,6 @@ private:
         }
         if (y + 1 < height_) {
             visit(i + width_);
-        }
-    }
-
-    // For each k in [distance, count - distance), passes to put(k, first) the
-    // pixel among item(k - distance) .. item(k + distance) that comes first,
-    // or -1 when all are -1. The candidates still able to come first are kept
-    // in @p positions in order, so each item is pushed and dropped once.
-    template <typename Item, typename Put>
-    void slidingFirst(int64_t count, int64_t distance, std::vector<int32_t>& positions, Item item, Put put) const {
-        size_t head = 0;
-        size_t tail = 0;
-        // The window holds positions k, not pixels: their items are read back.
-        for (int64_t k = 0; k < count; ++k) {
-            const int32_t candidate = item(k);
-            if (candidate >= 0) {
-                while (tail > head && precedes(candidate, item(positions[tail - 1]))) {
-                    --tail;
-                }
-                positions[tail++] = static_cast<int32_t>(k);
-            }
-            if (k >= 2 * distance) {
-                const int64_t centre = k - distance;
-                while (tail > head && positions[head] < centre - distance) {
-                    ++head;
-                }
-                put(centre, tail > head ? item(positions[head]) : -1);
-            }
         }
     }
 

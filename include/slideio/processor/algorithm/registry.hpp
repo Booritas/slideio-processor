@@ -50,9 +50,9 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS void registerPixelOperations();
  * that ships a subset.
  *
  * Idempotent, as registerBuiltinOperations(). Registers
- * `segment.connected_components`, `segment.contours`, `segment.watershed`,
- * `segment.multiresolution`, `segment.tissue_detect`, `segment.refine_objects`
- * and `segment.expand_cells`.
+ * `segment.connected_components`, `segment.contours`, `segment.local_maxima`,
+ * `segment.watershed`, `segment.multiresolution`, `segment.tissue_detect`,
+ * `segment.refine_objects` and `segment.expand_cells`.
  * @throws InvalidArgumentError As registerBuiltinOperations().
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety

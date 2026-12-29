@@ -114,7 +114,8 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.canny", "pixel.bilateral_filter",
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.distance_weight", "pixel.fill_holes", "pixel.remove_large_objects",
-          "segment.connected_components", "segment.contours", "segment.watershed", "segment.multiresolution",
+          "segment.connected_components", "segment.contours", "segment.local_maxima", "segment.watershed",
+          "segment.multiresolution",
           "segment.tissue_detect", "segment.refine_objects", "segment.expand_cells",
           "measure.intensity"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;

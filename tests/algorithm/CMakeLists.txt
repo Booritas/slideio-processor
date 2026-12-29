@@ -47,6 +47,7 @@ add_executable(slideio_processor_algorithm_tests
     test_measurement_finish.cpp
     test_connected_components.cpp
     test_contours.cpp
+    test_local_maxima.cpp
     test_watershed.cpp
     test_refine_objects.cpp
     test_expand_cells.cpp

@@ -1,4 +1,4 @@
-// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11, UR-SEG-14, UR-PIX-10, UR-PIX-11, UR-PIX-12
+// Requirements: UR-EXT-5, UR-ALG-4, UR-SEG-11, UR-SEG-14, UR-SEG-15, UR-PIX-10, UR-PIX-11, UR-PIX-12
 #pragma once
 
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -94,6 +94,9 @@ OperationFactoryPtr makeConnectedComponentsFactory();
 
 /// segment.contours
 OperationFactoryPtr makeContoursFactory();
+
+/// segment.local_maxima
+OperationFactoryPtr makeLocalMaximaFactory();
 
 /// segment.watershed
 OperationFactoryPtr makeWatershedFactory();

@@ -1,10 +1,11 @@
-// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10, UR-SEG-11, UR-SEG-13
+// Requirements: UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-10, UR-SEG-11, UR-SEG-13, UR-SEG-15
 #pragma once
 
 /**
  * @file segment.hpp
  * @brief Segmentation operations: Connectivity, the connected-components
- * labelling with its per-object measurements, the contours of a label raster,
+ * labelling with its per-object measurements, the local maxima of a plane as
+ * one-pixel objects, the contours of a label raster,
  * the marker-controlled watershed that separates touching objects, tissue
  * detection on brightfield RGB and on fluorescence, and the multiresolution
  * segmentation that grows regions to a scale.
@@ -30,6 +31,7 @@ namespace slideio::processor {
 
 namespace detail {
 struct ConnectedComponentsParametersAccess;
+struct LocalMaximaParametersAccess;
 struct ContourParametersAccess;
 struct WatershedParametersAccess;
 struct TissueDetectParametersAccess;
@@ -289,6 +291,210 @@ private:
  * UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6, UR-SEG-7
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeConnectedComponents(const ConnectedComponentsParameters& parameters);
+
+/**
+ * @brief The parameters of `segment.local_maxima`, set one by one and passed to
+ * makeLocalMaxima().
+ *
+ * Each setter stores what the operation's parameter bag records under the key
+ * of the same name, so the typed factory and the catalog build the same
+ * operation from the same bag:
+ * | Key | Type | Default | Range |
+ * |---|---|---|---|
+ * | `minimumDistancePx` | int | 5 | 1 to 4096 |
+ * | `minimumValue` | double | 0.0 | finite |
+ * | `measurements` | string | MeasurementSelection::geometryOnly(): `"Area,Perimeter,Centroid,BoundingBox,Shape"` | MeasurementKind spellings separated by commas, without spaces |
+ * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
+ *
+ * A moved-from object may only be assigned to or destroyed.
+ * @par Thread-safety
+ * ThreadCompatible.
+ * @par Requirements
+ * UR-SEG-15
+ */
+class SLIDEIO_PROCESSOR_ENGINE_EXPORTS LocalMaximaParameters {
+public:
+    /**
+     * @brief Creates the default parameters: distance 5, floor 0, geometry
+     * measurements only, the run's only bound layer.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Safe to call concurrently.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters();
+    /**
+     * @brief Copies parameters; the copy shares nothing with the original.
+     * @param other The parameters to copy; not moved-from.
+     * @throws std::bad_alloc When allocation fails.
+     * @par Thread-safety
+     * Reads @p other; ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters(const LocalMaximaParameters& other);
+    /**
+     * @brief Moves parameters. The moved-from object may only be assigned to
+     * or destroyed.
+     * @param other The parameters to move from.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters(LocalMaximaParameters&& other) noexcept;
+    /**
+     * @brief Replaces these parameters with a copy of others.
+     * @param other The parameters to copy; not moved-from.
+     * @return These parameters.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters& operator=(const LocalMaximaParameters& other);
+    /**
+     * @brief Replaces these parameters by moving others. The moved-from object
+     * may only be assigned to or destroyed.
+     * @param other The parameters to move from.
+     * @return These parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters& operator=(LocalMaximaParameters&& other) noexcept;
+    /**
+     * @brief Destroys the parameters.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    ~LocalMaximaParameters();
+
+    /**
+     * @brief Sets the suppression distance in pixels of the analysis level; 5 by
+     * default. Within it (Chebyshev) only the pixel that comes first is a
+     * maximum.
+     * @param distancePx The distance; checked by makeLocalMaxima().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters& minimumDistancePx(int32_t distancePx);
+    /**
+     * @brief Sets the value a maximum must be above, in plane 0's units; 0 by
+     * default.
+     * @param value The floor; checked by makeLocalMaxima().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters& minimumValue(double value);
+    /**
+     * @brief Sets which measurements each object keeps;
+     * MeasurementSelection::geometryOnly() by default.
+     *
+     * MeasurementKind::PlaneMean records the value of each input plane at the
+     * maximum. The intensity kinds are taken over the scene's samples of the
+     * channels input planes 1 to 3 carry, as for `segment.connected_components`.
+     * @param selection The kinds; may be empty, which keeps none.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15, UR-SEG-5
+     */
+    LocalMaximaParameters& measurements(const MeasurementSelection& selection);
+    /**
+     * @brief Names the bound layer the objects go to.
+     *
+     * An empty name, the default, leaves the key out of the parameter bag, and
+     * the run then uses its only bound layer; a run binding several layers
+     * needs a name.
+     * @param layerName The layer's name, UTF-8; not null; copied.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p layerName is null or these
+     * parameters are moved-from.
+     * @throws std::bad_alloc When allocation fails; these parameters are then
+     * unchanged.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-15
+     */
+    LocalMaximaParameters& targetLayer(const char* layerName);
+
+private:
+    friend struct detail::LocalMaximaParametersAccess;
+    class Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+/**
+ * @brief Creates `segment.local_maxima`: Joint over one to four planes, halo
+ * `minimumDistancePx` on every side, every input type, one `Int32` output
+ * plane, producing objects.
+ *
+ * A pixel of plane 0 is a maximum when its value is above `minimumValue` and it
+ * comes before every other pixel within `minimumDistancePx` (Chebyshev):
+ * greater, or equal and above it, or equal on the same row and to its left. A
+ * plateau thus gives its topmost, then leftmost, pixel, and a pixel that is not
+ * a maximum still suppresses its lower neighbours. Zero is an ordinary value; a
+ * NaN is never a maximum and suppresses nothing, and neither does anything
+ * beyond the level. Values are compared as doubles, exactly for every type but
+ * 64-bit integers beyond 2^53 in magnitude.
+ *
+ * Each maximum is one object, the square of that pixel in level-0 coordinates,
+ * whose anchor is the pixel's: read back as a LayerRasterContent::ObjectAnchor
+ * raster at the same level it marks the same pixel, so a layer of maxima can
+ * seed `segment.watershed`. An object is emitted whole by the tile holding its
+ * pixel and never merged, so the result does not depend on the tiling. A
+ * restriction is not read by the search: a restricted run keeps the
+ * unrestricted run's maxima that lie inside it.
+ *
+ * With MeasurementKind::PlaneMean an object carries the value of each input
+ * plane i at its pixel as `plane.<i>.mean`: over `pixel.blob_response`, the
+ * response and the scale that gave it. The other kinds are those of
+ * `segment.connected_components`, planes 1 to 3 measured on the scene's samples
+ * as read; validating a run that gives the operation more than four planes
+ * fails with InvalidArgumentError, and so does its outputPlaneCount().
+ *
+ * The output plane holds a label at each maximum of the tile, 1 upwards row by
+ * row, and 0 elsewhere; the label is local to the tile.
+ *
+ * By name, an unknown key, a value of the wrong type or a value out of range,
+ * an unknown measurement kind among them, throws InvalidArgumentError naming
+ * the key, never the value.
+ * @param parameters The parameters; not moved-from.
+ * @return The operation, never null.
+ * @throws InvalidArgumentError When @p parameters is moved-from,
+ * `minimumDistancePx` is outside 1 to 4096 or `minimumValue` is not finite; the
+ * message names the operation and the parameter, never the value.
+ * @throws std::bad_alloc When memory is exhausted.
+ * @par Thread-safety
+ * Safe to call concurrently. The operation's apply() and finishObject() may
+ * run concurrently on different contexts and objects.
+ * @par Requirements
+ * UR-SEG-15, UR-SEG-4, UR-SEG-5, UR-SEG-6
+ */
+SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeLocalMaxima(const LocalMaximaParameters& parameters);
 
 /**
  * @brief How `segment.contours` reads the values of its label raster.

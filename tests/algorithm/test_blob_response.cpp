@@ -1,7 +1,10 @@
 // Requirements: UR-PIX-13, UR-QA-2, UR-ALG-6
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 #include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/block_view.hpp>
+#include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
@@ -51,6 +54,25 @@ ts::Image applyTo(const OperationPtr& op, int64_t size, const std::function<doub
     return ts::applyDirect(*op, {DataType::Float64}, {0}, size, size,
                            [&](int32_t, int64_t x, int64_t y) { return f(x, y); });
 }
+
+// Keeps the source channels of the planes of the one tile written.
+class ChannelSink : public RasterSink {
+public:
+    void writeTile(const BlockView& tile) override {
+        channels.clear();
+        for (int32_t p = 0; p < tile.planeCount(); ++p) {
+            channels.push_back(tile.planeSourceChannel(p));
+        }
+        ++tiles_;
+    }
+    void flush() override {}
+    int64_t tilesWritten() const override { return tiles_; }
+
+    std::vector<int32_t> channels;
+
+private:
+    int64_t tiles_ = 0;
+};
 
 } // namespace
 
@@ -279,6 +301,27 @@ TEST(BlobResponse, ReadsPlaneZeroAlone) {
         ts::applyDirect(*op, {DataType::Byte, DataType::UInt16, DataType::Float64}, {0, 1, 2}, 48, 40, pixel);
     ASSERT_EQ(one.types, three.types);
     EXPECT_TRUE(one.planes == three.planes);
+}
+
+// The framework gives output plane j input plane j's channel, or the last one's when there are fewer.
+TEST(BlobResponse, OutputSourceChannels) {
+    auto scene = ts::makeSyntheticScene(
+        {{32, 32, 0, 0}}, std::vector<slideio::DataType>(3, slideio::DataType::DT_Byte),
+        [](int channel, int64_t x, int64_t y) { return static_cast<double>((x + y + channel) % 200); });
+    const Configuration config =
+        ConfigurationBuilder().tileSize(32, 32).tileSizeFromSlide(false).workerCount(1).build();
+    const auto channelsOf = [&](const ChannelSelection& selection) {
+        PipelineSpec spec;
+        spec.channels(selection).then(makeBlobResponse(1.0, 2.0, 2, BlobPolarity::Bright));
+        Pipeline pipeline(scene, config, spec);
+        ChannelSink sink;
+        pipeline.rasterSink(&sink);
+        pipeline.run(nullptr, CancellationToken());
+        EXPECT_EQ(sink.tilesWritten(), 1);
+        return sink.channels;
+    };
+    EXPECT_EQ(channelsOf(ChannelSelection().add(2)), (std::vector<int32_t>{2, 2}));
+    EXPECT_EQ(channelsOf(ChannelSelection().add(2).add(0)), (std::vector<int32_t>{2, 0}));
 }
 
 TEST(BlobResponse, NaNGivesNaNWhereverAScaleSeesIt) {

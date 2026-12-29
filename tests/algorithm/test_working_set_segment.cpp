@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
@@ -196,6 +196,55 @@ TEST(WorkingSetSegment, ConnectedComponentsPerCallCoversOneSmallObject) {
         const int64_t peak = ts::measureWorkingSetPeakOn(*op, types, planes, 6, 6, ts::WorkingSetCall::Apply);
         EXPECT_LE(peak, op->workingSetBytesPerTile()) << "measured " << peak;
     }
+}
+
+// The detector's arrays per halo'd pixel and one object at a time: the most
+// maxima (one at every other pixel), few, none, and the deepest window (a ramp
+// falling along the rows and columns), with three measured planes.
+TEST(WorkingSetSegment, LocalMaximaDeclarationBoundsTheMeasuredPeak) {
+    const struct {
+        const char* name;
+        std::function<double(int64_t x, int64_t y)> value;
+    } responses[] = {
+        {"peak at every other pixel", [](int64_t x, int64_t y) { return x % 2 == 0 && y % 2 == 0 ? 5.0 : 1.0; }},
+        {"sparse peaks", [](int64_t x, int64_t y) { return x % 40 == 20 && y % 40 == 20 ? 5.0 : 0.0; }},
+        {"falling ramp", [](int64_t x, int64_t y) { return 100000.0 - static_cast<double>(x + y); }},
+        {"empty", [](int64_t, int64_t) { return 0.0; }},
+    };
+    const std::vector<DataType> types(4, DataType::Float64);
+    for (const MeasurementSelection& measurements :
+         {MeasurementSelection::geometryOnly(), areaAndPlaneMean(), allKinds()}) {
+        for (const int32_t distance : {1, 5, 40}) {
+            const OperationPtr op = makeLocalMaxima(
+                LocalMaximaParameters().minimumDistancePx(distance).measurements(measurements));
+            for (const int64_t tile : {int64_t{6}, ts::kWorkingSetTileSizes[0], ts::kWorkingSetTileSizes[1]}) {
+                const int64_t side = tile + 2 * int64_t{distance};
+                for (const auto& response : responses) {
+                    std::vector<std::vector<uint8_t>> planes(
+                        4, std::vector<uint8_t>(static_cast<size_t>(side * side) * sizeof(double)));
+                    for (size_t p = 0; p < planes.size(); ++p) {
+                        for (int64_t i = 0; i < side * side; ++i) {
+                            const double v = p == 0 ? response.value(i % side, i / side)
+                                                    : static_cast<double>((i * 7 + static_cast<int64_t>(p)) % 101);
+                            std::memcpy(&planes[p][static_cast<size_t>(i) * sizeof(double)], &v, sizeof(double));
+                        }
+                    }
+                    const int64_t peak =
+                        ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply);
+                    const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                    EXPECT_LE(peak, declared) << response.name << ", distance " << distance << ", tile " << tile
+                                              << ", " << measurements.count() << " kinds: measured " << peak
+                                              << ", declared " << declared;
+                }
+            }
+        }
+    }
+    const OperationPtr op = makeLocalMaxima(LocalMaximaParameters());
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("segment.local_maxima"), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile("segment.local_maxima"), op->workingSetBytesPerTile());
+    expectApplyBounded("segment.local_maxima", [] { return makeLocalMaxima(LocalMaximaParameters()); },
+                       {DataType::Float16, DataType::UInt64});
 }
 
 namespace {

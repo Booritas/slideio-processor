@@ -48,6 +48,7 @@ add_library(slideio-processor-algorithm OBJECT
     segment/connected_components.cpp
     segment/contours.cpp
     segment/label_image.cpp
+    segment/local_maxima.cpp
     segment/multiresolution.cpp
     segment/refine_objects.cpp
     segment/expand_cells.cpp

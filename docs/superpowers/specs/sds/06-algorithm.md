@@ -55,7 +55,7 @@ that throws can leave `std::call_once` hung on some standard libraries, and
 idempotence per name makes a flag unnecessary.
 
 `registerSegmentationOperations()` and `registerMeasurementOperations()` exist
-so a build can ship a subset. The first registers the seven `segment.*`
+so a build can ship a subset. The first registers the eight `segment.*`
 operations of 6.7. The second registers `measure.intensity` (6.8), the one
 operation that measures objects it did not produce.
 
@@ -192,6 +192,10 @@ the operation and the parameter.
 | | `extractHoles` | bool | true | |
 | | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | `MeasurementKind` spellings separated by commas, without spaces (`"Area,Perimeter"`); empty selects none |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
+| `segment.local_maxima` | `minimumDistancePx` | int | 5 | 1 to 4096; analysis-level pixels, Chebyshev |
+| | `minimumValue` | double | 0.0 | finite; a maximum must be above it |
+| | `measurements` | string | the geometric selection: `"Area,Perimeter,Centroid,BoundingBox,Shape"` | as `segment.connected_components` |
+| | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.contours` | `includeHoles` | bool | true | |
 | | `valueMode` | string | absent: `"Distinct"` | a `ValueMode` spelling; recorded only when `"Foreground"`, so a bag recorded before the key existed keeps its meaning |
 | | `valueMeasurement` | string | absent: no such measurement | a measurement name other than `area`, `area.um2`, `perimeter` and `perimeter.um`; used only with `"Distinct"` |
@@ -320,6 +324,7 @@ beside it saying which buffers it counts:
 | `pixel.canny` | the edge and suppression maps, the derivatives of every row, the one stack of edge pixels and the backend's magnitude and Sobel rows, all from the backend's single stripe of rows | the kernel-sized parts of the magnitude rows and of Sobel's filter, the kernels and bookkeeping, whatever the tile |
 | `pixel.morph_erode`, `pixel.morph_dilate`, `pixel.morph_open`, `pixel.morph_close` | the larger of the float path's two copies of the plane and the integer path's ring buffer, rows and the backend's destination | the larger of the float path's element offsets and the integer path's filter engine (grows with the element's size) |
 | `segment.connected_components` | 192: the union-find parents, the traced rings, the region table and the objects emitted inside the call (the tile filter's and the finisher's copies included), one intensity partial per object and measured plane for at most three measured planes; with `PlaneMean` selected, 96 more, one more partial (48) per object and input plane, up to four, at most N / 2 objects | 16384: one object's record and its finished copy with every measurement, and the small arrays of a tile with few objects |
+| `segment.local_maxima` | 14 per pixel of the halo'd tile (`minimumDistancePx` on every side): plane 0 as doubles (8), the first pixel of each row window (4) and one sliding window as long as the longer side (at most 4 / 3), all freed before emission; the maxima are marked in the output plane, so their number and `PlaneMean` add nothing. The meter measures at most 12.5 per halo'd pixel (MSVC) | 16384: one object's record and its finished copy; the meter measures at most 4.3 KiB |
 | `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096, and 4 bytes per character of `valueMeasurement` |
 | `measure.intensity` | 120 per pixel of the halo'd tile (`maximumObjectSizePx` + 1 on every side): the map of the owned objects' statistics, in the worst case of one object per pixel; the planes are measured one after the other in the same map, so their number does not count | 1792 for the empty map and the seven measurement names (512, and ten strings of 128), and 20 per byte of the prefix |
 | `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail). With `PlaneMean` selected, 192 more: one more partial (48) per basin and input plane, up to four, every tile pixel its own basin at worst | 16384 |
@@ -1307,6 +1312,18 @@ public:
 };
 OperationPtr makeConnectedComponents(const ConnectedComponentsParameters&);
 
+/// segment.local_maxima — Joint, halo minimumDistancePx, every type, one Int32
+/// plane, writes objects. Plane 0 is searched; planes 1 to 3 are measured.
+class LocalMaximaParameters {
+public:
+    LocalMaximaParameters();
+    LocalMaximaParameters& minimumDistancePx(int32_t);               // 5, 1 to 4096
+    LocalMaximaParameters& minimumValue(double);                     // 0
+    LocalMaximaParameters& measurements(const MeasurementSelection&); // geometryOnly()
+    LocalMaximaParameters& targetLayer(const char*);
+};
+OperationPtr makeLocalMaxima(const LocalMaximaParameters&);
+
 /// What a region of a label raster is.
 enum class ValueMode : int32_t {
     Distinct,     // each connected set of one equal value
@@ -1463,7 +1480,8 @@ moved-from object may only be assigned to or destroyed, and a setter or
 factory given one throws `InvalidArgumentError`.
 
 **Requirements:** UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6,
-UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-STG-4, UR-STG-10.
+UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-15, UR-STG-4,
+UR-STG-10.
 
 **The target layer is named, never passed as a `LayerId`.** An earlier draft
 took `LayerId target` as a constructor argument on each of these factories,
@@ -1497,7 +1515,10 @@ guess (4.4). Two operations of one run may not target the same layer
 ### One tracer, one finisher
 
 The segmentation operations share their structure, and so the guarantees
-below hold for all of them alike.
+below hold for all of them alike. `segment.local_maxima` is the exception in
+its first three parts: its objects are single pixels, so it has no foreground
+test, labels and traces nothing and emits no fragment (**Local maxima,
+exactly**, below); it finishes, measures and writes its raster as the others do.
 
 **Foreground.** A pixel of plane 0 is foreground when its sample is neither 0
 nor NaN; -0 is background, as 0 is, and an infinite sample is foreground. For
@@ -1604,13 +1625,23 @@ to the tile, not an object's identity. `segment.tissue_detect` writes one
 its own tile rect, so a run in which an operation with a halo follows one of
 these is refused (`05-pipeline.md` 5.5).
 
-### The seven operations
+### The eight operations
 
 **`segment.connected_components`** labels the foreground of plane 0 under
 `connectivity`, `EightConnected` by default because nuclei touch at corners
 (UR-SEG-8); `objectsAreEightConnected()` follows it, so the merger joins
 diagonal contacts across seams too. No halo. Holes are kept by default
 (`extractHoles`).
+
+**`segment.local_maxima`** makes a one-pixel object of each local maximum of
+plane 0 above `minimumValue`, the highest pixel within `minimumDistancePx`
+(UR-SEG-15): seeds for a watershed when plane 0 is a blob response
+(`pixel.blob_response`, 6.4), bound to it as the `ObjectAnchor` raster of their
+layer. The halo is `minimumDistancePx`. Its `measurements` default to the
+geometric kinds, because an intensity statistic over one pixel is one sample;
+`PlaneMean`, opt-in, records the value of every input plane at the maximum, over
+a blob response the response and the scale that gave it. **Local maxima,
+exactly**, below, states the rule.
 
 **`segment.contours`** turns a label raster into objects: every region of one
 value becomes an object with its rings, and regions of different values may
@@ -1949,6 +1980,56 @@ refused by validation before any tile runs. With a halo covering its objects,
 its objects are the same for every tile size and worker count (UR-QA-3);
 `test.disks`, the test subclass, checks that at tile sizes 512 and 1024 with 1
 and 4 workers.
+
+### Local maxima, exactly
+
+**The rule.** A pixel of plane 0 is a maximum when its value is above
+`minimumValue` and it comes before every other pixel within `minimumDistancePx`
+(Chebyshev): greater, or equal and above it, or equal on the same row and to its
+left. A plateau thus gives its topmost, then leftmost, pixel. A pixel that is not
+a maximum still suppresses the lower pixels around it, so of three peaks each
+within reach of the next, falling in height, only the first is one. The rule is
+that of the watershed's `LocalMaxima` markers (below) with two differences. Zero
+is an ordinary value here, not background, so a maximum of 0 counts when
+`minimumValue` is negative. And the floor is strict, where `minimumMarkerValue`
+admits a value equal to it.
+
+**What takes no part.** A NaN is never a maximum and suppresses nothing. Nor does
+anything beyond the level: the halo reads as zero there, and with a negative
+`minimumValue` those zeros would otherwise suppress a maximum at the slide's
+edge. No restriction mask is read: an excluded pixel suppresses like any other,
+and the framework's anchor filter drops the maxima outside the restriction, so a
+restricted run's maxima are exactly the unrestricted run's that lie inside it.
+Values are compared as doubles, exactly for every type but 64-bit integers beyond
+2⁵³ in magnitude.
+
+**The search.** Value, then row, then column is a total order on the pixels that
+are not NaN, so the first pixel of a square window is the first among the first
+pixels of its rows. One sliding window along the rows and one along the columns
+find it, in time that does not depend on the distance, and a pixel is a maximum
+when it is the first of its own window. The watershed's detector slides the same
+window (`detail::slidingFirst`).
+
+**What it emits.** Each maximum is the one-pixel square of its level pixel,
+mapped to level 0 as every outline is, so its anchor is that pixel's and an
+`ObjectAnchor` raster at the same level marks the same pixel. `PlaneMean` gives
+`plane.<i>.mean`, the value of input plane *i* there. The output plane holds a
+label at each maximum, 1 upwards row by row, and 0 elsewhere.
+
+**Why it is exact at any tile size.** The halo is `minimumDistancePx`, so every
+tile pixel is decided from its whole window, and by level coordinates where
+values tie. A one-pixel object is complete in the tile that holds its pixel, on
+the tile's edge too, so it is emitted as a finished object, never through
+`detail::emitRegions`, which hands every region on the edge to the seam merger.
+
+Verified by `tests/algorithm/test_local_maxima.cpp`
+(`LocalMaxima.PlateauGivesTopmostThenLeftmost`, `LocalMaxima.FloorAndSuppression`,
+`LocalMaxima.NaNNeverWinsOrSuppresses`, `LocalMaxima.ZeroIsAnOrdinaryValue`,
+`LocalMaxima.OnePixelObjectsWithPlaneMeans`,
+`LocalMaxima.RestrictedRunEmitsTheInsideSeeds`,
+`LocalMaxima.TilingInvariantAtThreeSizes`, which also compares with the rule
+evaluated per pixel over the whole level) and, for the declared working set,
+`WorkingSetSegment.LocalMaximaDeclarationBoundsTheMeasuredPeak`.
 
 ### Watershed, and why it is tileable after all
 

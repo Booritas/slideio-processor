@@ -996,6 +996,20 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > object to be skipped (§6.6 there); the operation has no access to the
   > object's geometry, so it cannot detect these cases.
 
+- **UR-SEG-15 (Must)** — The library shall find the **local maxima** of a plane
+  above a caller-given floor and store each as a one-pixel object: a pixel is a
+  maximum when no other pixel within a caller-given distance is higher, and of
+  equal ones the topmost, then leftmost, is taken. The maxima shall not depend on
+  how the slide is divided into tiles, and a restricted run shall find exactly
+  the unrestricted run's maxima that lie inside the restriction. When asked for,
+  each object shall carry the value of every input plane at its pixel.
+  *Acceptance:* the maxima equal the rule evaluated per pixel over the whole
+  level; a plateau gives one object, a value equal to the floor none, and NaN
+  neither wins nor suppresses; the objects are identical at three tile sizes; a
+  restricted run gives the unrestricted maxima inside it; and over a blob
+  response (UR-PIX-13) an object carries the response and its scale
+  (`tests/algorithm/test_local_maxima.cpp`).
+
 ## 9. Results, storage and interoperability
 
 Objects are held in a persistent store and read through streaming queries. No
