@@ -58,12 +58,16 @@ public:
     std::string classMeasurement;
 };
 
-struct ScoreSummarySource {
+namespace detail {
+
+struct ScoreSummaryAccess {
     static void set(ScoreSummary& summary, const char* classifier, const char* classMeasurement) {
         summary.impl_->classifier = classifier;
         summary.impl_->classMeasurement = classMeasurement;
     }
 };
+
+} // namespace detail
 
 ScoreSummary::ScoreSummary() : impl_(std::make_unique<Impl>()) {}
 
@@ -237,7 +241,7 @@ ScoreSummary scoreSummary(Store& store, const ObjectQuery& cells, StageId classe
     }
     ScoreSummary summary = ScoreSummary::fromCounts(perBin.data(), bins, unclassified, positiveFrom, 1);
     // aggregate() has refused an undeclared stage. The name is the store's, so it is copied.
-    ScoreSummarySource::set(summary, store.stageStates().name(classes), classMeasurement);
+    detail::ScoreSummaryAccess::set(summary, store.stageStates().name(classes), classMeasurement);
     return summary;
 }
 

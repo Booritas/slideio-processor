@@ -19,6 +19,10 @@ namespace slideio::processor {
 
 class Store;
 
+namespace detail {
+struct ScoreSummaryAccess;
+} // namespace detail
+
 /**
  * @brief The scores of a set of cells, computed from their counts per intensity bin.
  *
@@ -202,7 +206,8 @@ public:
     /**
      * @brief Returns the name of the classifier stage whose assertions scoreSummary() read.
      * @return A null-terminated UTF-8 string, empty when the summary did not come from
-     * scoreSummary(); never null. Valid until the summary is assigned to or destroyed.
+     * scoreSummary(); never null. Valid until the summary is assigned to, moved from or
+     * destroyed.
      * @throws Nothing.
      * @par Requirements
      * UR-CLS-2
@@ -211,7 +216,8 @@ public:
     /**
      * @brief Returns the measurement scoreSummary() read as a cell's bin.
      * @return A null-terminated UTF-8 string, empty when the summary did not come from
-     * scoreSummary(); never null. Valid until the summary is assigned to or destroyed.
+     * scoreSummary(); never null. Valid until the summary is assigned to, moved from or
+     * destroyed.
      * @throws Nothing.
      * @par Requirements
      * UR-CLS-2
@@ -232,9 +238,8 @@ public:
     int32_t toJson(char* buffer, int32_t capacity) const;
 
 private:
-    // Lets scoreSummary() fill classifier() and classMeasurement(). A friend function
-    // declaration would lose the export attribute.
-    friend struct ScoreSummarySource;
+    // Lets scoreSummary() fill classifier() and classMeasurement().
+    friend struct detail::ScoreSummaryAccess;
     class Impl;
     const Impl& view() const noexcept;
     std::unique_ptr<Impl> impl_;
