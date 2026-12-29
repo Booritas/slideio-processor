@@ -630,7 +630,8 @@ TEST(ObjectScore, WorkspaceScoreSummaryRefusals) {
     for (const StageId unknown : {StageId(), StageId(999)}) {
         expectSummaryRefused(f, unknown, 4, "class", "Workspace::scoreSummary: classes is not a declared stage");
     }
-    // Values no classifier could fit are the free function's to refuse, before the classifier is compared.
+    // A bins other than 2 or 4, or an empty classMeasurement, is the free function's to refuse, before the
+    // classifier is compared.
     expectSummaryRefused(f, classes, 3, "class", "scoreSummary: bins must be 2 or 4");
     for (const char* none : {static_cast<const char*>(nullptr), ""}) {
         expectSummaryRefused(f, classes, 4, none, "scoreSummary: classMeasurement must not be empty");

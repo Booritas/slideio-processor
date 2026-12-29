@@ -450,10 +450,10 @@ public:
     /**
      * @brief Returns the definition a stage was declared with.
      * @param stage The stage.
-     * @return The definition. In a writable workspace the reference stays valid until
-     * the stage is redeclared with a changed declaration; in a read-only one, for the
-     * life of the registry (a definition a writer's change replaces is kept). For a stage
-     * restored by name only it is an empty definition holding only the name.
+     * @return The definition. The reference stays valid for the life of the registry, in a
+     * writable workspace and in a read-only one: a definition that a changed redeclaration
+     * or a writer's change replaces is kept. For a stage restored by name only it is an
+     * empty definition holding only the name.
      * @throws InvalidArgumentError When the stage is unknown.
      * @throws IoError In a read-only workspace, when re-reading the changed stages fails.
      * Never for a closed store, which answers from memory.

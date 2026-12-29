@@ -234,10 +234,10 @@ and y.
   `object.threshold_classes`, a `classMeasurement` other than `class`, or a `bins` other than
   its number of cut-offs plus one, is an `InvalidArgumentError`; the rule `object.score` uses
   the same check. The assertions of any other stage are not known and not checked. An invalid
-  or undeclared `classes` is refused too. A `bins` or `classMeasurement` no classifier could
-  fit is refused by the free function, with its own text. It works on a read-only workspace; a
-  closed one throws `IoError`. It is ThreadSafe, except beside a `declare` that changes the
-  declaration of `classes`.
+  or undeclared `classes` is refused too. A `bins` other than 2 or 4, or an empty
+  `classMeasurement`, is refused by the free function, with its own text. It works on a
+  read-only workspace; a closed one throws `IoError`. It is ThreadSafe. A concurrent
+  redeclaration of `classes` may be checked as it was before.
 - *Changing it.* On a writable `create` or `open` with a value v, compared with the stored
   override (exact `double` equality):
 

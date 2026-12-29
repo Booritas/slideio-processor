@@ -700,7 +700,7 @@ AggregateResult Workspace::aggregate(const AggregateQuery& query, const Cancella
 ScoreSummary Workspace::scoreSummary(const ObjectQuery& cells, StageId classes, int32_t bins, int32_t positiveFrom,
                                      const char* classMeasurement, const CancellationToken& token) {
     const StageDefinition& classifier = classifierOf(impl_->registry, classes);
-    // Values that fit no classifier are left for the free function to refuse.
+    // A bins other than 2 or 4, or an empty classMeasurement, is the free function's to refuse.
     const bool comparable = (bins == 2 || bins == 4) && classMeasurement != nullptr && *classMeasurement != '\0';
     if (comparable && classifier.hasObjectRule()) {
         const detail::ClassifierMismatch mismatch =

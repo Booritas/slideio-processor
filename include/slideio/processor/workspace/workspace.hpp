@@ -396,7 +396,8 @@ public:
      *
      * When the stage `classes` runs the rule object.threshold_classes, classMeasurement must be
      * "class" and bins the number of its cut-offs plus one, as object.score requires. What a
-     * stage without an object rule, or with another one, asserts is not known and not checked.
+     * stage without an object rule, or with another one, asserts is not known and not checked,
+     * nor is a stage whose record could not be read (StageRegistry::isUnreadable()).
      * The check reads the stage's declaration, not its status: a classifier that has not
      * completed is treated as scoreSummary() treats it.
      * @param cells The selection of cells.
@@ -412,8 +413,7 @@ public:
      * @throws IoError When the workspace is closed or the store cannot be read.
      * @throws std::bad_alloc When memory is exhausted.
      * @par Thread-safety
-     * ThreadSafe, except beside a StageRegistry::declare() that changes the declaration of
-     * `classes`.
+     * ThreadSafe.
      * @par Requirements
      * UR-CLS-2
      */
