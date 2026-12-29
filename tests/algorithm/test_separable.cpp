@@ -7,11 +7,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <random>
-#include <utility>
 #include <vector>
 
 using namespace slideio::processor;
@@ -92,6 +92,31 @@ TEST(SeparableFilter, CentreSubtractingEqualsPlainUpToRounding) {
         ASSERT_NEAR(horizontal[i], horizontalPlain[i], 1e-9 * std::fabs(horizontalPlain[i])) << i;
         ASSERT_NEAR(vertical[i], verticalPlain[i], 1e-9 * std::fabs(verticalPlain[i])) << i;
     }
+}
+
+TEST(SeparableFilter, CentreSubtractingEqualsPlainUpToRoundingWithNonDyadicWeights) {
+    // The weights above are dyadic and the samples floats, so both modes are
+    // exact in double there. These round, and their terms may cancel, so the
+    // tolerance is scaled to the samples rather than to the result.
+    const std::vector<double> second{0.3, -0.6, 0.3};
+    const std::vector<double> gaussian{0.25, 0.5, 0.25};
+    double largest = 0.0;
+    for (const double sample : applyToNoise(SeparableFilter({1.0}, {1.0}))) {
+        largest = std::max(largest, std::fabs(sample));
+    }
+    ASSERT_GT(largest, 0.0);
+    const std::vector<double> horizontalPlain = applyToNoise(SeparableFilter(second, gaussian));
+    const std::vector<double> verticalPlain = applyToNoise(SeparableFilter(gaussian, second));
+    const std::vector<double> horizontal =
+        applyToNoise(SeparableFilter(second, gaussian, PassMode::CentreSubtracting, PassMode::Plain));
+    const std::vector<double> vertical =
+        applyToNoise(SeparableFilter(gaussian, second, PassMode::Plain, PassMode::CentreSubtracting));
+    for (size_t i = 0; i < horizontal.size(); ++i) {
+        ASSERT_NEAR(horizontal[i], horizontalPlain[i], 1e-9 * largest) << i;
+        ASSERT_NEAR(vertical[i], verticalPlain[i], 1e-9 * largest) << i;
+    }
+    EXPECT_NE(horizontal, horizontalPlain);
+    EXPECT_NE(vertical, verticalPlain);
 }
 
 TEST(SeparableFilter, DefaultModeIsPlain) {
