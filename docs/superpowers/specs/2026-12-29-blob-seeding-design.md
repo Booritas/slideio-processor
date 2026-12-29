@@ -44,8 +44,10 @@ Goals.
   within the operation's halo, so the seams never show (UR-PIX-1's rule for
   filters, UR-SEG-1's for segmenters).
 - G4 The seeds drive the watershed without a framework change: the nuclei stage
-  binds the seed layer as an `ObjectAnchor` raster and the watershed runs with
-  `AuxiliaryRaster` markers. Nothing new in `pipeline` or `workspace`.
+  binds the mask layer as a `Membership` raster and the seed layer as an
+  `ObjectAnchor` raster, and the watershed floods the masked intensity with
+  `AuxiliaryRaster` markers. Nothing new in `pipeline` or `workspace`. (Amended
+  2026-12-29 from "over the distance transform as today"; §4.3 says why.)
 - G5 The nucleus example (bindings repo, second plan) gains a `--seeds blob`
   mode and reports what it does; the default stays the distance seeding, so
   nothing a user runs today changes.
@@ -215,11 +217,38 @@ per tile one object being emitted. Declared and metered as the segmenters are.
 
 ### 4.3 Consuming the seeds
 
-No framework change. The seed stage writes a layer, `seeds` say; the nuclei
-stage declares `readsLayerAsRaster("seeds", seedsLayer,
-LayerRasterContent::ObjectAnchor)` and runs `segment.watershed` with `markers =
-"AuxiliaryRaster"`, `auxiliaryName = "seeds"`, over the distance transform as
-today. By the watershed's rule a foreground pixel whose seed-raster value is not
+No framework change. Three stages, each of existing operations:
+
+- `mask`, writes layer `mask`: the nuclear plane → the threshold, fill holes
+  and opening as today → `segment.connected_components`. The stained areas as
+  objects.
+- `seeds`, writes layer `seeds`: the nuclear plane → `pixel.blob_response` →
+  `segment.local_maxima`.
+- `nuclei`: declares `readsLayerAsRaster("mask", maskLayer,
+  LayerRasterContent::Membership)` and `readsLayerAsRaster("seeds",
+  seedsLayer, LayerRasterContent::ObjectAnchor)`; its chain is the nuclear
+  plane → `pixel.math` with `operation = "Multiply"`, `operand = "Auxiliary"`,
+  `auxiliaryName = "mask"`, `outputType = "Float32"` → `segment.watershed` with
+  `markers = "AuxiliaryRaster"`, `auxiliaryName = "seeds"`.
+
+The flooded surface is the masked intensity: 0 outside the mask, which the
+watershed treats as background (its foreground is every pixel that is neither 0
+nor NaN), and the nuclear plane's value inside. The flood takes the highest
+pixel first, so each seed's basin grows down its own intensity hill and the cut
+between two seeds falls in the intensity valley between them, the dip §1's
+premise assumes. The distance transform cannot serve: a convex clump has one
+distance peak, and the basin that reaches it first floods the whole clump down
+to the other seed's level (two markers in one catchment basin cannot share it;
+measured on the verification fixture as 604 pixels against 9, at every tile
+size, with no distance cap changing it). The object union is therefore the mask
+as before, bar a mask pixel whose intensity is exactly 0, which the watershed
+leaves out; with a positive `Above` threshold only a filled hole or an opened-in
+pixel can be one. Only the cuts between touching nuclei move, from the distance
+ridge to the intensity valley. A caller wanting a smoother surface puts
+`pixel.gaussian_blur` before the multiply; `pixel.distance_weight` after it adds
+the depth term back and splits the fixture the same way.
+
+By the watershed's rule a foreground pixel whose seed-raster value is not
 -1 is a marker and one basin is one seed; a seed outside the foreground is
 ignored. A foreground object no seed reaches is governed by
 `unreachedForeground`: `"Fail"` stops the run naming the pixel, `"Drop"` leaves
@@ -235,12 +264,18 @@ object whole, since such a keep is what the unreached-foreground design of
 `nucleus_segmentation.py` gains `--seeds {distance,blob}`, default `distance`.
 With `blob`:
 
-- Stage `seeds`, writes layer `seeds`: the nuclear plane (the chain's existing
-  hematoxylin or nuclear-channel head) → `pixel.blob_response` → 
-  `segment.local_maxima` with `measurements` adding `PlaneMean`.
-- Stage `nuclei` as today, but the watershed takes `markers="AuxiliaryRaster"`,
-  `auxiliaryName="seeds"`, `unreachedForeground="Drop"`, and the stage binds
+- Stage `mask`, writes layer `mask`: the chain's existing head (the hematoxylin
+  or nuclear-channel plane, threshold, fill holes, opening, large-object
+  removal) → `segment.connected_components`.
+- Stage `seeds`, writes layer `seeds`: the same nuclear plane →
+  `pixel.blob_response` → `segment.local_maxima` with `measurements` adding
+  `PlaneMean`.
+- Stage `nuclei`: the nuclear plane → `pixel.math` (`Multiply` by the auxiliary
+  `mask`, `Float32`) → `segment.watershed` with `markers="AuxiliaryRaster"`,
+  `auxiliaryName="seeds"`, `unreachedForeground="Drop"`; the stage binds
+  `reads_layer_as_raster("mask", "mask", LayerRasterContent.MEMBERSHIP)` and
   `reads_layer_as_raster("seeds", "seeds", LayerRasterContent.OBJECT_ANCHOR)`.
+  With `distance` the chain stays the single stage it is today.
 
 Sizes, from the existing options, with `d` the typical nucleus diameter in
 level pixels (`--nucleus-diameter-um` / pixel size) and `D` the largest
@@ -290,11 +325,42 @@ Library tests, `tests/algorithm/`:
   centres (two domes, say Gaussian profiles of width 4 px centred 10 px apart,
   over a threshold low enough that the mask is a single convex blob), whose
   distance transform has one maximum, so the distance seeding yields one
-  object; the blob seeding, through a seed layer bound as `ObjectAnchor` and
-  `AuxiliaryRaster` markers, yields two, at three tile sizes with identical
-  outlines; and a stained area whose response stays below a positive
+  object; the blob seeding, over the masked intensity (§4.3) with the seed layer bound as
+  `ObjectAnchor` and `AuxiliaryRaster` markers, yields two of comparable size
+  meeting at the valley, at three tile sizes with identical outlines; and a stained area whose response stays below a positive
   `minimumValue` gets no seed and is dropped under `"Drop"`, with the dropped
   pixel count reported through `countDroppedPixels`.
+
+**As built (2026-12-29).**
+
+- The chain fixture is two domes of amplitude 200 and width 3 px on a plateau of
+  60, 12 px apart in a disc of radius 14, and a plain disc of radius 10 at 60.
+  With amplitude 100 on 100 the seeds moved to (42, 60) and (58, 60) at scale 4,
+  because the plateau's own response pulls them outward; as built they lie on
+  the domes, (44, 60) and (56, 60), with response 94.74 at scale 2.83. The plain
+  disc's response stays below the floor of 40.
+- **The flooded surface (§4.3, G4), decided 2026-12-29: the masked intensity,
+  the user's choice among the intensity valley inside the mask, the bisector
+  inside the mask, and the valley with the response's own outline.** Over the
+  distance transform the two
+  seeds do give two objects, but of 604 and 9 pixels. The disc has one distance
+  peak and the flood takes the highest pixel first, so the basin that reaches the
+  peak first floods the whole disc down to the other seed's level. No clamp of
+  the distance changes this. Flooding a plane that keeps the dip between the
+  nuclei, `pixel.distance_weight` of the masked intensity or the masked intensity
+  itself, gives 321 and 292 pixels meeting at the middle column, identical at
+  tiles 128, 60 and 37.
+- Measured through the chain of §4.3 as `test_nuclei_chain.cpp` runs it, the mask
+  taken from the `mask` stage's own objects: 321 and 292 of the clump's 613
+  pixels, the left object ending at column 50, and the plain disc's 317 pixels
+  dropped and counted, all identical at tiles 128, 60 and 37.
+- The output planes' source channels are the framework's: plane 1 of
+  `pixel.blob_response` carries input plane 1's channel when there is one, not
+  always plane 0's (§4.1).
+- Pixels beyond the level neither seed nor suppress (§4.2 was silent).
+- A `segment.refine_objects` chain may not end in `segment.local_maxima`, contrary
+  to §4.2: `block_chain.cpp` admits only `segment.connected_components` and
+  `segment.watershed` there. The `Int32` label plane stays, for consistency.
 
 Bindings (second plan): `--seeds blob` on the synthetic test slide yields the
 same count as `distance` on separated nuclei and more on the touching fixture;

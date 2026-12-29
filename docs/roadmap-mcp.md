@@ -74,7 +74,7 @@ bindings are separate work.
 | # | Item | Why | Tiling | Size |
 |---|---|---|---|---|
 | 1.1 | *Done (library: `IntensityIntegrated` beside the mean, for channels, planes and cell compartments; bindings in plan 4 of the scoring chain).* **Optical-density measurements** per compartment on deconvolved planes: mean, integrated OD. | Positivity thresholds and H-score are defined on OD, not pixel values. | Per object. | S |
-| 1.2 | **Local-maxima operation and LoG / DoG blob response** for nucleus seeding. | Dense, touching nuclei are where threshold-plus-distance seeding fails. | Halo of the largest scale; non-maximum suppression is local. | M |
+| 1.2 | *Done (library: `pixel.blob_response`, `segment.local_maxima`; example in the bindings' blob-seeding plan).* **Local-maxima operation and LoG / DoG blob response** for nucleus seeding. | Dense, touching nuclei are where threshold-plus-distance seeding fails. | Halo of the largest scale; non-maximum suppression is local. | M |
 | 1.3 | **H-maxima marker control** for the watershed. | Stable declumping; CellProfiler's declump by intensity. | Reconstruction bounded by object size, so per-object halo. | S–M |
 | 1.4 | **Propagation mode for secondary objects**: watershed on a cytoplasm plane with nuclei as markers. | CellProfiler's default cell segmentation; expand-cells is pure distance today. | Existing watershed with markers, limited by a distance cap. | M |
 | 1.5 | **Membrane compartment** as a ring at the cell boundary, with membrane completeness (fraction of boundary above threshold). | HER2 and PD-L1 membrane scoring. | Extension of expand-cells. | M |

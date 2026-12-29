@@ -2194,6 +2194,7 @@ classDiagram
         +makeSobel(int32_t dx, int32_t dy, int32_t kernel) OperationPtr
         +makeScharr(int32_t dx, int32_t dy) OperationPtr
         +makeLaplacian(int32_t kernel) OperationPtr
+        +makeBlobResponse(double sigmaMinPx, double sigmaMaxPx, int32_t scales, BlobPolarity) OperationPtr
         +makeCanny(double low, double high, int32_t aperture) OperationPtr
         +makeBilateralFilter(int32_t d, double sc, double ss) OperationPtr
         +makeDistanceWeight(int32_t maximumDistancePx) OperationPtr
@@ -2201,6 +2202,12 @@ classDiagram
         +makeDilate(StructuringElement, int32_t n) OperationPtr
         +makeOpen(StructuringElement, int32_t n) OperationPtr
         +makeClose(StructuringElement, int32_t n) OperationPtr
+    }
+
+    class BlobPolarity {
+        <<enumeration>>
+        Bright
+        Dark
     }
 
     class BorderMode {
@@ -2314,6 +2321,7 @@ classDiagram
     class segmentFactories {
         <<free functions>>
         +makeConnectedComponents(ConnectedComponentsParameters) OperationPtr
+        +makeLocalMaxima(LocalMaximaParameters) OperationPtr
         +makeContourExtraction(ContourParameters) OperationPtr
         +makeWatershed(WatershedParameters) OperationPtr
         +makeTissueDetect(TissueDetectParameters) OperationPtr
@@ -2335,6 +2343,14 @@ classDiagram
         +extractHoles(bool) ConnectedComponentsParameters
         +measurements(MeasurementSelection) ConnectedComponentsParameters
         +targetLayer(cstr) ConnectedComponentsParameters
+    }
+
+    class LocalMaximaParameters {
+        <<ThreadCompatible>>
+        +minimumDistancePx(int32_t) LocalMaximaParameters
+        +minimumValue(double) LocalMaximaParameters
+        +measurements(MeasurementSelection) LocalMaximaParameters
+        +targetLayer(cstr) LocalMaximaParameters
     }
 
     class ContourParameters {
@@ -2498,8 +2514,10 @@ classDiagram
     segmentFactories ..> Operation
     colourFactories ..> StainVectors
     filterFactories ..> StructuringElement
+    filterFactories ..> BlobPolarity
     StructuringElement ..> StructuringShape
     segmentFactories ..> ConnectedComponentsParameters
+    segmentFactories ..> LocalMaximaParameters
     segmentFactories ..> ContourParameters
     ContourParameters ..> ValueMode
     fromAuxiliaryFactory ..> Operation
@@ -2520,6 +2538,7 @@ classDiagram
     WatershedParameters ..> WatershedMarkers
     WatershedParameters ..> WatershedUnreached
     ConnectedComponentsParameters ..> MeasurementSelection : measured per object
+    LocalMaximaParameters ..> MeasurementSelection : measured per object
     WatershedParameters ..> MeasurementSelection : measured per object
     MeasurementSelection ..> MeasurementKind
     TissueDetectParameters ..> TissueMode
@@ -2534,19 +2553,19 @@ library, but for the built-in rules of `workspace` reading their parameters
 through its internal `detail::BagReader` (06 §6.11).
 
 **What exists so far.** `registry`, `colourFactories` with `ColourSpace` and
-`StainVectors`, `filterFactories` with `BorderMode`, `StructuringShape` and
+`StainVectors`, `filterFactories` with `BlobPolarity`, `BorderMode`, `StructuringShape` and
 `StructuringElement`, `thresholdFactories` with `ThresholdDirection` and
 `AdaptiveMethod`, `convertFactories` with `RoundingMode` and
 `OverflowMode`, and `fromAuxiliaryFactory` are built, in `registry.hpp`, `pixel/colour.hpp`,
 `pixel/filter.hpp`, `pixel/threshold.hpp`, `pixel/convert.hpp` and
-`pixel/from_auxiliary.hpp`; `registerPixelOperations()` registers the twenty-six
+`pixel/from_auxiliary.hpp`; `registerPixelOperations()` registers the twenty-seven
 `pixel.*` operations, `pixel.math` and `pixel.rescale` among them, which have no
 typed factory and are created by name. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
 `segmentFactories` with `Connectivity`, `ValueMode`, `WatershedMarkers`, `WatershedUnreached`,
-`PartitionSource`, `OversizeObjects`, `RefineAction` and the seven parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
+`PartitionSource`, `OversizeObjects`, `RefineAction` and the eight parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
-`registerSegmentationOperations()` registers the seven `segment.*` operations,
-and the catalog closes at thirty-four (`06-algorithm.md` 6.10). The segmenters that
+`registerSegmentationOperations()` registers the eight `segment.*` operations,
+and the catalog closes at thirty-six (`06-algorithm.md` 6.10). The segmenters that
 see intensity take a `MeasurementSelection` and measure their own objects as each
 is finished. `measureFactories` with `MeasureIntensityParameters`, in
 `measure/measure_intensity.hpp`, makes the one operation that measures the objects

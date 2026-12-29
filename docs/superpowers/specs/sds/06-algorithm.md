@@ -3333,7 +3333,7 @@ open item; until it is done UR-SEG-1 is covered only analytically.
 
 ## 6.10 Scope of v1 — the catalog, closed
 
-**The v1 catalog is thirty-four operations.** This resolves open question 7 in
+**The v1 catalog is thirty-six operations.** This resolves open question 7 in
 `requirements.md`, which the requirements call the choice that decides the size
 of v1 more than any other. It was closed at twenty-two; the twenty-second,
 `measure.object_measurements`, left it when the segmentation operations took
@@ -3341,9 +3341,9 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 `pixel.distance_transform` (UR-PIX-7), for the watershed's input, and
 `pixel.fill_holes` (UR-PIX-8), for cleaning masks, which makes it twenty-three.
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
-stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty. Requirements 0.26 added UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 and with them `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, which makes it thirty-four.
+stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty. Requirements 0.26 added UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 and with them `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, which makes it thirty-four. Requirements 0.31 added UR-PIX-13 and UR-SEG-15 and with them `pixel.blob_response` and `segment.local_maxima`, which makes it thirty-six.
 
-The object rules (6.11) are not among the thirty-four operations: the catalog keeps
+The object rules (6.11) are not among the thirty-six operations: the catalog keeps
 them apart, counts them with `ruleCount` and creates them with `createRule`.
 
 | Name | Section | Arity | Halo |

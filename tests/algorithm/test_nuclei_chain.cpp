@@ -1,10 +1,12 @@
-// Requirements: UR-SEG-8, UR-SEG-3, UR-PIX-7, UR-PIX-8, UR-PIX-9
+// Requirements: UR-SEG-8, UR-SEG-3, UR-SEG-15, UR-PIX-7, UR-PIX-8, UR-PIX-9, UR-PIX-13
+#include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/pixel/filter.hpp>
 #include <slideio/processor/algorithm/pixel/threshold.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
 #include <algorithm/support/harness.hpp>
@@ -19,7 +21,9 @@
 #include <cstdint>
 #include <cstdlib>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace slideio::processor;
@@ -360,5 +364,244 @@ TEST(NucleiChain, DropEqualsFail) {
         const ts::CountedRun dropRun = ts::runEagerCounted(scene, drop, tile, 4);
         expectSameObjects(failRun.objects, dropRun.objects, std::to_string(tile) + "-pixel tiles");
         EXPECT_EQ(dropRun.droppedPixels, 0) << tile << "-pixel tiles";
+    }
+}
+
+namespace {
+
+// The seeding fixture: a disc of radius 14 at (50, 60) holding two intensity
+// centres 12 apart, Gaussian domes of width 3 on a plateau, and a plain disc of
+// radius 10 at (120, 60). Both discs are convex, so each has one distance maximum.
+constexpr int64_t kSeedWidth = 160;
+constexpr int64_t kSeedHeight = 120;
+constexpr Centre kDomedDisc{50, 60};
+constexpr Centre kPlainDisc{120, 60};
+constexpr Centre kLeftDome{44, 60};
+constexpr Centre kRightDome{56, 60};
+
+int64_t squaredDistance(const Centre& c, int64_t x, int64_t y) {
+    return (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y);
+}
+
+bool inDomedDisc(int64_t x, int64_t y) { return squaredDistance(kDomedDisc, x, y) <= 14 * 14; }
+
+bool inPlainDisc(int64_t x, int64_t y) { return squaredDistance(kPlainDisc, x, y) <= 10 * 10; }
+
+double dome(const Centre& c, int64_t x, int64_t y) {
+    return 200.0 * std::exp(-static_cast<double>(squaredDistance(c, x, y)) / 18.0);
+}
+
+double seedingPixel(int64_t x, int64_t y) {
+    const double plateau = inDomedDisc(x, y) || inPlainDisc(x, y) ? 60.0 : 0.0;
+    return plateau + dome(kLeftDome, x, y) + dome(kRightDome, x, y);
+}
+
+int64_t pixelsIn(bool (*region)(int64_t, int64_t)) {
+    int64_t count = 0;
+    for (int64_t y = 0; y < kSeedHeight; ++y) {
+        for (int64_t x = 0; x < kSeedWidth; ++x) {
+            count += region(x, y) ? 1 : 0;
+        }
+    }
+    return count;
+}
+
+std::shared_ptr<slideio::Scene> seedingScene() {
+    return ts::makeSyntheticScene({{kSeedWidth, kSeedHeight, 0, 0}}, {slideio::DataType::DT_Float32},
+                                  [](int, int64_t x, int64_t y) { return seedingPixel(x, y); });
+}
+
+// The seed stage: the blob response, then its maxima above 40.
+PipelineSpec blobSeedChain() {
+    PipelineSpec spec;
+    spec.then(makeBlobResponse(2.0, 4.0, 3, BlobPolarity::Bright))
+        .then(makeLocalMaxima(LocalMaximaParameters().minimumDistancePx(5).minimumValue(40.0).measurements(
+            MeasurementSelection()
+                .add(MeasurementKind::Area)
+                .add(MeasurementKind::Centroid)
+                .add(MeasurementKind::PlaneMean))));
+    return spec;
+}
+
+// Today's single stage: the mask's distance transform, flooded from its own maxima.
+PipelineSpec distanceSeededChain() {
+    PipelineSpec spec;
+    spec.then(makeFixedThreshold(50.0, ThresholdDirection::Above))
+        .then(makeDistanceTransform(16))
+        .then(makeWatershed(WatershedParameters().minimumMarkerDistancePx(5).maximumMarkerSpacingPx(32)));
+    return spec;
+}
+
+// The mask stage: the stained areas as objects.
+PipelineSpec maskChain() {
+    PipelineSpec spec;
+    spec.then(makeFixedThreshold(50.0, ThresholdDirection::Above))
+        .then(makeConnectedComponents(ConnectedComponentsParameters()));
+    return spec;
+}
+
+// The nuclei stage: the plane within the mask, 0 outside it, flooded from the seeds.
+PipelineSpec blobSeededChain(WatershedUnreached unreached) {
+    PipelineSpec spec;
+    spec.operation("pixel.math", OperationParameters()
+                                     .setString("operation", "Multiply")
+                                     .setString("operand", "Auxiliary")
+                                     .setString("auxiliaryName", "mask")
+                                     .setInt("auxiliaryPlane", 0)
+                                     .setString("outputType", "Float32"))
+        .then(makeWatershed(WatershedParameters()
+                                .markers(WatershedMarkers::AuxiliaryRaster)
+                                .auxiliaryName("seeds")
+                                .maximumMarkerSpacingPx(32)
+                                .unreachedForeground(unreached)));
+    return spec;
+}
+
+// The mask stage's objects as a Membership raster holds them: 1 inside any
+// object, 0 elsewhere. Read from the label plane of the run that emitted them.
+ts::AnchorSource membershipOf(const ts::EagerRun& mask) {
+    return ts::AnchorSource(
+        [labels = mask.raster](int64_t x, int64_t y) -> int64_t {
+            return x >= 0 && y >= 0 && x < labels.width && y < labels.height && labels.at(0, x, y) != 0.0 ? 1 : 0;
+        },
+        DataType::Byte);
+}
+
+// The seeds as an ObjectAnchor raster holds them: a value of its own at each
+// seed's pixel, -1 elsewhere.
+ts::AnchorSource anchorsOf(const std::vector<ObjectRecord>& seeds) {
+    std::vector<Point64> pixels;
+    for (const ObjectRecord& seed : seeds) {
+        pixels.push_back(seed.geometry().anchor());
+    }
+    return ts::AnchorSource([pixels](int64_t x, int64_t y) -> int64_t {
+        for (size_t i = 0; i < pixels.size(); ++i) {
+            if (pixels[i] == Point64{x, y}) {
+                return static_cast<int64_t>(i);
+            }
+        }
+        return -1;
+    });
+}
+
+} // namespace
+
+TEST(NucleiChain, BlobSeedsSeparateWhatDistanceSeedingMerges) {
+    const auto scene = seedingScene();
+    // The threshold gives the two discs exactly: the domes' tails stay below it outside.
+    for (int64_t y = 0; y < kSeedHeight; ++y) {
+        for (int64_t x = 0; x < kSeedWidth; ++x) {
+            ASSERT_EQ(seedingPixel(x, y) > 50.0, inDomedDisc(x, y) || inPlainDisc(x, y)) << x << ", " << y;
+        }
+    }
+    const auto domedPixels = static_cast<double>(pixelsIn(inDomedDisc));
+    const auto plainPixels = static_cast<double>(pixelsIn(inPlainDisc));
+
+    // Distance seeding: one object per disc, the two intensity centres merged.
+    std::vector<ObjectRecord> merged = ts::runEagerObjects(scene, distanceSeededChain(), 128, 4);
+    ASSERT_EQ(merged.size(), 2u);
+    std::sort(merged.begin(), merged.end(), [](const ObjectRecord& a, const ObjectRecord& b) {
+        return a.boundingBox().x < b.boundingBox().x;
+    });
+    EXPECT_EQ(measurement(merged[0], "area"), domedPixels);
+    EXPECT_EQ(measurement(merged[1], "area"), plainPixels);
+
+    // Blob seeding: one seed per intensity centre, none in the plain disc.
+    std::vector<ObjectRecord> seeds = ts::runEagerObjects(scene, blobSeedChain(), 128, 4);
+    ASSERT_EQ(seeds.size(), 2u);
+    for (const int32_t tile : {60, 37}) {
+        expectSameObjects(seeds, ts::runEagerObjects(scene, blobSeedChain(), tile, 4),
+                          "seeds, " + std::to_string(tile) + "-pixel tiles");
+    }
+    std::sort(seeds.begin(), seeds.end(), [](const ObjectRecord& a, const ObjectRecord& b) {
+        return a.geometry().anchor().x < b.geometry().anchor().x;
+    });
+    const Centre domes[] = {kLeftDome, kRightDome};
+    for (size_t i = 0; i < seeds.size(); ++i) {
+        const Point64 anchor = seeds[i].geometry().anchor();
+        EXPECT_LE(std::abs(anchor.x - domes[i].x), 1) << "seed " << i << " at " << anchor.x << ", " << anchor.y;
+        EXPECT_LE(std::abs(anchor.y - domes[i].y), 1) << "seed " << i << " at " << anchor.x << ", " << anchor.y;
+        EXPECT_EQ(measurement(seeds[i], "area"), 1.0);
+        EXPECT_GT(measurement(seeds[i], "plane.0.mean"), 40.0);
+        // The middle of the scales 2, 2.83 and 4, the nearest to the domes' width of 3.
+        EXPECT_NEAR(measurement(seeds[i], "plane.1.mean"), 2.0 * std::sqrt(2.0), 0.01);
+    }
+
+    // The plane within the mask, flooded from the seeds: the domed disc falls
+    // into two objects, 321 and 292 pixels, that meet in the valley between the
+    // domes. The valley's column, x = 50, goes to the left one.
+    const ts::EagerRun mask = ts::runEagerAll(scene, maskChain(), 128, 4);
+    ASSERT_EQ(mask.objects.size(), 2u);
+    ts::AnchorSource membership = membershipOf(mask);
+    ts::AnchorSource anchors = anchorsOf(seeds);
+    const std::vector<std::pair<std::string, TileRasterSource*>> rasters{{"mask", &membership}, {"seeds", &anchors}};
+    const PipelineSpec blobSeeded = blobSeededChain(WatershedUnreached::Drop);
+    const std::vector<ObjectRecord> reference = ts::runWithRasters(scene, blobSeeded, 128, rasters);
+    ASSERT_EQ(reference.size(), 2u);
+    for (const int32_t tile : {60, 37}) {
+        expectSameObjects(reference, ts::runWithRasters(scene, blobSeeded, tile, rasters),
+                          std::to_string(tile) + "-pixel tiles");
+    }
+    std::vector<ObjectRecord> split = reference;
+    std::sort(split.begin(), split.end(), [](const ObjectRecord& a, const ObjectRecord& b) {
+        return a.boundingBox().x < b.boundingBox().x;
+    });
+    const Rect64 left = split[0].boundingBox();
+    const Rect64 right = split[1].boundingBox();
+    const Rect64 disc = merged[0].boundingBox();
+    EXPECT_EQ(measurement(split[0], "area") + measurement(split[1], "area"), domedPixels);
+    for (const ObjectRecord& object : split) {
+        EXPECT_GE(measurement(object, "area"), 250.0);
+        EXPECT_LE(measurement(object, "area"), 370.0);
+    }
+    EXPECT_EQ(left.x, disc.x);
+    EXPECT_EQ(right.x + right.width, disc.x + disc.width);
+    // The left object ends and the right one begins at the dividing column.
+    for (const int64_t column : {left.x + left.width, right.x}) {
+        EXPECT_GE(column, 48);
+        EXPECT_LE(column, 52);
+    }
+}
+
+TEST(NucleiChain, UnseededAreaDroppedAndCounted) {
+    const auto scene = seedingScene();
+    const std::vector<ObjectRecord> seeds = ts::runEagerObjects(scene, blobSeedChain(), 128, 4);
+    ASSERT_EQ(seeds.size(), 2u);
+    const ts::EagerRun mask = ts::runEagerAll(scene, maskChain(), 128, 4);
+    ts::AnchorSource membership = membershipOf(mask);
+    ts::AnchorSource anchors = anchorsOf(seeds);
+    const std::vector<std::pair<std::string, TileRasterSource*>> rasters{{"mask", &membership}, {"seeds", &anchors}};
+
+    // Drop: the plain disc has no seed, so it is left out and its pixels counted.
+    const int64_t plainPixels = pixelsIn(inPlainDisc);
+    for (const int32_t tile : {128, 60, 37}) {
+        int64_t dropped = -1;
+        const std::vector<ObjectRecord> objects = ts::runWithRasters(
+            scene, blobSeededChain(WatershedUnreached::Drop), tile, rasters, 4, nullptr, nullptr, nullptr, &dropped);
+        EXPECT_EQ(objects.size(), 2u) << tile << "-pixel tiles";
+        for (const ObjectRecord& object : objects) {
+            const Point64 anchor = object.geometry().anchor();
+            EXPECT_TRUE(inDomedDisc(anchor.x, anchor.y)) << anchor.x << ", " << anchor.y;
+        }
+        EXPECT_EQ(dropped, plainPixels) << tile << "-pixel tiles";
+    }
+
+    // Fail: the run stops at a pixel of that disc.
+    try {
+        ts::runWithRasters(scene, blobSeededChain(WatershedUnreached::Fail), 128, rasters);
+        ADD_FAILURE() << "nothing thrown";
+    } catch (const ProcessorError& e) {
+        const std::string message = e.cause() != nullptr && e.cause()[0] != '\0' ? e.cause() : e.what();
+        EXPECT_NE(message.find("segment.watershed"), std::string::npos) << message;
+        const std::string marker = "at level pixel (";
+        const size_t at = message.find(marker);
+        ASSERT_NE(at, std::string::npos) << message;
+        // "<x>, <y>)" follows.
+        char* end = nullptr;
+        const int64_t x = std::strtoll(message.c_str() + at + marker.size(), &end, 10);
+        ASSERT_EQ(std::string(end, 2), ", ") << message;
+        const int64_t y = std::strtoll(end + 2, &end, 10);
+        ASSERT_EQ(*end, ')') << message;
+        EXPECT_TRUE(inPlainDisc(x, y)) << message;
     }
 }

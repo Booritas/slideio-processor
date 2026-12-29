@@ -149,6 +149,12 @@ git commit -m "feat(algorithm): segment.local_maxima, one-pixel objects at the s
 
 ### Task 4: Seeds drive the watershed; the catalog and documentation close
 
+> **Amended 2026-12-29 during execution.** The nuclei stage floods the masked
+> intensity (design §4.3 as amended), not the distance transform: over the
+> distance transform two seeds in one convex clump split it 604 to 9. The chain
+> test binds two rasters, `mask` (`Membership`) and `seeds` (`ObjectAnchor`),
+> and the nuclei chain is `pixel.math` Multiply by `mask` then the watershed.
+
 **Files:**
 - Modify: `tests/algorithm/test_nuclei_chain.cpp` (two new tests), `docs/superpowers/specs/sds/06-algorithm.md` (§6.10: "thirty-six", the sentence that grows the count: "Requirements 0.31 added UR-PIX-13 and UR-SEG-15 and with them `pixel.blob_response` and `segment.local_maxima`, which makes it thirty-six."), `docs/superpowers/specs/sds/08-class-diagrams.md` (both operations in the catalog diagram where `pixel.laplacian` and `segment.connected_components` appear), `docs/traceability.md` (the two chain tests on the UR-SEG-15 row; "thirty-six" in the algorithm paragraph), `docs/roadmap-mcp.md` (row 1.2: `*Done (library: \`pixel.blob_response\`, \`segment.local_maxima\`; example in the bindings' blob-seeding plan).*` prefix, as row 1.1 is written), `docs/superpowers/specs/2026-12-29-blob-seeding-design.md` (a one-line "as built" note under §7 if any fixture value changed).
 - Create: `docs/algorithms/nucleus-seeding.md` in the style of `docs/algorithms/cell-expansion.md` (header table: operation names, implementations, public API, requirements UR-PIX-13 and UR-SEG-15; sections: the response and the σ = R/√2 rule, the detector's rule, how the seeds reach the watershed, why both are tile-invariant, the example's sizing rules from the design §5).

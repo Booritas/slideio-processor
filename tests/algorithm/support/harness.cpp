@@ -553,6 +553,8 @@ void AnchorSource::fillTile(BlockView& out) {
             const int64_t v = value_(originX + x, originY + y);
             if (type_ == DataType::Int64) {
                 std::memcpy(row + x * size, &v, sizeof v);
+            } else if (type_ == DataType::Byte) {
+                row[x] = static_cast<uint8_t>(v);
             } else {
                 const auto narrow = static_cast<uint16_t>(v);
                 std::memcpy(row + x * size, &narrow, sizeof narrow);
@@ -589,8 +591,9 @@ std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& 
                                          int32_t tileSize,
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
                                          int32_t workers, std::vector<int64_t>* provenance,
-                                         std::vector<int64_t>* joinKeys, RefinementCounts* counts) {
-    return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, nullptr, nullptr, &rasters, provenance,
+                                         std::vector<int64_t>* joinKeys, RefinementCounts* counts,
+                                         int64_t* droppedPixels) {
+    return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, droppedPixels, nullptr, &rasters, provenance,
                       joinKeys, counts);
 }
 

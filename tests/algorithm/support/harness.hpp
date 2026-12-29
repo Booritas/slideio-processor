@@ -124,7 +124,7 @@ struct CountedRun {
 CountedRun runEagerCounted(std::shared_ptr<slideio::Scene> scene, const PipelineSpec& spec, int32_t tileSize,
                            int32_t workers, TileRasterSource* anchors = nullptr);
 
-/// An Int64 (or, to test its refusal, UInt16) raster: value(x, y) at each pixel
+/// An Int64 (or Byte, for a mask, or UInt16, to test its refusal) raster: value(x, y) at each pixel
 /// of the level being filled, in that level's pixels (the block's level-0 rect
 /// over its pixel size, the grid the layer raster source reads on; at level 0
 /// the rect itself), asked for pixels beyond the level too. @p value must be
@@ -181,13 +181,14 @@ struct RefinementCounts {
 /// object; parallel to the result. When @p joinKeys is not null it receives
 /// each returned object's join key as the sink was handed it, 0 for an object
 /// that left whole rather than merged from seam fragments; parallel too. When
-/// @p counts is not null it receives the run's refinement counts.
+/// @p counts is not null it receives the run's refinement counts, and when
+/// @p droppedPixels is not null Pipeline::droppedPixelCount().
 std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                          int32_t tileSize,
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
                                          int32_t workers = 4, std::vector<int64_t>* provenance = nullptr,
                                          std::vector<int64_t>* joinKeys = nullptr,
-                                         RefinementCounts* counts = nullptr);
+                                         RefinementCounts* counts = nullptr, int64_t* droppedPixels = nullptr);
 
 /// The first difference between @p objects and @p reference, compared object
 /// by object: ids, layers, rings point for point and every measurement
