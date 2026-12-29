@@ -769,6 +769,12 @@ visible. An undeclared `classes` and a
 bad selection are `aggregate()`'s refusals, passed through. So are
 `CancelledError` for a cancelled token and `IoError` for a closed store.
 
+**The classifier is not checked here.** A store does not know what a stage's rule
+asserts, so a `bins` or `classMeasurement` that does not fit the classifier gives
+wrong or empty scores without an error. `Workspace::scoreSummary` (SDS 04 §4.1)
+knows the stage's declaration: it refuses a mismatch with an
+`object.threshold_classes` stage, then calls this function.
+
 **Time.** The budget is one million cells summarised in under 20 s, in a Release
 build. Measured once, on 2026-12-28, on a development machine under Windows: a
 layer of one million cells took 1.90 s. The test that checks the budget is

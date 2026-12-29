@@ -1,13 +1,15 @@
-// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-SEG-6, UR-STG-8
+// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-SEG-6, UR-STG-8, UR-CLS-2
 #include "core/detail/diagnostics.hpp"
 #include <slideio/processor/workspace/workspace.hpp>
 
 #include <pipeline/detail/pixel_size.hpp>
+#include <workspace/detail/classifier_check.hpp>
 #include <workspace/detail/create_fault.hpp>
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/log.hpp>
 #include <slideio/processor/core/provenance.hpp>
+#include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/storage/stage_state_reader.hpp>
 #include <slideio/processor/storage/stage_state_writer.hpp>
 
@@ -32,6 +34,18 @@ namespace slideio::processor {
 namespace fs = std::filesystem;
 
 namespace {
+
+// The definition of a stage scoreSummary() is given. The registry answers from memory, so a
+// closed workspace is left for the store to refuse.
+const StageDefinition& classifierOf(const StageRegistry& stages, StageId classes) {
+    constexpr const char* kUndeclared = "Workspace::scoreSummary: classes is not a declared stage";
+    if (!classes.isValid()) throw InvalidArgumentError(kUndeclared);
+    try {
+        return stages.definition(classes);
+    } catch (const InvalidArgumentError&) {  // thrown for an unknown stage only
+        throw InvalidArgumentError(kUndeclared);
+    }
+}
 
 constexpr const char* kStoreName = "workspace.store";
 constexpr const char* kScratchName = "scratch";
@@ -681,6 +695,25 @@ AggregateResult Workspace::aggregate(const AggregateQuery& query, const Cancella
     }
     // Qualified: the member hides the free function. A closed store refuses with IoError.
     return slideio::processor::aggregate(*impl_->store, sized, token);
+}
+
+ScoreSummary Workspace::scoreSummary(const ObjectQuery& cells, StageId classes, int32_t bins, int32_t positiveFrom,
+                                     const char* classMeasurement, const CancellationToken& token) {
+    const StageDefinition& classifier = classifierOf(impl_->registry, classes);
+    // Values that fit no classifier are left for the free function to refuse.
+    const bool comparable = (bins == 2 || bins == 4) && classMeasurement != nullptr && *classMeasurement != '\0';
+    if (comparable && classifier.hasObjectRule()) {
+        const detail::ClassifierMismatch mismatch =
+            detail::classifierMismatch(classifier.objectRuleName(), classifier.objectRuleParameters(),
+                                       classifier.name(), classMeasurement, bins);
+        if (mismatch.parameter != nullptr) {
+            throw InvalidArgumentError(
+                ("Workspace::scoreSummary: " + std::string(mismatch.parameter) + " " + mismatch.problem).c_str());
+        }
+    }
+    // Qualified: the member hides the free function. A closed store refuses with IoError.
+    return slideio::processor::scoreSummary(*impl_->store, cells, classes, bins, positiveFrom, classMeasurement,
+                                            token);
 }
 
 void Workspace::clearPixelSize() {

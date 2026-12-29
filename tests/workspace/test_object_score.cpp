@@ -274,6 +274,18 @@ void expectRefused(Fixture& f, StageId id, const std::string& text) {
     }
 }
 
+// Calls Workspace::scoreSummary over the cells, expecting an InvalidArgumentError with that text.
+void expectSummaryRefused(Fixture& f, StageId classes, int32_t bins, const char* classMeasurement,
+                          const std::string& text) {
+    SCOPED_TRACE(text);
+    try {
+        f.workspace->scoreSummary(ObjectQuery().layer(f.cells), classes, bins, 1, classMeasurement);
+        ADD_FAILURE() << "no InvalidArgumentError";
+    } catch (const InvalidArgumentError& e) {
+        EXPECT_EQ(std::string(e.what()), text);
+    }
+}
+
 // A context over cells in memory that cancels its own token when the rule views the cell
 // numbered `cancelAt`, so that the cancellation arrives inside a region.
 class CancellingContext : public RuleContext {
@@ -554,6 +566,78 @@ TEST(ObjectScore, TheSummaryEqualsTheWholeLayerRegion) {
                            static_cast<double>(summary.positive()), summary.positivity(), summary.hScore(),
                            summary.allred()),
                   "the summary");
+}
+
+TEST(ObjectScore, WorkspaceScoreSummaryMatchesTheFreeFunction) {
+    Fixture f;
+    const StageId classes = f.classify();
+    const ObjectQuery cells = ObjectQuery().layer(f.cells);
+    const ScoreSummary expected = scoreSummary(*f.workspace->store(), cells, classes, 4, 2);
+    const ScoreSummary summary = f.workspace->scoreSummary(cells, classes, 4, 2);
+    EXPECT_EQ(summary.bins(), 4);
+    EXPECT_EQ(summary.positiveFrom(), 2);
+    EXPECT_EQ(summary.cells(), 21);
+    for (int32_t b = 0; b < 4; ++b) EXPECT_EQ(summary.binCount(b), expected.binCount(b)) << b;
+    EXPECT_EQ(summary.unclassified(), expected.unclassified());
+    EXPECT_EQ(summary.positive(), expected.positive());
+    EXPECT_DOUBLE_EQ(summary.positivity(), expected.positivity());
+    EXPECT_DOUBLE_EQ(summary.hScore(), expected.hScore());
+    EXPECT_DOUBLE_EQ(summary.allred(), expected.allred());
+    EXPECT_STREQ(summary.classifier(), "classify");
+    EXPECT_STREQ(summary.classMeasurement(), "class");
+
+    CancellationSource source;
+    source.cancel();
+    EXPECT_THROW(f.workspace->scoreSummary(cells, classes, 4, 2, "class", source.token()), CancelledError);
+}
+
+TEST(ObjectScore, WorkspaceScoreSummaryRefusesAMismatchedClassifier) {
+    Fixture f;
+    const StageId classes = f.classify();
+    expectSummaryRefused(f, classes, 2, "class",
+                         "Workspace::scoreSummary: bins is 2 but stage \"classify\" produces 4 bins");
+    expectSummaryRefused(f, classes, 4, "grade",
+                         "Workspace::scoreSummary: classMeasurement is \"grade\" but stage \"classify\" asserts "
+                         "\"class\"");
+}
+
+TEST(ObjectScore, OtherClassifiersAreNotChecked) {
+    // A stage without an object rule: it asserted no class, so no cell has one.
+    Fixture f;
+    StageId import;
+    ASSERT_TRUE(f.workspace->stages().find("import-cells", import));
+    const ObjectQuery cells = ObjectQuery().layer(f.cells);
+    for (const char* measurement : {"class", "grade"}) {
+        const ScoreSummary summary = f.workspace->scoreSummary(cells, import, 2, 1, measurement);
+        EXPECT_EQ(summary.cells(), 0) << measurement;
+        EXPECT_EQ(summary.unclassified(), 23) << measurement;
+        EXPECT_FALSE(summary.scored()) << measurement;
+    }
+
+    // Another rule: what it asserts is not known.
+    StageDefinition odd("odd");
+    odd.selectsObjects(ObjectQuery().layer(f.cells)).objectRule(kCopyClass, OperationParameters());
+    const StageId other = f.declare(odd);
+    StageRunner(*f.workspace, other).run();
+    for (const int32_t bins : {2, 4}) {
+        EXPECT_EQ(f.workspace->scoreSummary(cells, other, bins, 1).unclassified(), 23) << bins;
+    }
+}
+
+TEST(ObjectScore, WorkspaceScoreSummaryRefusals) {
+    Fixture f;
+    const StageId classes = f.classify();
+    for (const StageId unknown : {StageId(), StageId(999)}) {
+        expectSummaryRefused(f, unknown, 4, "class", "Workspace::scoreSummary: classes is not a declared stage");
+    }
+    // Values no classifier could fit are the free function's to refuse, before the classifier is compared.
+    expectSummaryRefused(f, classes, 3, "class", "scoreSummary: bins must be 2 or 4");
+    for (const char* none : {static_cast<const char*>(nullptr), ""}) {
+        expectSummaryRefused(f, classes, 4, none, "scoreSummary: classMeasurement must not be empty");
+    }
+
+    f.workspace->close();
+    EXPECT_THROW(f.workspace->scoreSummary(ObjectQuery().layer(f.cells), classes, 4, 1), IoError);
 }
 
 TEST(ObjectScore, DescribedInTheCatalog) {

@@ -508,6 +508,10 @@ Also as planned (plan 3):
    measurement, as `classifier()` and `classMeasurement()`. `toJson` writes them
    after `allred`, each only when it is not empty, so a saved total says what it was
    computed from.
+8. **`Workspace::scoreSummary` checks the classifier, as built.** It refuses a `bins`
+   or `classMeasurement` that does not fit an `object.threshold_classes` stage, with
+   the check `object.score` uses, then calls the free function. The free function
+   takes a `Store&`, which does not know a stage's rule, and stays unchecked.
 
 ### 6.5 Bindings
 

@@ -1,6 +1,8 @@
 // Requirements: UR-CLS-2, UR-STG-14, UR-ALG-9
 #include <workspace/rules/builtin_rules.hpp>
 
+#include <workspace/detail/classifier_check.hpp>
+
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
@@ -14,7 +16,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -119,16 +120,9 @@ private:
         const char* rule = nullptr;
         OperationParameters parameters;
         if (!context.stageRule(classes, rule, parameters)) return;
-        if (std::strcmp(rule, "object.threshold_classes") != 0) return;
-        if (values_.classMeasurement != "class") {
-            refuse("classMeasurement", "is \"" + values_.classMeasurement + "\" but stage \"" + values_.classes +
-                                           "\" asserts \"class\"");
-        }
-        const int64_t produced = int64_t{parameters.getDoubleArray("cutoffs", nullptr, 0)} + 1;
-        if (values_.bins != produced) {
-            refuse("bins", "is " + std::to_string(values_.bins) + " but stage \"" + values_.classes +
-                               "\" produces " + std::to_string(produced) + " bins");
-        }
+        const ClassifierMismatch mismatch = classifierMismatch(rule, parameters, values_.classes.c_str(),
+                                                               values_.classMeasurement.c_str(), values_.bins);
+        if (mismatch.parameter != nullptr) refuse(mismatch.parameter, mismatch.problem);
     }
 
     // The scores of the cells whose anchor the region holds. Nothing of the stage's selection,

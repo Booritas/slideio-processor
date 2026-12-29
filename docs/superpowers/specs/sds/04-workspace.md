@@ -74,6 +74,10 @@ public:
     void        clearPixelSize();                      // back to the slide's value
     AggregateResult aggregate(const AggregateQuery&,   // with that pixel size (below)
                               const CancellationToken& token = CancellationToken());
+    ScoreSummary scoreSummary(const ObjectQuery& cells, StageId classes, int32_t bins,
+                              int32_t positiveFrom,    // checks the classifier (below)
+                              const char* classMeasurement = "class",
+                              const CancellationToken& token = CancellationToken());
 
     StorePtr          store() noexcept;
     std::shared_ptr<slideio::Scene> scene() noexcept;  // SlideIO's ScenePtr is a macro
@@ -94,7 +98,7 @@ public:
 ```
 
 **Thread-safety:** ThreadSafe for accessors; single-writer for execution
-(Assumption 6). **Requirements:** UR-STG-1, UR-STG-9, UR-EXE-2, UR-SEG-6, UR-STG-8.
+(Assumption 6). **Requirements:** UR-STG-1, UR-STG-9, UR-EXE-2, UR-SEG-6, UR-STG-8, UR-CLS-2.
 
 A workspace is a directory whose location is a single path, so a complete
 analysis copies or archives as one unit (UR-STG-9). It holds the store, the
@@ -224,6 +228,16 @@ and y.
   above 0, a copy of the query gets it, so densities and areas in square micrometres are
   defined with the override, else with the slide's own value; a query that sets its own keeps
   it. It is ThreadSafe and works on a read-only workspace; a closed one throws `IoError`.
+- *Scores (UR-CLS-2).* `Workspace::scoreSummary(cells, classes, bins, positiveFrom,
+  classMeasurement, token)` runs `scoreSummary` (07 7.7a) on the store, after comparing the
+  arguments with the declaration of the stage `classes`. When that stage runs
+  `object.threshold_classes`, a `classMeasurement` other than `class`, or a `bins` other than
+  its number of cut-offs plus one, is an `InvalidArgumentError`; the rule `object.score` uses
+  the same check. The assertions of any other stage are not known and not checked. An invalid
+  or undeclared `classes` is refused too. A `bins` or `classMeasurement` no classifier could
+  fit is refused by the free function, with its own text. It works on a read-only workspace; a
+  closed one throws `IoError`. It is ThreadSafe, except beside a `declare` that changes the
+  declaration of `classes`.
 - *Changing it.* On a writable `create` or `open` with a value v, compared with the stored
   override (exact `double` equality):
 

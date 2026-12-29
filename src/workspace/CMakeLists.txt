@@ -3,6 +3,7 @@ add_library(slideio-processor-workspace OBJECT
     coarse_to_fine.cpp
     stage_registry.cpp
     staleness_graph.cpp
+    detail/classifier_check.cpp
     detail/rule_context.cpp
     detail/staleness_edges.cpp
     detail/stage_reads.cpp

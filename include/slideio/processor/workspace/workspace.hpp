@@ -1,4 +1,4 @@
-// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-STG-10, UR-STG-12, UR-STG-2, UR-STG-4, UR-EXE-1, UR-SEG-6, UR-STG-8
+// Requirements: UR-STG-1, UR-STG-9, UR-EXE-2, UR-STG-10, UR-STG-12, UR-STG-2, UR-STG-4, UR-EXE-1, UR-SEG-6, UR-STG-8, UR-CLS-2
 #pragma once
 
 /**
@@ -10,6 +10,7 @@
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/memory_budget.hpp>
 #include <slideio/processor/pipeline/export.hpp>
+#include <slideio/processor/reporting/scores.hpp>
 #include <slideio/processor/storage/aggregate_query.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/store.hpp>
@@ -388,6 +389,36 @@ public:
      * UR-RES-22
      */
     AggregateResult aggregate(const AggregateQuery& query,
+                              const CancellationToken& token = CancellationToken());
+    /**
+     * @brief Scores the cells a query selects, as scoreSummary() does on store(), after checking
+     * that the classifier asserts what is to be scored.
+     *
+     * When the stage `classes` runs the rule object.threshold_classes, classMeasurement must be
+     * "class" and bins the number of its cut-offs plus one, as object.score requires. What a
+     * stage without an object rule, or with another one, asserts is not known and not checked.
+     * The check reads the stage's declaration, not its status: a classifier that has not
+     * completed is treated as scoreSummary() treats it.
+     * @param cells The selection of cells.
+     * @param classes The stage whose assertions of classMeasurement are read.
+     * @param bins The number of bins, 2 or 4.
+     * @param positiveFrom The lowest positive bin, at least 1 and below bins.
+     * @param classMeasurement The measurement holding a cell's bin; not empty.
+     * @param token Cancels the call.
+     * @return The summary.
+     * @throws InvalidArgumentError When classes is not a declared stage, when bins or
+     * classMeasurement does not fit the classifier, or when scoreSummary() refuses an argument.
+     * @throws CancelledError When the token is cancelled.
+     * @throws IoError When the workspace is closed or the store cannot be read.
+     * @throws std::bad_alloc When memory is exhausted.
+     * @par Thread-safety
+     * ThreadSafe, except beside a StageRegistry::declare() that changes the declaration of
+     * `classes`.
+     * @par Requirements
+     * UR-CLS-2
+     */
+    ScoreSummary scoreSummary(const ObjectQuery& cells, StageId classes, int32_t bins, int32_t positiveFrom,
+                              const char* classMeasurement = "class",
                               const CancellationToken& token = CancellationToken());
     /**
      * @brief Tells whether pixelSizeMicrons() comes from a stored override.

@@ -8,7 +8,7 @@ Allred score are, and what is withheld when there are too few cells.
 |---|---|
 | Rule name | `object.score` |
 | Implementation | [src/workspace/rules/score.cpp](../../src/workspace/rules/score.cpp) (rule), [src/reporting/scores.cpp](../../src/reporting/scores.cpp) (arithmetic) |
-| Public API | `ScoreSummary`, `scoreSummary()` in [include/slideio/processor/reporting/scores.hpp](../../include/slideio/processor/reporting/scores.hpp); `StageDefinition::objectRule` for the rule |
+| Public API | `ScoreSummary`, `scoreSummary()` in [include/slideio/processor/reporting/scores.hpp](../../include/slideio/processor/reporting/scores.hpp); `Workspace::scoreSummary`; `StageDefinition::objectRule` for the rule |
 | Requirements | UR-CLS-2 |
 
 ## 1. Purpose
@@ -145,6 +145,12 @@ same figures as a region that holds exactly the selected cells, when the rule's
 The value is read under the selection's visibility. While the classifier is still
 running it is invisible under `CompletedOnly`, so every cell is unclassified and
 no error says so. `IncludeInFlight` reads what the classifier has committed.
+
+`Workspace::scoreSummary(cells, classes, bins, positiveFrom)` gives the same
+summary and first checks the classifier, as the rule does (section 7). When
+`classes` runs `object.threshold_classes`, a `bins` other than its number of
+cut-offs plus one, or a `classMeasurement` other than `class`, is refused. The free
+function takes a store and cannot check this.
 
 `ScoreSummary::toJson` writes the figures; the keys are listed in SDS 07 §7.7a.
 The summary also names the classifier stage and the class measurement it read,
