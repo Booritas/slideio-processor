@@ -134,8 +134,9 @@ catalog explains the cost and the weight's unit.
   contract (all shortest paths by a plain O(n²) relaxation, or Bellman-Ford style, on small inputs).
 - Working set, per halo pixel, during growth (controller's call: an indexed binary heap with
   one entry per pixel and decrease-key, so nothing grows during the flood and no reallocation
-  doubles a buffer): plane copy 8, cost 8, heap entry 16 (pixel index and cost, padded), heap
-  position 4, settled 1, plus the seeds 8, blocked 1 and labels 8 as today: 54, freed before
+  doubles a buffer): plane copy 8, heap entry 16 (pixel index and cost; the entry is the pixel's cost, no
+  separate cost array), heap position 4, settled 1, plus the seeds 8, blocked 1 and labels 8
+  as today: 46 (as built), freed before
   tracing but for the labels. Far below the 413 of tracing and emission, so the declared 509 per
   halo pixel stands; the `kBytesPerPixel` comment gains the Propagation line, and the meter test
   (`test_working_set_segment.cpp`) adds a Propagation input with sparse nuclei, a radius large
