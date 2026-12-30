@@ -161,8 +161,8 @@ so how many objects it becomes:
 
 **Measured.** The figures come from the bindings' nucleus example on synthetic,
 noise-free slides; no real slide was measured. All are at 0.25 µm per pixel. *r* is
-half the nucleus diameter given to the example, *d* the marker distance in pixels, by
-default ⌊0.6 *r*⌋, and the default blur is sigma 1.
+half the nucleus diameter given to the example, in pixels, and *m* the marker distance
+in pixels, by default max(1, ⌊0.6 *r*⌋). The default blur is sigma 1.
 
 - Slide 1: 8 separate nuclei and 4 touching pairs without a neck, 16 nuclei; *r* = 10 px.
 - Slide 2: 8 separate discs and 4 lines of three overlapping discs, 20 discs; *r* = 18 px.
@@ -171,16 +171,16 @@ default ⌊0.6 *r*⌋, and the default blur is sigma 1.
 
 | Slide (right count) | Setting | Objects, distance seeds | Objects, blob seeds |
 |---|---|---|---|
-| 1 (16) | defaults, *d* = 6 | 12 | 16 |
-| 1 (16) | *d* = 10 | 4 | 8 |
-| 1 (16) | sigma 3, *d* = 10 | 4 | 4 |
-| 2 (20) | defaults, *d* = 10 | 12 | 12 |
-| 2 (20) | *d* = 7 | 20 | 12 |
-| 2 (20) | sigma 2, *d* = 7 | 12 | 12 |
-| 2 (20) | *d* = 14 | 0 | 0 |
-| 3 (16) | defaults, *d* = 3 | 16 | 48 |
-| 3 (16) | sigma 2, *d* = 3 | 16 | 16 |
-| 3 (16) | *d* = 6 | 16 | 16 |
+| 1 (16) | defaults, *m* = 6 | 12 | 16 |
+| 1 (16) | *m* = 10 | 4 | 8 |
+| 1 (16) | sigma 3, *m* = 10 | 4 | 4 |
+| 2 (20) | defaults, *m* = 10 | 12 | 12 |
+| 2 (20) | *m* = 7 | 20 | 12 |
+| 2 (20) | sigma 2, *m* = 7 | 12 | 12 |
+| 2 (20) | *m* = 14 | 0 | 0 |
+| 3 (16) | defaults, *m* = 3 | 16 | 48 |
+| 3 (16) | sigma 2, *m* = 3 | 16 | 16 |
+| 3 (16) | *m* = 6 | 16 | 16 |
 
 **Limits.**
 
@@ -193,12 +193,13 @@ default ⌊0.6 *r*⌋, and the default blur is sigma 1.
   diameter of 3 µm and whole from 4 µm. One setting may not suit both the small and
   the large nuclei of a slide.
 - **A wider distance widens the opening.** The example opens the mask with a radius of
-  at least *d* + 1, which keeps the watershed within its reach. Where that term
-  decides the radius, nuclei narrower than 2(*d* + 1) + 1 pixels are removed. The low
-  counts at *d* = 10 on slide 1 and *d* = 14 on slide 2 include nuclei lost this way.
-- **More blur usually, not always, means fewer objects.** On eight notched shapes
-  measured beside the three slides, blob seeding gave 8 objects at sigma 1 and 2, 16 at
-  sigma 3 and 4, and 8 again at sigma 6.
+  at least *m* + 1, which keeps the watershed within its reach. Where that term
+  decides the radius, nuclei narrower than 2(*m* + 1) + 1 pixels are removed. The low
+  counts at *m* = 10 on slide 1 and *m* = 14 on slide 2 include nuclei lost this way.
+- **More blur usually, not always, means fewer objects.** A further slide holds
+  eight notched shapes, each the union of two discs of radius 12 px with centres 16 px
+  apart. With a given diameter of 5 µm and *m* = 6, blob seeding gave 8 objects at
+  sigma 1 and 2, 16 at sigma 3 and 4, and 8 again at sigma 6.
 
 **How to choose.** Compare settings on an overlay of the same region.
 
@@ -208,11 +209,14 @@ default ⌊0.6 *r*⌋, and the default blur is sigma 1.
    opening, which removes nuclei narrower than about twice the distance.
 4. If touching nuclei stay one object although the mask has a neck between them, lower
    the distance. On slide 2 with distance seeds, 1.8 µm (7 px) instead of 2.7 µm
-   (10 px) gives all 20 discs. Below about 0.4 *r* a single nucleus may start to split.
+   (10 px) gives all 20 discs. As a caution, do not go below about 0.4 *r*.
 5. If the pair has no neck, neither control helps. Use blob seeds when the stain dips
    between the nuclei, or the example's refinement (`--refine`).
 
-Steps 2 and 3 are measured with blob seeds only, on slide 3.
+Steps 2 and 3 are measured with blob seeds only, on slide 3, and step 4 with distance
+seeds only, on slide 2. None of these slides has a nucleus that distance seeding cuts in
+two, even at a distance of 1 px, so the 0.4 *r* in step 4 is a caution and not a
+measured limit.
 
 The example exposes the controls as `--blur-sigma-px` and `--marker-distance-um`; its
 manual, `examples/nucleus_segmentation.md` in the bindings repository, has the full
