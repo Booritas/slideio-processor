@@ -79,7 +79,8 @@ std::vector<int64_t> referenceLabels(const Input& input, double weight, double m
                             continue;
                         }
                         const double dd = nx != x && ny != y ? std::sqrt(2.0) : 1.0;
-                        const double di = weight > 0.0 && std::isfinite(input.plane[p])
+                        // Out of a seed a step costs its length, whatever the seed's sample.
+                        const double di = weight > 0.0 && input.seeds[p] == -1 && std::isfinite(input.plane[p])
                                               ? input.plane[q] - input.plane[p]
                                               : 0.0;
                         const double candidate =
@@ -211,10 +212,25 @@ TEST(PropagateLabels, NaNOnASeedCostsTheStep) {
         }
     }
     EXPECT_EQ(actual, equalSample);
-    // A finite sample that differs does cost: nothing but the seed is reached.
+    // Nor does a finite sample that differs: a seed's own sample is not compared.
     input.plane[seed] = 1.0;
-    const std::vector<int64_t> differing = run(input, 100.0, 1.0);
-    EXPECT_EQ(std::count(differing.begin(), differing.end(), 9), 1);
+    EXPECT_EQ(run(input, 100.0, 1.0), equalSample);
+}
+
+TEST(PropagateLabels, SeedStepCostsItsLength) {
+    // The seed's sample is 1000 above its neighbours'. A maximum of 1.5 admits one
+    // step, a side one (1) or a diagonal one (sqrt 2), when it costs its length.
+    Input input(7, 7);
+    input.seeds[input.at(3, 3)] = 9;
+    input.plane[input.at(3, 3)] = 1000.0;
+    const std::vector<int64_t> actual = run(input, 1.0, 1.5);
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 0; x < input.width; ++x) {
+            const bool within = std::abs(x - 3) <= 1 && std::abs(y - 3) <= 1;
+            EXPECT_EQ(actual[input.at(x, y)], within ? 9 : -1) << x << "," << y;
+        }
+    }
+    EXPECT_EQ(actual, referenceLabels(input, 1.0, 1.5));
 }
 
 TEST(PropagateLabels, ASeedOnABlockedPixelGrows) {
@@ -233,15 +249,26 @@ TEST(PropagateLabels, ASeedOnABlockedPixelGrows) {
 }
 
 TEST(PropagateLabels, WeightZeroIgnoresADifferenceThatOverflows) {
+    // The seed and its 8 neighbours are at 1e308, the rest at -1e308, so the second
+    // step out is the one whose difference overflows.
     Input input(7, 7);
     input.seeds[input.at(3, 3)] = 9;
     const std::vector<int64_t> flat = run(input, 0.0, 2.0);
     std::fill(input.plane.begin(), input.plane.end(), -1e308);
-    input.plane[input.at(3, 3)] = 1e308;
+    for (int64_t y = 2; y <= 4; ++y) {
+        for (int64_t x = 2; x <= 4; ++x) {
+            input.plane[input.at(x, y)] = 1e308;
+        }
+    }
     EXPECT_EQ(run(input, 0.0, 2.0), flat);
     // With any weight the infinite step is above every maximum.
     const std::vector<int64_t> weighted = run(input, 1.0, 2.0);
-    EXPECT_EQ(std::count(weighted.begin(), weighted.end(), 9), 1);
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 0; x < input.width; ++x) {
+            const bool within = std::abs(x - 3) <= 1 && std::abs(y - 3) <= 1;
+            EXPECT_EQ(weighted[input.at(x, y)], within ? 9 : -1) << x << "," << y;
+        }
+    }
 }
 
 TEST(PropagateLabels, CapIsOnPathCost) {

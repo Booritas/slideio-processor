@@ -160,7 +160,8 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
         closed[pixel] = 1;
         const int64_t anchor = labels[pixel];
         const double sample = plane[pixel];
-        const bool differs = weighted && std::isfinite(sample);
+        // A seed's own sample is not compared: the step out of it costs its length.
+        const bool differs = weighted && std::isfinite(sample) && seeds[pixel] == -1;
         const int64_t x = static_cast<int64_t>(pixel) % width;
         const int64_t y = static_cast<int64_t>(pixel) / width;
         const int64_t lastX = std::min(x + 1, width - 1);

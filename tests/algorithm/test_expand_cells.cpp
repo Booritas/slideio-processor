@@ -1305,6 +1305,38 @@ TEST(ExpandCells, PropagationWeightZeroGrowsAnOctagon) {
     }
 }
 
+TEST(ExpandCells, PropagationDarkNucleusGrowsLikeAPaleOne) {
+    // A nucleus on a flat plane of 1, its own pixels at 1 and then at 1000: what
+    // the plane holds on a nucleus does not hold its cell back at any weight.
+    const Layout layout(64, 48, {disc(32, 24, 4)});
+    ts::AnchorSource raw = layout.raw();
+    const Plane pale = [](int64_t, int64_t) { return 1.0; };
+    const Plane dark = [&layout](int64_t x, int64_t y) { return layout.shapeAt(x, y) == 0 ? 1000.0 : 1.0; };
+    std::set<int64_t> octagon;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (costFromShape(layout, 0, x, y, octagonalDistance) <= 12.0) {
+                octagon.insert(y * layout.width() + x);
+            }
+        }
+    }
+    for (const double weight : {0.0, 1.0, 1000.0}) {
+        for (const int32_t tileSize : {256, 16}) {
+            const std::string label = "weight " + std::to_string(weight) + ", tile " + std::to_string(tileSize);
+            const ExpandCellsParameters parameters = propagationParameters(12, 16, weight);
+            const Cells paleCells = runOnPlane(layout, pale, parameters, {{"nuclei", &raw}}, tileSize);
+            const Cells darkCells = runOnPlane(layout, dark, parameters, {{"nuclei", &raw}}, tileSize);
+            ASSERT_EQ(paleCells.objects.size(), 1u) << label;
+            ASSERT_EQ(darkCells.objects.size(), 1u) << label;
+            EXPECT_EQ(measurement(paleCells.objects[0], "nucleus.plane.0.mean"), 1.0) << label;
+            EXPECT_EQ(measurement(darkCells.objects[0], "nucleus.plane.0.mean"), 1000.0) << label;
+            const std::set<int64_t> darkPixels = pixelsOf(darkCells.objects[0], layout.width());
+            EXPECT_EQ(darkPixels, pixelsOf(paleCells.objects[0], layout.width())) << label;
+            EXPECT_EQ(darkPixels, octagon) << label;
+        }
+    }
+}
+
 TEST(ExpandCells, PropagationGoesAroundTheLimit) {
     // A wall at column 40, open from row 51 down, right of the nucleus. The
     // cheapest way to the opening costs about 31.
@@ -1527,14 +1559,27 @@ TEST(ExpandCells, PropagationNonFinitePlaneBlocks) {
 TEST(ExpandCells, PropagationCompartmentsMatchHandSums) {
     // The input of CompartmentMeasurementsMatchHandSums: plane 0, which the
     // paths run over, holds the column, plane 1 the row. At weight 1 a
-    // horizontal step costs sqrt 2, a vertical one 1 and a diagonal one sqrt 3.
+    // horizontal step costs sqrt 2, a vertical one 1 and a diagonal one sqrt 3,
+    // but for the first, out of the nucleus, which costs its length.
     const Layout layout(64, 48, {disc(30, 24, 6)});
     ts::AnchorSource raw = layout.raw();
     const auto scene = ts::makeSyntheticScene(
         {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32, slideio::DataType::DT_Float32},
         [](int channel, int64_t x, int64_t y) { return static_cast<double>(channel == 0 ? x : y); });
     const auto cost = [](int64_t dx, int64_t dy) {
-        return freePathCost(dx, dy, std::sqrt(2.0), 1.0, std::sqrt(3.0));
+        if (dx == 0 && dy == 0) {
+            return 0.0;
+        }
+        double least = std::numeric_limits<double>::infinity();
+        for (int64_t sy = -1; sy <= 1; ++sy) {
+            for (int64_t sx = -1; sx <= 1; ++sx) {
+                if (sx != 0 || sy != 0) {
+                    least = std::min(least, octagonalDistance(sx, sy) + freePathCost(dx - sx, dy - sy, std::sqrt(2.0),
+                                                                                     1.0, std::sqrt(3.0)));
+                }
+            }
+        }
+        return least;
     };
     // [0] the nucleus, [1] the cytoplasm; per plane.
     std::set<int64_t> expected;
@@ -1648,8 +1693,8 @@ TEST(ExpandCells, PropagationTilingInvariantAtThreeSizes) {
 TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) {
     // The scene of NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize: 1.25
     // level-0 pixels per level pixel, nuclei on tile seams and touching. The
-    // plane holds 150 on them and 0 elsewhere, so at weight 0.01 the step off
-    // a nucleus costs about 1.8.
+    // plane holds 150 on them and 0 elsewhere; the step off a nucleus costs its
+    // length all the same.
     const Layout layout(320, 96, {rect(257, 41, 8, 8), rect(103, 20, 6, 6), rect(109, 21, 6, 6), rect(65, 65, 8, 8)});
     const auto level0 = [](int64_t v) { return static_cast<int64_t>(std::llround(1.25 * static_cast<double>(v))); };
     std::vector<int64_t> anchors0;
@@ -1683,11 +1728,11 @@ TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) 
     for (const ObjectRecord& cell : reference.objects) {
         EXPECT_GT(measurement(cell, "cytoplasm.area"), 0.0);
     }
-    // Nucleus 0, alone: five pixels out on each side (1.8 + 4), not six.
+    // Nucleus 0, alone: the whole radius, six pixels, out on each side.
     const auto alone = std::find(reference.provenance.begin(), reference.provenance.end(), anchors0[0]);
     ASSERT_NE(alone, reference.provenance.end());
     const ObjectRecord& aloneCell = reference.objects[static_cast<size_t>(alone - reference.provenance.begin())];
-    EXPECT_EQ(aloneCell.geometry().boundingBox().width, level0(257 + 8 + 5) - level0(257 - 5));
+    EXPECT_EQ(aloneCell.geometry().boundingBox().width, level0(257 + 8 + 6) - level0(257 - 6));
     for (const int32_t tile : {257, 65}) {
         const std::string label = std::to_string(tile) + "-pixel tiles";
         const Cells tiled = runAt(tile);
@@ -1699,14 +1744,14 @@ TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) 
 TEST(ExpandCells, PropagationRestrictionAdmitsACellWhereItsNucleusIs) {
     // The discs of RestrictionAdmitsACellWhereItsNucleusIs, anchored at (60, 40)
     // and (120, 60). The plane falls from 100 at a disc's rim to 0 outside it,
-    // so at weight 0.01 the step out costs sqrt 2 and disc 0's cell reaches up
-    // to row 31, not 30.
+    // but the step out costs its length, so disc 0's cell reaches the whole
+    // radius up, to row 30.
     const Layout layout(160, 100, {disc(60, 50, 10), disc(120, 70, 10)});
     ts::AnchorSource raw = layout.raw();
     const ExpandCellsParameters parameters = propagationParameters(10, 40, 0.01);
     const Cells whole = run(layout, parameters, {{"nuclei", &raw}}, 256);
     ASSERT_EQ(whole.objects.size(), 2u);
-    ASSERT_EQ(whole.objects[0].geometry().boundingBox().y, 31);
+    ASSERT_EQ(whole.objects[0].geometry().boundingBox().y, 30);
 
     // The first ROI cuts disc 0's cell above its nucleus and holds both
     // anchors; the second holds that cell's top rows, not its anchor.

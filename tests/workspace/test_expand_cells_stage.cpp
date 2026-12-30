@@ -25,7 +25,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <set>
 #include <sstream>
@@ -340,9 +342,32 @@ TEST(ExpandCellsStage, StageIsExactAcrossConfigurations) {
 
 TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
     // The edge slide of LimitFromATissueLayer. The discs are 235 grey levels
-    // darker than the tissue, so at weight 0.01 the step off a nucleus costs
-    // about 2.6 and a cell grows 8 px, not 10. (At weight 1 that step would
-    // cost more than the radius and no cell would leave its nucleus.)
+    // darker than the tissue, but the step off a nucleus costs its length, and
+    // the tissue is flat, so a cell grows the whole radius, 10 px.
+    // Disc C's cell, clear of the edge: the pixels within an octagonal distance
+    // of 10 of a disc of radius 20, fewer than Distance growth gives it.
+    int64_t octagon = 0;
+    int64_t euclidean = 0;
+    for (int64_t y = -30; y <= 30; ++y) {
+        for (int64_t x = -30; x <= 30; ++x) {
+            bool inOctagon = false;
+            bool inRound = false;
+            for (int64_t sy = -20; sy <= 20; ++sy) {
+                for (int64_t sx = -20; sx <= 20; ++sx) {
+                    if (sx * sx + sy * sy > 20 * 20) continue;
+                    const int64_t dx = std::abs(x - sx);
+                    const int64_t dy = std::abs(y - sy);
+                    const double length = static_cast<double>(std::max(dx, dy)) +
+                                          (std::sqrt(2.0) - 1.0) * static_cast<double>(std::min(dx, dy));
+                    inOctagon = inOctagon || length <= 10.0;
+                    inRound = inRound || dx * dx + dy * dy <= 10 * 10;
+                }
+            }
+            octagon += inOctagon ? 1 : 0;
+            euclidean += inRound ? 1 : 0;
+        }
+    }
+    ASSERT_LT(octagon, euclidean);
     std::vector<ObjectRecord> cellsAt[2];
     const int32_t tileSizes[] = {100, 256};
     for (int i = 0; i < 2; ++i) {
@@ -376,15 +401,16 @@ TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
             const int64_t centreX = n.x + n.width / 2;
             if (centreX == testing_support::kEdgeX - 25) {
                 EXPECT_EQ(c.x + c.width, testing_support::kEdgeX) << label << ", disc A's cell stops at the edge";
-                EXPECT_EQ(c.x, n.x - 8) << label << ", disc A's cell";
+                EXPECT_EQ(c.x, n.x - 10) << label << ", disc A's cell";
             } else if (centreX == testing_support::kEdgeX + 60) {
                 EXPECT_EQ(measurementOf(*cell, "cytoplasm.area"), 0.0) << label << ", disc B's cell";
             } else if (centreX == testing_support::kEdgeX + 3) {
-                EXPECT_EQ(c.x, n.x - 8) << label << ", disc D's cell";
+                EXPECT_EQ(c.x, n.x - 10) << label << ", disc D's cell";
                 EXPECT_EQ(c.x + c.width, n.x + n.width) << label << ", disc D's cell";
             } else {
                 EXPECT_EQ(centreX, 100) << label;
-                EXPECT_EQ(c.width, n.width + 16) << label << ", disc C's cell";
+                EXPECT_EQ(c.width, n.width + 20) << label << ", disc C's cell";
+                EXPECT_EQ(measurementOf(*cell, "area"), static_cast<double>(octagon)) << label << ", disc C's cell";
             }
         }
     }
