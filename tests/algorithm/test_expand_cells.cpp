@@ -1453,8 +1453,18 @@ TEST(ExpandCells, PropagationCompartmentsMatchHandSums) {
 }
 
 TEST(ExpandCells, PropagationTilingInvariantAtThreeSizes) {
-    // The nuclei of TilingInvariantAtThreeSizes on a textured plane.
-    const Layout layout = seamLayout();
+    // The nuclei of TilingInvariantAtThreeSizes on a textured plane, and one on
+    // row 100, a seam that no other cell reaches at this weight.
+    // At weight 20 a step along the texture's steepest slope, about 0.1 a pixel,
+    // costs more than twice its length.
+    const Layout seams = seamLayout();
+    std::vector<Shape> shapes;
+    for (int32_t s = 0; s < seams.shapeCount(); ++s) {
+        shapes.push_back(seams.shape(s));
+    }
+    shapes.push_back(disc(300, 100, 10));
+    const Layout layout(kSeamSide, kSeamSide, std::move(shapes));
+    ASSERT_FALSE(layout.shapesTouch());
     ts::AnchorSource raw = layout.raw();
     const Plane texture = [](int64_t x, int64_t y) {
         return static_cast<double>(static_cast<float>(0.5 + 0.5 * std::sin(static_cast<double>(x) * 0.21) *
@@ -1469,15 +1479,20 @@ TEST(ExpandCells, PropagationTilingInvariantAtThreeSizes) {
         grown += box.width <= 40 && box.height <= 40 ? 1 : 0;
     }
 
-    const Cells reference = runAt(2.0, kWholeLevel);
+    const Cells reference = runAt(20.0, kWholeLevel);
     ASSERT_EQ(static_cast<int64_t>(reference.objects.size()), grown);
     EXPECT_EQ(reference.counts.oversize, layout.shapeCount() - grown);
-    // The texture shapes the cells: without a weight they are others.
+    // The texture shapes the cells: without a weight they are others. Matched
+    // by nucleus, as cells of another shape can come in another order.
     const Cells unweighted = runAt(0.0, kWholeLevel);
-    ASSERT_EQ(unweighted.provenance, reference.provenance);
+    ASSERT_EQ(unweighted.objects.size(), reference.objects.size());
     int64_t reshaped = 0;
     for (size_t i = 0; i < reference.objects.size(); ++i) {
-        reshaped += measurement(reference.objects[i], "area") < measurement(unweighted.objects[i], "area") ? 1 : 0;
+        const auto same =
+            std::find(unweighted.provenance.begin(), unweighted.provenance.end(), reference.provenance[i]);
+        ASSERT_NE(same, unweighted.provenance.end()) << reference.provenance[i];
+        const ObjectRecord& other = unweighted.objects[static_cast<size_t>(same - unweighted.provenance.begin())];
+        reshaped += measurement(reference.objects[i], "area") < measurement(other, "area") ? 1 : 0;
     }
     EXPECT_GT(reshaped, grown / 2);
     // Every seam of every tile size is crossed by a cell.
@@ -1497,7 +1512,7 @@ TEST(ExpandCells, PropagationTilingInvariantAtThreeSizes) {
 
     for (const int32_t tile : kSeamTileSizes) {
         const std::string label = std::to_string(tile) + "-pixel tiles";
-        const Cells tiled = runAt(2.0, tile);
+        const Cells tiled = runAt(20.0, tile);
         ts::expectSameObjects(reference.objects, tiled.objects, label);
         EXPECT_EQ(tiled.provenance, reference.provenance) << label;
         EXPECT_EQ(tiled.counts.oversize, reference.counts.oversize) << label;

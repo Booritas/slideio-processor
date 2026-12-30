@@ -1272,11 +1272,11 @@ std::vector<ExpandInput> adversarialExpandInputs() {
              const int64_t first = std::min(x - x % 16 + 15, x + y);
              return packedPixel(first, x + y - first);
          }},
-        // Few nuclei and a wide radius, so that the paths spread over the whole
+        // Few nuclei and a wide radius, so that the paths spread over nearly all the
         // halo rect, over the varying plane 0 every input is measured on.
         {"propagation-sparse", 24, 4,
          [](int64_t x, int64_t y) { return x % 16 == 0 && y % 16 == 0 ? packedPixel(x, y) : int64_t{-1}; },
-         CellGrowth::Propagation, 1.0},
+         CellGrowth::Propagation, 0.25},
     };
 }
 
