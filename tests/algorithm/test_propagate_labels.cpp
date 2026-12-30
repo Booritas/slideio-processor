@@ -1,0 +1,248 @@
+// Requirements: UR-SEG-16
+#include <detail/propagate_labels.hpp>
+
+#include <slideio/processor/core/error.hpp>
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
+#include <random>
+#include <string>
+#include <vector>
+
+namespace {
+
+using slideio::processor::InvalidArgumentError;
+using slideio::processor::detail::propagateLabels;
+
+constexpr const char* kName = "test.propagate_labels";
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+// The rasters of one call: no seed, nothing blocked and a plane of 0 to begin with.
+struct Input {
+    Input(int64_t w, int64_t h)
+        : width(w), height(h), seeds(static_cast<size_t>(w * h), -1), blocked(static_cast<size_t>(w * h), 0),
+          plane(static_cast<size_t>(w * h), 0.0) {}
+
+    size_t at(int64_t x, int64_t y) const { return static_cast<size_t>(y * width + x); }
+
+    int64_t width;
+    int64_t height;
+    std::vector<int64_t> seeds;
+    std::vector<uint8_t> blocked;
+    std::vector<double> plane;
+};
+
+std::vector<int64_t> run(const Input& input, double weight, double maximum) {
+    std::vector<int64_t> labels(input.seeds.size(), -2);
+    propagateLabels(kName, input.seeds.data(), input.blocked.data(), input.plane.data(), input.width,
+                    input.height, weight, maximum, labels.data());
+    return labels;
+}
+
+// Every pixel relaxed over its 8 neighbours, again and again until a whole pass
+// changes no (cost, anchor) pair; the maximum is applied only at the end.
+std::vector<int64_t> referenceLabels(const Input& input, double weight, double maximum) {
+    const size_t count = input.seeds.size();
+    std::vector<double> cost(count, kInfinity);
+    std::vector<int64_t> anchor(count, -1);
+    std::vector<bool> open(count);
+    for (size_t i = 0; i < count; ++i) {
+        const bool seed = input.seeds[i] != -1;
+        open[i] = seed || (input.blocked[i] == 0 && std::isfinite(input.plane[i]));
+        if (seed) {
+            cost[i] = 0.0;
+            anchor[i] = input.seeds[i];
+        }
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int64_t y = 0; y < input.height; ++y) {
+            for (int64_t x = 0; x < input.width; ++x) {
+                const size_t p = input.at(x, y);
+                if (!open[p] || anchor[p] == -1) {
+                    continue;
+                }
+                for (int64_t ny = std::max<int64_t>(y - 1, 0); ny <= std::min(y + 1, input.height - 1); ++ny) {
+                    for (int64_t nx = std::max<int64_t>(x - 1, 0); nx <= std::min(x + 1, input.width - 1); ++nx) {
+                        const size_t q = input.at(nx, ny);
+                        if (q == p || !open[q]) {
+                            continue;
+                        }
+                        const double dd = nx != x && ny != y ? std::sqrt(2.0) : 1.0;
+                        const double di = std::isfinite(input.plane[p]) && std::isfinite(input.plane[q])
+                                              ? input.plane[q] - input.plane[p]
+                                              : 0.0;
+                        const double candidate =
+                            cost[p] + std::sqrt(dd * dd + (weight * di) * (weight * di));
+                        if (candidate < cost[q] || (candidate == cost[q] && anchor[p] < anchor[q])) {
+                            cost[q] = candidate;
+                            anchor[q] = anchor[p];
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (size_t i = 0; i < count; ++i) {
+        if (!(cost[i] <= maximum)) {
+            anchor[i] = -1;
+        }
+    }
+    return anchor;
+}
+
+void expectRefused(int64_t width, int64_t height, double weight, double maximum) {
+    const Input input(4, 4);
+    std::vector<int64_t> labels(input.seeds.size(), -2);
+    try {
+        propagateLabels(kName, input.seeds.data(), input.blocked.data(), input.plane.data(), width, height,
+                        weight, maximum, labels.data());
+        ADD_FAILURE() << width << "x" << height << " weight " << weight << " maximum " << maximum
+                      << " was accepted";
+    } catch (const InvalidArgumentError& error) {
+        EXPECT_EQ(std::string(error.what()).rfind(std::string(kName) + ": ", 0), 0u) << error.what();
+    }
+}
+
+} // namespace
+
+TEST(PropagateLabels, WeightZeroIsTheOctagonalDistance) {
+    Input input(21, 21);
+    input.seeds[input.at(10, 10)] = 42;
+    const std::vector<int64_t> actual = run(input, 0.0, 6.0);
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 0; x < input.width; ++x) {
+            const int64_t dx = std::abs(x - 10);
+            const int64_t dy = std::abs(y - 10);
+            const double distance = static_cast<double>(std::max(dx, dy)) +
+                                    (std::sqrt(2.0) - 1.0) * static_cast<double>(std::min(dx, dy));
+            EXPECT_EQ(actual[input.at(x, y)], distance <= 6.0 + 1e-9 ? 42 : -1) << x << "," << y;
+        }
+    }
+}
+
+TEST(PropagateLabels, MatchesTheBruteForceReference) {
+    for (uint32_t draw = 0; draw < 30; ++draw) {
+        std::mt19937 random(1234u + draw);
+        std::uniform_int_distribution<int64_t> coordinate(0, 23);
+        std::uniform_int_distribution<int> seedCount(1, 6);
+        std::uniform_int_distribution<int64_t> anchor(0, 1000);
+        std::uniform_real_distribution<double> unit(0.0, 1.0);
+        Input input(24, 24);
+        for (size_t i = 0; i < input.seeds.size(); ++i) {
+            input.blocked[i] = unit(random) < 0.1 ? 1 : 0;
+            input.plane[i] = unit(random);
+        }
+        const int seeds = seedCount(random);
+        for (int i = 0; i < seeds; ++i) {
+            const int64_t x = coordinate(random);
+            const int64_t y = coordinate(random);
+            input.seeds[input.at(x, y)] = anchor(random);
+        }
+        for (double weight : {0.0, 2.0, 8.0}) {
+            for (double maximum : {5.0, 9.0}) {
+                const std::vector<int64_t> actual = run(input, weight, maximum);
+                const std::vector<int64_t> expected = referenceLabels(input, weight, maximum);
+                for (size_t i = 0; i < actual.size(); ++i) {
+                    ASSERT_EQ(actual[i], expected[i]) << "draw " << draw << " weight " << weight << " maximum "
+                                                      << maximum << " pixel " << i;
+                }
+            }
+        }
+    }
+}
+
+TEST(PropagateLabels, TiesGoToTheSmallerAnchor) {
+    // Seeds at (6,5) and (14,5): every pixel of column 10 costs the same from either.
+    for (const bool smallerLeft : {false, true}) {
+        const int64_t left = smallerLeft ? 3 : 7;
+        const int64_t right = smallerLeft ? 7 : 3;
+        Input input(21, 11);
+        input.seeds[input.at(6, 5)] = left;
+        input.seeds[input.at(14, 5)] = right;
+        const std::vector<int64_t> actual = run(input, 1.0, 8.0);
+        for (int64_t y = 0; y < input.height; ++y) {
+            EXPECT_EQ(actual[input.at(10, y)], 3) << "row " << y;
+        }
+        EXPECT_EQ(actual[input.at(9, 5)], left);
+        EXPECT_EQ(actual[input.at(11, 5)], right);
+    }
+}
+
+TEST(PropagateLabels, NonFinitePlaneBlocksNonSeeds) {
+    // Column 6, NaN and +inf in turn, cuts the raster in two.
+    Input input(13, 7);
+    input.seeds[input.at(3, 3)] = 5;
+    for (int64_t y = 0; y < input.height; ++y) {
+        input.plane[input.at(6, y)] = y % 2 == 0 ? kNaN : kInfinity;
+    }
+    const std::vector<int64_t> actual = run(input, 1.0, 30.0);
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 0; x < input.width; ++x) {
+            EXPECT_EQ(actual[input.at(x, y)], x < 6 ? 5 : -1) << x << "," << y;
+        }
+    }
+    EXPECT_EQ(actual, referenceLabels(input, 1.0, 30.0));
+}
+
+TEST(PropagateLabels, NaNOnASeedCostsTheStep) {
+    // A maximum of 1 admits only side steps that cost their length.
+    Input input(7, 7);
+    const size_t seed = input.at(3, 3);
+    input.seeds[seed] = 9;
+    const std::vector<int64_t> equalSample = run(input, 100.0, 1.0);
+    input.plane[seed] = kNaN;
+    const std::vector<int64_t> actual = run(input, 100.0, 1.0);
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 0; x < input.width; ++x) {
+            const bool within = std::abs(x - 3) + std::abs(y - 3) <= 1;
+            EXPECT_EQ(actual[input.at(x, y)], within ? 9 : -1) << x << "," << y;
+        }
+    }
+    EXPECT_EQ(actual, equalSample);
+    // A finite sample that differs does cost: nothing but the seed is reached.
+    input.plane[seed] = 1.0;
+    const std::vector<int64_t> differing = run(input, 100.0, 1.0);
+    EXPECT_EQ(std::count(differing.begin(), differing.end(), 9), 1);
+}
+
+TEST(PropagateLabels, CapIsOnPathCost) {
+    // The plane steps from 0 to 1 between columns 9 and 10; with weight 4 a side step
+    // over it costs sqrt(17), about 4.12.
+    Input input(21, 11);
+    input.seeds[input.at(8, 5)] = 1;
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 10; x < input.width; ++x) {
+            input.plane[input.at(x, y)] = 1.0;
+        }
+    }
+    const std::vector<int64_t> actual = run(input, 4.0, 6.0);
+    EXPECT_EQ(actual[input.at(2, 5)], 1); // 6 away, on the seed's side
+    EXPECT_EQ(actual[input.at(10, 5)], 1); // costs 5.12
+    for (int64_t x = 11; x <= 14; ++x) { // 3 to 6 away, costing 6.12 and more
+        EXPECT_EQ(actual[input.at(x, 5)], -1) << "column " << x;
+    }
+    // Without the weight the same pixels are within the maximum.
+    EXPECT_EQ(run(input, 0.0, 6.0)[input.at(14, 5)], 1);
+}
+
+TEST(PropagateLabels, RefusesBadArguments) {
+    expectRefused(4, 4, -1.0, 5.0);
+    expectRefused(4, 4, kNaN, 5.0);
+    expectRefused(4, 4, kInfinity, 5.0);
+    expectRefused(4, 4, 1.0, 0.0);
+    expectRefused(4, 4, 1.0, -1.0);
+    expectRefused(4, 4, 1.0, kNaN);
+    expectRefused(4, 4, 1.0, kInfinity);
+    expectRefused(0, 4, 1.0, 5.0);
+    expectRefused(4, 0, 1.0, 5.0);
+}

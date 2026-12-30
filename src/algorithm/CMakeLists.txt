@@ -14,6 +14,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/ring_simplify.cpp
     detail/exact_distance.cpp
     detail/labelled_distance.cpp
+    detail/propagate_labels.cpp
     detail/refine_pieces.cpp
     detail/rgb_input.cpp
     detail/sample_codec.cpp
