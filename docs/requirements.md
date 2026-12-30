@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.31 (draft) |
-| **Date** | 2026-12-29 |
+| **Version** | 0.32 (draft) |
+| **Date** | 2026-12-30 |
 | **Status** | For review |
+
+**Changes in 0.32** — **UR-SEG-16 added**, the growth of objects into cells by
+propagation: a pixel goes to the object with the cheapest path over an intensity
+plane, so that neighbouring cells meet at the dim gap between them and not at the
+bisector. It is a growth mode of `segment.expand_cells` (SDS `06-algorithm.md`
+§6.7), so the v1 catalog stays at thirty-six operations. Design
+`superpowers/specs/2026-12-30-cell-propagation-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.31** — **UR-PIX-13 and UR-SEG-15 added**, the seeding of nuclei
 from intensity structure: a scale-normalised blob response of a plane over one or
@@ -1009,6 +1017,26 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   restricted run gives the unrestricted maxima inside it; and over a blob
   response (UR-PIX-13) an object carries the response and its scale
   (`tests/algorithm/test_local_maxima.cpp`).
+
+- **UR-SEG-16 (Should)** — The growth of objects into cells (UR-SEG-12) shall be
+  able to run **by propagation over an intensity plane**: a pixel goes to the
+  object with the cheapest path to it, where a step costs its length and more
+  across an intensity change, by a caller-given weight, and never less than its
+  length. A path shall cost at most the radius and shall not enter what the limit
+  raster blocks. The compartment measurements, the parent edge and the treatment
+  of objects larger than the declared size shall be those of UR-SEG-12, and the
+  result shall be **identical at three tile sizes**. Growth by distance shall stay
+  the default and unchanged.
+  *Acceptance:* two nuclei with a dim line between them, off the bisector, meet at
+  the line and not at the bisector; a cell reaches behind a wall in the limit
+  raster only through its gap and only within the radius; at weight 0 a nucleus
+  on a flat plane grows the octagon of the eight-neighbour path length; and the
+  cells and their measurements are identical at three tile sizes on a textured
+  plane (`tests/algorithm/test_expand_cells.cpp`).
+
+  > **The weight does not stop a cell at the cytoplasm's edge.** It decides the
+  > border between neighbouring cells. Where a cell ends is set by the radius and
+  > by the limit raster, for example a cytoplasm mask.
 
 ## 9. Results, storage and interoperability
 

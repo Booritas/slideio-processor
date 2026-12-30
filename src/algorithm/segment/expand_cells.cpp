@@ -799,7 +799,7 @@ OperationFactoryPtr makeExpandCellsFactory() {
                               "Propagation; absent: 0, path length alone. It sets the border between neighbouring "
                               "cells, which follows a dim gap at about radiusPx / (2 * contrast), contrast being "
                               "cytoplasm minus gap; stopping at the cytoplasm's edge is the job of limit. A very "
-                              "large weight keeps a cell close to its nucleus"),
+                              "large weight keeps a cell close to its nucleus where the plane varies"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),
@@ -810,9 +810,10 @@ OperationFactoryPtr makeExpandCellsFactory() {
         "Analytic: every pixel within radiusPx of a nucleus's pixels belongs to the nearest one, ties to the "
         "smaller column then row, pixel for pixel as a brute-force nearest-seed assignment; a limit raster at 0 "
         "stops growth and the piece cut off from the nucleus is dropped; an oversize nucleus grows no cell, is "
-        "counted once and blocks its neighbours",
+        "counted once and blocks its neighbours. With growth Propagation: the nucleus with the cheapest path, ties "
+        "to the smaller anchor, equal to a brute-force relaxation",
         "O(n) in the pixels of the halo'd tile for the distance transform, labelling and the passes over it, plus "
-        "O(v) in the vertices of the traced rings");
+        "O(v) in the vertices of the traced rings; O(n log n) for growth Propagation in place of the transform");
 }
 
 } // namespace detail

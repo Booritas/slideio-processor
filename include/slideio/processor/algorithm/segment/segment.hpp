@@ -1649,7 +1649,7 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObje
  * Stored in the operation's parameters as its enumerator spelling; only
  * `"Propagation"` is recorded.
  * @par Requirements
- * UR-SEG-12
+ * UR-SEG-12, UR-SEG-16
  */
 enum class CellGrowth : int32_t {
     /// The nucleus nearest in a straight line, whatever the image shows.
@@ -1658,7 +1658,9 @@ enum class CellGrowth : int32_t {
     /// through pixels growth may enter. A step to one of the 8 neighbours costs
     /// sqrt(d^2 + (w * dI)^2), with d its length (1 or sqrt(2)), dI the change
     /// of intensity along it and w `intensityWeight`; a path costs the sum of
-    /// its steps, and at most `radiusPx`.
+    /// its steps, and at most `radiusPx`. A pixel outside every nucleus whose
+    /// sample is NaN or infinite is neither claimed nor stepped through. Of
+    /// equally cheap nuclei the one with the smaller packed level-0 anchor wins.
     Propagation
 };
 
@@ -1686,7 +1688,7 @@ enum class CellGrowth : int32_t {
  * @par Thread-safety
  * ThreadCompatible.
  * @par Requirements
- * UR-SEG-12
+ * UR-SEG-12, UR-SEG-16
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS ExpandCellsParameters {
 public:
@@ -1821,7 +1823,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-12
+     * UR-SEG-12, UR-SEG-16
      */
     ExpandCellsParameters& growth(CellGrowth growth);
     /**
@@ -1831,7 +1833,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-12
+     * UR-SEG-12, UR-SEG-16
      */
     CellGrowth growth() const;
     /**
@@ -1845,9 +1847,10 @@ public:
      * saves: w of about `radiusPx` / (2 * contrast), with contrast the
      * difference between the cytoplasm and the dim gap in the plane's units.
      * It does not stop a cell at the cytoplasm's edge; that is `limit`'s job.
-     * With a very large weight a cell barely leaves its nucleus. Weight 0
-     * leaves the path's length over 8 neighbours, which grows octagons and goes
-     * around a limit, so it is not CellGrowth::Distance.
+     * With a very large weight a cell barely leaves its nucleus where the
+     * plane varies. Weight 0 leaves the path's length over 8 neighbours, which
+     * grows octagons and goes around a limit, so it is not
+     * CellGrowth::Distance.
      * @param weight The weight; finite and not negative. makeExpandCells()
      * refuses one set, 0 included, with CellGrowth::Distance.
      * @return These parameters, so calls can be chained.
@@ -1857,7 +1860,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-12
+     * UR-SEG-12, UR-SEG-16
      */
     ExpandCellsParameters& intensityWeight(double weight);
     /**
@@ -1867,7 +1870,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-12
+     * UR-SEG-12, UR-SEG-16
      */
     bool hasIntensityWeight() const;
     /**
@@ -1877,7 +1880,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-12
+     * UR-SEG-12, UR-SEG-16
      */
     double intensityWeight() const;
     /**
@@ -1950,6 +1953,21 @@ private:
  *   column, then the smaller row. With `limit` bound, a pixel whose first plane
  *   in that raster is 0 or NaN is blocked. A nucleus's own pixels are its
  *   cell's whatever the limit says, so no cell is empty.
+ * - **Propagation growth.** With CellGrowth::Propagation a pixel that is not
+ *   blocked belongs instead to the nucleus with the cheapest path to it over
+ *   plane 0, the cytoplasm image, when that path costs at most `radiusPx`. A
+ *   path steps between 8-neighbours that are not blocked, and a step costs
+ *   sqrt(d^2 + (w * dI)^2): d is its length, 1 or sqrt(2), dI the change of
+ *   plane 0 along it and w `intensityWeight`, in pixels per unit of plane 0.
+ *   Where either sample is NaN or infinite the step costs d. A pixel outside
+ *   every nucleus with such a sample is blocked; a nucleus's own pixels never
+ *   are. Ties go to the nucleus with the smaller packed level-0 anchor. The
+ *   weight decides the border between neighbouring cells, which follows a dim
+ *   gap at w of about `radiusPx` / (2 * contrast), with contrast the difference
+ *   between cytoplasm and gap. It does not stop a cell at the cytoplasm's
+ *   edge: that is the job of `limit`, which a path goes around, not across.
+ *   Weight 0 leaves the path's length alone, whose cells are octagonal, an
+ *   approximation of CellGrowth::Distance and not equal to it.
  * - **One piece per cell.** The cell is the 4-connected set of its nucleus's
  *   pixels that holds the nucleus's anchor pixel; pieces the limit or a
  *   neighbour cut off are dropped. The anchor pixel is the level pixel the
@@ -1997,7 +2015,9 @@ private:
  * `radiusPx` more; a competitor that leaves the halo therefore shows a side of
  * at least `maximumNucleusSizePx + 1` inside it, so every tile judges it
  * oversize alike, and one that does not is judged on its whole box, which
- * makes the cells the same at every tile size.
+ * makes the cells the same at every tile size. That holds for Propagation
+ * growth too: a step never costs less than its length, so a path of cost at
+ * most `radiusPx` stays within `radiusPx` of both its ends.
  *
  * The run counts the oversize nuclei (OperationContext::countOversizeObjects()),
  * each by the tile whose rect holds its anchor pixel and only where the run's
@@ -2036,7 +2056,7 @@ private:
  * Safe to call concurrently. The operation's apply() and finishObject() may
  * run concurrently on different contexts and objects.
  * @par Requirements
- * UR-SEG-12
+ * UR-SEG-12, UR-SEG-16
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeExpandCells(const ExpandCellsParameters& parameters);
 

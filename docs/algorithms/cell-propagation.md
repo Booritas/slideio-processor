@@ -1,0 +1,117 @@
+# Cell propagation (`segment.expand_cells`, `growth` `"Propagation"`)
+
+This document describes how slideio-processor grows nuclei into cells along an
+intensity plane, how to choose the weight, and when growth by distance is the
+better choice. What the two modes share, from the oversize rule to the
+measurements, is in [cell-expansion.md](cell-expansion.md).
+
+| | |
+|---|---|
+| Operation name | `segment.expand_cells` |
+| Implementation | [src/algorithm/segment/expand_cells.cpp](../../src/algorithm/segment/expand_cells.cpp) |
+| Flood | [src/algorithm/detail/propagate_labels.hpp](../../src/algorithm/detail/propagate_labels.hpp) |
+| Public API | `CellGrowth`, `ExpandCellsParameters`, `makeExpandCells()` in [include/slideio/processor/algorithm/segment/segment.hpp](../../include/slideio/processor/algorithm/segment/segment.hpp) |
+| Requirements | UR-SEG-16 |
+
+## 1. Purpose
+
+Growth by distance gives a pixel to the nearest nucleus, whatever the cytoplasm
+looks like. Cells of unequal size meet at the dim gap between them, not at the
+bisector. Propagation gives a pixel to the nucleus with the cheapest path over a
+cytoplasm image, where a step costs more across an intensity change. It is the
+idea behind CellProfiler's "Propagation" method for secondary objects, with a
+different cost (§5).
+
+## 2. The cost
+
+Plane 0 of the chain is the cytoplasm image *I*. Paths step between 8-neighbours.
+A step of length Δd, 1 to the side or √2 diagonally, costs
+
+    √(Δd² + (w · (I(q) − I(p)))²)
+
+with w the `intensityWeight`, in pixels per unit of plane 0: an intensity change of
+1 / w alone costs as much as one pixel step. Every pixel of a nucleus is a source
+at cost 0. A pixel belongs to the nucleus with the least cost, when that cost is at
+most `radiusPx`.
+
+- **Ties** go to the nucleus with the smaller packed level-0 anchor.
+- **Blocked pixels** are never claimed and never stepped through: pixels beyond the
+  level, pixels of an oversize nucleus, and pixels where `limit` is 0 or NaN. A
+  path goes around them, while growth by distance measures straight across.
+- **Samples that are not finite** block a pixel outside every nucleus. A step from
+  or to such a sample on a nucleus costs Δd.
+- **A nucleus's own pixels** stay its cell's, whatever the limit or the plane says.
+
+## 3. Choosing the weight
+
+The weight decides the border between neighbouring nuclei. Crossing a dim line and
+climbing out again costs about 2 · w · contrast, and the distance advantage this has
+to outweigh is at most about `radiusPx` = *R*. The rule is
+
+    w ≈ R / (2 · contrast)
+
+with contrast the difference between the cytoplasm and the dim gap, in plane 0's
+units. With a radius of 40 pixels and a contrast of 1 that is a weight of 20, the
+setting of `ExpandCells.PropagationStopsAtADimGap`.
+
+- **Stopping is the limit's job.** Crossing the cytoplasm's edge once adds only
+  about w · contrast, and the rest of the radius is still available beyond it. Bind
+  a cytoplasm or tissue mask as `limit` to end cells there.
+- **Leaving the nucleus is charged too.** Where the nucleus and the cytoplasm around
+  it differ in plane 0, the first step out costs at least w times the difference. If
+  that is more than the radius, the cell is just its nucleus.
+- **A very large weight** makes any intensity change cost more than the radius, so
+  where the plane varies a cell barely leaves its nucleus. It is not recommended.
+- **Weight 0**, also what an absent weight means, leaves the path's length alone. Its
+  cells are octagonal, an approximation of round ones, and go around a limit. It is
+  not growth by distance.
+
+## 4. When to prefer distance
+
+Growth by distance is the default, and the better choice when:
+
+- no plane shows the cytoplasm, or it does not dim between neighbouring cells;
+- a cell should be a ring of fixed width around its nucleus;
+- running time matters: distance growth is O(n) in the pixels of the halo'd tile,
+  propagation O(n log n).
+
+`intensityWeight` is refused with `"Distance"`.
+
+## 5. Exactness under tiling
+
+A step never costs less than its length, so a path of cost at most *R* stays within
+*R* of both its ends. Everything that decides a pixel therefore lies inside the halo
+growth by distance already has, 2 · `maximumNucleusSizePx` + 2 · `radiusPx`. Equal
+costs are settled by a global order, and every tile that holds two paths computes the
+same sums for them. That the halo suffices is tested, not proven.
+
+CellProfiler's cost, √(λ · Δd² + ΔI²), can fall below the step's length, so a path
+within the cap could leave the radius and the halo would have to grow. Its λ values
+therefore do not carry over to `intensityWeight`.
+
+The declared working set is that of growth by distance, 509 bytes per halo'd pixel:
+the flood takes 46 of them, before the tracing that sets the peak.
+
+## 6. Validation summary
+
+| Check | Test |
+|---|---|
+| The border follows a dim line off the bisector | `ExpandCells.PropagationStopsAtADimGap` |
+| An octagon at weight 0, and with no weight | `ExpandCells.PropagationWeightZeroGrowsAnOctagon` |
+| Behind a wall in the limit only through its gap | `ExpandCells.PropagationGoesAroundTheLimit` |
+| NaN and infinite samples block outside a nucleus | `ExpandCells.PropagationNonFinitePlaneBlocks` |
+| The flood equal to a brute-force reference | `PropagateLabels.MatchesTheBruteForceReference` |
+| Ties to the smaller anchor | `PropagateLabels.TiesGoToTheSmallerAnchor` |
+| Identical cells and measurements at three tile sizes | `ExpandCells.PropagationTilingInvariantAtThreeSizes` |
+| Working set within its declaration | `WorkingSetSegment.ExpandCellsBoundedOnAdversarialInputs` |
+
+## 7. Follow-up
+
+The mode reaches Python by name, through the parameter bag. The bindings' example
+`ihc_scoring.py` does not offer it yet; the planned options are `--cell-growth` and
+`--cell-intensity-weight`.
+
+## References
+
+- SDS `06-algorithm.md` §6.7.
+- Design: `docs/superpowers/specs/2026-12-30-cell-propagation-design.md`.

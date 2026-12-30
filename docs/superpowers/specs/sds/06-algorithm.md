@@ -242,6 +242,8 @@ the operation and the parameter.
 | | `radiusPx` | int | required | 1 to 4096: the farthest a cell reaches from its nucleus, in analysis-level pixels |
 | | `maximumNucleusSizePx` | int | required | 1 to 4096: the declared size, analysis-level pixels; a nucleus whose bounding box is wider or higher is oversize and grows no cell; the halo is 2 times this plus 2 times `radiusPx` |
 | | `limit` | string | `""`: none | not `nuclei`: the binding of a raster growth may not enter, a pixel whose first plane is 0 or NaN being claimed by no cell but its own nucleus's |
+| | `growth` | string | `"Distance"` | `"Distance"`: a pixel goes to the nearest nucleus; or `"Propagation"`: to the nucleus with the cheapest path over plane 0 (6.7); recorded only as `"Propagation"` |
+| | `intensityWeight` | double | absent: 0 with `"Propagation"` | finite, at least 0: what an intensity change costs a path against distance, in pixels per unit of plane 0; recorded only when set; refused with `"Distance"` |
 | | `containsEdges` | bool | true | the run asserts a parent edge from each nucleus to its cell; false emits the cells with no edge, for a cell layer that is not a proper ancestor of the nucleus layer |
 | | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | as `segment.connected_components`; the compartment areas, fraction and means of 6.7 are set whatever it says, and `nucleus.`, `cytoplasm.` and `cell.plane.<i>.integrated` only with `IntensityIntegrated` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
@@ -331,7 +333,7 @@ beside it saying which buffers it counts:
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
 | `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells. With `PlaneMean` selected, 192 more, as for `segment.watershed` | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
 | `segment.refine_objects` | 328 per pixel of the halo'd tile (`maximumObjectSizePx` plus the largest action chain's halo on every side): the tracer, flood and emission as `segment.watershed` declares them (288), the emitted entries (32 with the vector's slack) and their provenance tags (8), the grouping of the raw objects' parts being freed before tracing. With `PlaneMean` selected, 192 more, as for `segment.watershed`. The meter measures at most 285 per halo'd pixel (298 per tile pixel, MSVC) on adversarial inputs at `maximumObjectSizePx` 3, every pixel its own object with three measured planes, and at most 422 with `"Area,PlaneMean"` | 16384, plus, when an action has a chain, one block at a time: (*S* + 2*h*)² pixels × 320 bytes (the input planes at the widest type, the chain's label plane and the pieces' labels, and the larger of the absorption's and the neck test's scratch), plus (*S* + 4*h*)² pixels × the chain's per-pixel figure, plus the chain's `workingSetBytesPerCall()` once, for *S* = `maximumObjectSizePx` and *h* the largest action chain's halo (below) |
-| `segment.expand_cells` | 509 per pixel of the halo'd tile (`2 · maximumNucleusSizePx + 2 · radiusPx` on every side), itemised in `kBytesPerPixel`: the nuclei's boxes in a hash map (96), the tracing and emission as `segment.watershed` declares them (288), per region its chosen flag, tag and cell index (13), and the two compartments' sums per cell, at most one per tile pixel (2 × 56). The growth's own arrays (27) are freed before tracing and so are not in the peak. `PlaneMean` adds nothing: the compartment means come from those sums. The meter measures at most 456.3 per halo'd pixel (MSVC) on adversarial inputs, every pixel a nucleus of its own with three measured planes in a 257-pixel tile; 361 with one plane, 231 on one-pixel nuclei on a checkerboard, and under 46 on long thin cells. The figure is declared per halo'd pixel and so bounds tile concurrency and the memory budget: at `radiusPx` 10 and `maximumNucleusSizePx` 120 with 256-pixel tiles the halo'd side is 776 pixels, about 306 MB declared per tile, dominated by numerous tiny cells | 16384 |
+| `segment.expand_cells` | 509 per pixel of the halo'd tile (`2 · maximumNucleusSizePx + 2 · radiusPx` on every side), itemised in `kBytesPerPixel`: the nuclei's boxes in a hash map (96), the tracing and emission as `segment.watershed` declares them (288), per region its chosen flag, tag and cell index (13), and the two compartments' sums per cell, at most one per tile pixel (2 × 56). The growth's own arrays (27) are freed before tracing and so are not in the peak. Those of `"Propagation"` growth are 46: the copy of plane 0 (8), the heap's entries (16) and places (4), the settled flags (1), the seed copy (8), the blocked flags (1) and the labels (8); they are freed at the same point, but for the labels, and lie far below the 413 of tracing and emission, so the declaration is the same for both. `PlaneMean` adds nothing: the compartment means come from those sums. The meter measures at most 456.3 per halo'd pixel (MSVC) on adversarial inputs, every pixel a nucleus of its own with three measured planes in a 257-pixel tile; 361 with one plane, 231 on one-pixel nuclei on a checkerboard, and under 46 on long thin cells. The figure is declared per halo'd pixel and so bounds tile concurrency and the memory budget: at `radiusPx` 10 and `maximumNucleusSizePx` 120 with 256-pixel tiles the halo'd side is 776 pixels, about 306 MB declared per tile, dominated by numerous tiny cells | 16384 |
 
 The catalog's parameter-free figures for `segment.tissue_detect` (`accumulatedStateBytes`, `workingSetBytesPerTile`, the supported types and the plane count) describe the default, brightfield operation; a run uses the figures of its own instance. Those of `segment.multiresolution` describe the default bag, whose seed scale of 0 is not yet derived: the factory evaluates `accumulatedStateBytesOver()` at a seed scale of 1, the most seeds a level can hold.
 
@@ -1457,6 +1459,10 @@ public:
 };
 OperationPtr makeRefineObjects(const RefineObjectsParameters&);
 
+/// Which nucleus a pixel goes to: the nearest, or the one with the cheapest path
+/// over plane 0. Spelled by name in the parameter bag.
+enum class CellGrowth : int32_t { Distance, Propagation };
+
 /// segment.expand_cells — Joint over one to three planes of one type, every
 /// input type, halo 2 * maximumNucleusSizePx + 2 * radiusPx, one Int32 plane,
 /// writes one cell per nucleus, tagged with the nucleus's anchor
@@ -1468,6 +1474,8 @@ public:
     ExpandCellsParameters& radiusPx(int32_t);                         // required, 1 to 4096
     ExpandCellsParameters& maximumNucleusSizePx(int32_t);             // required, 1 to 4096
     ExpandCellsParameters& limit(const char* bindingName);            // "" = none
+    ExpandCellsParameters& growth(CellGrowth);                        // Distance; or Propagation
+    ExpandCellsParameters& intensityWeight(double);                   // unset; Propagation only
     ExpandCellsParameters& containsEdges(bool);                       // true
     ExpandCellsParameters& measurements(const MeasurementSelection&); // standard()
     ExpandCellsParameters& targetLayer(const char*);
@@ -1480,8 +1488,8 @@ moved-from object may only be assigned to or destroyed, and a setter or
 factory given one throws `InvalidArgumentError`.
 
 **Requirements:** UR-SEG-1, UR-SEG-2, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-6,
-UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-15, UR-STG-4,
-UR-STG-10.
+UR-SEG-7, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-15, UR-SEG-16,
+UR-STG-4, UR-STG-10.
 
 **The target layer is named, never passed as a `LayerId`.** An earlier draft
 took `LayerId target` as a constructor argument on each of these factories,
@@ -1672,7 +1680,8 @@ by what is known about them, by what a chain of operations segments inside each
 (UR-SEG-11); its own subsection, after the multiresolution's, describes it.
 
 **`segment.expand_cells`** grows each nucleus an earlier stage stored into a
-cell by a radius (UR-SEG-12); its own subsection, after the refinement's,
+cell by a radius (UR-SEG-12), by distance or by the cheapest path over an
+intensity plane (UR-SEG-16); its own subsection, after the refinement's,
 describes it.
 
 **`segment.tissue_detect`** marks a pixel as tissue when its HSV saturation,
@@ -2767,11 +2776,12 @@ follow-up (6.10).
 
 ### `segment.expand_cells`
 
-The operation behind UR-SEG-12. An earlier stage stored a layer of **nuclei**.
-A cell stage grows each into a **cell**: the pixels within a radius of the
+The operation behind UR-SEG-12 and UR-SEG-16. An earlier stage stored a layer of
+**nuclei**. A cell stage grows each into a **cell**: the pixels within a radius of the
 nucleus that no other nucleus is nearer to, stopped by an optional limit raster
-and by nuclei too large to be nuclei. It is Joint over one to three input
-planes of one type, accepts every type, writes one `Int32` plane (each tile
+and by nuclei too large to be nuclei. With `growth` `"Propagation"` the nearest
+nucleus is the one with the cheapest path over plane 0 instead. It is Joint over
+one to three input planes of one type, accepts every type, writes one `Int32` plane (each tile
 pixel's 1-based index among the cells its tile emits, in the order their first
 pixel in the halo rect is met row by row, 0 elsewhere) and produces objects.
 The nuclei are read as an `Int64` `ObjectAnchor` raster of their layer bound
@@ -2807,8 +2817,24 @@ producer.
    blocked pixel is ever claimed. A nucleus's own pixels are its cell's whatever
    the limit says, so a nucleus outside the limit keeps its own pixels as its
    cell (cytoplasm area 0, fraction 1) and no cell is empty.
-3. **Ties.** A pixel equidistant from two seed pixels goes to the seed pixel
-   with the smaller column, then the smaller row. That is what the envelope
+
+   **With `growth` `"Propagation"`** `detail::propagateLabels`
+   (`algorithm/detail/propagate_labels.hpp`) takes the place of the transform,
+   over the same seeds and blocked pixels. Plane 0 is the cytoplasm image *I*.
+   Steps join 8-neighbours, and a step from *p* to *q* of length Δd, 1 or √2,
+   costs √(Δd² + (w · (I(q) − I(p)))²), with w the `intensityWeight`. Every pixel
+   of a seed nucleus is a source at cost 0, a path costs the sum of its steps, and
+   a pixel belongs to the nucleus with the least cost when that cost is at most
+   `radiusPx`. Where either sample is not finite the step costs Δd. A pixel
+   outside every nucleus whose own sample is not finite is blocked as well.
+   Blocked pixels are not stepped through, so a cell reaches behind a wall in the
+   limit only around it; `"Distance"` measures straight across. The flood is
+   Dijkstra's algorithm from every source at once, over an indexed binary heap
+   holding one entry per pixel.
+3. **Ties.** With `"Propagation"` equal costs go to the nucleus with the smaller
+   packed level-0 anchor, the raster's value, a global order that no tile
+   changes. With `"Distance"` a pixel equidistant from two seed pixels goes to
+   the seed pixel with the smaller column, then the smaller row. That is what the envelope
    walk gives, and it depends on nothing but the seeds' positions, so it is as
    tile-independent as an anchor rule would be.
 4. **One piece per cell.** The cell is the 4-connected set of its nucleus's
@@ -2843,6 +2869,33 @@ tile's pixels is seen whole in that tile's halo, so it is judged the same at
 every tile size; `ExpandCells.OversizeCompetitorCutByTheHaloIsJudgedTheSame`
 pins this. The limit raster is read over the same rect. A cell is at most
 `maximumNucleusSizePx + 2 · radiusPx` across.
+
+**Tile invariance in Propagation.** The halo and the argument are the same,
+because a step never costs less than its length. A path of cost at most
+`radiusPx` therefore has at most that length, and every pixel on it lies within
+`radiusPx` of both its ends. So any nucleus that can claim a pixel has a pixel
+within `radiusPx` of it, and everything that decides the pixel lies within
+`maximumNucleusSizePx - 1 + 2 · radiusPx` of the tile's rect, inside the halo.
+Two paths of mathematically equal cost may compare either way in floating point,
+but every tile whose halo holds them computes the same sums, so it compares them
+alike. That the halo suffices is tested, not proven, as for the watershed
+(`ExpandCells.PropagationTilingInvariantAtThreeSizes`). CellProfiler's cost,
+√(λ · Δd² + ΔI²), can fall below the step's length; a path within the cap could
+then leave the radius, which is why it is not used.
+
+**What the weight decides.** The weight settles the competition between
+neighbouring nuclei, not where a cell ends. Crossing an edge once adds only about
+w · contrast to a path, and the rest of the radius is still available beyond it,
+so stopping at the cytoplasm's edge is the job of `limit`. A dim line between two
+cells costs about 2 · w · contrast to cross and climb out of, and the distance
+advantage it has to outweigh is at most about `radiusPx`. The rule is
+**w ≈ `radiusPx` / (2 · contrast)**, with contrast the difference between the
+cytoplasm and the dim gap in plane 0's units. A very large weight makes any
+intensity change cost more than the radius, so where the plane varies a cell
+barely leaves its nucleus. Weight 0 is the eight-neighbour path distance, an
+octagonal approximation of the Euclidean one that goes around a limit; it does not
+reproduce `"Distance"` pixel for pixel. `docs/algorithms/cell-propagation.md`
+says when to use which.
 
 **Ownership and the tag.** Each cell is tagged with its nucleus's anchor
 (`OperationContext::emitObject`) and `provenanceBinding()` always names
@@ -2889,9 +2942,11 @@ count does not depend on the tile size and agrees with what the run keeps. It re
 `SlideRunResult::stageOversizeObjects()`. It uses no other counter.
 
 **Validation.** `makeExpandCells()` refuses an empty `nuclei`, a `radiusPx` or
-`maximumNucleusSizePx` outside 1 to 4096 and a `limit` equal to `nuclei`, each as
-`InvalidArgumentError` naming the key; by name, an absent `radiusPx` or
-`maximumNucleusSizePx` is refused as required ("parameter 'radiusPx' is
+`maximumNucleusSizePx` outside 1 to 4096, a `limit` equal to `nuclei`, a `growth`
+that is neither mode and an `intensityWeight` set with `"Distance"`, each as
+`InvalidArgumentError` naming the key. A negative or non-finite `intensityWeight`
+is refused by its setter, and by name at creation. By name, an absent `radiusPx`
+or `maximumNucleusSizePx` is refused as required ("parameter 'radiusPx' is
 required"), not as out of range. The refusals that need the run's bindings
 are made on the first tile of a run, before anything is emitted: that `nuclei` is
 bound to one `Int64` plane and, when set, that a raster is bound under `limit`.
@@ -2899,7 +2954,8 @@ The plane-count refusal ("takes one to three planes ... the input has N") is
 `Pipeline::validate()`'s.
 
 **Memory.** The declared working set is 509 bytes per pixel of the halo'd
-tile, itemised beside `kBytesPerPixel` and in the table of 6.2. It is dominated
+tile, itemised beside `kBytesPerPixel` and in the table of 6.2, in both growth
+modes. It is dominated
 by numerous tiny cells, measured at up to 456.3 bytes per pixel when every pixel
 is a nucleus of its own, and under 46 on long thin cells. It is a declaration,
 so it bounds how many tiles run at once and what the memory budget admits, and
@@ -2922,7 +2978,24 @@ Verified by `tests/algorithm/test_expand_cells.cpp`: by-name and typed creation
 `ExpandCells.NaNSamplesAreSkippedPerCompartment`) and the tiling
 (`ExpandCells.TilingInvariantAtThreeSizes`,
 `ExpandCells.NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize`,
-`ExpandCells.RestrictionAdmitsACellWhereItsNucleusIs`); the labelled distance by
+`ExpandCells.RestrictionAdmitsACellWhereItsNucleusIs`); `"Propagation"` by the
+same file: its parameters (`ExpandCells.GrowthRoundTripsByNameAndTyped`,
+`ExpandCells.IntensityWeightRefusedWithDistance`,
+`ExpandCells.IntensityWeightRejected`, `ExpandCells.GrowthSpellingRefused`), the
+rule (`ExpandCells.PropagationStopsAtADimGap`,
+`ExpandCells.PropagationWeightZeroGrowsAnOctagon`,
+`ExpandCells.PropagationGoesAroundTheLimit`,
+`ExpandCells.PropagationNonFinitePlaneBlocks`,
+`ExpandCells.PropagationCompartmentsMatchHandSums`) and the tiling
+(`ExpandCells.PropagationTilingInvariantAtThreeSizes`,
+`ExpandCells.PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize`,
+`ExpandCells.PropagationRestrictionAdmitsACellWhereItsNucleusIs`); the flood by
+`tests/algorithm/test_propagate_labels.cpp`
+(`PropagateLabels.MatchesTheBruteForceReference`,
+`PropagateLabels.WeightZeroIsTheOctagonalDistance`,
+`PropagateLabels.TiesGoToTheSmallerAnchor`, `PropagateLabels.CapIsOnPathCost`,
+`PropagateLabels.NonFinitePlaneBlocksNonSeeds`,
+`PropagateLabels.NaNOnASeedCostsTheStep`); the labelled distance by
 `tests/algorithm/test_labelled_distance.cpp`
 (`LabelledDistance.MatchesBruteForceOnRandomSeeds`,
 `LabelledDistance.BeyondMaximumIsUnlabelled`,
@@ -2934,7 +3007,8 @@ Verified by `tests/algorithm/test_expand_cells.cpp`: by-name and typed creation
 (`ExpandCellsStage.CellsCarryParentEdgesFromTheirNuclei`,
 `ExpandCellsStage.ContainsEdgesOffGrowsCellsWithoutEdges`,
 `ExpandCellsStage.LimitFromATissueLayer`,
-`ExpandCellsStage.StageIsExactAcrossConfigurations`); and for the declared
+`ExpandCellsStage.StageIsExactAcrossConfigurations`,
+`ExpandCellsStage.PropagationWithALimitFromATissueLayer`); and for the declared
 working set by `WorkingSetSegment.ExpandCellsBoundedOnAdversarialInputs`,
 `WorkingSetSegment.ExpandCellsPlaneMeanBoundedOnAdversarialInputs` and
 `WorkingSetSegment.CatalogMirrorsExpandCells`.
@@ -3315,7 +3389,7 @@ The operations that exist state their reference through
 | `segment.multiresolution` | Baatz and Schäpe, *Angewandte Geographische Informationsverarbeitung XII*, 2000:12–23; the published fusion factor applied to a supplied partition (the 10-pixel lattice cells of a 120 × 80 four-block mosaic with an off-lattice 20 × 20 patch), against the test's own region growing, which rebuilds every region's aggregates from the image's pixels at every iteration | Exact: region count and the sorted per-region areas equal to the reference at scales 30 and 300, both merging and the larger more; the fusion factor by hand and a brute-force growth over random cells (`RegionGraph`); on a 240 × 200 four-block mosaic at seed scale 10, four objects of exactly 12000 pixels, each block's mean colour within 10⁻⁹, no background pixel; objects identical, exactly, at tile sizes 64, 100 and 257 on a mosaic whose blocks split off the tile grid, on a textured staircase (and at 1 worker) and with a supplied partition, and at 1, 4 and 8 workers; region count non-increasing over scales 2, 8, 30, 120 and 1000; each rejection with its own error; a one-pixel edge tile accepting a partition at the declared density; a derived seed scale validating when given explicitly and the next finer one refused |
 | `pixel.distance_weight` | Published definition: the exact Euclidean distance (Felzenszwalb and Huttenlocher, as `pixel.distance_transform`) times the sample; brute force over all background pixels | Equal to the brute force, clamped at the maximum (8), within a relative 10⁻⁵ on random `Byte` and `Float32` planes with a block of foreground that reaches the clamp; a NaN sample gives 0 and a negative sample keeps its sign, the level's edge counting as background; tiled output bitwise equal to one tile at tile sizes 64, 100 and 257 on `Byte` and `Float32` with a solid block across the seams |
 | `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, also with the raw layer segmented at a finer level than the run's and a raw anchor on a neighbour's pixel corner, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it |
-| `segment.expand_cells` | Synthetic nuclei of known discs on a level; the rule of 6.7 applied in one block (the whole-image reference); the labelled distance by brute force over every seed pixel | Two distant discs growing a cell of exactly the radius and two close ones sharing the pixels between them along the bisector; the limit stopping growth, a NaN in it blocking like 0, and a nucleus outside it keeping its own pixels as its cell; an oversize nucleus growing no cell, counted once and never grown into, also when cut by the halo's edge; ties going to the smaller column, then row; compartment areas, fraction and plane means equal to hand sums, a plane mean absent where its compartment has no sample that is not NaN; objects, measurements and parent edges identical to the whole-image reference at tile sizes 64, 100 and 257, and a restriction admitting a cell exactly where it admits its nucleus |
+| `segment.expand_cells` | Synthetic nuclei of known discs on a level; the rule of 6.7 applied in one block (the whole-image reference); the labelled distance by brute force over every seed pixel; the propagation by a brute-force relaxation of every pixel until nothing changes | Two distant discs growing a cell of exactly the radius and two close ones sharing the pixels between them along the bisector; the limit stopping growth, a NaN in it blocking like 0, and a nucleus outside it keeping its own pixels as its cell; an oversize nucleus growing no cell, counted once and never grown into, also when cut by the halo's edge; ties going to the smaller column, then row; compartment areas, fraction and plane means equal to hand sums, a plane mean absent where its compartment has no sample that is not NaN; objects, measurements and parent edges identical to the whole-image reference at tile sizes 64, 100 and 257, and a restriction admitting a cell exactly where it admits its nucleus. With `"Propagation"`: the border following a dim line off the bisector at w = R / (2 · contrast); an octagon at weight 0; a cell reaching behind a wall in the limit only around it; a sample that is not finite never claimed outside a nucleus; ties going to the smaller anchor; and objects and measurements identical to one tile at the same three tile sizes on a textured plane |
 | `measure.intensity` | Analytic: per-object sums in `double` over the pixels the anchor raster assigns | Synthetic discs equal to the reference; the same at tile sizes 16, 37 and 256; an object beyond the declared size skipped and counted; one of exactly that size, and one anchored on the level's right edge, measured; overlaps going to the smaller id; imported mask objects measured in a deconvolved plane within 10⁻⁹ of sums over that plane |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
@@ -3385,7 +3459,7 @@ them apart, counts them with `ruleCount` and creates them with `createRule`.
 | `segment.contours` | 6.7 | PerChannel | none |
 | `segment.multiresolution` | 6.7 | Joint, uniform types, one to four planes, global context | 2 · `maximumMarkerSpacingPx` + 2; 1 with `AuxiliaryRaster` |
 | `segment.refine_objects` | 6.7 | Joint, uniform types, one to three planes; the raw objects and each selection are auxiliary rasters | `maximumObjectSizePx` + the largest action chain's halo |
-| `segment.expand_cells` | 6.7 | Joint, uniform types, one to three planes; the nuclei and the optional limit are auxiliary rasters | 2 · `maximumNucleusSizePx` + 2 · `radiusPx` |
+| `segment.expand_cells` | 6.7 | Joint, uniform types, one to three planes; the nuclei and the optional limit are auxiliary rasters | 2 · `maximumNucleusSizePx` + 2 · `radiusPx`, in both growth modes |
 | `measure.intensity` | 6.8 | Joint, uniform types; the objects are an auxiliary raster | `maximumObjectSizePx` + 1 |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per
@@ -3445,6 +3519,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-13 contours of values or of a foreground | `valueMode` and `valueMeasurement` of `segment.contours` |
 | UR-SEG-14 intensity under another layer's objects | `measure.intensity`; the raster of the layer and the annotation are framework mechanisms (`04-workspace.md` 4.2) |
 | UR-SEG-15 local maxima as one-pixel objects | `segment.local_maxima` |
+| UR-SEG-16 growth by propagation over an intensity plane | `growth` and `intensityWeight` of `segment.expand_cells` |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already
