@@ -26,6 +26,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -41,6 +42,8 @@ struct ExpandCellsValues {
     int32_t radiusPx = 0;
     int32_t maximumNucleusSizePx = 0;
     std::string limit; // empty: no limit
+    CellGrowth growth = CellGrowth::Distance;
+    std::optional<double> intensityWeight; // absent: 0 with Propagation; refused with Distance
     bool containsEdges = true;
     MeasurementSelection measurements = MeasurementSelection::standard();
     std::string targetLayer; // empty: the run's only bound layer
@@ -67,6 +70,10 @@ namespace {
 
 constexpr const char* kName = "segment.expand_cells";
 constexpr int64_t kMaximumSizePx = 4096;
+// In the order of CellGrowth's enumerators.
+constexpr const char* const kGrowthSpellings[] = {"Distance", "Propagation"};
+constexpr const char* kBadGrowth = "must be Distance or Propagation";
+constexpr const char* kBadIntensityWeight = "must be finite and not negative";
 // The input planes are measured from plane 0, so at most kMaxMeasuredPlanes.
 constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 
@@ -173,6 +180,14 @@ public:
             .setString("measurements", detail::formatMeasurementSelection(p.measurements).c_str());
         if (!p.targetLayer.empty()) {
             parameters_.setString("targetLayer", p.targetLayer.c_str());
+        }
+        // Recorded only when they say something, so a Distance bag is what it
+        // was before these keys existed.
+        if (p.growth != CellGrowth::Distance) {
+            parameters_.setString("growth", kGrowthSpellings[static_cast<int32_t>(p.growth)]);
+        }
+        if (p.intensityWeight) {
+            parameters_.setDouble("intensityWeight", *p.intensityWeight);
         }
     }
 
@@ -522,6 +537,8 @@ private:
     OperationParameters parameters_;
 };
 
+bool isIntensityWeight(double weight) { return std::isfinite(weight) && weight >= 0.0; }
+
 // Checks the values and creates the operation from them.
 OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
     if (p.nuclei.empty()) {
@@ -535,6 +552,15 @@ OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
     }
     if (p.limit == p.nuclei) {
         fail("parameter 'limit' must differ from 'nuclei'");
+    }
+    if (p.growth != CellGrowth::Distance && p.growth != CellGrowth::Propagation) {
+        fail(std::string("parameter 'growth' ") + kBadGrowth);
+    }
+    if (p.intensityWeight && p.growth != CellGrowth::Propagation) {
+        fail("parameter 'intensityWeight' applies only to Propagation growth");
+    }
+    if (p.intensityWeight && !isIntensityWeight(*p.intensityWeight)) {
+        fail(std::string("parameter 'intensityWeight' ") + kBadIntensityWeight);
     }
     return std::make_shared<ExpandCellsOperation>(p);
 }
@@ -553,6 +579,16 @@ int32_t readSize(detail::BagReader& bag, const char* key) {
     return static_cast<int32_t>(value);
 }
 
+// The growth key; an unknown spelling is refused with the accepted ones, which
+// BagReader::getEnum() does not name.
+CellGrowth readGrowth(detail::BagReader& bag, const OperationParameters& parameters) {
+    const char* text = parameters.getString("growth", nullptr);
+    if (text != nullptr && std::strcmp(text, kGrowthSpellings[0]) != 0 && std::strcmp(text, kGrowthSpellings[1]) != 0) {
+        bag.throwBadValue("growth", kBadGrowth);
+    }
+    return bag.getEnum("growth", CellGrowth::Distance, kGrowthSpellings, 2);
+}
+
 OperationPtr expandCellsFromParameters(const OperationParameters& parameters) {
     detail::BagReader bag(kName, parameters);
     detail::ExpandCellsValues p;
@@ -560,6 +596,10 @@ OperationPtr expandCellsFromParameters(const OperationParameters& parameters) {
     p.radiusPx = readSize(bag, "radiusPx");
     p.maximumNucleusSizePx = readSize(bag, "maximumNucleusSizePx");
     p.limit = bag.getString("limit", "");
+    p.growth = readGrowth(bag, parameters);
+    if (bag.contains("intensityWeight")) {
+        p.intensityWeight = bag.getDouble("intensityWeight", 0.0);
+    }
     p.containsEdges = bag.getBool("containsEdges", true);
     const char* measurements = bag.getString("measurements", nullptr);
     if (measurements != nullptr) {
@@ -634,6 +674,37 @@ ExpandCellsParameters& ExpandCellsParameters::limit(const char* bindingName) {
     return *this;
 }
 
+ExpandCellsParameters& ExpandCellsParameters::growth(CellGrowth growth) {
+    checkNotMovedFrom(impl_.get());
+    impl_->growth = growth;
+    return *this;
+}
+
+CellGrowth ExpandCellsParameters::growth() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->growth;
+}
+
+ExpandCellsParameters& ExpandCellsParameters::intensityWeight(double weight) {
+    checkNotMovedFrom(impl_.get());
+    if (!isIntensityWeight(weight)) {
+        throw InvalidArgumentError(
+            (std::string("ExpandCellsParameters: parameter 'intensityWeight' ") + kBadIntensityWeight).c_str());
+    }
+    impl_->intensityWeight = weight;
+    return *this;
+}
+
+bool ExpandCellsParameters::hasIntensityWeight() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->intensityWeight.has_value();
+}
+
+double ExpandCellsParameters::intensityWeight() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->intensityWeight.value_or(0.0);
+}
+
 ExpandCellsParameters& ExpandCellsParameters::containsEdges(bool enabled) {
     checkNotMovedFrom(impl_.get());
     impl_->containsEdges = enabled;
@@ -690,6 +761,20 @@ OperationFactoryPtr makeExpandCellsFactory() {
                  .defaultText("")
                  .description("The mask, bound as a raster, that growth may not leave: no cell grows where it is 0 or "
                               "NaN; must not equal nuclei; empty: no limit"),
+             ParameterDescriptor::enumeration("growth", kGrowthSpellings, 2)
+                 .defaultText("Distance")
+                 .description("Which nucleus a pixel within radiusPx goes to: Distance, the nearest in a straight "
+                              "line; Propagation, the one with the cheapest path over the first plane, the "
+                              "cytoplasm image, where a step costs more across an intensity change "
+                              "(intensityWeight), a path costs at most radiusPx and goes around what limit blocks"),
+             ParameterDescriptor::real("intensityWeight")
+                 .minimum(0)
+                 .description("What an intensity change costs a path against distance, in pixels per unit of the "
+                              "first plane: a change of 1/w costs as much as one pixel step; given only with growth "
+                              "Propagation; absent: 0, path length alone. It sets the border between neighbouring "
+                              "cells, which follows a dim gap at about radiusPx / (2 * contrast), contrast being "
+                              "cytoplasm minus gap; stopping at the cytoplasm's edge is the job of limit. A very "
+                              "large weight keeps a cell close to its nucleus"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),

@@ -1644,6 +1644,25 @@ private:
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObjectsParameters& parameters);
 
 /**
+ * @brief How `segment.expand_cells` decides which nucleus a pixel goes to.
+ *
+ * Stored in the operation's parameters as its enumerator spelling; only
+ * `"Propagation"` is recorded.
+ * @par Requirements
+ * UR-SEG-12
+ */
+enum class CellGrowth : int32_t {
+    /// The nucleus nearest in a straight line, whatever the image shows.
+    Distance,
+    /// The nucleus with the cheapest path over plane 0, the cytoplasm image,
+    /// through pixels growth may enter. A step to one of the 8 neighbours costs
+    /// sqrt(d^2 + (w * dI)^2), with d its length (1 or sqrt(2)), dI the change
+    /// of intensity along it and w `intensityWeight`; a path costs the sum of
+    /// its steps, and at most `radiusPx`.
+    Propagation
+};
+
+/**
  * @brief The parameters of `segment.expand_cells`, set one by one and passed to
  * makeExpandCells().
  *
@@ -1656,6 +1675,8 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObje
  * | `radiusPx` | int | required | 1 to 4096 |
  * | `maximumNucleusSizePx` | int | required | 1 to 4096 |
  * | `limit` | string | `""`: none | the binding of a raster growth may not enter, not `nuclei` |
+ * | `growth` | string | `"Distance"` | a CellGrowth spelling; recorded only as `"Propagation"` |
+ * | `intensityWeight` | double | absent: 0 with Propagation | finite, 0 or more; recorded only when set; refused with Distance |
  * | `containsEdges` | bool | true | |
  * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
@@ -1671,8 +1692,9 @@ class SLIDEIO_PROCESSOR_ENGINE_EXPORTS ExpandCellsParameters {
 public:
     /**
      * @brief Creates the default parameters: no nucleus binding, radius or size
-     * (which makeExpandCells() refuses), no limit, parent edges, the standard
-     * measurements, the run's only bound layer.
+     * (which makeExpandCells() refuses), no limit, Distance growth without an
+     * intensity weight, parent edges, the standard measurements, the run's only
+     * bound layer.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -1790,6 +1812,74 @@ public:
      * UR-SEG-12
      */
     ExpandCellsParameters& limit(const char* bindingName);
+    /**
+     * @brief Sets how a pixel's nucleus is chosen; CellGrowth::Distance by
+     * default.
+     * @param growth The mode; checked by makeExpandCells(): an enumerator.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& growth(CellGrowth growth);
+    /**
+     * @brief Returns how a pixel's nucleus is chosen.
+     * @return The mode last set, or CellGrowth::Distance.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    CellGrowth growth() const;
+    /**
+     * @brief Sets what a change of intensity costs a path against its length,
+     * with CellGrowth::Propagation; unset by default, which counts as 0.
+     *
+     * The weight w is in pixels per unit of plane 0: an intensity change of
+     * 1 / w costs as much as one pixel step. It decides the border between
+     * neighbouring cells, which follows a dim line between them rather than
+     * the bisector when crossing the line costs more than the distance it
+     * saves: w of about `radiusPx` / (2 * contrast), with contrast the
+     * difference between the cytoplasm and the dim gap in the plane's units.
+     * It does not stop a cell at the cytoplasm's edge; that is `limit`'s job.
+     * With a very large weight a cell barely leaves its nucleus. Weight 0
+     * leaves the path's length over 8 neighbours, which grows octagons and goes
+     * around a limit, so it is not CellGrowth::Distance.
+     * @param weight The weight; finite and not negative. makeExpandCells()
+     * refuses one set, 0 included, with CellGrowth::Distance.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p weight is negative or not finite
+     * (these parameters are then unchanged), or these parameters are
+     * moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    ExpandCellsParameters& intensityWeight(double weight);
+    /**
+     * @brief Tells whether an intensity weight is set.
+     * @return True iff intensityWeight(double) set one.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    bool hasIntensityWeight() const;
+    /**
+     * @brief Returns the intensity weight.
+     * @return The weight; 0 if !hasIntensityWeight().
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12
+     */
+    double intensityWeight() const;
     /**
      * @brief Sets whether the run asserts a parent edge from each nucleus to
      * its cell (EmitEdge::Contains); true by default. False emits with
@@ -1935,8 +2025,11 @@ private:
  * empty ("parameter 'nuclei' must not be empty"), `radiusPx` is outside 1 to
  * 4096 ("parameter 'radiusPx' must be from 1 to 4096"),
  * `maximumNucleusSizePx` is outside 1 to 4096 ("parameter
- * 'maximumNucleusSizePx' must be from 1 to 4096"), or `limit` equals `nuclei`
- * ("parameter 'limit' must differ from 'nuclei'"); prefixed
+ * 'maximumNucleusSizePx' must be from 1 to 4096"), `limit` equals `nuclei`
+ * ("parameter 'limit' must differ from 'nuclei'"), `growth` is not an
+ * enumerator ("parameter 'growth' must be Distance or Propagation"), or
+ * `intensityWeight` is set with CellGrowth::Distance ("parameter
+ * 'intensityWeight' applies only to Propagation growth"); prefixed
  * "segment.expand_cells: ".
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety

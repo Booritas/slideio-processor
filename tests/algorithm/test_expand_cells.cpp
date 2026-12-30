@@ -351,6 +351,112 @@ TEST(ExpandCells, ValidationRefusals) {
               "segment.expand_cells: parameter 'maximumNucleusSizePx' is required");
 }
 
+TEST(ExpandCells, GrowthRoundTripsByNameAndTyped) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters required =
+        OperationParameters().setString("nuclei", "nuclei").setInt("radiusPx", 4).setInt("maximumNucleusSizePx", 16);
+
+    const OperationPtr typed =
+        makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Propagation).intensityWeight(0.5));
+    EXPECT_STREQ(typed->parameters().getString("growth", nullptr), "Propagation");
+    double weight = 0.0;
+    EXPECT_TRUE(typed->parameters().getDouble("intensityWeight", weight));
+    EXPECT_EQ(weight, 0.5);
+    EXPECT_EQ(jsonOf(catalog.create(kName, OperationParameters(required)
+                                               .setString("growth", "Propagation")
+                                               .setDouble("intensityWeight", 0.5))
+                         ->parameters()),
+              jsonOf(typed->parameters()));
+    EXPECT_EQ(jsonOf(catalog.create(kName, typed->parameters())->parameters()), jsonOf(typed->parameters()));
+    // The mode changes neither the halo nor the declared working set.
+    const OperationPtr plain = makeExpandCells(cellParameters(4, 16));
+    EXPECT_EQ(typed->halo().left, plain->halo().left);
+    EXPECT_EQ(typed->workingSetBytesPerLevelPixel(), plain->workingSetBytesPerLevelPixel());
+
+    // Distance, the default, leaves the bag as it was before the key existed, given or not.
+    EXPECT_EQ(plain->parameters().getString("growth", nullptr), nullptr);
+    EXPECT_FALSE(plain->parameters().getDouble("intensityWeight", weight));
+    EXPECT_EQ(jsonOf(makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Distance))->parameters()),
+              jsonOf(plain->parameters()));
+    EXPECT_EQ(jsonOf(catalog.create(kName, OperationParameters(required).setString("growth", "Distance"))->parameters()),
+              jsonOf(plain->parameters()));
+
+    // The weight is recorded only when set; 0 is a weight like any other.
+    const OperationPtr unweighted = makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Propagation));
+    EXPECT_STREQ(unweighted->parameters().getString("growth", nullptr), "Propagation");
+    EXPECT_FALSE(unweighted->parameters().getDouble("intensityWeight", weight));
+    const OperationPtr zero =
+        makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Propagation).intensityWeight(0.0));
+    EXPECT_TRUE(zero->parameters().getDouble("intensityWeight", weight));
+    EXPECT_EQ(weight, 0.0);
+
+    // The getters.
+    ExpandCellsParameters parameters = cellParameters(4, 16);
+    EXPECT_EQ(parameters.growth(), CellGrowth::Distance);
+    EXPECT_FALSE(parameters.hasIntensityWeight());
+    EXPECT_EQ(parameters.intensityWeight(), 0.0);
+    parameters.growth(CellGrowth::Propagation).intensityWeight(0.5);
+    EXPECT_EQ(parameters.growth(), CellGrowth::Propagation);
+    EXPECT_TRUE(parameters.hasIntensityWeight());
+    EXPECT_EQ(parameters.intensityWeight(), 0.5);
+}
+
+TEST(ExpandCells, IntensityWeightRefusedWithDistance) {
+    const std::string message =
+        "segment.expand_cells: parameter 'intensityWeight' applies only to Propagation growth";
+    EXPECT_THROW(makeExpandCells(cellParameters(4, 16).intensityWeight(1.0)), InvalidArgumentError);
+    EXPECT_EQ(failureOf([] { makeExpandCells(cellParameters(4, 16).intensityWeight(1.0)); }), message);
+    EXPECT_EQ(failureOf([] {
+                  makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Distance).intensityWeight(0.0));
+              }),
+              message);
+
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters weighted = OperationParameters()
+                                             .setString("nuclei", "nuclei")
+                                             .setInt("radiusPx", 4)
+                                             .setInt("maximumNucleusSizePx", 16)
+                                             .setDouble("intensityWeight", 1.0);
+    EXPECT_EQ(failureOf([&] { catalog.create(kName, weighted); }), message);
+    EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters(weighted).setString("growth", "Distance")); }),
+              message);
+}
+
+TEST(ExpandCells, IntensityWeightRejected) {
+    for (const double weight : {-1.0, std::numeric_limits<double>::quiet_NaN(),
+                                std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()}) {
+        ExpandCellsParameters parameters = cellParameters(4, 16).growth(CellGrowth::Propagation).intensityWeight(2.0);
+        EXPECT_THROW(parameters.intensityWeight(weight), InvalidArgumentError) << weight;
+        EXPECT_EQ(failureOf([&] { parameters.intensityWeight(weight); }),
+                  "ExpandCellsParameters: parameter 'intensityWeight' must be finite and not negative")
+            << weight;
+        EXPECT_EQ(parameters.intensityWeight(), 2.0) << "a refused weight changed the parameters";
+    }
+    EXPECT_EQ(failureOf([] {
+                  OperationCatalog::instance().create(kName, OperationParameters()
+                                                                 .setString("nuclei", "nuclei")
+                                                                 .setInt("radiusPx", 4)
+                                                                 .setInt("maximumNucleusSizePx", 16)
+                                                                 .setString("growth", "Propagation")
+                                                                 .setDouble("intensityWeight", -1.0));
+              }),
+              "segment.expand_cells: parameter 'intensityWeight' must be finite and not negative");
+}
+
+TEST(ExpandCells, GrowthSpellingRefused) {
+    const std::string message = "segment.expand_cells: parameter 'growth' must be Distance or Propagation";
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters required =
+        OperationParameters().setString("nuclei", "nuclei").setInt("radiusPx", 4).setInt("maximumNucleusSizePx", 16);
+    for (const char* spelling : {"Geodesic", "propagation", ""}) {
+        EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters(required).setString("growth", spelling)); }),
+                  message)
+            << "'" << spelling << "'";
+    }
+    // Typed: a value that is no enumerator.
+    EXPECT_EQ(failureOf([] { makeExpandCells(cellParameters(4, 16).growth(static_cast<CellGrowth>(2))); }), message);
+}
+
 TEST(ExpandCells, TwoDistantDiscsGrowByTheRadius) {
     const Layout layout(160, 100, {disc(40, 50, 10), disc(120, 50, 10)});
     ts::AnchorSource raw = layout.raw();
