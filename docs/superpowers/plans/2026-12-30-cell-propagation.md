@@ -35,7 +35,7 @@
 - Test: `tests/algorithm/test_expand_cells.cpp`
 
 **Interfaces:**
-- Produces: `enum class CellGrowth : int32_t { Distance, Propagation };` `ExpandCellsParameters& growth(CellGrowth)`, `CellGrowth growth() const`, `ExpandCellsParameters& intensityWeight(double)`, `std::optional<double> intensityWeight() const`; `detail::ExpandCellsValues` gains `CellGrowth growth = CellGrowth::Distance; std::optional<double> intensityWeight;`. Bag keys `growth`, `intensityWeight` as in Global Constraints.
+- Produces: `enum class CellGrowth : int32_t { Distance, Propagation };` `ExpandCellsParameters& growth(CellGrowth)`, `CellGrowth growth() const`, `ExpandCellsParameters& intensityWeight(double)`, `bool hasIntensityWeight() const`, `double intensityWeight() const` (0 when unset; no `<optional>` in public headers); `detail::ExpandCellsValues` gains `CellGrowth growth = CellGrowth::Distance; std::optional<double> intensityWeight;`. Bag keys `growth`, `intensityWeight` as in Global Constraints.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -54,7 +54,7 @@ TEST(ExpandCells, IntensityWeightRejected) { /* typed: -1, NaN, inf throw with t
 TEST(ExpandCells, GrowthSpellingRefused) { /* bag growth "Geodesic" throws the Global Constraints message */ }
 ```
 
-- [ ] **Step 2: Run** `./run-tests.sh` filtered to `ExpandCells.*` (read the script for the filter flag). Expected: compile failure / FAIL.
+- [ ] **Step 2: Run** `./run-tests.sh -R '^algorithm\.ExpandCells\.'`. Expected: compile failure / FAIL.
 - [ ] **Step 3: Implement** the enum, values, setters/getters, bag read (`growth` string → enum, `intensityWeight` double) and write (only when Propagation / when set), the two validations, the two `ParameterDescriptor`s (string with choices; real) with text from the design §4 ("the nucleus with the cheapest path… an intensity change of 1/w costs as much as one pixel step; stopping is the limit's job; w ≈ radiusPx / (2 · contrast)"), the header table rows and getters' docs.
 - [ ] **Step 4: Run** the filter; Expected: PASS, and every pre-existing ExpandCells test unchanged and passing.
 - [ ] **Step 5: Commit** `git add include/slideio/processor/algorithm/segment/segment.hpp src/algorithm/segment/expand_cells.cpp tests/algorithm/test_expand_cells.cpp && git commit -m "feat(algorithm): segment.expand_cells growth and intensityWeight parameters; Distance recorded as today"`

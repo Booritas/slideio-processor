@@ -116,7 +116,8 @@ halo suffices, as for the watershed (SDS 06 "tested, not proven").
 Typed API: `enum class CellGrowth : int32_t { Distance, Propagation }`;
 `ExpandCellsParameters::growth(CellGrowth)`, `intensityWeight(double)` (refuses negative or
 non-finite: "ExpandCellsParameters: parameter 'intensityWeight' must be finite and not negative");
-getters. By name: unknown spelling of `growth` refused naming the key. The descriptor text in the
+getters `CellGrowth growth() const`, `bool hasIntensityWeight() const` and `double intensityWeight()
+const` (0 when unset; public headers may not use `<optional>`, the `public_headers_abi` test forbids it). By name: unknown spelling of `growth` refused naming the key. The descriptor text in the
 catalog explains the cost and the weight's unit.
 
 ## 5. Implementation shape
