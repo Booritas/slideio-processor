@@ -1693,8 +1693,9 @@ TEST(ExpandCells, PropagationTilingInvariantAtThreeSizes) {
 TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) {
     // The scene of NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize: 1.25
     // level-0 pixels per level pixel, nuclei on tile seams and touching. The
-    // plane holds 150 on them and 0 elsewhere; the step off a nucleus costs its
-    // length all the same.
+    // plane holds 150 on them, and elsewhere 200 on odd rows and 0 on even ones:
+    // at weight 0.01 a step along a row costs its length, and one to the next
+    // row sqrt 5 or more, but for the step off a nucleus, which costs its length.
     const Layout layout(320, 96, {rect(257, 41, 8, 8), rect(103, 20, 6, 6), rect(109, 21, 6, 6), rect(65, 65, 8, 8)});
     const auto level0 = [](int64_t v) { return static_cast<int64_t>(std::llround(1.25 * static_cast<double>(v))); };
     std::vector<int64_t> anchors0;
@@ -1708,10 +1709,12 @@ TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) 
     });
     const Layout copy = layout;
     const auto scene = ts::makeSyntheticScene({{400, 120, 0, 0}, {320, 96, 0, 0}}, {slideio::DataType::DT_Float32},
-                                              [copy](int, int64_t x, int64_t y) { return copy.pixel(x, y); });
-    const auto runAt = [&](int32_t tileSize) {
+                                              [copy](int, int64_t x, int64_t y) {
+                                                  return copy.shapeAt(x, y) >= 0 ? 150.0 : y % 2 != 0 ? 200.0 : 0.0;
+                                              });
+    const auto runAt = [&](int32_t tileSize, double weight = 0.01) {
         PipelineSpec spec;
-        spec.then(makeExpandCells(propagationParameters(6, 40, 0.01)));
+        spec.then(makeExpandCells(propagationParameters(6, 40, weight)));
         spec.analysisLevel(1);
         Cells result;
         result.objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}}, 4, &result.provenance,
@@ -1733,6 +1736,12 @@ TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) 
     ASSERT_NE(alone, reference.provenance.end());
     const ObjectRecord& aloneCell = reference.objects[static_cast<size_t>(alone - reference.provenance.begin())];
     EXPECT_EQ(aloneCell.geometry().boundingBox().width, level0(257 + 8 + 6) - level0(257 - 6));
+    // The rows shape the cell: without a weight it is larger.
+    const Cells unweighted = runAt(512, 0.0);
+    const auto same = std::find(unweighted.provenance.begin(), unweighted.provenance.end(), anchors0[0]);
+    ASSERT_NE(same, unweighted.provenance.end());
+    EXPECT_LT(measurement(aloneCell, "area"),
+              measurement(unweighted.objects[static_cast<size_t>(same - unweighted.provenance.begin())], "area"));
     for (const int32_t tile : {257, 65}) {
         const std::string label = std::to_string(tile) + "-pixel tiles";
         const Cells tiled = runAt(tile);
@@ -1743,15 +1752,28 @@ TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) 
 
 TEST(ExpandCells, PropagationRestrictionAdmitsACellWhereItsNucleusIs) {
     // The discs of RestrictionAdmitsACellWhereItsNucleusIs, anchored at (60, 40)
-    // and (120, 60). The plane falls from 100 at a disc's rim to 0 outside it,
-    // but the step out costs its length, so disc 0's cell reaches the whole
-    // radius up, to row 30.
+    // and (120, 60). Outside them the plane holds 200 on odd columns and 0 on
+    // even ones: at weight 0.01 a step along a column costs its length, so disc
+    // 0's cell reaches the whole radius up, to row 30, and one to the next
+    // column costs sqrt 5 or more.
     const Layout layout(160, 100, {disc(60, 50, 10), disc(120, 70, 10)});
     ts::AnchorSource raw = layout.raw();
     const ExpandCellsParameters parameters = propagationParameters(10, 40, 0.01);
-    const Cells whole = run(layout, parameters, {{"nuclei", &raw}}, 256);
+    const Plane plane = [&layout](int64_t x, int64_t y) {
+        return layout.shapeAt(x, y) >= 0 ? layout.pixel(x, y) : x % 2 != 0 ? 200.0 : 0.0;
+    };
+    const Cells whole = runOnPlane(layout, plane, parameters, {{"nuclei", &raw}}, 256);
     ASSERT_EQ(whole.objects.size(), 2u);
     ASSERT_EQ(whole.objects[0].geometry().boundingBox().y, 30);
+    // The columns shape the cells: without a weight they are larger.
+    const Cells unweighted = runOnPlane(layout, plane, propagationParameters(10, 40, 0.0), {{"nuclei", &raw}}, 256);
+    ASSERT_EQ(unweighted.provenance, whole.provenance);
+    for (size_t i = 0; i < whole.objects.size(); ++i) {
+        EXPECT_LT(measurement(whole.objects[i], "area"), measurement(unweighted.objects[i], "area")) << "cell " << i;
+    }
+    const auto scene =
+        ts::makeSyntheticScene({{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32},
+                               [plane](int, int64_t x, int64_t y) { return plane(x, y); });
 
     // The first ROI cuts disc 0's cell above its nucleus and holds both
     // anchors; the second holds that cell's top rows, not its anchor.
@@ -1778,7 +1800,7 @@ TEST(ExpandCells, PropagationRestrictionAdmitsACellWhereItsNucleusIs) {
                                           "-pixel tiles";
                 std::vector<int64_t> provenance;
                 const std::vector<ObjectRecord> restricted =
-                    ts::runWithRasters(layout.scene(), spec, tile, {{"nuclei", &raw}}, 4, &provenance);
+                    ts::runWithRasters(scene, spec, tile, {{"nuclei", &raw}}, 4, &provenance);
                 if (holdsAnchors) {
                     ts::expectSameObjects(whole.objects, restricted, label);
                     EXPECT_EQ(provenance, whole.provenance) << label;
