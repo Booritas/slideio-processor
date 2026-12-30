@@ -80,6 +80,8 @@ flowchart TD
 | `radiusPx` | int | required | 1 to 4096, in analysis-level pixels |
 | `maximumNucleusSizePx` | int | required | 1 to 4096, in analysis-level pixels |
 | `limit` | string | `""` (none) | not `nuclei` |
+| `growth` | string | `"Distance"` | `"Distance"` or `"Propagation"` |
+| `intensityWeight` | double | absent (0 with `"Propagation"`) | finite, at least 0; refused with `"Distance"` |
 | `containsEdges` | bool | true | assert a parent edge from each nucleus to its cell |
 | `measurements` | string | standard selection | as `segment.connected_components` |
 | `targetLayer` | string | the run's only bound layer | name of a bound layer |
@@ -87,6 +89,12 @@ flowchart TD
 Both sizes are in pixels of the analysis level, like every size of the library;
 a caller converts from micrometres with the scene's pixel size and the level
 scale.
+
+This document describes growth by distance, the default. With `growth`
+`"Propagation"` a pixel goes to the nucleus with the cheapest path over plane 0
+instead; that rule, its ties, the weight and when to prefer which mode are in
+[cell-propagation.md](cell-propagation.md). The rest of this document, except §4's
+nearest-seed rule, §5 and the growth figures of §10, holds for both modes.
 
 ## 4. Growth: the nearest seed within the radius
 

@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-12
+// Requirements: UR-SEG-12, UR-SEG-16
 // segment.expand_cells through the workspace: a stage grows cells from the nuclei a stage
 // before it wrote, with a parent edge from each nucleus to its cell when the nuclei lie
 // beneath the cells, a tissue layer as the limit, the same cells at any tile size.
