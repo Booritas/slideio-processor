@@ -151,10 +151,12 @@ so how many objects it becomes:
 - **The blur**, `sigma` of the `pixel.gaussian_blur` before the threshold and the
   watershed. More smoothing removes small peaks, so a clump usually gets fewer
   markers. It also rounds off the necks of the mask, so real pairs can merge, and it
-  moves the outlines.
-- **The marker distance**, within which only the strongest peak counts:
-  `minimumMarkerDistancePx` of `segment.watershed` for markers found on the distance
-  transform, `minimumDistancePx` of `segment.local_maxima` for blob seeds. A larger
+  moves the outlines. It can remove narrow or pale-rimmed nuclei altogether: the blur
+  pulls the rim below the threshold, and the opening removes what is left.
+- **The marker distance**: of two peaks at or below this distance apart, only the
+  stronger counts. It is `minimumMarkerDistancePx` of `segment.watershed` for markers
+  found on the distance transform, and `minimumDistancePx` of `segment.local_maxima` for
+  blob seeds. A larger
   distance gives fewer objects, a smaller one more. With `markers`
   `"AuxiliaryRaster"` the watershed detects no markers itself, so only the distance of
   `segment.local_maxima` changes the count.
@@ -165,9 +167,13 @@ half the nucleus diameter given to the example, in pixels, and *m* the marker di
 in pixels, by default max(1, ⌊0.6 *r*⌋). The default blur is sigma 1.
 
 - Slide 1: 8 separate nuclei and 4 touching pairs without a neck, 16 nuclei; *r* = 10 px.
-- Slide 2: 8 separate discs and 4 lines of three overlapping discs, 20 discs; *r* = 18 px.
+- Slide 2: 8 separate discs and 4 lines of three overlapping discs, 20 discs, each 24 px
+  (6 µm) wide, with a given diameter of 9 µm, too large for them; *r* = 18 px. At a given
+  diameter of 6 µm the defaults, with distance seeds, already give 20.
 - Slide 3: 16 separate flat discs 8 µm wide, with a given diameter of 3 µm, too small
   for them; *r* = 6 px.
+- Notched nuclei, measured beside the table: 8 nuclei, each the union of two discs of
+  radius 12 px with centres 16 px apart, with a given diameter of 5 µm; *r* = 10 px.
 
 | Slide (right count) | Setting | Objects, distance seeds | Objects, blob seeds |
 |---|---|---|---|
@@ -181,6 +187,14 @@ in pixels, by default max(1, ⌊0.6 *r*⌋). The default blur is sigma 1.
 | 3 (16) | defaults, *m* = 3 | 16 | 48 |
 | 3 (16) | sigma 2, *m* = 3 | 16 | 16 |
 | 3 (16) | *m* = 6 | 16 | 16 |
+
+The zeros of slide 2 come from its diameter too: the distances tried were scaled from the
+given 9 µm.
+
+On the 8 notched nuclei, distance seeding cuts each in two at the defaults, 16 objects.
+Sigma 2 to 4 left them cut, and only sigma 6 joined them. No distance joined them: there
+were 16 objects up to 2.5 µm (10 px) and none at 3 µm (12 px), where the opening removed
+them. Blob seeding gave 8 at the defaults.
 
 **Limits.**
 
@@ -196,27 +210,32 @@ in pixels, by default max(1, ⌊0.6 *r*⌋). The default blur is sigma 1.
   at least *m* + 1, which keeps the watershed within its reach. Where that term
   decides the radius, nuclei narrower than 2(*m* + 1) + 1 pixels are removed. The low
   counts at *m* = 10 on slide 1 and *m* = 14 on slide 2 include nuclei lost this way.
-- **More blur usually, not always, means fewer objects.** A further slide holds
-  eight notched shapes, each the union of two discs of radius 12 px with centres 16 px
-  apart. With a given diameter of 5 µm and *m* = 6, blob seeding gave 8 objects at
-  sigma 1 and 2, 16 at sigma 3 and 4, and 8 again at sigma 6.
+- **More blur can remove nuclei.** On a synthetic slide of 8 nuclei 13 px wide, with a
+  dark centre and a pale rim, sigma 1 found 8 and sigma 2 and 3 found none.
+- **More blur usually, not always, means fewer objects.** On the notched nuclei, blob
+  seeding gave 8 objects at sigma 1 and 2, 16 at sigma 3 and 4, and 8 again at sigma 6.
 
 **How to choose.** Compare settings on an overlay of the same region.
 
 1. Start with the defaults and a nucleus diameter that is right for the tissue.
-2. If one nucleus is cut in two, raise the blur one step, for example from 1 to 2.
+2. If one nucleus is cut in two, raise the blur one step, for example from 1 to 2. Check
+   that no narrow or pale-rimmed nuclei disappear.
 3. If it still gives two objects, raise the distance a little. This also widens the
-   opening, which removes nuclei narrower than about twice the distance.
-4. If touching nuclei stay one object although the mask has a neck between them, lower
-   the distance. On slide 2 with distance seeds, 1.8 µm (7 px) instead of 2.7 µm
-   (10 px) gives all 20 discs. As a caution, do not go below about 0.4 *r*.
+   opening, which removes nuclei narrower than about twice the distance. Stop when the
+   total count drops sharply: the opening is then removing nuclei.
+4. If touching nuclei stay one object although the mask has a neck between them, check the
+   diameter first, then lower the distance. On slide 2 with distance seeds, at the given
+   9 µm, 1.8 µm (7 px) instead of 2.7 µm (10 px) restores the 20 discs that the right
+   diameter gives by default.
 5. If the pair has no neck, neither control helps. Use blob seeds when the stain dips
    between the nuclei, or the example's refinement (`--refine`).
 
-Steps 2 and 3 are measured with blob seeds only, on slide 3, and step 4 with distance
-seeds only, on slide 2. None of these slides has a nucleus that distance seeding cuts in
-two, even at a distance of 1 px, so the 0.4 *r* in step 4 is a caution and not a
-measured limit.
+Steps 2 and 3 are measured with blob seeds on slide 3, where each control alone joined the
+pieces, and with both seed modes on the notched nuclei. With distance seeds, one step of
+blur or a wider distance did not help there. Step 4 is measured on slide 2, where it helped
+with distance seeds only. Distances from 1 px up split no single nucleus on slides 1 to 3
+with distance seeding; the grid went no lower than 0.4 *r*, and the smaller distances were
+separate runs.
 
 The example exposes the controls as `--blur-sigma-px` and `--marker-distance-um`; its
 manual, `examples/nucleus_segmentation.md` in the bindings repository, has the full
