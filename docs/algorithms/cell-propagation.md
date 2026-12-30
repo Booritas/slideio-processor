@@ -37,7 +37,9 @@ most `radiusPx`.
 - **Ties** go to the nucleus with the smaller packed level-0 anchor.
 - **Blocked pixels** are never claimed and never stepped through: pixels beyond the
   level, pixels of an oversize nucleus, and pixels where `limit` is 0 or NaN. A
-  path goes around them, while growth by distance measures straight across.
+  path goes around them, while growth by distance measures straight across. A path
+  can pass between blocked pixels that touch only at a corner, so a limit should be
+  at least 4-connected where it must hold.
 - **Samples that are not finite** block a pixel outside every nucleus. A step from
   or to such a sample on a nucleus costs Δd.
 - **A nucleus's own pixels** stay its cell's, whatever the limit or the plane says.

@@ -1354,6 +1354,132 @@ TEST(ExpandCells, PropagationGoesAroundTheLimit) {
     }
 }
 
+namespace {
+
+// The cell of the only nucleus of @p layout at weight 0, from the rule alone:
+// each open pixel's least path length from the nucleus over 8-neighbours, by
+// relaxation until nothing changes; then the 4-connected piece of the pixels
+// at most @p radius away that holds the nucleus.
+std::set<int64_t> cellAroundWalls(const Layout& layout, double radius,
+                                  const std::function<bool(int64_t, int64_t)>& blocked) {
+    const int64_t width = layout.width();
+    const int64_t height = layout.height();
+    const auto at = [width](int64_t x, int64_t y) { return static_cast<size_t>(y * width + x); };
+    std::vector<double> length(static_cast<size_t>(width * height), std::numeric_limits<double>::infinity());
+    for (int64_t y = 0; y < height; ++y) {
+        for (int64_t x = 0; x < width; ++x) {
+            if (layout.shapeAt(x, y) == 0) {
+                length[at(x, y)] = 0.0;
+            }
+        }
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (int64_t y = 0; y < height; ++y) {
+            for (int64_t x = 0; x < width; ++x) {
+                if (blocked(x, y)) {
+                    continue;
+                }
+                for (int64_t ny = std::max<int64_t>(y - 1, 0); ny <= std::min(y + 1, height - 1); ++ny) {
+                    for (int64_t nx = std::max<int64_t>(x - 1, 0); nx <= std::min(x + 1, width - 1); ++nx) {
+                        const double through = length[at(nx, ny)] + octagonalDistance(nx - x, ny - y);
+                        if (through < length[at(x, y)]) {
+                            length[at(x, y)] = through;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::set<int64_t> cell;
+    const int64_t anchor = layout.anchor(0);
+    std::vector<std::pair<int64_t, int64_t>> stack{{anchor & ((int64_t(1) << 31) - 1), anchor >> 31}};
+    while (!stack.empty()) {
+        const auto [x, y] = stack.back();
+        stack.pop_back();
+        if (x < 0 || y < 0 || x >= width || y >= height || length[at(x, y)] > radius ||
+            !cell.insert(y * width + x).second) {
+            continue;
+        }
+        stack.insert(stack.end(), {{x + 1, y}, {x - 1, y}, {x, y + 1}, {x, y - 1}});
+    }
+    return cell;
+}
+
+} // namespace
+
+TEST(ExpandCells, PropagationLeaksThroughADiagonalWall) {
+    // A wall on the diagonal x = y - 10, rows 25 to 45, up and right of the
+    // nucleus. Its pixels touch at corners only, so a diagonal step up and
+    // right passes between two of them; with the diagonal x = y - 9 beside it
+    // the wall is 4-connected and none does.
+    const Layout layout(64, 64, {disc(20, 40, 3)});
+    ts::AnchorSource raw = layout.raw();
+    const auto thin = [](int64_t x, int64_t y) { return y >= 25 && y <= 45 && x - y == -10; };
+    const auto solid = [](int64_t x, int64_t y) { return y >= 25 && y <= 45 && (x - y == -10 || x - y == -9); };
+    ts::AnchorSource thinLimit([thin](int64_t x, int64_t y) -> int64_t { return thin(x, y) ? 0 : 1; },
+                               DataType::UInt16);
+    ts::AnchorSource solidLimit([solid](int64_t x, int64_t y) -> int64_t { return solid(x, y) ? 0 : 1; },
+                                DataType::UInt16);
+    const std::set<int64_t> leaked = cellAroundWalls(layout, 20.0, thin);
+    const std::set<int64_t> stopped = cellAroundWalls(layout, 20.0, solid);
+    // (30, 30) is 8 diagonal steps, about 11.3, from the nucleus pixel (22, 38)
+    // through the wall, and more than 30 around either end of it. The leaked
+    // pixels join the cell around the ends, so they stay in it.
+    const int64_t beyond = 30 * layout.width() + 30;
+    ASSERT_EQ(leaked.count(beyond), 1u) << "the reference itself";
+    ASSERT_EQ(stopped.count(beyond), 0u) << "the reference itself";
+    const auto flat = [](int64_t, int64_t) { return 1.0; };
+    const ExpandCellsParameters parameters = propagationParameters(20, 16, 0.0).limit("tissue");
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells through =
+            runOnPlane(layout, flat, parameters, {{"nuclei", &raw}, {"tissue", &thinLimit}}, tileSize);
+        ASSERT_EQ(through.objects.size(), 1u) << label;
+        EXPECT_EQ(pixelsOf(through.objects[0], layout.width()), leaked) << label << ", corners touching";
+        const Cells held =
+            runOnPlane(layout, flat, parameters, {{"nuclei", &raw}, {"tissue", &solidLimit}}, tileSize);
+        ASSERT_EQ(held.objects.size(), 1u) << label;
+        EXPECT_EQ(pixelsOf(held.objects[0], layout.width()), stopped) << label << ", 4-connected";
+    }
+}
+
+TEST(ExpandCells, PropagationLeakTakesPixelsFromTheNeighbour) {
+    // The walls of PropagationLeaksThroughADiagonalWall, now across the whole
+    // level, with a second nucleus behind them. (28, 32) is 6 diagonal steps
+    // from nucleus 0 through the corners and 10 from nucleus 1, so nucleus 0
+    // takes it; cut off from nucleus 0's cell by the wall, it is in no cell.
+    // Behind the 4-connected wall it is nucleus 1's.
+    const Layout layout(64, 64, {disc(20, 40, 3), disc(40, 20, 3)});
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource thinLimit([](int64_t x, int64_t y) -> int64_t { return x - y == -10 ? 0 : 1; },
+                               DataType::UInt16);
+    ts::AnchorSource solidLimit([](int64_t x, int64_t y) -> int64_t { return x - y == -10 || x - y == -9 ? 0 : 1; },
+                                DataType::UInt16);
+    const int64_t taken = 32 * layout.width() + 28;
+    const auto flat = [](int64_t, int64_t) { return 1.0; };
+    const ExpandCellsParameters parameters = propagationParameters(20, 16, 0.0).limit("tissue");
+    for (const int32_t tileSize : {256, 16}) {
+        for (const bool leaks : {true, false}) {
+            const std::string label =
+                std::string(leaks ? "corners touching" : "4-connected") + ", tile " + std::to_string(tileSize);
+            const Cells cells = runOnPlane(layout, flat, parameters,
+                                           {{"nuclei", &raw}, {"tissue", leaks ? &thinLimit : &solidLimit}}, tileSize);
+            ASSERT_EQ(cells.objects.size(), 2u) << label;
+            for (size_t i = 0; i < 2; ++i) {
+                const std::set<int64_t> pixels = pixelsOf(cells.objects[i], layout.width());
+                const bool first = cells.provenance[i] == layout.anchor(0);
+                EXPECT_EQ(pixels.count(taken), !first && !leaks ? 1u : 0u) << label << ", nucleus " << (first ? 0 : 1);
+                for (const int64_t pixel : pixels) {
+                    const int64_t diagonal = pixel % layout.width() - pixel / layout.width();
+                    EXPECT_TRUE(first ? diagonal < -10 : diagonal > -10) << label << ": pixel " << pixel;
+                }
+            }
+        }
+    }
+}
+
 TEST(ExpandCells, PropagationNonFinitePlaneBlocks) {
     // A flat plane with NaN and infinite samples three columns or rows off the
     // nucleus, whose columns end at 37, and NaN on two of the nucleus's own

@@ -1966,6 +1966,8 @@ private:
  *   gap at w of about `radiusPx` / (2 * contrast), with contrast the difference
  *   between cytoplasm and gap. It does not stop a cell at the cytoplasm's
  *   edge: that is the job of `limit`, which a path goes around, not across.
+ *   A path can pass between blocked pixels that touch only at a corner, so a
+ *   limit should be at least 4-connected where it must hold.
  *   Weight 0 leaves the path's length alone, whose cells are octagonal, an
  *   approximation of CellGrowth::Distance and not equal to it.
  * - **One piece per cell.** The cell is the 4-connected set of its nucleus's

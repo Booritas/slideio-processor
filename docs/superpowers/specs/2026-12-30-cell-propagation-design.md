@@ -165,6 +165,10 @@ catalog explains the cost and the weight's unit.
   `PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize`,
   `PropagationRestrictionAdmitsACellWhereItsNucleusIs`, `PropagationCompartmentsMatchHandSums`.
 - The existing tests untouched (G2).
+- As built, three of these are tests of the helper, in `tests/algorithm/test_propagate_labels.cpp`:
+  `PropagationTiesGoToTheSmallerAnchor` is `PropagateLabels.TiesGoToTheSmallerAnchor`,
+  `PropagationMatchesTheBruteForceReference` is `PropagateLabels.MatchesTheBruteForceReference` and
+  `PropagationNaNOnANucleusCostsTheStep` is `PropagateLabels.NaNOnASeedCostsTheStep`.
 `tests/workspace/test_expand_cells_stage.cpp`: one stage test in Propagation mode with a limit
 from a tissue layer. `test_working_set_segment.cpp`: the Propagation input.
 

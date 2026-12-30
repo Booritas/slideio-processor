@@ -2828,7 +2828,9 @@ producer.
    `radiusPx`. Where either sample is not finite the step costs Δd. A pixel
    outside every nucleus whose own sample is not finite is blocked as well.
    Blocked pixels are not stepped through, so a cell reaches behind a wall in the
-   limit only around it; `"Distance"` measures straight across. The flood is
+   limit only around it; `"Distance"` measures straight across. A path can pass
+   between blocked pixels that touch only at a corner, so a limit should be at
+   least 4-connected where it must hold. The flood is
    Dijkstra's algorithm from every source at once, over an indexed binary heap
    holding one entry per pixel.
 3. **Ties.** With `"Propagation"` equal costs go to the nucleus with the smaller
