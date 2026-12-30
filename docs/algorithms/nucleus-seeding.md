@@ -221,11 +221,12 @@ them. Blob seeding gave 8 at the defaults.
 **How to choose.** Compare settings on an overlay of the same region.
 
 1. Start with the defaults and a nucleus diameter that is right for the tissue.
-2. If one nucleus is cut in two, raise the blur one step, for example from 1 to 2. Check
-   that no narrow or pale-rimmed nuclei disappear.
+2. If one nucleus is cut in two, raise the blur one step, for example from 1 to 2. More
+   blur can remove small or pale-rimmed nuclei.
 3. If it still gives two objects, raise the distance a little. This also widens the
-   opening, which removes nuclei narrower than about twice the distance. Stop when the
-   total count drops sharply: the opening is then removing nuclei.
+   opening, which removes nuclei narrower than about twice the distance. After each
+   change, check on an overlay that no nucleus has disappeared, and go back if one has.
+   The count alone does not tell: joining a cut nucleus lowers it too.
 4. If touching nuclei stay one object although the mask has a neck between them, check the
    diameter first, then lower the distance. On slide 2 with distance seeds, at the given
    9 µm, 1.8 µm (7 px) instead of 2.7 µm (10 px) restores the 20 discs that the right
@@ -236,9 +237,8 @@ them. Blob seeding gave 8 at the defaults.
 Steps 2 and 3 are measured with blob seeds on slide 3, where each control alone joined the
 pieces, and with both seed modes on the notched nuclei. With distance seeds, one step of
 blur or a wider distance did not help there. Step 4 is measured on slide 2, where it helped
-with distance seeds only. Distances from 1 px up split no single nucleus on slides 1 to 3
-with distance seeding; the grid went no lower than 0.4 *r*, and the smaller distances were
-separate runs.
+with distance seeds only. The table above goes no lower than about 0.4 *r*; separate runs
+down to 1 px split no single nucleus on slides 1 to 3 with distance seeding.
 
 The example exposes the controls as `--blur-sigma-px` and `--marker-distance-um`; its
 manual, `examples/nucleus_segmentation.md` in the bindings repository, has the full
