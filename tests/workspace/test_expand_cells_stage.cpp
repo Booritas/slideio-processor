@@ -343,7 +343,8 @@ TEST(ExpandCellsStage, StageIsExactAcrossConfigurations) {
 TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
     // The edge slide of LimitFromATissueLayer. The discs are 235 grey levels
     // darker than the tissue, but the step off a nucleus costs its length, and
-    // the tissue is flat, so a cell grows the whole radius, 10 px.
+    // the tissue is flat, so the weight does not act and a cell grows the whole
+    // radius, 10 px, as with Distance growth: the area check tells the two apart.
     // Disc C's cell, clear of the edge: the pixels within an octagonal distance
     // of 10 of a disc of radius 20, fewer than Distance growth gives it.
     int64_t octagon = 0;

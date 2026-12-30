@@ -161,7 +161,9 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
         const int64_t anchor = labels[pixel];
         const double sample = plane[pixel];
         // A seed's own sample is not compared: the step out of it costs its length.
-        const bool differs = weighted && std::isfinite(sample) && seeds[pixel] == -1;
+        // Past the seeds both samples are finite: a non-seed whose sample is not was closed at
+        // the start, and every seed, at cost 0, is closed before the first non-seed is popped.
+        const bool differs = weighted && seeds[pixel] == -1;
         const int64_t x = static_cast<int64_t>(pixel) % width;
         const int64_t y = static_cast<int64_t>(pixel) / width;
         const int64_t lastX = std::min(x + 1, width - 1);
@@ -173,7 +175,7 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
                     continue;
                 }
                 const double dd = nx != x && ny != y ? diagonal : 1.0;
-                const double di = differs && std::isfinite(plane[next]) ? plane[next] - sample : 0.0;
+                const double di = differs ? plane[next] - sample : 0.0;
                 const double candidate = cost + std::sqrt(dd * dd + (weight * di) * (weight * di));
                 const auto nextPixel = static_cast<uint32_t>(next);
                 if (candidate <= maximum && heap.improves(nextPixel, candidate, anchor)) {
