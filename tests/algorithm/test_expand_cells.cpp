@@ -444,6 +444,78 @@ TEST(ExpandCells, IntensityWeightRejected) {
               "segment.expand_cells: parameter 'intensityWeight' must be finite and not negative");
 }
 
+TEST(ExpandCells, IntensityCeilingRecordedOnlyWhenSet) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters propagation = OperationParameters()
+                                                .setString("nuclei", "nuclei")
+                                                .setInt("radiusPx", 4)
+                                                .setInt("maximumNucleusSizePx", 16)
+                                                .setString("growth", "Propagation");
+    double ceiling = 0.0;
+
+    const OperationPtr unset = makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Propagation));
+    EXPECT_FALSE(unset->parameters().getDouble("intensityCeiling", ceiling));
+    EXPECT_FALSE(makeExpandCells(cellParameters(4, 16))->parameters().getDouble("intensityCeiling", ceiling));
+
+    // Any finite value, 0 and negative ones among them, with a weight or without.
+    for (const double value : {0.75, 0.0, -2.0}) {
+        const OperationPtr typed =
+            makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Propagation).intensityCeiling(value));
+        EXPECT_TRUE(typed->parameters().getDouble("intensityCeiling", ceiling)) << value;
+        EXPECT_EQ(ceiling, value);
+        EXPECT_EQ(jsonOf(catalog.create(kName, OperationParameters(propagation).setDouble("intensityCeiling", value))
+                             ->parameters()),
+                  jsonOf(typed->parameters()));
+        EXPECT_EQ(jsonOf(catalog.create(kName, typed->parameters())->parameters()), jsonOf(typed->parameters()));
+        // It takes no buffer and changes no path's reach.
+        EXPECT_EQ(typed->halo().left, unset->halo().left);
+        EXPECT_EQ(typed->workingSetBytesPerLevelPixel(), unset->workingSetBytesPerLevelPixel());
+    }
+
+    // The getters.
+    ExpandCellsParameters parameters = cellParameters(4, 16);
+    EXPECT_FALSE(parameters.hasIntensityCeiling());
+    EXPECT_EQ(parameters.intensityCeiling(), std::numeric_limits<double>::infinity());
+    parameters.intensityCeiling(0.75);
+    EXPECT_TRUE(parameters.hasIntensityCeiling());
+    EXPECT_EQ(parameters.intensityCeiling(), 0.75);
+    EXPECT_FALSE(parameters.hasIntensityWeight());
+}
+
+TEST(ExpandCells, IntensityCeilingRefusedWithDistance) {
+    const std::string message =
+        "segment.expand_cells: parameter 'intensityCeiling' applies only to Propagation growth";
+    EXPECT_THROW(makeExpandCells(cellParameters(4, 16).intensityCeiling(1.0)), InvalidArgumentError);
+    EXPECT_EQ(failureOf([] { makeExpandCells(cellParameters(4, 16).intensityCeiling(1.0)); }), message);
+    EXPECT_EQ(failureOf([] {
+                  makeExpandCells(cellParameters(4, 16).growth(CellGrowth::Distance).intensityCeiling(0.0));
+              }),
+              message);
+
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters capped = OperationParameters()
+                                           .setString("nuclei", "nuclei")
+                                           .setInt("radiusPx", 4)
+                                           .setInt("maximumNucleusSizePx", 16)
+                                           .setDouble("intensityCeiling", 1.0);
+    EXPECT_EQ(failureOf([&] { catalog.create(kName, capped); }), message);
+    EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters(capped).setString("growth", "Distance")); }),
+              message);
+}
+
+TEST(ExpandCells, IntensityCeilingRejected) {
+    // By name such a value cannot arrive: OperationParameters::setDouble() refuses it.
+    for (const double ceiling : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                                 -std::numeric_limits<double>::infinity()}) {
+        ExpandCellsParameters parameters = cellParameters(4, 16).growth(CellGrowth::Propagation).intensityCeiling(2.0);
+        EXPECT_THROW(parameters.intensityCeiling(ceiling), InvalidArgumentError) << ceiling;
+        EXPECT_EQ(failureOf([&] { parameters.intensityCeiling(ceiling); }),
+                  "ExpandCellsParameters: parameter 'intensityCeiling' must be finite")
+            << ceiling;
+        EXPECT_EQ(parameters.intensityCeiling(), 2.0) << "a refused ceiling changed the parameters";
+    }
+}
+
 TEST(ExpandCells, GrowthSpellingRefused) {
     const std::string message = "segment.expand_cells: parameter 'growth' must be Distance or Propagation";
     const OperationCatalog& catalog = OperationCatalog::instance();
@@ -1177,6 +1249,9 @@ TEST(ExpandCells, MovedFromParametersAreRefused) {
         {"intensityWeight", [&] { parameters.intensityWeight(1.0); }},
         {"hasIntensityWeight", [&] { parameters.hasIntensityWeight(); }},
         {"intensityWeight getter", [&] { parameters.intensityWeight(); }},
+        {"intensityCeiling", [&] { parameters.intensityCeiling(1.0); }},
+        {"hasIntensityCeiling", [&] { parameters.hasIntensityCeiling(); }},
+        {"intensityCeiling getter", [&] { parameters.intensityCeiling(); }},
         {"containsEdges", [&] { parameters.containsEdges(false); }},
         {"measurements", [&] { parameters.measurements(MeasurementSelection::geometryOnly()); }},
         {"targetLayer", [&] { parameters.targetLayer("cells"); }}};
@@ -1334,6 +1409,141 @@ TEST(ExpandCells, PropagationDarkNucleusGrowsLikeAPaleOne) {
             EXPECT_EQ(darkPixels, pixelsOf(paleCells.objects[0], layout.width())) << label;
             EXPECT_EQ(darkPixels, octagon) << label;
         }
+    }
+}
+
+TEST(ExpandCells, PropagationCeilingGrowsASoftDarkNucleusLikeAPaleOne) {
+    // A nucleus at 1000 whose stain falls off outside its outline: 500 on the pixels
+    // that touch it, 200 on those that touch these, 1 beyond.
+    const Layout layout(64, 48, {disc(32, 24, 4)});
+    ts::AnchorSource raw = layout.raw();
+    // The chessboard distance to the nucleus: 0 on it, k in the k-th ring around it.
+    const auto ringOf = [&layout](int64_t x, int64_t y) {
+        return costFromShape(layout, 0, x, y, [](int64_t dx, int64_t dy) {
+            return static_cast<double>(std::max(std::abs(dx), std::abs(dy)));
+        });
+    };
+    const Plane pale = [](int64_t, int64_t) { return 1.0; };
+    const Plane soft = [&ringOf](int64_t x, int64_t y) {
+        const double ring = ringOf(x, y);
+        return ring == 0.0 ? 1000.0 : ring == 1.0 ? 500.0 : ring == 2.0 ? 200.0 : 1.0;
+    };
+    // With the ceiling at the cytoplasm's 1 every sample counts as 1, so the cell is
+    // what the path's length alone reaches. Without it the step out of the nucleus is
+    // free of the weight, so the first ring is reached at 1 or sqrt(2); the next step
+    // out costs at least sqrt(1 + (w * 300)^2), above the radius, 12, at either weight:
+    // the cell is the nucleus and the first ring.
+    std::set<int64_t> octagon;
+    std::set<int64_t> rim;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (costFromShape(layout, 0, x, y, octagonalDistance) <= 12.0) {
+                octagon.insert(y * layout.width() + x);
+            }
+            if (ringOf(x, y) <= 1.0) {
+                rim.insert(y * layout.width() + x);
+            }
+        }
+    }
+    for (const double weight : {1.0, 1000.0}) {
+        for (const int32_t tileSize : {256, 16}) {
+            const std::string label = "weight " + std::to_string(weight) + ", tile " + std::to_string(tileSize);
+            const ExpandCellsParameters plain = propagationParameters(12, 16, weight);
+            const ExpandCellsParameters capped = propagationParameters(12, 16, weight).intensityCeiling(1.0);
+            const Cells paleCells = runOnPlane(layout, pale, plain, {{"nuclei", &raw}}, tileSize);
+            const Cells cappedCells = runOnPlane(layout, soft, capped, {{"nuclei", &raw}}, tileSize);
+            const Cells plainCells = runOnPlane(layout, soft, plain, {{"nuclei", &raw}}, tileSize);
+            ASSERT_EQ(paleCells.objects.size(), 1u) << label;
+            ASSERT_EQ(cappedCells.objects.size(), 1u) << label;
+            ASSERT_EQ(plainCells.objects.size(), 1u) << label;
+            const std::set<int64_t> cappedPixels = pixelsOf(cappedCells.objects[0], layout.width());
+            EXPECT_EQ(cappedPixels, pixelsOf(paleCells.objects[0], layout.width())) << label;
+            EXPECT_EQ(cappedPixels, octagon) << label;
+            EXPECT_EQ(pixelsOf(plainCells.objects[0], layout.width()), rim) << label;
+            // The ceiling is for the cost only: what is measured is the plane.
+            EXPECT_EQ(measurement(cappedCells.objects[0], "nucleus.plane.0.mean"), 1000.0) << label;
+            EXPECT_GT(measurement(cappedCells.objects[0], "cytoplasm.plane.0.mean"), 1.0) << label;
+        }
+    }
+}
+
+TEST(ExpandCells, PropagationCeilingAtTheGapMovesTheBorderToTheMidline) {
+    // The layout, plane and weight of PropagationStopsAtADimGap: cytoplasm at 1, a dark
+    // line at 0 in columns 60 and 61.
+    const Layout layout(96, 64, {disc(30, 32, 4), disc(70, 32, 4)});
+    ts::AnchorSource raw = layout.raw();
+    const Plane plane = [](int64_t x, int64_t) { return x == 60 || x == 61 ? 0.0 : 1.0; };
+    // At the line's own value the ceiling leaves no contrast, so a cell is the pixels
+    // whose octagonal distance to its nucleus is at most the radius and the smaller of
+    // the two. The nuclei mirror each other about column 50, so that column ties and
+    // goes to the smaller anchor, the left one: the border is 50/51.
+    ASSERT_LT(layout.anchor(0), layout.anchor(1));
+    std::set<int64_t> nearest[2];
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            const double left = costFromShape(layout, 0, x, y, octagonalDistance);
+            const double right = costFromShape(layout, 1, x, y, octagonalDistance);
+            if (std::min(left, right) <= 40.0) {
+                nearest[x <= 50 ? 0 : 1].insert(y * layout.width() + x);
+            }
+        }
+    }
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells level = runOnPlane(layout, plane, propagationParameters(40, 16, 20.0).intensityCeiling(0.0),
+                                       {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(level.objects.size(), 2u) << label;
+        ASSERT_EQ(level.provenance, (std::vector<int64_t>{layout.anchor(0), layout.anchor(1)})) << label;
+        for (size_t i = 0; i < 2; ++i) {
+            EXPECT_EQ(pixelsOf(level.objects[i], layout.width()), nearest[i]) << label << ", cell " << i;
+        }
+        EXPECT_EQ(columnsOf(nearest[0], layout.width()).second, 50);
+        EXPECT_EQ(columnsOf(nearest[1], layout.width()).first, 51);
+
+        // At the cytoplasm's value or above it the line keeps its whole contrast, and
+        // the border is that of the run without a ceiling: the line's near edge, 59/60.
+        const Cells plain =
+            runOnPlane(layout, plane, propagationParameters(40, 16, 20.0), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(plain.objects.size(), 2u) << label;
+        for (const double ceiling : {1.0, 2.0}) {
+            const Cells above = runOnPlane(layout, plane, propagationParameters(40, 16, 20.0).intensityCeiling(ceiling),
+                                           {{"nuclei", &raw}}, tileSize);
+            ASSERT_EQ(above.objects.size(), 2u) << label << ", ceiling " << ceiling;
+            EXPECT_EQ(columnsOf(pixelsOf(above.objects[0], layout.width()), layout.width()).second, 59)
+                << label << ", ceiling " << ceiling;
+            EXPECT_EQ(columnsOf(pixelsOf(above.objects[1], layout.width()), layout.width()).first, 60)
+                << label << ", ceiling " << ceiling;
+            for (size_t i = 0; i < 2; ++i) {
+                EXPECT_EQ(pixelsOf(above.objects[i], layout.width()), pixelsOf(plain.objects[i], layout.width()))
+                    << label << ", ceiling " << ceiling << ", cell " << i;
+            }
+        }
+    }
+}
+
+TEST(ExpandCells, PropagationCeilingWithInfiniteSampleBlocks) {
+    // A plane at 1 but for a wall at plus infinity, columns 40 and 41 over the whole
+    // height: clamped it would count as 1 and be crossed. Blocking is judged on the
+    // sample itself, so the cell is what the path's length reaches left of the wall (a
+    // cheapest path to a pixel there never needs a column beyond both its ends).
+    const Layout layout(64, 48, {disc(32, 24, 4)});
+    ts::AnchorSource raw = layout.raw();
+    const Plane plane = [](int64_t x, int64_t) {
+        return x == 40 || x == 41 ? std::numeric_limits<double>::infinity() : 1.0;
+    };
+    std::set<int64_t> expected;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < 40; ++x) {
+            if (costFromShape(layout, 0, x, y, octagonalDistance) <= 12.0) {
+                expected.insert(y * layout.width() + x);
+            }
+        }
+    }
+    for (const int32_t tileSize : {256, 16}) {
+        const Cells cells = runOnPlane(layout, plane, propagationParameters(12, 16, 1.0).intensityCeiling(1.0),
+                                       {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << "tile " << tileSize;
+        EXPECT_EQ(pixelsOf(cells.objects[0], layout.width()), expected) << "tile " << tileSize;
     }
 }
 

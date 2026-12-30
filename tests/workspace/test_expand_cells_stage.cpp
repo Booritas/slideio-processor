@@ -64,10 +64,10 @@ PipelineSpec tissueChain() {
 
 // Grey, then cells grown 10 px from the nuclei bound as "nuclei" into the layer `cells`
 // named `cellsName`; the tissue layer bound as "tissue" stops them when it is valid. The
-// weight is given with Propagation growth only.
+// weight, and the ceiling when not null, are given with Propagation growth only.
 StageDefinition cellStage(LayerId nuclei, LayerId cells, const char* cellsName = "cells", bool containsEdges = true,
                           LayerId tissue = LayerId(), CellGrowth growth = CellGrowth::Distance,
-                          double intensityWeight = 0.0) {
+                          double intensityWeight = 0.0, const double* intensityCeiling = nullptr) {
     const bool limited = tissue.isValid();
     ExpandCellsParameters parameters = ExpandCellsParameters()
                                            .nuclei("nuclei")
@@ -76,7 +76,10 @@ StageDefinition cellStage(LayerId nuclei, LayerId cells, const char* cellsName =
                                            .containsEdges(containsEdges)
                                            .targetLayer(cellsName);
     if (limited) parameters.limit("tissue");
-    if (growth == CellGrowth::Propagation) parameters.growth(growth).intensityWeight(intensityWeight);
+    if (growth == CellGrowth::Propagation) {
+        parameters.growth(growth).intensityWeight(intensityWeight);
+        if (intensityCeiling != nullptr) parameters.intensityCeiling(*intensityCeiling);
+    }
     PipelineSpec spec;
     spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
     spec.operation("segment.expand_cells", makeExpandCells(parameters)->parameters());
@@ -369,10 +372,13 @@ TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
         }
     }
     ASSERT_LT(octagon, euclidean);
-    std::vector<ObjectRecord> cellsAt[2];
-    const int32_t tileSizes[] = {100, 256};
-    for (int i = 0; i < 2; ++i) {
-        const std::string label = std::to_string(tileSizes[i]) + "-px tiles";
+    // The last run has an intensity ceiling, 100, below the tissue's grey level; on a
+    // flat tissue it changes no cell.
+    const double ceiling = 100.0;
+    std::vector<ObjectRecord> cellsAt[3];
+    const int32_t tileSizes[] = {100, 256, 256};
+    for (int i = 0; i < 3; ++i) {
+        const std::string label = std::to_string(tileSizes[i]) + "-px tiles" + (i == 2 ? ", with a ceiling" : "");
         const Configuration config = ConfigurationBuilder(Configuration::defaults())
                                          .tileSize(tileSizes[i], tileSizes[i])
                                          .tileSizeFromSlide(false)
@@ -383,7 +389,14 @@ TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
         tissueDef.writesLayer(f.tissue).pipeline(tissueChain());
         StageRunner(*f.workspace, f.stages().declare(tissueDef)).run();
         const StageId cellStage = f.stages().declare(
-            ::cellStage(f.nuclei, f.cells, "cells", true, f.tissue, CellGrowth::Propagation, 0.01));
+            ::cellStage(f.nuclei, f.cells, "cells", true, f.tissue, CellGrowth::Propagation, 0.01,
+                        i == 2 ? &ceiling : nullptr));
+        // The stage records the ceiling by name, and only when it was set.
+        const PipelineSpec& recorded = f.stages().definition(cellStage).pipeline();
+        ASSERT_EQ(recorded.operationCount(), 2) << label;
+        double value = 0.0;
+        EXPECT_EQ(recorded.operationParameters(1).getDouble("intensityCeiling", value), i == 2) << label;
+        EXPECT_EQ(value, i == 2 ? ceiling : 0.0) << label;
         StageRunner(*f.workspace, cellStage).run();
         ASSERT_EQ(f.stages().status(cellStage), StageStatus::Complete) << label;
         cellsAt[i] = f.recordsOf(f.cells);
@@ -417,4 +430,6 @@ TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
     }
     const std::string difference = differenceOf(cellsAt[1], cellsAt[0]);
     EXPECT_TRUE(difference.empty()) << "100-px tiles against 256-px tiles: " << difference;
+    const std::string ceilingDifference = differenceOf(cellsAt[1], cellsAt[2]);
+    EXPECT_TRUE(ceilingDifference.empty()) << "with a ceiling against without: " << ceilingDifference;
 }

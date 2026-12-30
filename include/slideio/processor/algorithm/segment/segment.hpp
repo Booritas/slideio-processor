@@ -1659,7 +1659,8 @@ enum class CellGrowth : int32_t {
     /// sqrt(d^2 + (w * dI)^2), with d its length (1 or sqrt(2)), dI the change
     /// of intensity along it and w `intensityWeight`; a path costs the sum of
     /// its steps, and at most `radiusPx`. A step out of a nucleus's pixel costs
-    /// d: the nucleus's own intensity is not compared. A pixel outside every
+    /// d: the nucleus's own intensity is not compared. In dI a sample above
+    /// `intensityCeiling`, when one is set, counts as it. A pixel outside every
     /// nucleus whose sample is NaN or infinite is neither claimed nor stepped
     /// through. Of equally cheap nuclei the one with the smaller packed level-0
     /// anchor wins.
@@ -1681,6 +1682,7 @@ enum class CellGrowth : int32_t {
  * | `limit` | string | `""`: none | the binding of a raster growth may not enter, not `nuclei` |
  * | `growth` | string | `"Distance"` | a CellGrowth spelling; recorded only as `"Propagation"` |
  * | `intensityWeight` | double | absent: 0 with Propagation | finite, 0 or more; recorded only when set; refused with Distance |
+ * | `intensityCeiling` | double | absent: no ceiling | finite; recorded only when set; refused with Distance |
  * | `containsEdges` | bool | true | |
  * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
@@ -1697,8 +1699,8 @@ public:
     /**
      * @brief Creates the default parameters: no nucleus binding, radius or size
      * (which makeExpandCells() refuses), no limit, Distance growth without an
-     * intensity weight, parent edges, the standard measurements, the run's only
-     * bound layer.
+     * intensity weight or ceiling, parent edges, the standard measurements, the
+     * run's only bound layer.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -1889,6 +1891,52 @@ public:
      */
     double intensityWeight() const;
     /**
+     * @brief Sets the intensity above which a path sees no change, with
+     * CellGrowth::Propagation; unset by default, which is no ceiling.
+     *
+     * For a step's cost only, a sample of plane 0 above the ceiling counts as
+     * the ceiling. On a plane where more stain is a higher value, a ceiling at
+     * the cytoplasm's typical value makes stain denser than the cytoplasm,
+     * such as the soft edge of a nucleus outside its detected outline, cost
+     * nothing beyond a step's length, while a gap paler than the cytoplasm
+     * costs what it did. A ceiling lowered below the cytoplasm takes contrast
+     * from the gaps too; one at or below every sample leaves the path's length
+     * alone, as weight 0 does.
+     *
+     * A NaN or infinite sample outside every nucleus blocks its pixel whatever
+     * the ceiling, and the measurements are taken from the plane as it is.
+     * @param ceiling The ceiling, in the units of plane 0; finite.
+     * makeExpandCells() refuses one set with CellGrowth::Distance.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p ceiling is not finite (these
+     * parameters are then unchanged), or these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-16
+     */
+    ExpandCellsParameters& intensityCeiling(double ceiling);
+    /**
+     * @brief Tells whether an intensity ceiling is set.
+     * @return True iff intensityCeiling(double) set one.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-16
+     */
+    bool hasIntensityCeiling() const;
+    /**
+     * @brief Returns the intensity ceiling.
+     * @return The ceiling; plus infinity if !hasIntensityCeiling().
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-16
+     */
+    double intensityCeiling() const;
+    /**
      * @brief Sets whether the run asserts a parent edge from each nucleus to
      * its cell (EmitEdge::Contains); true by default. False emits with
      * EmitEdge::NoEdge, for a cell layer that is not a proper ancestor of the
@@ -1965,7 +2013,9 @@ private:
  *   sqrt(d^2 + (w * dI)^2): d is its length, 1 or sqrt(2), dI the change of
  *   plane 0 along it and w `intensityWeight`, in pixels per unit of plane 0.
  *   A step out of a nucleus's pixel costs d, so a nucleus's own stain never
- *   holds its cell back.
+ *   holds its cell back. With `intensityCeiling` set, a sample above it
+ *   counts as the ceiling in dI, and only there, so stain denser than the
+ *   ceiling never charges a step while a paler gap still does.
  *   Where either sample is NaN or infinite the step costs d. A pixel outside
  *   every nucleus with such a sample is blocked; a nucleus's own pixels never
  *   are. Ties go to the nucleus with the smaller packed level-0 anchor. The
@@ -2057,9 +2107,9 @@ private:
  * 'maximumNucleusSizePx' must be from 1 to 4096"), `limit` equals `nuclei`
  * ("parameter 'limit' must differ from 'nuclei'"), `growth` is not an
  * enumerator ("parameter 'growth' must be Distance or Propagation"), or
- * `intensityWeight` is set with CellGrowth::Distance ("parameter
- * 'intensityWeight' applies only to Propagation growth"); prefixed
- * "segment.expand_cells: ".
+ * `intensityWeight` or `intensityCeiling` is set with CellGrowth::Distance
+ * ("parameter 'intensityWeight' applies only to Propagation growth", or the
+ * same of 'intensityCeiling'); prefixed "segment.expand_cells: ".
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety
  * Safe to call concurrently. The operation's apply() and finishObject() may

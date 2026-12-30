@@ -119,8 +119,8 @@ private:
 // of the maximum, wherever the raster was cut. Costs above the maximum are not queued,
 // and no path through one can come back under it.
 void propagateLabels(const char* operationName, const int64_t* seeds, const uint8_t* blocked,
-                     const double* plane, int64_t width, int64_t height, double weight, double maximum,
-                     int64_t* labels) {
+                     const double* plane, int64_t width, int64_t height, double weight, double ceiling,
+                     double maximum, int64_t* labels) {
     if (operationName == nullptr) {
         throw InvalidArgumentError("propagateLabels: the operation name is null");
     }
@@ -134,6 +134,9 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
     }
     if (!std::isfinite(weight) || weight < 0.0) {
         throwInvalid(operationName, "the weight must be finite and not negative");
+    }
+    if (std::isnan(ceiling) || ceiling == -std::numeric_limits<double>::infinity()) {
+        throwInvalid(operationName, "the ceiling must be finite or plus infinity");
     }
     if (!std::isfinite(maximum) || maximum <= 0.0) {
         throwInvalid(operationName, "the maximum must be finite and above 0");
@@ -159,7 +162,9 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
         const auto [pixel, cost] = heap.pop();
         closed[pixel] = 1;
         const int64_t anchor = labels[pixel];
-        const double sample = plane[pixel];
+        // The ceiling is applied here and to the neighbour below, for the cost alone:
+        // what is closed was judged on the samples themselves.
+        const double sample = std::min(plane[pixel], ceiling);
         // A seed's own sample is not compared: the step out of it costs its length.
         // Past the seeds both samples are finite: a non-seed whose sample is not was closed at
         // the start, and every seed, at cost 0, is closed before the first non-seed is popped.
@@ -175,7 +180,7 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
                     continue;
                 }
                 const double dd = nx != x && ny != y ? diagonal : 1.0;
-                const double di = differs ? plane[next] - sample : 0.0;
+                const double di = differs ? std::min(plane[next], ceiling) - sample : 0.0;
                 const double candidate = cost + std::sqrt(dd * dd + (weight * di) * (weight * di));
                 const auto nextPixel = static_cast<uint32_t>(next);
                 if (candidate <= maximum && heap.improves(nextPixel, candidate, anchor)) {

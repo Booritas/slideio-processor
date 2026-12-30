@@ -45,6 +45,7 @@ struct ExpandCellsValues {
     std::string limit; // empty: no limit
     CellGrowth growth = CellGrowth::Distance;
     std::optional<double> intensityWeight; // absent: 0 with Propagation; refused with Distance
+    std::optional<double> intensityCeiling; // absent: none, plus infinity; refused with Distance
     bool containsEdges = true;
     MeasurementSelection measurements = MeasurementSelection::standard();
     std::string targetLayer; // empty: the run's only bound layer
@@ -75,8 +76,11 @@ constexpr int64_t kMaximumSizePx = 4096;
 constexpr const char* const kGrowthSpellings[] = {"Distance", "Propagation"};
 constexpr const char* kBadGrowth = "must be Distance or Propagation";
 constexpr const char* kBadIntensityWeight = "must be finite and not negative";
+constexpr const char* kBadIntensityCeiling = "must be finite";
 // The input planes are measured from plane 0, so at most kMaxMeasuredPlanes.
 constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
+// An intensity ceiling no sample is above, which is what an absent one means.
+constexpr double kNoCeiling = std::numeric_limits<double>::infinity();
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the halo rect (the tile grown by 2 * maximumNucleusSizePx +
@@ -177,6 +181,7 @@ public:
           limit_(p.limit),
           growth_(p.growth),
           weight_(p.intensityWeight.value_or(0.0)),
+          ceiling_(p.intensityCeiling.value_or(kNoCeiling)),
           containsEdges_(p.containsEdges),
           plan_(p.measurements, 0.0, 0.0, true) {
         parameters_.setString("nuclei", p.nuclei.c_str())
@@ -195,6 +200,9 @@ public:
         }
         if (p.intensityWeight) {
             parameters_.setDouble("intensityWeight", *p.intensityWeight);
+        }
+        if (p.intensityCeiling) {
+            parameters_.setDouble("intensityCeiling", *p.intensityCeiling);
         }
     }
 
@@ -375,7 +383,7 @@ public:
                     }
                 }
                 detail::propagateLabels(kName, seeds.data(), blocked.data(), plane.data(), width, height, weight_,
-                                        radius_, labels.data());
+                                        ceiling_, radius_, labels.data());
             } else {
                 std::vector<float> distance(pixels);
                 detail::labelledDistance(kName, seeds.data(), width, width, height, radius_, distance.data(),
@@ -557,12 +565,15 @@ private:
     std::string limit_;
     CellGrowth growth_;
     double weight_; // of Propagation growth
+    double ceiling_; // of Propagation growth
     bool containsEdges_;
     detail::MeasurementPlan plan_;
     OperationParameters parameters_;
 };
 
 bool isIntensityWeight(double weight) { return std::isfinite(weight) && weight >= 0.0; }
+
+bool isIntensityCeiling(double ceiling) { return std::isfinite(ceiling); }
 
 // Checks the values and creates the operation from them.
 OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
@@ -586,6 +597,12 @@ OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
     }
     if (p.intensityWeight && !isIntensityWeight(*p.intensityWeight)) {
         fail(std::string("parameter 'intensityWeight' ") + kBadIntensityWeight);
+    }
+    if (p.intensityCeiling && p.growth != CellGrowth::Propagation) {
+        fail("parameter 'intensityCeiling' applies only to Propagation growth");
+    }
+    if (p.intensityCeiling && !isIntensityCeiling(*p.intensityCeiling)) {
+        fail(std::string("parameter 'intensityCeiling' ") + kBadIntensityCeiling);
     }
     return std::make_shared<ExpandCellsOperation>(p);
 }
@@ -624,6 +641,9 @@ OperationPtr expandCellsFromParameters(const OperationParameters& parameters) {
     p.growth = readGrowth(bag, parameters);
     if (bag.contains("intensityWeight")) {
         p.intensityWeight = bag.getDouble("intensityWeight", 0.0);
+    }
+    if (bag.contains("intensityCeiling")) {
+        p.intensityCeiling = bag.getDouble("intensityCeiling", kNoCeiling);
     }
     p.containsEdges = bag.getBool("containsEdges", true);
     const char* measurements = bag.getString("measurements", nullptr);
@@ -730,6 +750,26 @@ double ExpandCellsParameters::intensityWeight() const {
     return impl_->intensityWeight.value_or(0.0);
 }
 
+ExpandCellsParameters& ExpandCellsParameters::intensityCeiling(double ceiling) {
+    checkNotMovedFrom(impl_.get());
+    if (!isIntensityCeiling(ceiling)) {
+        throw InvalidArgumentError(
+            (std::string("ExpandCellsParameters: parameter 'intensityCeiling' ") + kBadIntensityCeiling).c_str());
+    }
+    impl_->intensityCeiling = ceiling;
+    return *this;
+}
+
+bool ExpandCellsParameters::hasIntensityCeiling() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->intensityCeiling.has_value();
+}
+
+double ExpandCellsParameters::intensityCeiling() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->intensityCeiling.value_or(kNoCeiling);
+}
+
 ExpandCellsParameters& ExpandCellsParameters::containsEdges(bool enabled) {
     checkNotMovedFrom(impl_.get());
     impl_->containsEdges = enabled;
@@ -801,6 +841,9 @@ OperationFactoryPtr makeExpandCellsFactory() {
                               "cells, which follows a dim gap at about radiusPx / (2 * contrast), contrast being "
                               "cytoplasm minus gap; stopping at the cytoplasm's edge is the job of limit. A very "
                               "large weight keeps a cell close to its nucleus where the plane varies"),
+             ParameterDescriptor::real("intensityCeiling")
+                 .description("Propagation only; for the cost, samples above it count as the ceiling, so stain denser "
+                              "than the cytoplasm never charges a step; absent: no ceiling"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),
