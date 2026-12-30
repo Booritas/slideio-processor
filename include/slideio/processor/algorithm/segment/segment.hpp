@@ -2012,10 +2012,12 @@ private:
  *   path steps between 8-neighbours that are not blocked, and a step costs
  *   sqrt(d^2 + (w * dI)^2): d is its length, 1 or sqrt(2), dI the change of
  *   plane 0 along it and w `intensityWeight`, in pixels per unit of plane 0.
- *   A step out of a nucleus's pixel costs d, so a nucleus's own stain never
- *   holds its cell back. With `intensityCeiling` set, a sample above it
- *   counts as the ceiling in dI, and only there, so stain denser than the
- *   ceiling never charges a step while a paler gap still does.
+ *   A step out of a nucleus's pixel costs d, so the stain within a nucleus's
+ *   outline never holds its cell back; stain that falls off outside the
+ *   outline is charged, unless `intensityCeiling` is set. With
+ *   `intensityCeiling` set, a sample above it counts as the ceiling in dI, and
+ *   only there, so stain denser than the ceiling never charges a step while a
+ *   paler gap still does.
  *   Where either sample is NaN or infinite the step costs d. A pixel outside
  *   every nucleus with such a sample is blocked; a nucleus's own pixels never
  *   are. Ties go to the nucleus with the smaller packed level-0 anchor. The

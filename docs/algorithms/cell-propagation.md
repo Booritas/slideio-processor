@@ -66,8 +66,8 @@ the step into it is free of the intensity term and crossing costs only about
 w · contrast; use up to twice the weight, R / contrast, there.
 
 The contrast between nucleus and cytoplasm does not enter the rule, because the step
-out of a nucleus costs only its length. A nucleus is where paths start, and its stain
-is not part of the landscape they are judged on. If that step were charged, a
+out of a nucleus costs only its length. A nucleus is where paths start, and its
+stain within the outline is not part of the landscape they are judged on. If that step were charged, a
 counterstained nucleus would pin its own cell. In the synthetic IHC slide of the
 bindings' example, the blue nuclei have a hematoxylin optical density of 0.92 in
 tissue at 0.051. At a radius of 12 pixels a charged first step would use up the whole
@@ -107,7 +107,8 @@ ring, so soft nuclear edges in it raise it and gaps in it lower it.
 - **Above the cytoplasm** every gap keeps its contrast, but stain between the
   cytoplasm's value and the ceiling is charged again.
 - **On a plane where more stain is a lower value**, such as brightness, the ceiling
-  does not help: it clamps the pale side. Use an absorbance plane.
+  does harm: it clamps the pale side, and at the cytoplasm's value it removes the
+  gap's contrast. Use an absorbance plane.
 
 ## 4. When to prefer distance
 

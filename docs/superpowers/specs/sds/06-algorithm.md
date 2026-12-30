@@ -2828,7 +2828,8 @@ producer.
    of a seed nucleus is a source at cost 0, a path costs the sum of its steps, and
    a pixel belongs to the nucleus with the least cost when that cost is at most
    `radiusPx`. A step whose origin *p* is a nucleus pixel costs Δd: the nucleus is
-   a source, and its own stain is not part of the landscape a path is judged on.
+   a source, and its stain within the outline is not part of the landscape a path
+   is judged on.
    With `intensityCeiling` *c* set, min(I, c) stands for *I* in the cost, so a
    change between two samples at or above the ceiling costs nothing.
    Where either sample is not finite the step costs Δd. A pixel

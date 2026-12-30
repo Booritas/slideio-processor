@@ -11,10 +11,13 @@
 **Changes in 0.32** — **UR-SEG-16 added**, the growth of objects into cells by
 propagation: a pixel goes to the object with the cheapest path over an intensity
 plane, so that neighbouring cells meet at the dim gap between them and not at the
-bisector. It is a growth mode of `segment.expand_cells` (SDS `06-algorithm.md`
-§6.7), so the v1 catalog stays at thirty-six operations. Design
-`superpowers/specs/2026-12-30-cell-propagation-design.md`. No requirement was
-renumbered.
+bisector. A caller may give a ceiling, above which a sample counts as the ceiling
+in a path's cost, so that the soft edge of a densely stained nucleus does not hold
+its cell back. Propagation is a growth mode of `segment.expand_cells` (SDS `06-algorithm.md`
+§6.7), so the v1 catalog stays at thirty-six operations. Designs
+`superpowers/specs/2026-12-30-cell-propagation-design.md` and, for the ceiling,
+`superpowers/specs/2026-12-30-propagation-intensity-ceiling-design.md`. No
+requirement was renumbered.
 
 **Changes in 0.31** — **UR-PIX-13 and UR-SEG-15 added**, the seeding of nuclei
 from intensity structure: a scale-normalised blob response of a plane over one or
@@ -1021,10 +1024,12 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
 - **UR-SEG-16 (Should)** — The growth of objects into cells (UR-SEG-12) shall be
   able to run **by propagation over an intensity plane**: a pixel goes to the
   object with the cheapest path to it, where a step costs its length and more
-  across an intensity change, by a caller-given weight, and never less than its
-  length. A step out of an object shall cost its length alone, whatever the object's
-  own intensity. A path shall cost at most the radius and shall not enter what the limit
-  raster blocks. The compartment measurements, the parent edge and the treatment
+  across an intensity change, by a caller-given weight, except where a ceiling
+  (below) hides the change, and never less than its length. A step out of an object
+  shall cost its length alone, whatever the object's own intensity. The caller shall
+  be able to give a ceiling, above which a sample counts as the ceiling in a step's
+  cost and only there; without one every sample counts as it is. A path shall cost at
+  most the radius and shall not enter what the limit raster blocks. The compartment measurements, the parent edge and the treatment
   of objects larger than the declared size shall be those of UR-SEG-12, and the
   result shall be **identical at three tile sizes**. Growth by distance shall stay
   the default and unchanged.

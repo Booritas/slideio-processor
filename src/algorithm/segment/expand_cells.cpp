@@ -843,8 +843,8 @@ OperationFactoryPtr makeExpandCellsFactory() {
                               "large weight keeps a cell close to its nucleus where the plane varies"),
              ParameterDescriptor::real("intensityCeiling")
                  .description("Propagation only; for the cost, samples above it count as the ceiling, so stain denser "
-                              "than the ceiling never charges a step; set it at the cytoplasm's typical value; "
-                              "absent: no ceiling"),
+                              "than the ceiling never charges a step; on a plane where more stain is a higher value, "
+                              "set it at the cytoplasm's typical value; absent: no ceiling"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),
