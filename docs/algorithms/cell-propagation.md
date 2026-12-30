@@ -55,15 +55,18 @@ to outweigh is at most about `radiusPx` = *R*. The rule is
 
 with contrast the difference between the cytoplasm and the dim gap, in plane 0's
 units. With a radius of 40 pixels and a contrast of 1 that is a weight of 20, the
-setting of `ExpandCells.PropagationStopsAtADimGap`.
+setting of `ExpandCells.PropagationStopsAtADimGap`. Where a nucleus touches the gap,
+the step into it is free of the intensity term and crossing costs only about
+w · contrast; use up to twice the weight, R / contrast, there.
 
 The contrast between nucleus and cytoplasm does not enter the rule, because the step
 out of a nucleus costs only its length. A nucleus is where paths start, and its stain
 is not part of the landscape they are judged on. If that step were charged, a
 counterstained nucleus would pin its own cell. In the synthetic IHC slide of the
-bindings' example, nuclei have a hematoxylin optical density of 0.92 in tissue at
-0.051. At a radius of 12 pixels a charged first step would use up the whole radius
-from a weight of 14 upward, while the rule asks for 12 / (2 · 0.051) ≈ 117.
+bindings' example, the blue nuclei have a hematoxylin optical density of 0.92 in
+tissue at 0.051. At a radius of 12 pixels a charged first step would use up the whole
+radius from a weight of 14 upward, while the rule asks for 12 / (2 · 0.051) ≈ 118, for
+a gap of unstained glass at 0.
 
 - **Stopping is the limit's job.** Crossing the cytoplasm's edge once adds only
   about w · contrast, and the rest of the radius is still available beyond it. Bind

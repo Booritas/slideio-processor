@@ -14,8 +14,8 @@ a nucleus is a seed, not part of the landscape the path is judged on.
 ## Approaches considered
 
 1. **A step whose origin is a nucleus pixel costs its length Δd, with no intensity term
-   (chosen).** Gaps and borders in the cytoplasm are priced as before; the nucleus's own stain
-   never blocks growth. Every step still costs at least its length, so the length bound, the
+   (chosen).** Gaps and borders in the cytoplasm are priced as before, except a gap that touches
+   a nucleus, whose crossing costs about half; the nucleus's own stain never blocks growth. Every step still costs at least its length, so the length bound, the
    halo and the tile-invariance argument are untouched.
 2. Document the bound w < R / (nucleus − cytoplasm contrast) and leave the rule. Rejected by the
    user: the mode would serve only nuclei without counterstain.

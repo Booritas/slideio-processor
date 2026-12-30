@@ -2897,7 +2897,9 @@ so stopping at the cytoplasm's edge is the job of `limit`. A dim line between tw
 cells costs about 2 · w · contrast to cross and climb out of, and the distance
 advantage it has to outweigh is at most about `radiusPx`. The rule is
 **w ≈ `radiusPx` / (2 · contrast)**, with contrast the difference between the
-cytoplasm and the dim gap in plane 0's units. A very large weight makes any
+cytoplasm and the dim gap in plane 0's units. Where a nucleus touches the gap, the
+step into it costs only its length and crossing costs only about w · contrast, so up
+to twice the weight, `radiusPx` / contrast, is needed there. A very large weight makes any
 intensity change cost more than the radius, so where the plane varies a cell
 barely leaves its nucleus. Weight 0 is the eight-neighbour path distance, an
 octagonal approximation of the Euclidean one that goes around a limit; it does not

@@ -1848,6 +1848,9 @@ public:
      * the bisector when crossing the line costs more than the distance it
      * saves: w of about `radiusPx` / (2 * contrast), with contrast the
      * difference between the cytoplasm and the dim gap in the plane's units.
+     * Where a nucleus touches the gap, the step into it costs only its length
+     * and crossing only about w * contrast; use up to twice the weight,
+     * `radiusPx` / contrast, there.
      * It does not stop a cell at the cytoplasm's edge; that is `limit`'s job.
      * With a very large weight a cell barely leaves its nucleus where the
      * plane varies. Weight 0 leaves the path's length over 8 neighbours, which
