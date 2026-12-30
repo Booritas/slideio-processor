@@ -143,9 +143,91 @@ the outer edge of the clump, because it answers to the clump as well.
 | The cut in the intensity valley, not halfway between the seeds | `NucleiChain.SeededCutFollowsTheIntensityValley` |
 | An object without a seed dropped and counted, or failing the run | `NucleiChain.UnseededAreaDroppedAndCounted` |
 
+## 8. Declumping with smoothing and the marker distance
+
+Two existing controls decide how many markers a clump of touching nuclei gets, and
+so how many objects it becomes:
+
+- **The blur**, `sigma` of the `pixel.gaussian_blur` before the threshold and the
+  watershed. More smoothing removes small peaks, so a clump usually gets fewer
+  markers. It also rounds off the necks of the mask, so real pairs can merge, and it
+  moves the outlines.
+- **The marker distance**, within which only the strongest peak counts:
+  `minimumMarkerDistancePx` of `segment.watershed` for markers found on the distance
+  transform, `minimumDistancePx` of `segment.local_maxima` for blob seeds. A larger
+  distance gives fewer objects, a smaller one more. With `markers`
+  `"AuxiliaryRaster"` the watershed detects no markers itself, so only the distance of
+  `segment.local_maxima` changes the count.
+
+**Measured.** The figures come from the bindings' nucleus example on synthetic,
+noise-free slides; no real slide was measured. All are at 0.25 µm per pixel. *r* is
+half the nucleus diameter given to the example, *d* the marker distance in pixels, by
+default ⌊0.6 *r*⌋, and the default blur is sigma 1.
+
+- Slide 1: 8 separate nuclei and 4 touching pairs without a neck, 16 nuclei; *r* = 10 px.
+- Slide 2: 8 separate discs and 4 lines of three overlapping discs, 20 discs; *r* = 18 px.
+- Slide 3: 16 separate flat discs 8 µm wide, with a given diameter of 3 µm, too small
+  for them; *r* = 6 px.
+
+| Slide (right count) | Setting | Objects, distance seeds | Objects, blob seeds |
+|---|---|---|---|
+| 1 (16) | defaults, *d* = 6 | 12 | 16 |
+| 1 (16) | *d* = 10 | 4 | 8 |
+| 1 (16) | sigma 3, *d* = 10 | 4 | 4 |
+| 2 (20) | defaults, *d* = 10 | 12 | 12 |
+| 2 (20) | *d* = 7 | 20 | 12 |
+| 2 (20) | sigma 2, *d* = 7 | 12 | 12 |
+| 2 (20) | *d* = 14 | 0 | 0 |
+| 3 (16) | defaults, *d* = 3 | 16 | 48 |
+| 3 (16) | sigma 2, *d* = 3 | 16 | 16 |
+| 3 (16) | *d* = 6 | 16 | 16 |
+
+**Limits.**
+
+- **A pair without a dip.** Neither control separates two nuclei with no dip between
+  them in the plane the markers come from. On slide 1 no setting splits a pair with
+  distance seeds, because the outline has no neck. Blob seeds split it, because the
+  stain dips.
+- **Nuclei of very different sizes.** Blob seeding can cut a nucleus wider than about
+  twice the given diameter into several. The 8 µm discs of slide 3 are cut at a given
+  diameter of 3 µm and whole from 4 µm. One setting may not suit both the small and
+  the large nuclei of a slide.
+- **A wider distance widens the opening.** The example opens the mask with a radius of
+  at least *d* + 1, which keeps the watershed within its reach. Where that term
+  decides the radius, nuclei narrower than 2(*d* + 1) + 1 pixels are removed. The low
+  counts at *d* = 10 on slide 1 and *d* = 14 on slide 2 include nuclei lost this way.
+- **More blur usually, not always, means fewer objects.** On eight notched shapes
+  measured beside the three slides, blob seeding gave 8 objects at sigma 1 and 2, 16 at
+  sigma 3 and 4, and 8 again at sigma 6.
+
+**How to choose.** Compare settings on an overlay of the same region.
+
+1. Start with the defaults and a nucleus diameter that is right for the tissue.
+2. If one nucleus is cut in two, raise the blur one step, for example from 1 to 2.
+3. If it still gives two objects, raise the distance a little. This also widens the
+   opening, which removes nuclei narrower than about twice the distance.
+4. If touching nuclei stay one object although the mask has a neck between them, lower
+   the distance. On slide 2 with distance seeds, 1.8 µm (7 px) instead of 2.7 µm
+   (10 px) gives all 20 discs. Below about 0.4 *r* a single nucleus may start to split.
+5. If the pair has no neck, neither control helps. Use blob seeds when the stain dips
+   between the nuclei, or the example's refinement (`--refine`).
+
+Steps 2 and 3 are measured with blob seeds only, on slide 3.
+
+The example exposes the controls as `--blur-sigma-px` and `--marker-distance-um`; its
+manual, `examples/nucleus_segmentation.md` in the bindings repository, has the full
+tables in section 6.5.
+
+**An H-maxima control, considered and not built.** An H-maxima (prominence) control
+was considered for roadmap 1.3 and not built. It would be a `minimumMarkerProminence`
+key on the watershed, with the prominence flood bounded by `maximumMarkerSpacingPx`.
+The two existing controls were preferred as long as they stabilise the cases users
+meet.
+
 ## References
 
 - Lindeberg, T., "Feature detection with automatic scale selection",
   *International Journal of Computer Vision* 30:79–116 (1998).
 - SDS `06-algorithm.md` §6.4 and §6.7.
-- Design: `docs/superpowers/specs/2026-12-29-blob-seeding-design.md`.
+- Design: `docs/superpowers/specs/2026-12-29-blob-seeding-design.md`,
+  `docs/superpowers/specs/2026-12-30-declumping-controls-design.md` (§8).

@@ -75,7 +75,7 @@ bindings are separate work.
 |---|---|---|---|---|
 | 1.1 | *Done (library: `IntensityIntegrated` beside the mean, for channels, planes and cell compartments; bindings in plan 4 of the scoring chain).* **Optical-density measurements** per compartment on deconvolved planes: mean, integrated OD. | Positivity thresholds and H-score are defined on OD, not pixel values. | Per object. | S |
 | 1.2 | *Done (library: `pixel.blob_response`, `segment.local_maxima`; example in the bindings' blob-seeding plan).* **Local-maxima operation and LoG / DoG blob response** for nucleus seeding. | Dense, touching nuclei are where threshold-plus-distance seeding fails. | Halo of the largest scale; non-maximum suppression is local. | M |
-| 1.3 | **H-maxima marker control** for the watershed. | Stable declumping; CellProfiler's declump by intensity. | Reconstruction bounded by object size, so per-object halo. | S–M |
+| 1.3 | *Done as documentation (covered by existing controls: blur sigma, `minimumMarkerDistancePx`; `docs/algorithms/nucleus-seeding.md` §8, 2026-12-30; no new operation).* **H-maxima marker control** for the watershed. | Stable declumping; CellProfiler's declump by intensity. | Reconstruction bounded by object size, so per-object halo. | S–M |
 | 1.4 | **Propagation mode for secondary objects**: watershed on a cytoplasm plane with nuclei as markers. | CellProfiler's default cell segmentation; expand-cells is pure distance today. | Existing watershed with markers, limited by a distance cap. | M |
 | 1.5 | **Membrane compartment** as a ring at the cell boundary, with membrane completeness (fraction of boundary above threshold). | HER2 and PD-L1 membrane scoring. | Extension of expand-cells. | M |
 | 1.6 | *Done (library: object stages, `object.threshold_classes`; bindings in plan 4 of the scoring chain).* **Object rules**: `object.threshold_classes` (cell-detection design §6), classify-by-bins. Filtering objects by a rule is not built. | Positive/negative and multi-class calls are the basis of every score. | Per object in the store. | M |
@@ -160,4 +160,4 @@ WSI formats, and any diagnostic claim (UR-SCOPE-1, UR-SCOPE-2).
   (0.1).
 - Which shape measurements the Shape kind already includes (3.5).
 - Whether the watershed's marker mode can take an h parameter without a new
-  operation (1.3).
+  operation (1.3). Answered 2026-12-30: not needed; see 1.3.
