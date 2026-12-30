@@ -151,8 +151,9 @@ so how many objects it becomes:
 - **The blur**, `sigma` of the `pixel.gaussian_blur` before the threshold and the
   watershed. More smoothing removes small peaks, so a clump usually gets fewer
   markers. It also rounds off the necks of the mask, so real pairs can merge, and it
-  moves the outlines. It can remove narrow or pale-rimmed nuclei altogether: the blur
-  pulls the rim below the threshold, and the opening removes what is left.
+  moves the outlines. It can remove narrow, pale-rimmed nuclei with a small dark
+  centre altogether: the blur pulls the rim below the threshold, and the opening removes
+  what is left.
 - **The marker distance**: of two peaks at or below this distance apart, only the
   stronger counts. It is `minimumMarkerDistancePx` of `segment.watershed` for markers
   found on the distance transform, and `minimumDistancePx` of `segment.local_maxima` for
@@ -169,7 +170,8 @@ in pixels, by default max(1, ⌊0.6 *r*⌋). The default blur is sigma 1.
 - Slide 1: 8 separate nuclei and 4 touching pairs without a neck, 16 nuclei; *r* = 10 px.
 - Slide 2: 8 separate discs and 4 lines of three overlapping discs, 20 discs, each 24 px
   (6 µm) wide, with a given diameter of 9 µm, too large for them; *r* = 18 px. At a given
-  diameter of 6 µm the defaults, with distance seeds, already give 20.
+  diameter of 6 µm the defaults already give 20 with distance seeding; blob seeding still
+  gives 12.
 - Slide 3: 16 separate flat discs 8 µm wide, with a given diameter of 3 µm, too small
   for them; *r* = 6 px.
 - Notched nuclei, measured beside the table: 8 nuclei, each the union of two discs of
@@ -211,7 +213,8 @@ them. Blob seeding gave 8 at the defaults.
   decides the radius, nuclei narrower than 2(*m* + 1) + 1 pixels are removed. The low
   counts at *m* = 10 on slide 1 and *m* = 14 on slide 2 include nuclei lost this way.
 - **More blur can remove nuclei.** On a synthetic slide of 8 nuclei 13 px wide, with a
-  dark centre and a pale rim, sigma 1 found 8 and sigma 2 and 3 found none.
+  pale rim and a small dark centre of radius 2 px, sigma 1 found 8 and sigma 2 and 3
+  found none. With a centre of radius 3 or 4 px all 8 were found at every sigma measured.
 - **More blur usually, not always, means fewer objects.** On the notched nuclei, blob
   seeding gave 8 objects at sigma 1 and 2, 16 at sigma 3 and 4, and 8 again at sigma 6.
 
@@ -226,7 +229,7 @@ them. Blob seeding gave 8 at the defaults.
 4. If touching nuclei stay one object although the mask has a neck between them, check the
    diameter first, then lower the distance. On slide 2 with distance seeds, at the given
    9 µm, 1.8 µm (7 px) instead of 2.7 µm (10 px) restores the 20 discs that the right
-   diameter gives by default.
+   diameter gives by default with distance seeding.
 5. If the pair has no neck, neither control helps. Use blob seeds when the stain dips
    between the nuclei, or the example's refinement (`--refine`).
 
