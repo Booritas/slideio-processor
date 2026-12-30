@@ -112,11 +112,12 @@ private:
 } // namespace
 
 // Dijkstra's algorithm from every seed pixel at once, over the pairs (cost, anchor)
-// in lexicographic order. The anchor is constant along a path and a step never
-// lowers the cost, so a pixel leaves the heap with the least pair over all paths to
-// it, which is the label asked for: a rule of the rasters alone, whatever the order
-// the seeds were queued in. Costs above the maximum are not queued, and no path
-// through one can come back under it.
+// in lexicographic order. A step never lowers the cost, so pixels settle in ascending
+// cost, and each takes the least pair its settled neighbours offer: their cost plus
+// the step's, in floating point, with their anchor. That is a rule of the
+// neighbourhood alone, whatever the order the seeds were queued in and wherever the
+// raster was cut. Costs above the maximum are not queued, and no path through one
+// can come back under it.
 void propagateLabels(const char* operationName, const int64_t* seeds, const uint8_t* blocked,
                      const double* plane, int64_t width, int64_t height, double weight, double maximum,
                      int64_t* labels) {
@@ -152,12 +153,14 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
     }
 
     const double diagonal = std::sqrt(2.0);
+    // Without a weight no difference is taken: one that overflowed would give 0 times infinity, NaN.
+    const bool weighted = weight > 0.0;
     while (!heap.empty()) {
         const auto [pixel, cost] = heap.pop();
         closed[pixel] = 1;
         const int64_t anchor = labels[pixel];
         const double sample = plane[pixel];
-        const bool finite = std::isfinite(sample);
+        const bool differs = weighted && std::isfinite(sample);
         const int64_t x = static_cast<int64_t>(pixel) % width;
         const int64_t y = static_cast<int64_t>(pixel) / width;
         const int64_t lastX = std::min(x + 1, width - 1);
@@ -169,7 +172,7 @@ void propagateLabels(const char* operationName, const int64_t* seeds, const uint
                     continue;
                 }
                 const double dd = nx != x && ny != y ? diagonal : 1.0;
-                const double di = finite && std::isfinite(plane[next]) ? plane[next] - sample : 0.0;
+                const double di = differs && std::isfinite(plane[next]) ? plane[next] - sample : 0.0;
                 const double candidate = cost + std::sqrt(dd * dd + (weight * di) * (weight * di));
                 const auto nextPixel = static_cast<uint32_t>(next);
                 if (candidate <= maximum && heap.improves(nextPixel, candidate, anchor)) {

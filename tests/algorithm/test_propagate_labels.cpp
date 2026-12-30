@@ -46,56 +46,58 @@ std::vector<int64_t> run(const Input& input, double weight, double maximum) {
     return labels;
 }
 
-// Every pixel relaxed over its 8 neighbours, again and again until a whole pass
-// changes no (cost, anchor) pair; the maximum is applied only at the end.
+// In each pass every pixel but the seeds takes, from scratch, the least (cost, anchor)
+// pair its 8 neighbours offered in the previous pass, until a pass changes nothing.
+// No pair is kept from an earlier pass: a pixel's pair may improve after a neighbour
+// has used it, and in floating point a stale offer can tie with the final one.
 std::vector<int64_t> referenceLabels(const Input& input, double weight, double maximum) {
     const size_t count = input.seeds.size();
     std::vector<double> cost(count, kInfinity);
     std::vector<int64_t> anchor(count, -1);
-    std::vector<bool> open(count);
     for (size_t i = 0; i < count; ++i) {
-        const bool seed = input.seeds[i] != -1;
-        open[i] = seed || (input.blocked[i] == 0 && std::isfinite(input.plane[i]));
-        if (seed) {
+        if (input.seeds[i] != -1) {
             cost[i] = 0.0;
             anchor[i] = input.seeds[i];
         }
     }
+    std::vector<double> nextCost = cost;
+    std::vector<int64_t> nextAnchor = anchor;
     bool changed = true;
     while (changed) {
-        changed = false;
         for (int64_t y = 0; y < input.height; ++y) {
             for (int64_t x = 0; x < input.width; ++x) {
-                const size_t p = input.at(x, y);
-                if (!open[p] || anchor[p] == -1) {
-                    continue;
+                const size_t q = input.at(x, y);
+                if (input.seeds[q] != -1 || input.blocked[q] != 0 || !std::isfinite(input.plane[q])) {
+                    continue; // a seed's pair, or none, for good
                 }
+                double bestCost = kInfinity;
+                int64_t bestAnchor = -1;
                 for (int64_t ny = std::max<int64_t>(y - 1, 0); ny <= std::min(y + 1, input.height - 1); ++ny) {
                     for (int64_t nx = std::max<int64_t>(x - 1, 0); nx <= std::min(x + 1, input.width - 1); ++nx) {
-                        const size_t q = input.at(nx, ny);
-                        if (q == p || !open[q]) {
+                        const size_t p = input.at(nx, ny);
+                        if (p == q || anchor[p] == -1) {
                             continue;
                         }
                         const double dd = nx != x && ny != y ? std::sqrt(2.0) : 1.0;
-                        const double di = std::isfinite(input.plane[p]) && std::isfinite(input.plane[q])
+                        const double di = weight > 0.0 && std::isfinite(input.plane[p])
                                               ? input.plane[q] - input.plane[p]
                                               : 0.0;
                         const double candidate =
                             cost[p] + std::sqrt(dd * dd + (weight * di) * (weight * di));
-                        if (candidate < cost[q] || (candidate == cost[q] && anchor[p] < anchor[q])) {
-                            cost[q] = candidate;
-                            anchor[q] = anchor[p];
-                            changed = true;
+                        if (candidate <= maximum &&
+                            (candidate < bestCost || (candidate == bestCost && anchor[p] < bestAnchor))) {
+                            bestCost = candidate;
+                            bestAnchor = anchor[p];
                         }
                     }
                 }
+                nextCost[q] = bestCost;
+                nextAnchor[q] = bestAnchor;
             }
         }
-    }
-    for (size_t i = 0; i < count; ++i) {
-        if (!(cost[i] <= maximum)) {
-            anchor[i] = -1;
-        }
+        changed = nextCost != cost || nextAnchor != anchor;
+        cost.swap(nextCost);
+        anchor.swap(nextAnchor);
     }
     return anchor;
 }
@@ -213,6 +215,33 @@ TEST(PropagateLabels, NaNOnASeedCostsTheStep) {
     input.plane[seed] = 1.0;
     const std::vector<int64_t> differing = run(input, 100.0, 1.0);
     EXPECT_EQ(std::count(differing.begin(), differing.end(), 9), 1);
+}
+
+TEST(PropagateLabels, ASeedOnABlockedPixelGrows) {
+    // The seed's pixel is blocked, and so is the one to its right, which is no seed.
+    Input input(5, 5);
+    input.seeds[input.at(2, 2)] = 4;
+    input.blocked[input.at(2, 2)] = 1;
+    input.blocked[input.at(3, 2)] = 1;
+    const std::vector<int64_t> actual = run(input, 1.0, 1.5);
+    for (int64_t y = 0; y < input.height; ++y) {
+        for (int64_t x = 0; x < input.width; ++x) {
+            const bool within = std::abs(x - 2) <= 1 && std::abs(y - 2) <= 1 && !(x == 3 && y == 2);
+            EXPECT_EQ(actual[input.at(x, y)], within ? 4 : -1) << x << "," << y;
+        }
+    }
+}
+
+TEST(PropagateLabels, WeightZeroIgnoresADifferenceThatOverflows) {
+    Input input(7, 7);
+    input.seeds[input.at(3, 3)] = 9;
+    const std::vector<int64_t> flat = run(input, 0.0, 2.0);
+    std::fill(input.plane.begin(), input.plane.end(), -1e308);
+    input.plane[input.at(3, 3)] = 1e308;
+    EXPECT_EQ(run(input, 0.0, 2.0), flat);
+    // With any weight the infinite step is above every maximum.
+    const std::vector<int64_t> weighted = run(input, 1.0, 2.0);
+    EXPECT_EQ(std::count(weighted.begin(), weighted.end(), 9), 1);
 }
 
 TEST(PropagateLabels, CapIsOnPathCost) {

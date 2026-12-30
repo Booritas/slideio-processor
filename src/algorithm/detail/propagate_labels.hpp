@@ -9,7 +9,8 @@ namespace slideio::processor::detail {
 /// to reach over `plane`, when that costs at most `maximum`; else -1. Steps join
 /// 8-neighbours; a step of length d (1 or sqrt 2) from p to q costs
 /// sqrt(d^2 + (weight (plane[q] - plane[p]))^2), so never less than d, and a path
-/// costs the sum of its steps. Where either sample is not finite the step costs d.
+/// costs the sum of its steps. Where either sample is not finite, or `weight` is 0,
+/// the step costs d.
 /// A seed pixel is one whose `seeds` entry, its anchor, is not -1; it costs 0 and
 /// keeps its anchor. Of equally cheap anchors the smaller wins.
 /// A pixel is never labelled nor stepped through when `blocked` is not 0 there or its
