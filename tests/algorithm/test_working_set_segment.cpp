@@ -1216,13 +1216,19 @@ TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {
 
 namespace {
 
-// segment.expand_cells with the nuclei bound as "anchors".
-OperationPtr expandCells(int32_t radiusPx, int32_t maximumNucleusSizePx, const MeasurementSelection& measurements) {
-    return makeExpandCells(ExpandCellsParameters()
-                               .nuclei("anchors")
-                               .radiusPx(radiusPx)
-                               .maximumNucleusSizePx(maximumNucleusSizePx)
-                               .measurements(measurements));
+// segment.expand_cells with the nuclei bound as "anchors"; the weight is given
+// with Propagation growth only.
+OperationPtr expandCells(int32_t radiusPx, int32_t maximumNucleusSizePx, const MeasurementSelection& measurements,
+                         CellGrowth growth = CellGrowth::Distance, double intensityWeight = 0.0) {
+    ExpandCellsParameters parameters = ExpandCellsParameters()
+                                           .nuclei("anchors")
+                                           .radiusPx(radiusPx)
+                                           .maximumNucleusSizePx(maximumNucleusSizePx)
+                                           .measurements(measurements);
+    if (growth == CellGrowth::Propagation) {
+        parameters.growth(growth).intensityWeight(intensityWeight);
+    }
+    return makeExpandCells(parameters);
 }
 
 // One meter input of segment.expand_cells: its nuclei raster, by halo'd pixel
@@ -1233,6 +1239,8 @@ struct ExpandInput {
     int32_t radiusPx;
     int32_t maximumNucleusSizePx;
     std::function<int64_t(int64_t x, int64_t y)> anchor;
+    CellGrowth growth = CellGrowth::Distance;
+    double intensityWeight = 0.0;
 };
 
 // Inputs that maximise what expansion allocates beside its blocks: the most
@@ -1264,6 +1272,11 @@ std::vector<ExpandInput> adversarialExpandInputs() {
              const int64_t first = std::min(x - x % 16 + 15, x + y);
              return packedPixel(first, x + y - first);
          }},
+        // Few nuclei and a wide radius, so that the paths spread over the whole
+        // halo rect, over the varying plane 0 every input is measured on.
+        {"propagation-sparse", 24, 4,
+         [](int64_t x, int64_t y) { return x % 16 == 0 && y % 16 == 0 ? packedPixel(x, y) : int64_t{-1}; },
+         CellGrowth::Propagation, 1.0},
     };
 }
 
@@ -1272,7 +1285,8 @@ std::vector<ExpandInput> adversarialExpandInputs() {
 void expectExpandCellsBounded(const MeasurementSelection& measurements) {
     for (const int64_t tile : ts::kWorkingSetTileSizes) {
         for (const ExpandInput& input : adversarialExpandInputs()) {
-            const OperationPtr probe = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements);
+            const OperationPtr probe = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements,
+                                                   input.growth, input.intensityWeight);
             const int64_t haloSide = tile + probe->halo().left + probe->halo().right;
             const ts::WorkingSetAuxiliary anchors = anchorsOf(input.anchor, haloSide, haloSide);
             for (const int32_t intensityPlanes : {0, 2}) {
@@ -1280,7 +1294,8 @@ void expectExpandCellsBounded(const MeasurementSelection& measurements) {
                 const std::vector<std::vector<uint8_t>> planes = valuePlanesOf(
                     [](int64_t x, int64_t y) { return static_cast<double>((x * 3 + y) % 17); }, haloSide, haloSide,
                     intensityPlanes, 0);
-                const OperationPtr op = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements);
+                const OperationPtr op = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements,
+                                                    input.growth, input.intensityWeight);
                 int64_t peak = 0;
                 try {
                     peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,

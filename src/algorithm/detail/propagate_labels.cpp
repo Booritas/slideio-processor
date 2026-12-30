@@ -115,9 +115,9 @@ private:
 // in lexicographic order. A step never lowers the cost, so pixels settle in ascending
 // cost, and each takes the least pair its settled neighbours offer: their cost plus
 // the step's, in floating point, with their anchor. That is a rule of the
-// neighbourhood alone, whatever the order the seeds were queued in and wherever the
-// raster was cut. Costs above the maximum are not queued, and no path through one
-// can come back under it.
+// neighbourhood alone, whatever the order the seeds were queued in and, given a halo
+// of the maximum, wherever the raster was cut. Costs above the maximum are not queued,
+// and no path through one can come back under it.
 void propagateLabels(const char* operationName, const int64_t* seeds, const uint8_t* blocked,
                      const double* plane, int64_t width, int64_t height, double weight, double maximum,
                      int64_t* labels) {

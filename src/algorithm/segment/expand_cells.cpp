@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-12, UR-ALG-9
+// Requirements: UR-SEG-12, UR-SEG-16, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -15,6 +15,7 @@
 #include "detail/exact_distance.hpp"
 #include "detail/labelled_distance.hpp"
 #include "detail/measurement_finish.hpp"
+#include "detail/propagate_labels.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/region_label.hpp"
 #include "detail/region_trace.hpp"
@@ -89,6 +90,10 @@ constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 // - Growth, freed before tracing but for the labels: the seed copy (8), the
 //   blocked flags (1), the distance transform's vertical distances (2) and
 //   nearest rows (4), the distances (4) and the labels (8): 27.
+//   Propagation growth takes 46: the copy of plane 0 (8), the heap's entries
+//   (16) and places (4), the closed flags (1), the seed copy (8), the blocked
+//   flags (1) and the labels (8). That is above the 27 of Distance growth but
+//   far below the 413 of tracing, so the declared figure stays 509.
 // - Tracing and emission: as segment.watershed declares, 288, which holds the
 //   traced arrays (112), the join keys (8), the visited flags and cursors (5),
 //   one IntensityPartial per region and measured plane (144) and a per-pixel
@@ -170,6 +175,8 @@ public:
           radius_(p.radiusPx),
           size_(p.maximumNucleusSizePx),
           limit_(p.limit),
+          growth_(p.growth),
+          weight_(p.intensityWeight.value_or(0.0)),
           containsEdges_(p.containsEdges),
           plan_(p.measurements, 0.0, 0.0, true) {
         parameters_.setString("nuclei", p.nuclei.c_str())
@@ -199,7 +206,8 @@ public:
     // tile rect, and every seed pixel competing for it within radius more, so
     // within size - 1 + 2 * radius; size + 1 beyond that, a competitor that
     // leaves the halo shows a side longer than size, so every tile judges it
-    // oversize alike.
+    // oversize alike. The same holds for Propagation growth: a path costs at
+    // least its length, so one within the radius stays within it.
     Halo halo() const override { return Halo::uniform(2 * size_ + 2 * radius_); }
     DataType outputType(DataType) const override { return DataType::Int32; }
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
@@ -317,8 +325,10 @@ public:
 
         // 4. The seeds, the eligible nuclei's pixels; the blocked pixels,
         // beyond the level, of an oversize nucleus or held at 0 by the limit.
-        // Each pixel then belongs to the nearest seed within the radius; a
-        // seed pixel to its own nucleus, a blocked one to none.
+        // Each pixel then belongs to the nearest seed within the radius, or
+        // with Propagation growth to the one with the cheapest path of at most
+        // the radius over plane 0; a seed pixel to its own nucleus, a blocked
+        // one to none.
         std::vector<int64_t> labels(pixels);
         {
             std::vector<int64_t> seeds(pixels, -1);
@@ -355,9 +365,22 @@ public:
                     }
                 }
             }
-            std::vector<float> distance(pixels);
-            detail::labelledDistance(kName, seeds.data(), width, width, height, radius_, distance.data(),
-                                     labels.data());
+            if (growth_ == CellGrowth::Propagation) {
+                std::vector<double> plane(pixels);
+                for (int64_t y = 0; y < height; ++y) {
+                    const auto* row = static_cast<const uint8_t*>(in.planeData(0)) + y * in.planeRowStrideBytes(0);
+                    for (int64_t x = 0; x < width; ++x) {
+                        plane[static_cast<size_t>(y * width + x)] =
+                            detail::sampleAsDouble(detail::readSample(row, x, in.planeType(0)));
+                    }
+                }
+                detail::propagateLabels(kName, seeds.data(), blocked.data(), plane.data(), width, height, weight_,
+                                        radius_, labels.data());
+            } else {
+                std::vector<float> distance(pixels);
+                detail::labelledDistance(kName, seeds.data(), width, width, height, radius_, distance.data(),
+                                         labels.data());
+            }
             for (size_t i = 0; i < pixels; ++i) {
                 if (seeds[i] != -1) {
                     labels[i] = seeds[i];
@@ -532,6 +555,8 @@ private:
     int32_t radius_;
     int32_t size_;
     std::string limit_;
+    CellGrowth growth_;
+    double weight_; // of Propagation growth
     bool containsEdges_;
     detail::MeasurementPlan plan_;
     OperationParameters parameters_;

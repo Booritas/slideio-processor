@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-5, UR-SEG-12, UR-QA-2
+// Requirements: UR-SEG-5, UR-SEG-12, UR-SEG-16, UR-QA-2
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <functional>
 #include <limits>
@@ -1158,5 +1159,447 @@ TEST(ExpandCells, IntegratedIsOptIn) {
     const MeasurementSet& set = cells.objects[0].measurements();
     for (int32_t i = 0; i < set.count(); ++i) {
         EXPECT_FALSE(contains(set.at(i).name(), ".integrated")) << set.at(i).name();
+    }
+}
+
+TEST(ExpandCells, MovedFromParametersAreRefused) {
+    ExpandCellsParameters parameters = cellParameters(4, 16).growth(CellGrowth::Propagation).intensityWeight(0.5);
+    const ExpandCellsParameters taken(std::move(parameters));
+    EXPECT_EQ(taken.growth(), CellGrowth::Propagation);
+    EXPECT_EQ(taken.intensityWeight(), 0.5);
+    const std::pair<const char*, std::function<void()>> calls[] = {
+        {"nuclei", [&] { parameters.nuclei("nuclei"); }},
+        {"radiusPx", [&] { parameters.radiusPx(4); }},
+        {"maximumNucleusSizePx", [&] { parameters.maximumNucleusSizePx(16); }},
+        {"limit", [&] { parameters.limit("tissue"); }},
+        {"growth", [&] { parameters.growth(CellGrowth::Propagation); }},
+        {"growth getter", [&] { parameters.growth(); }},
+        {"intensityWeight", [&] { parameters.intensityWeight(1.0); }},
+        {"hasIntensityWeight", [&] { parameters.hasIntensityWeight(); }},
+        {"intensityWeight getter", [&] { parameters.intensityWeight(); }},
+        {"containsEdges", [&] { parameters.containsEdges(false); }},
+        {"measurements", [&] { parameters.measurements(MeasurementSelection::geometryOnly()); }},
+        {"targetLayer", [&] { parameters.targetLayer("cells"); }}};
+    for (const auto& call : calls) {
+        EXPECT_THROW(call.second(), InvalidArgumentError) << call.first;
+        EXPECT_EQ(failureOf(call.second), "ExpandCellsParameters: the parameters were moved from") << call.first;
+    }
+    EXPECT_THROW(makeExpandCells(parameters), InvalidArgumentError);
+}
+
+namespace {
+
+using Plane = std::function<double(int64_t, int64_t)>;
+
+ExpandCellsParameters propagationParameters(int32_t radius, int32_t size, double weight) {
+    return cellParameters(radius, size).growth(CellGrowth::Propagation).intensityWeight(weight);
+}
+
+// The cells grown on one Float32 plane holding plane(x, y).
+Cells runOnPlane(const Layout& layout, const Plane& plane, const ExpandCellsParameters& parameters,
+                 const Rasters& rasters, int32_t tileSize) {
+    const auto scene =
+        ts::makeSyntheticScene({{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32},
+                               [plane](int, int64_t x, int64_t y) { return plane(x, y); });
+    PipelineSpec spec;
+    spec.then(makeExpandCells(parameters));
+    Cells result;
+    result.objects =
+        ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance, nullptr, &result.counts);
+    return result;
+}
+
+// The cost of the cheapest path between two pixels dx columns and dy rows
+// apart with nothing between them, when every horizontal, vertical and
+// diagonal step costs the same wherever it is taken: as many diagonal steps
+// as fit, and the rest straight.
+double freePathCost(int64_t dx, int64_t dy, double horizontal, double vertical, double diagonal) {
+    const int64_t across = std::abs(dx);
+    const int64_t down = std::abs(dy);
+    const int64_t both = std::min(across, down);
+    return static_cast<double>(both) * diagonal + static_cast<double>(across - both) * horizontal +
+           static_cast<double>(down - both) * vertical;
+}
+
+// The path's length alone, as at weight 0: the octagonal distance.
+double octagonalDistance(int64_t dx, int64_t dy) { return freePathCost(dx, dy, 1.0, 1.0, std::sqrt(2.0)); }
+
+// The least cost(dx, dy) to pixel (x, y) from a pixel of @p shape.
+double costFromShape(const Layout& layout, int32_t shape, int64_t x, int64_t y,
+                     const std::function<double(int64_t, int64_t)>& cost) {
+    const Rect64 box = layout.box(shape);
+    double least = std::numeric_limits<double>::infinity();
+    for (int64_t sy = box.y; sy < box.y + box.height; ++sy) {
+        for (int64_t sx = box.x; sx < box.x + box.width; ++sx) {
+            if (layout.shapeAt(sx, sy) == shape) {
+                least = std::min(least, cost(x - sx, y - sy));
+            }
+        }
+    }
+    return least;
+}
+
+// The smallest and the largest column of a cell's pixels.
+std::pair<int64_t, int64_t> columnsOf(const std::set<int64_t>& pixels, int64_t width) {
+    std::pair<int64_t, int64_t> columns{width, -1};
+    for (const int64_t pixel : pixels) {
+        columns.first = std::min(columns.first, pixel % width);
+        columns.second = std::max(columns.second, pixel % width);
+    }
+    return columns;
+}
+
+} // namespace
+
+TEST(ExpandCells, PropagationStopsAtADimGap) {
+    // Bright cytoplasm but for a dark line two columns wide, 60 and 61, nearer
+    // the right nucleus, whose columns begin at 66; the left one's end at 34.
+    const Layout layout(96, 64, {disc(30, 32, 4), disc(70, 32, 4)});
+    ts::AnchorSource raw = layout.raw();
+    const Plane plane = [](int64_t x, int64_t) { return x == 60 || x == 61 ? 0.0 : 1.0; };
+    // radius / (2 * contrast), the rule the header gives.
+    const double weight = 40.0 / (2.0 * 1.0);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        // Distance does not see the line: the cells meet at the bisector, whose
+        // tied column goes to the left.
+        const Cells straight = runOnPlane(layout, plane, cellParameters(40, 16), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(straight.objects.size(), 2u) << label;
+        ASSERT_EQ(straight.provenance, (std::vector<int64_t>{layout.anchor(0), layout.anchor(1)})) << label;
+        EXPECT_EQ(columnsOf(pixelsOf(straight.objects[0], layout.width()), layout.width()).second, 50) << label;
+        EXPECT_EQ(columnsOf(pixelsOf(straight.objects[1], layout.width()), layout.width()).first, 51) << label;
+
+        // Entering the line costs about 20. The left cell is there at 25 and
+        // cannot; the right one can, and has too little left to climb out.
+        const Cells cells =
+            runOnPlane(layout, plane, propagationParameters(40, 16, weight), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 2u) << label;
+        ASSERT_EQ(cells.provenance, straight.provenance) << label;
+        EXPECT_EQ(columnsOf(pixelsOf(cells.objects[0], layout.width()), layout.width()).second, 59) << label;
+        EXPECT_EQ(columnsOf(pixelsOf(cells.objects[1], layout.width()), layout.width()).first, 60) << label;
+    }
+}
+
+TEST(ExpandCells, PropagationWeightZeroGrowsAnOctagon) {
+    const Layout layout(64, 48, {disc(32, 24, 3)});
+    ts::AnchorSource raw = layout.raw();
+    std::set<int64_t> octagon;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (costFromShape(layout, 0, x, y, octagonalDistance) <= 10.0) {
+                octagon.insert(y * layout.width() + x);
+            }
+        }
+    }
+    // Absent, the weight is 0.
+    const ExpandCellsParameters unset = cellParameters(10, 16).growth(CellGrowth::Propagation);
+    for (const ExpandCellsParameters& parameters : {propagationParameters(10, 16, 0.0), unset}) {
+        for (const int32_t tileSize : {256, 16}) {
+            const std::string label = std::string(parameters.hasIntensityWeight() ? "weight 0" : "no weight") +
+                                      ", tile " + std::to_string(tileSize);
+            const Cells cells =
+                runOnPlane(layout, [](int64_t, int64_t) { return 1.0; }, parameters, {{"nuclei", &raw}}, tileSize);
+            ASSERT_EQ(cells.objects.size(), 1u) << label;
+            EXPECT_EQ(pixelsOf(cells.objects[0], layout.width()), octagon) << label;
+        }
+    }
+}
+
+TEST(ExpandCells, PropagationGoesAroundTheLimit) {
+    // A wall at column 40, open from row 51 down, right of the nucleus. The
+    // cheapest way to the opening costs about 31.
+    const Layout layout(80, 64, {disc(30, 20, 4)});
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource limit([](int64_t x, int64_t y) -> int64_t { return x == 40 && y <= 50 ? 0 : 1; },
+                           DataType::UInt16);
+    const Rasters rasters = {{"nuclei", &raw}, {"tissue", &limit}};
+    // Left of the wall and in the opening a path is free; right of the wall it
+    // is one to a pixel of the opening and one from there.
+    std::vector<double> opening(static_cast<size_t>(layout.height()), 0.0);
+    for (int64_t y = 51; y < layout.height(); ++y) {
+        opening[static_cast<size_t>(y)] = costFromShape(layout, 0, 40, y, octagonalDistance);
+    }
+    std::set<int64_t> expected;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            double cost = std::numeric_limits<double>::infinity();
+            if (x < 40 || (x == 40 && y >= 51)) {
+                cost = costFromShape(layout, 0, x, y, octagonalDistance);
+            } else if (x > 40) {
+                for (int64_t g = 51; g < layout.height(); ++g) {
+                    cost = std::min(cost, opening[static_cast<size_t>(g)] + octagonalDistance(x - 40, y - g));
+                }
+            }
+            if (cost <= 40.0) {
+                expected.insert(y * layout.width() + x);
+            }
+        }
+    }
+    const int64_t behind = 20 * layout.width() + 45;
+    const int64_t through = 58 * layout.width() + 42;
+    const auto flat = [](int64_t, int64_t) { return 1.0; };
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells =
+            runOnPlane(layout, flat, propagationParameters(40, 16, 0.0).limit("tissue"), rasters, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const std::set<int64_t> pixels = pixelsOf(cells.objects[0], layout.width());
+        EXPECT_EQ(pixels.count(behind), 0u) << label << ": 11 columns away across the wall, too far around it";
+        EXPECT_EQ(pixels.count(through), 1u) << label << ": just past the opening";
+        EXPECT_EQ(pixels, expected) << label;
+        // Distance grows straight across the wall.
+        const Cells straight = runOnPlane(layout, flat, cellParameters(40, 16).limit("tissue"), rasters, tileSize);
+        ASSERT_EQ(straight.objects.size(), 1u) << label;
+        EXPECT_EQ(pixelsOf(straight.objects[0], layout.width()).count(behind), 1u) << label;
+    }
+}
+
+TEST(ExpandCells, PropagationNonFinitePlaneBlocks) {
+    // A flat plane with NaN and infinite samples three columns or rows off the
+    // nucleus, whose columns end at 37, and NaN on two of the nucleus's own
+    // pixels, its centre and its rightmost.
+    const Layout layout(64, 48, {disc(32, 24, 5)});
+    ts::AnchorSource raw = layout.raw();
+    constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+    constexpr double kInfinity = std::numeric_limits<double>::infinity();
+    const Plane plane = [](int64_t x, int64_t y) {
+        if (y == 24 && (x == 40 || x == 32 || x == 37)) {
+            return kNaN;
+        }
+        if (x == 32 && y == 32) {
+            return kInfinity;
+        }
+        return x == 24 && y == 24 ? -kInfinity : 1.0;
+    };
+    const auto at = [&layout](int64_t x, int64_t y) { return y * layout.width() + x; };
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells =
+            runOnPlane(layout, plane, propagationParameters(10, 16, 1.0), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const std::set<int64_t> pixels = pixelsOf(cells.objects[0], layout.width());
+        EXPECT_EQ(pixels.count(at(40, 24)), 0u) << label << ": NaN";
+        EXPECT_EQ(pixels.count(at(32, 32)), 0u) << label << ": infinity";
+        EXPECT_EQ(pixels.count(at(24, 24)), 0u) << label << ": minus infinity";
+        // Grown around, not through: the pixel behind the NaN is reached at a
+        // detour's cost, and the one 10 columns out, which only the straight
+        // path reaches, is not.
+        EXPECT_EQ(pixels.count(at(41, 24)), 1u) << label;
+        EXPECT_EQ(pixels.count(at(47, 24)), 0u) << label;
+        for (int64_t y = 0; y < layout.height(); ++y) {
+            for (int64_t x = 0; x < layout.width(); ++x) {
+                if (layout.shapeAt(x, y) == 0) {
+                    EXPECT_EQ(pixels.count(at(x, y)), 1u) << label << ": nucleus pixel (" << x << ", " << y << ")";
+                }
+            }
+        }
+        EXPECT_EQ(measurement(cells.objects[0], "cytoplasm.plane.0.mean"), 1.0) << label;
+        EXPECT_EQ(measurement(cells.objects[0], "nucleus.plane.0.mean"), 1.0) << label;
+    }
+}
+
+TEST(ExpandCells, PropagationCompartmentsMatchHandSums) {
+    // The input of CompartmentMeasurementsMatchHandSums: plane 0, which the
+    // paths run over, holds the column, plane 1 the row. At weight 1 a
+    // horizontal step costs sqrt 2, a vertical one 1 and a diagonal one sqrt 3.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const auto scene = ts::makeSyntheticScene(
+        {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32, slideio::DataType::DT_Float32},
+        [](int channel, int64_t x, int64_t y) { return static_cast<double>(channel == 0 ? x : y); });
+    const auto cost = [](int64_t dx, int64_t dy) {
+        return freePathCost(dx, dy, std::sqrt(2.0), 1.0, std::sqrt(3.0));
+    };
+    // [0] the nucleus, [1] the cytoplasm; per plane.
+    std::set<int64_t> expected;
+    int64_t counts[2] = {0, 0};
+    double sums[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (costFromShape(layout, 0, x, y, cost) > 4.0) {
+                continue;
+            }
+            expected.insert(y * layout.width() + x);
+            const int c = layout.shapeAt(x, y) == 0 ? 0 : 1;
+            ++counts[c];
+            sums[c][0] += static_cast<double>(x);
+            sums[c][1] += static_cast<double>(y);
+        }
+    }
+    ASSERT_GT(counts[1], 0);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        PipelineSpec spec;
+        spec.then(makeExpandCells(propagationParameters(4, 20, 1.0)));
+        const std::vector<ObjectRecord> objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}});
+        ASSERT_EQ(objects.size(), 1u) << label;
+        const ObjectRecord& cell = objects[0];
+        EXPECT_EQ(pixelsOf(cell, layout.width()), expected) << label;
+        EXPECT_EQ(measurement(cell, "area"), static_cast<double>(counts[0] + counts[1])) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.area"), static_cast<double>(counts[0])) << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.area"), static_cast<double>(counts[1])) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.fraction"),
+                  static_cast<double>(counts[0]) / static_cast<double>(counts[0] + counts[1]))
+            << label;
+        for (int32_t p = 0; p < 2; ++p) {
+            const double nucleus = sums[0][p] / static_cast<double>(counts[0]);
+            const double cytoplasm = sums[1][p] / static_cast<double>(counts[1]);
+            const double whole = (sums[0][p] + sums[1][p]) / static_cast<double>(counts[0] + counts[1]);
+            EXPECT_NEAR(measurement(cell, planeMean("nucleus", p).c_str()), nucleus, 1e-9) << label << ", " << p;
+            EXPECT_NEAR(measurement(cell, planeMean("cytoplasm", p).c_str()), cytoplasm, 1e-9) << label << ", " << p;
+            EXPECT_NEAR(measurement(cell, planeMean("cell", p).c_str()), whole, 1e-9) << label << ", " << p;
+        }
+    }
+}
+
+TEST(ExpandCells, PropagationTilingInvariantAtThreeSizes) {
+    // The nuclei of TilingInvariantAtThreeSizes on a textured plane.
+    const Layout layout = seamLayout();
+    ts::AnchorSource raw = layout.raw();
+    const Plane texture = [](int64_t x, int64_t y) {
+        return static_cast<double>(static_cast<float>(0.5 + 0.5 * std::sin(static_cast<double>(x) * 0.21) *
+                                                                std::cos(static_cast<double>(y) * 0.17)));
+    };
+    const auto runAt = [&](double weight, int32_t tileSize) {
+        return runOnPlane(layout, texture, propagationParameters(12, 40, weight), {{"nuclei", &raw}}, tileSize);
+    };
+    int64_t grown = 0;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        const Rect64 box = layout.box(s);
+        grown += box.width <= 40 && box.height <= 40 ? 1 : 0;
+    }
+
+    const Cells reference = runAt(2.0, kWholeLevel);
+    ASSERT_EQ(static_cast<int64_t>(reference.objects.size()), grown);
+    EXPECT_EQ(reference.counts.oversize, layout.shapeCount() - grown);
+    // The texture shapes the cells: without a weight they are others.
+    const Cells unweighted = runAt(0.0, kWholeLevel);
+    ASSERT_EQ(unweighted.provenance, reference.provenance);
+    int64_t reshaped = 0;
+    for (size_t i = 0; i < reference.objects.size(); ++i) {
+        reshaped += measurement(reference.objects[i], "area") < measurement(unweighted.objects[i], "area") ? 1 : 0;
+    }
+    EXPECT_GT(reshaped, grown / 2);
+    // Every seam of every tile size is crossed by a cell.
+    for (const int32_t tile : kSeamTileSizes) {
+        for (int64_t seam = tile; seam < kSeamSide; seam += tile) {
+            bool column = false;
+            bool row = false;
+            for (const ObjectRecord& cell : reference.objects) {
+                const Rect64 box = cell.geometry().boundingBox();
+                column = column || crosses(box.x, box.width, seam);
+                row = row || crosses(box.y, box.height, seam);
+            }
+            EXPECT_TRUE(column) << "no cell crosses column seam " << seam << " of " << tile;
+            EXPECT_TRUE(row) << "no cell crosses row seam " << seam << " of " << tile;
+        }
+    }
+
+    for (const int32_t tile : kSeamTileSizes) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Cells tiled = runAt(2.0, tile);
+        ts::expectSameObjects(reference.objects, tiled.objects, label);
+        EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+        EXPECT_EQ(tiled.counts.oversize, reference.counts.oversize) << label;
+    }
+}
+
+TEST(ExpandCells, PropagationNonIntegerLevelScaleKeepsEveryCellAtEveryTileSize) {
+    // The scene of NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize: 1.25
+    // level-0 pixels per level pixel, nuclei on tile seams and touching. The
+    // plane holds 150 on them and 0 elsewhere, so at weight 0.01 the step off
+    // a nucleus costs about 1.8.
+    const Layout layout(320, 96, {rect(257, 41, 8, 8), rect(103, 20, 6, 6), rect(109, 21, 6, 6), rect(65, 65, 8, 8)});
+    const auto level0 = [](int64_t v) { return static_cast<int64_t>(std::llround(1.25 * static_cast<double>(v))); };
+    std::vector<int64_t> anchors0;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        const int64_t anchor = layout.anchor(s);
+        anchors0.push_back(ts::packedPixel(level0(anchor & ((int64_t(1) << 31) - 1)), level0(anchor >> 31)));
+    }
+    ts::AnchorSource raw([layout, anchors0](int64_t x, int64_t y) -> int64_t {
+        const int32_t s = layout.shapeAt(x, y);
+        return s < 0 ? -1 : anchors0[static_cast<size_t>(s)];
+    });
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene({{400, 120, 0, 0}, {320, 96, 0, 0}}, {slideio::DataType::DT_Float32},
+                                              [copy](int, int64_t x, int64_t y) { return copy.pixel(x, y); });
+    const auto runAt = [&](int32_t tileSize) {
+        PipelineSpec spec;
+        spec.then(makeExpandCells(propagationParameters(6, 40, 0.01)));
+        spec.analysisLevel(1);
+        Cells result;
+        result.objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}}, 4, &result.provenance,
+                                            nullptr, &result.counts);
+        return result;
+    };
+    std::vector<int64_t> expected = anchors0;
+    std::sort(expected.begin(), expected.end());
+
+    const Cells reference = runAt(512);
+    std::vector<int64_t> tags = reference.provenance;
+    std::sort(tags.begin(), tags.end());
+    EXPECT_EQ(tags, expected) << "the whole level";
+    for (const ObjectRecord& cell : reference.objects) {
+        EXPECT_GT(measurement(cell, "cytoplasm.area"), 0.0);
+    }
+    // Nucleus 0, alone: five pixels out on each side (1.8 + 4), not six.
+    const auto alone = std::find(reference.provenance.begin(), reference.provenance.end(), anchors0[0]);
+    ASSERT_NE(alone, reference.provenance.end());
+    const ObjectRecord& aloneCell = reference.objects[static_cast<size_t>(alone - reference.provenance.begin())];
+    EXPECT_EQ(aloneCell.geometry().boundingBox().width, level0(257 + 8 + 5) - level0(257 - 5));
+    for (const int32_t tile : {257, 65}) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Cells tiled = runAt(tile);
+        ts::expectSameObjects(reference.objects, tiled.objects, label);
+        EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+    }
+}
+
+TEST(ExpandCells, PropagationRestrictionAdmitsACellWhereItsNucleusIs) {
+    // The discs of RestrictionAdmitsACellWhereItsNucleusIs, anchored at (60, 40)
+    // and (120, 60). The plane falls from 100 at a disc's rim to 0 outside it,
+    // so at weight 0.01 the step out costs sqrt 2 and disc 0's cell reaches up
+    // to row 31, not 30.
+    const Layout layout(160, 100, {disc(60, 50, 10), disc(120, 70, 10)});
+    ts::AnchorSource raw = layout.raw();
+    const ExpandCellsParameters parameters = propagationParameters(10, 40, 0.01);
+    const Cells whole = run(layout, parameters, {{"nuclei", &raw}}, 256);
+    ASSERT_EQ(whole.objects.size(), 2u);
+    ASSERT_EQ(whole.objects[0].geometry().boundingBox().y, 31);
+
+    // The first ROI cuts disc 0's cell above its nucleus and holds both
+    // anchors; the second holds that cell's top rows, not its anchor.
+    const Rect64 rois[] = {{0, 35, 160, 65}, {0, 0, 160, 40}};
+    for (const Rect64& roi : rois) {
+        const bool holdsAnchors = roi.y == 35;
+        const Point64 corners[] = {{roi.x, roi.y},
+                                   {roi.x + roi.width, roi.y},
+                                   {roi.x + roi.width, roi.y + roi.height},
+                                   {roi.x, roi.y + roi.height}};
+        Polygon polygon;
+        polygon.addRing(corners, 4, false);
+        for (const bool asPolygon : {false, true}) {
+            PipelineSpec spec;
+            spec.then(makeExpandCells(parameters));
+            if (asPolygon) {
+                spec.restrictToPolygon(polygon);
+            } else {
+                spec.restrictTo(roi);
+            }
+            for (const int32_t tile : {256, 32}) {
+                const std::string label = "ROI at y = " + std::to_string(roi.y) +
+                                          (asPolygon ? ", polygon" : ", rect") + ", " + std::to_string(tile) +
+                                          "-pixel tiles";
+                std::vector<int64_t> provenance;
+                const std::vector<ObjectRecord> restricted =
+                    ts::runWithRasters(layout.scene(), spec, tile, {{"nuclei", &raw}}, 4, &provenance);
+                if (holdsAnchors) {
+                    ts::expectSameObjects(whole.objects, restricted, label);
+                    EXPECT_EQ(provenance, whole.provenance) << label;
+                } else {
+                    EXPECT_TRUE(restricted.empty()) << label << ": " << restricted.size() << " cells";
+                }
+            }
+        }
     }
 }

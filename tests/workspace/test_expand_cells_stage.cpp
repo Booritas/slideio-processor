@@ -61,9 +61,11 @@ PipelineSpec tissueChain() {
 }
 
 // Grey, then cells grown 10 px from the nuclei bound as "nuclei" into the layer `cells`
-// named `cellsName`; the tissue layer bound as "tissue" stops them when it is valid.
+// named `cellsName`; the tissue layer bound as "tissue" stops them when it is valid. The
+// weight is given with Propagation growth only.
 StageDefinition cellStage(LayerId nuclei, LayerId cells, const char* cellsName = "cells", bool containsEdges = true,
-                          LayerId tissue = LayerId()) {
+                          LayerId tissue = LayerId(), CellGrowth growth = CellGrowth::Distance,
+                          double intensityWeight = 0.0) {
     const bool limited = tissue.isValid();
     ExpandCellsParameters parameters = ExpandCellsParameters()
                                            .nuclei("nuclei")
@@ -72,6 +74,7 @@ StageDefinition cellStage(LayerId nuclei, LayerId cells, const char* cellsName =
                                            .containsEdges(containsEdges)
                                            .targetLayer(cellsName);
     if (limited) parameters.limit("tissue");
+    if (growth == CellGrowth::Propagation) parameters.growth(growth).intensityWeight(intensityWeight);
     PipelineSpec spec;
     spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
     spec.operation("segment.expand_cells", makeExpandCells(parameters)->parameters());
@@ -330,6 +333,60 @@ TEST(ExpandCellsStage, StageIsExactAcrossConfigurations) {
         ASSERT_EQ(f.stages().status(cellStage), StageStatus::Complete) << tileSizes[i];
         cellsAt[i] = f.recordsOf(f.cells);
         ASSERT_EQ(cellsAt[i].size(), 4u) << tileSizes[i];
+    }
+    const std::string difference = differenceOf(cellsAt[1], cellsAt[0]);
+    EXPECT_TRUE(difference.empty()) << "100-px tiles against 256-px tiles: " << difference;
+}
+
+TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
+    // The edge slide of LimitFromATissueLayer. The discs are 235 grey levels
+    // darker than the tissue, so at weight 0.01 the step off a nucleus costs
+    // about 2.6 and a cell grows 8 px, not 10. (At weight 1 that step would
+    // cost more than the radius and no cell would leave its nucleus.)
+    std::vector<ObjectRecord> cellsAt[2];
+    const int32_t tileSizes[] = {100, 256};
+    for (int i = 0; i < 2; ++i) {
+        const std::string label = std::to_string(tileSizes[i]) + "-px tiles";
+        const Configuration config = ConfigurationBuilder(Configuration::defaults())
+                                         .tileSize(tileSizes[i], tileSizes[i])
+                                         .tileSizeFromSlide(false)
+                                         .build();
+        Fixture f(SlideKind::Edge, config);
+        StageRunner(*f.workspace, f.nucleiStage).run();
+        StageDefinition tissueDef("tissue");
+        tissueDef.writesLayer(f.tissue).pipeline(tissueChain());
+        StageRunner(*f.workspace, f.stages().declare(tissueDef)).run();
+        const StageId cellStage = f.stages().declare(
+            ::cellStage(f.nuclei, f.cells, "cells", true, f.tissue, CellGrowth::Propagation, 0.01));
+        StageRunner(*f.workspace, cellStage).run();
+        ASSERT_EQ(f.stages().status(cellStage), StageStatus::Complete) << label;
+        cellsAt[i] = f.recordsOf(f.cells);
+        ASSERT_EQ(cellsAt[i].size(), 4u) << label;
+
+        // Each cell by its nucleus.
+        for (const ObjectRecord& nucleus : f.recordsOf(f.nuclei)) {
+            ObjectId parent;
+            ASSERT_TRUE(f.store().edges().parentOf(nucleus.id(), parent)) << label;
+            const auto cell = std::find_if(cellsAt[i].begin(), cellsAt[i].end(), [parent](const ObjectRecord& c) {
+                return c.id().anchorPacked() == parent.anchorPacked();
+            });
+            ASSERT_NE(cell, cellsAt[i].end()) << label;
+            const Rect64 n = nucleus.boundingBox();
+            const Rect64 c = cell->boundingBox();
+            const int64_t centreX = n.x + n.width / 2;
+            if (centreX == testing_support::kEdgeX - 25) {
+                EXPECT_EQ(c.x + c.width, testing_support::kEdgeX) << label << ", disc A's cell stops at the edge";
+                EXPECT_EQ(c.x, n.x - 8) << label << ", disc A's cell";
+            } else if (centreX == testing_support::kEdgeX + 60) {
+                EXPECT_EQ(measurementOf(*cell, "cytoplasm.area"), 0.0) << label << ", disc B's cell";
+            } else if (centreX == testing_support::kEdgeX + 3) {
+                EXPECT_EQ(c.x, n.x - 8) << label << ", disc D's cell";
+                EXPECT_EQ(c.x + c.width, n.x + n.width) << label << ", disc D's cell";
+            } else {
+                EXPECT_EQ(centreX, 100) << label;
+                EXPECT_EQ(c.width, n.width + 16) << label << ", disc C's cell";
+            }
+        }
     }
     const std::string difference = differenceOf(cellsAt[1], cellsAt[0]);
     EXPECT_TRUE(difference.empty()) << "100-px tiles against 256-px tiles: " << difference;
