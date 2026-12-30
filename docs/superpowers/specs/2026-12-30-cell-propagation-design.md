@@ -63,7 +63,8 @@ length Δd is 1 (side) or √2 (diagonal). w = `intensityWeight` ≥ 0. R = `rad
 **Step cost.** cost(p → q) = √(Δd² + (w · (I(q) − I(p)))²). It is never below Δd, so a path of
 cost at most R has length at most R, and every pixel on it lies within straight-line distance R
 of both ends. When I(p) or I(q) is not finite (NaN or infinite) the intensity term is 0 (the step costs Δd);
-such pixels are blocked unless they belong to a nucleus (below).
+such pixels are blocked unless they belong to a nucleus (below). Amended: a step whose origin p is a
+nucleus pixel costs Δd, with no intensity term (`2026-12-30-propagation-seed-step-design.md`).
 
 **Blocked pixels** (never claimed, never stepped through): pixels beyond the level; pixels of an
 oversize nucleus; pixels whose first `limit` plane is 0 or NaN, when `limit` is bound; and, in

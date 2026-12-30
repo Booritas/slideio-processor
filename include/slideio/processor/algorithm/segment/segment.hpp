@@ -1658,9 +1658,11 @@ enum class CellGrowth : int32_t {
     /// through pixels growth may enter. A step to one of the 8 neighbours costs
     /// sqrt(d^2 + (w * dI)^2), with d its length (1 or sqrt(2)), dI the change
     /// of intensity along it and w `intensityWeight`; a path costs the sum of
-    /// its steps, and at most `radiusPx`. A pixel outside every nucleus whose
-    /// sample is NaN or infinite is neither claimed nor stepped through. Of
-    /// equally cheap nuclei the one with the smaller packed level-0 anchor wins.
+    /// its steps, and at most `radiusPx`. A step out of a nucleus's pixel costs
+    /// d: the nucleus's own intensity is not compared. A pixel outside every
+    /// nucleus whose sample is NaN or infinite is neither claimed nor stepped
+    /// through. Of equally cheap nuclei the one with the smaller packed level-0
+    /// anchor wins.
     Propagation
 };
 
@@ -1959,6 +1961,8 @@ private:
  *   path steps between 8-neighbours that are not blocked, and a step costs
  *   sqrt(d^2 + (w * dI)^2): d is its length, 1 or sqrt(2), dI the change of
  *   plane 0 along it and w `intensityWeight`, in pixels per unit of plane 0.
+ *   A step out of a nucleus's pixel costs d, so a nucleus's own stain never
+ *   holds its cell back.
  *   Where either sample is NaN or infinite the step costs d. A pixel outside
  *   every nucleus with such a sample is blocked; a nucleus's own pixels never
  *   are. Ties go to the nucleus with the smaller packed level-0 anchor. The

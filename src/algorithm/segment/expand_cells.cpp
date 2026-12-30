@@ -791,7 +791,8 @@ OperationFactoryPtr makeExpandCellsFactory() {
                  .description("Which nucleus a pixel within radiusPx goes to: Distance, the nearest in a straight "
                               "line; Propagation, the one with the cheapest path over the first plane, the "
                               "cytoplasm image, where a step costs more across an intensity change "
-                              "(intensityWeight), a path costs at most radiusPx and goes around what limit blocks"),
+                              "(intensityWeight), a path costs at most radiusPx and goes around what limit blocks. "
+                              "A step out of a nucleus costs its length, whatever the nucleus's intensity"),
              ParameterDescriptor::real("intensityWeight")
                  .minimum(0)
                  .description("What an intensity change costs a path against distance, in pixels per unit of the "

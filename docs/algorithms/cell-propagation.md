@@ -31,7 +31,8 @@ A step of length Δd, 1 to the side or √2 diagonally, costs
 
 with w the `intensityWeight`, in pixels per unit of plane 0: an intensity change of
 1 / w alone costs as much as one pixel step. Every pixel of a nucleus is a source
-at cost 0. A pixel belongs to the nucleus with the least cost, when that cost is at
+at cost 0, and a step out of a nucleus pixel costs Δd alone: the nucleus's own
+intensity is not compared (§3). A pixel belongs to the nucleus with the least cost, when that cost is at
 most `radiusPx`.
 
 - **Ties** go to the nucleus with the smaller packed level-0 anchor.
@@ -56,12 +57,17 @@ with contrast the difference between the cytoplasm and the dim gap, in plane 0's
 units. With a radius of 40 pixels and a contrast of 1 that is a weight of 20, the
 setting of `ExpandCells.PropagationStopsAtADimGap`.
 
+The contrast between nucleus and cytoplasm does not enter the rule, because the step
+out of a nucleus costs only its length. A nucleus is where paths start, and its stain
+is not part of the landscape they are judged on. If that step were charged, a
+counterstained nucleus would pin its own cell. In the synthetic IHC slide of the
+bindings' example, nuclei have a hematoxylin optical density of 0.92 in tissue at
+0.051. At a radius of 12 pixels a charged first step would use up the whole radius
+from a weight of 14 upward, while the rule asks for 12 / (2 · 0.051) ≈ 117.
+
 - **Stopping is the limit's job.** Crossing the cytoplasm's edge once adds only
   about w · contrast, and the rest of the radius is still available beyond it. Bind
   a cytoplasm or tissue mask as `limit` to end cells there.
-- **Leaving the nucleus is charged too.** Where the nucleus and the cytoplasm around
-  it differ in plane 0, the first step out costs at least w times the difference. If
-  that is more than the radius, the cell is just its nucleus.
 - **A very large weight** makes any intensity change cost more than the radius, so
   where the plane varies a cell barely leaves its nucleus. It is not recommended.
 - **Weight 0**, also what an absent weight means, leaves the path's length alone. Its
@@ -102,6 +108,8 @@ the flood takes 46 of them, before the tracing that sets the peak.
 |---|---|
 | The border follows a dim line off the bisector | `ExpandCells.PropagationStopsAtADimGap` |
 | An octagon at weight 0, and with no weight | `ExpandCells.PropagationWeightZeroGrowsAnOctagon` |
+| A dark nucleus grows the cell of a pale one at any weight | `ExpandCells.PropagationDarkNucleusGrowsLikeAPaleOne` |
+| A step out of a nucleus costs its length | `PropagateLabels.SeedStepCostsItsLength` |
 | Behind a wall in the limit only through its gap | `ExpandCells.PropagationGoesAroundTheLimit` |
 | NaN and infinite samples block outside a nucleus | `ExpandCells.PropagationNonFinitePlaneBlocks` |
 | The flood equal to a brute-force reference | `PropagateLabels.MatchesTheBruteForceReference` |
@@ -118,4 +126,5 @@ The mode reaches Python by name, through the parameter bag. The bindings' exampl
 ## References
 
 - SDS `06-algorithm.md` §6.7.
-- Design: `docs/superpowers/specs/2026-12-30-cell-propagation-design.md`.
+- Design: `docs/superpowers/specs/2026-12-30-cell-propagation-design.md`, amended by
+  `docs/superpowers/specs/2026-12-30-propagation-seed-step-design.md`.

@@ -1022,7 +1022,8 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   able to run **by propagation over an intensity plane**: a pixel goes to the
   object with the cheapest path to it, where a step costs its length and more
   across an intensity change, by a caller-given weight, and never less than its
-  length. A path shall cost at most the radius and shall not enter what the limit
+  length. A step out of an object shall cost its length alone, whatever the object's
+  own intensity. A path shall cost at most the radius and shall not enter what the limit
   raster blocks. The compartment measurements, the parent edge and the treatment
   of objects larger than the declared size shall be those of UR-SEG-12, and the
   result shall be **identical at three tile sizes**. Growth by distance shall stay
@@ -1030,9 +1031,10 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   *Acceptance:* two nuclei with a dim line between them, off the bisector, meet at
   the line and not at the bisector; a cell reaches behind a wall in the limit
   raster only through its gap and only within the radius; at weight 0 a nucleus
-  on a flat plane grows the octagon of the eight-neighbour path length; and the
-  cells and their measurements are identical at three tile sizes on a textured
-  plane (`tests/algorithm/test_expand_cells.cpp`).
+  on a flat plane grows the octagon of the eight-neighbour path length; a nucleus
+  whose own samples lie far above a flat plane around it grows that cell at any
+  weight; and the cells and their measurements are identical at three tile sizes on
+  a textured plane (`tests/algorithm/test_expand_cells.cpp`).
 
   > **The weight does not stop a cell at the cytoplasm's edge.** It decides the
   > border between neighbouring cells. Where a cell ends is set by the radius and
