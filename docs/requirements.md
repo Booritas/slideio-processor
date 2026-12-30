@@ -1033,8 +1033,10 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   raster only through its gap and only within the radius; at weight 0 a nucleus
   on a flat plane grows the octagon of the eight-neighbour path length; a nucleus
   whose own samples lie far above a flat plane around it grows that cell at any
-  weight; and the cells and their measurements are identical at three tile sizes on
-  a textured plane (`tests/algorithm/test_expand_cells.cpp`).
+  weight; with a caller-given ceiling at the plane's value, above which a sample
+  counts as the ceiling in the cost, so does one whose stain falls off gradually
+  outside its outline; and the cells and their measurements are identical at three
+  tile sizes on a textured plane (`tests/algorithm/test_expand_cells.cpp`).
 
   > **The weight does not stop a cell at the cytoplasm's edge.** It decides the
   > border between neighbouring cells. Where a cell ends is set by the radius and

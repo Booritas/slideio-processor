@@ -1660,8 +1660,8 @@ enum class CellGrowth : int32_t {
     /// of intensity along it and w `intensityWeight`; a path costs the sum of
     /// its steps, and at most `radiusPx`. A step out of a nucleus's pixel costs
     /// d: the nucleus's own intensity is not compared. In dI a sample above
-    /// `intensityCeiling`, when one is set, counts as it. A pixel outside every
-    /// nucleus whose sample is NaN or infinite is neither claimed nor stepped
+    /// `intensityCeiling`, when one is set, counts as the ceiling. A pixel outside
+    /// every nucleus whose sample is NaN or infinite is neither claimed nor stepped
     /// through. Of equally cheap nuclei the one with the smaller packed level-0
     /// anchor wins.
     Propagation

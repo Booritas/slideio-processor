@@ -65,6 +65,8 @@ cost at most R has length at most R, and every pixel on it lies within straight-
 of both ends. When I(p) or I(q) is not finite (NaN or infinite) the intensity term is 0 (the step costs Δd);
 such pixels are blocked unless they belong to a nucleus (below). Amended: a step whose origin p is a
 nucleus pixel costs Δd, with no intensity term (`2026-12-30-propagation-seed-step-design.md`).
+Amended again: with the optional `intensityCeiling` c, the cost, and only the cost, takes min(I, c) for
+I (`2026-12-30-propagation-intensity-ceiling-design.md`).
 
 **Blocked pixels** (never claimed, never stepped through): pixels beyond the level; pixels of an
 oversize nucleus; pixels whose first `limit` plane is 0 or NaN, when `limit` is bound; and, in

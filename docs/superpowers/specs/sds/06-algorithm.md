@@ -244,6 +244,7 @@ the operation and the parameter.
 | | `limit` | string | `""`: none | not `nuclei`: the binding of a raster growth may not enter, a pixel whose first plane is 0 or NaN being claimed by no cell but its own nucleus's |
 | | `growth` | string | `"Distance"` | `"Distance"`: a pixel goes to the nearest nucleus; or `"Propagation"`: to the nucleus with the cheapest path over plane 0 (6.7); recorded only as `"Propagation"` |
 | | `intensityWeight` | double | absent: 0 with `"Propagation"` | finite, at least 0: what an intensity change costs a path against distance, in pixels per unit of plane 0; recorded only when set; refused with `"Distance"` |
+| | `intensityCeiling` | double | absent: no ceiling | finite, in the units of plane 0: a sample above it counts as the ceiling in a path's cost, and only there (6.7); recorded only when set; refused with `"Distance"` |
 | | `containsEdges` | bool | true | the run asserts a parent edge from each nucleus to its cell; false emits the cells with no edge, for a cell layer that is not a proper ancestor of the nucleus layer |
 | | `measurements` | string | the standard selection: every kind but `PlaneMean` and `IntensityIntegrated` | as `segment.connected_components`; the compartment areas, fraction and means of 6.7 are set whatever it says, and `nucleus.`, `cytoplasm.` and `cell.plane.<i>.integrated` only with `IntensityIntegrated` |
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
@@ -1476,6 +1477,7 @@ public:
     ExpandCellsParameters& limit(const char* bindingName);            // "" = none
     ExpandCellsParameters& growth(CellGrowth);                        // Distance; or Propagation
     ExpandCellsParameters& intensityWeight(double);                   // unset; Propagation only
+    ExpandCellsParameters& intensityCeiling(double);                  // unset; Propagation only
     ExpandCellsParameters& containsEdges(bool);                       // true
     ExpandCellsParameters& measurements(const MeasurementSelection&); // standard()
     ExpandCellsParameters& targetLayer(const char*);
@@ -2827,8 +2829,11 @@ producer.
    a pixel belongs to the nucleus with the least cost when that cost is at most
    `radiusPx`. A step whose origin *p* is a nucleus pixel costs Δd: the nucleus is
    a source, and its own stain is not part of the landscape a path is judged on.
+   With `intensityCeiling` *c* set, min(I, c) stands for *I* in the cost, so a
+   change between two samples at or above the ceiling costs nothing.
    Where either sample is not finite the step costs Δd. A pixel
-   outside every nucleus whose own sample is not finite is blocked as well.
+   outside every nucleus whose own sample is not finite is blocked as well,
+   whatever the ceiling.
    Blocked pixels are not stepped through, so a cell reaches behind a wall in the
    limit only around it; `"Distance"` measures straight across. A path can pass
    between blocked pixels that touch only at a corner, so a limit should be at
@@ -2901,8 +2906,11 @@ cytoplasm and the dim gap in plane 0's units. Where a nucleus touches the gap, t
 step into it costs only its length and crossing costs only about w · contrast, so up
 to twice the weight, `radiusPx` / contrast, is needed there. A very large weight makes any
 intensity change cost more than the radius, so where the plane varies a cell
-barely leaves its nucleus. Weight 0 is the eight-neighbour path distance, an
-octagonal approximation of the Euclidean one that goes around a limit; it does not
+barely leaves its nucleus. A ceiling at the cytoplasm's typical value keeps stain
+denser than the cytoplasm, such as the soft edge of a nucleus outside its detected
+outline, from being charged, and leaves a paler gap its whole contrast; below the
+cytoplasm it takes contrast from the gaps too. Weight 0 is the eight-neighbour path
+distance, an octagonal approximation of the Euclidean one that goes around a limit; it does not
 reproduce `"Distance"` pixel for pixel. `docs/algorithms/cell-propagation.md`
 says when to use which.
 
@@ -2952,9 +2960,10 @@ count does not depend on the tile size and agrees with what the run keeps. It re
 
 **Validation.** `makeExpandCells()` refuses an empty `nuclei`, a `radiusPx` or
 `maximumNucleusSizePx` outside 1 to 4096, a `limit` equal to `nuclei`, a `growth`
-that is neither mode and an `intensityWeight` set with `"Distance"`, each as
-`InvalidArgumentError` naming the key. A negative or non-finite `intensityWeight`
-is refused by its setter, and by name at creation. By name, an absent `radiusPx`
+that is neither mode and an `intensityWeight` or `intensityCeiling` set with
+`"Distance"`, each as `InvalidArgumentError` naming the key. A negative or
+non-finite `intensityWeight` and a non-finite `intensityCeiling` are refused by
+their setters, and by name at creation. By name, an absent `radiusPx`
 or `maximumNucleusSizePx` is refused as required ("parameter 'radiusPx' is
 required"), not as out of range. The refusals that need the run's bindings
 are made on the first tile of a run, before anything is emitted: that `nuclei` is
@@ -2990,10 +2999,16 @@ Verified by `tests/algorithm/test_expand_cells.cpp`: by-name and typed creation
 `ExpandCells.RestrictionAdmitsACellWhereItsNucleusIs`); `"Propagation"` by the
 same file: its parameters (`ExpandCells.GrowthRoundTripsByNameAndTyped`,
 `ExpandCells.IntensityWeightRefusedWithDistance`,
-`ExpandCells.IntensityWeightRejected`, `ExpandCells.GrowthSpellingRefused`), the
+`ExpandCells.IntensityWeightRejected`,
+`ExpandCells.IntensityCeilingRecordedOnlyWhenSet`,
+`ExpandCells.IntensityCeilingRefusedWithDistance`,
+`ExpandCells.IntensityCeilingRejected`, `ExpandCells.GrowthSpellingRefused`), the
 rule (`ExpandCells.PropagationStopsAtADimGap`,
 `ExpandCells.PropagationWeightZeroGrowsAnOctagon`,
 `ExpandCells.PropagationDarkNucleusGrowsLikeAPaleOne`,
+`ExpandCells.PropagationCeilingGrowsASoftDarkNucleusLikeAPaleOne`,
+`ExpandCells.PropagationCeilingAtTheGapMovesTheBorderToTheMidline`,
+`ExpandCells.PropagationCeilingWithInfiniteSampleBlocks`,
 `ExpandCells.PropagationGoesAroundTheLimit`,
 `ExpandCells.PropagationNonFinitePlaneBlocks`,
 `ExpandCells.PropagationCompartmentsMatchHandSums`) and the tiling
@@ -3006,7 +3021,12 @@ rule (`ExpandCells.PropagationStopsAtADimGap`,
 `PropagateLabels.TiesGoToTheSmallerAnchor`, `PropagateLabels.CapIsOnPathCost`,
 `PropagateLabels.NonFinitePlaneBlocksNonSeeds`,
 `PropagateLabels.NaNOnASeedCostsTheStep`,
-`PropagateLabels.SeedStepCostsItsLength`); the labelled distance by
+`PropagateLabels.SeedStepCostsItsLength`,
+`PropagateLabels.CeilingMatchesTheBruteForceReference`,
+`PropagateLabels.CeilingClampsDenseStain`,
+`PropagateLabels.CeilingLeavesPalenessCharged`,
+`PropagateLabels.CeilingBelowEverySampleIsWeightZero`,
+`PropagateLabels.CeilingRefusesNaNAndMinusInfinity`); the labelled distance by
 `tests/algorithm/test_labelled_distance.cpp`
 (`LabelledDistance.MatchesBruteForceOnRandomSeeds`,
 `LabelledDistance.BeyondMaximumIsUnlabelled`,
@@ -3400,7 +3420,7 @@ The operations that exist state their reference through
 | `segment.multiresolution` | Baatz and Schäpe, *Angewandte Geographische Informationsverarbeitung XII*, 2000:12–23; the published fusion factor applied to a supplied partition (the 10-pixel lattice cells of a 120 × 80 four-block mosaic with an off-lattice 20 × 20 patch), against the test's own region growing, which rebuilds every region's aggregates from the image's pixels at every iteration | Exact: region count and the sorted per-region areas equal to the reference at scales 30 and 300, both merging and the larger more; the fusion factor by hand and a brute-force growth over random cells (`RegionGraph`); on a 240 × 200 four-block mosaic at seed scale 10, four objects of exactly 12000 pixels, each block's mean colour within 10⁻⁹, no background pixel; objects identical, exactly, at tile sizes 64, 100 and 257 on a mosaic whose blocks split off the tile grid, on a textured staircase (and at 1 worker) and with a supplied partition, and at 1, 4 and 8 workers; region count non-increasing over scales 2, 8, 30, 120 and 1000; each rejection with its own error; a one-pixel edge tile accepting a partition at the declared density; a derived seed scale validating when given explicitly and the next finer one refused |
 | `pixel.distance_weight` | Published definition: the exact Euclidean distance (Felzenszwalb and Huttenlocher, as `pixel.distance_transform`) times the sample; brute force over all background pixels | Equal to the brute force, clamped at the maximum (8), within a relative 10⁻⁵ on random `Byte` and `Float32` planes with a block of foreground that reaches the clamp; a NaN sample gives 0 and a negative sample keeps its sign, the level's edge counting as background; tiled output bitwise equal to one tile at tile sizes 64, 100 and 257 on `Byte` and `Float32` with a solid block across the seams |
 | `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, also with the raw layer segmented at a finer level than the run's and a raw anchor on a neighbour's pixel corner, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it |
-| `segment.expand_cells` | Synthetic nuclei of known discs on a level; the rule of 6.7 applied in one block (the whole-image reference); the labelled distance by brute force over every seed pixel; the propagation by a brute-force relaxation of every pixel until nothing changes | Two distant discs growing a cell of exactly the radius and two close ones sharing the pixels between them along the bisector; the limit stopping growth, a NaN in it blocking like 0, and a nucleus outside it keeping its own pixels as its cell; an oversize nucleus growing no cell, counted once and never grown into, also when cut by the halo's edge; ties going to the smaller column, then row; compartment areas, fraction and plane means equal to hand sums, a plane mean absent where its compartment has no sample that is not NaN; objects, measurements and parent edges identical to the whole-image reference at tile sizes 64, 100 and 257, and a restriction admitting a cell exactly where it admits its nucleus. With `"Propagation"`: the border following a dim line off the bisector at w = R / (2 · contrast); an octagon at weight 0; a nucleus far above a flat plane growing the cell of one at the plane's value, at any weight; a cell reaching behind a wall in the limit only around it; a sample that is not finite never claimed outside a nucleus; ties going to the smaller anchor; and objects and measurements identical to one tile at the same three tile sizes on a textured plane |
+| `segment.expand_cells` | Synthetic nuclei of known discs on a level; the rule of 6.7 applied in one block (the whole-image reference); the labelled distance by brute force over every seed pixel; the propagation by a brute-force relaxation of every pixel until nothing changes | Two distant discs growing a cell of exactly the radius and two close ones sharing the pixels between them along the bisector; the limit stopping growth, a NaN in it blocking like 0, and a nucleus outside it keeping its own pixels as its cell; an oversize nucleus growing no cell, counted once and never grown into, also when cut by the halo's edge; ties going to the smaller column, then row; compartment areas, fraction and plane means equal to hand sums, a plane mean absent where its compartment has no sample that is not NaN; objects, measurements and parent edges identical to the whole-image reference at tile sizes 64, 100 and 257, and a restriction admitting a cell exactly where it admits its nucleus. With `"Propagation"`: the border following a dim line off the bisector at w = R / (2 · contrast); an octagon at weight 0; a nucleus far above a flat plane growing the cell of one at the plane's value, at any weight, and one with a soft edge doing so under a ceiling at that value; a ceiling at the gap's value moving the border to the midline; a cell reaching behind a wall in the limit only around it; a sample that is not finite never claimed outside a nucleus; ties going to the smaller anchor; and objects and measurements identical to one tile at the same three tile sizes on a textured plane |
 | `measure.intensity` | Analytic: per-object sums in `double` over the pixels the anchor raster assigns | Synthetic discs equal to the reference; the same at tile sizes 16, 37 and 256; an object beyond the declared size skipped and counted; one of exactly that size, and one anchored on the level's right edge, measured; overlaps going to the smaller id; imported mask objects measured in a deconvolved plane within 10⁻⁹ of sums over that plane |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
@@ -3530,7 +3550,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-13 contours of values or of a foreground | `valueMode` and `valueMeasurement` of `segment.contours` |
 | UR-SEG-14 intensity under another layer's objects | `measure.intensity`; the raster of the layer and the annotation are framework mechanisms (`04-workspace.md` 4.2) |
 | UR-SEG-15 local maxima as one-pixel objects | `segment.local_maxima` |
-| UR-SEG-16 growth by propagation over an intensity plane | `growth` and `intensityWeight` of `segment.expand_cells` |
+| UR-SEG-16 growth by propagation over an intensity plane | `growth`, `intensityWeight` and `intensityCeiling` of `segment.expand_cells` |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already

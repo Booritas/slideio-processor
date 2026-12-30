@@ -82,6 +82,7 @@ flowchart TD
 | `limit` | string | `""` (none) | not `nuclei` |
 | `growth` | string | `"Distance"` | `"Distance"` or `"Propagation"` |
 | `intensityWeight` | double | absent (0 with `"Propagation"`) | finite, at least 0; refused with `"Distance"` |
+| `intensityCeiling` | double | absent (no ceiling) | finite; refused with `"Distance"` |
 | `containsEdges` | bool | true | assert a parent edge from each nucleus to its cell |
 | `measurements` | string | standard selection | as `segment.connected_components` |
 | `targetLayer` | string | the run's only bound layer | name of a bound layer |
@@ -92,8 +93,8 @@ scale.
 
 This document describes growth by distance, the default. With `growth`
 `"Propagation"` a pixel goes to the nucleus with the cheapest path over plane 0
-instead; that rule, its ties, the weight and when to prefer which mode are in
-[cell-propagation.md](cell-propagation.md).
+instead; that rule, its ties, the weight, the ceiling and when to prefer which mode
+are in [cell-propagation.md](cell-propagation.md).
 
 Shared by both modes: the inputs, outputs and parameters (§3), the one-piece rule
 of §4, the oversize rule (§6), the measurements (§7), the halo (§8), ownership (§9)
