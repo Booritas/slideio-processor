@@ -47,9 +47,11 @@ Anti-goals.
 
 1. **Growth mode on `segment.expand_cells`, step cost ≥ step length (chosen).** Two keys; the
    cell model, halo and invariance argument reused.
-2. CellProfiler's cost √(λ·Δd² + ΔI²): compatible numbers, but a path within the cap can leave
-   the straight-line radius, so the halo would grow to 2 · size + 3 · radius and the argument
-   would be redone. Same family of costs up to scaling.
+2. CellProfiler's own cost: compatible numbers. CellProfiler's propagation weighs the spatial
+   distance against the intensity difference with a regularisation factor λ (0: intensity only;
+   large: distance only). At small λ a step can cost less than its length, so the straight-line
+   reach is not bounded by the cap, which is why this library's cost keeps the step length as a
+   floor. With it the halo and the invariance argument would have to be redone.
 3. A separate `segment.propagate_cells`: a parallel catalog entry, documentation and bindings path
    for one choice inside one step.
 

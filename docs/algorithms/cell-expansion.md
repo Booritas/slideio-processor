@@ -93,8 +93,14 @@ scale.
 This document describes growth by distance, the default. With `growth`
 `"Propagation"` a pixel goes to the nucleus with the cheapest path over plane 0
 instead; that rule, its ties, the weight and when to prefer which mode are in
-[cell-propagation.md](cell-propagation.md). The rest of this document, except §4's
-nearest-seed rule, §5 and the growth figures of §10, holds for both modes.
+[cell-propagation.md](cell-propagation.md).
+
+Shared by both modes: the inputs, outputs and parameters (§3), the one-piece rule
+of §4, the oversize rule (§6), the measurements (§7), the halo (§8), ownership (§9)
+and the declared working set (§10). The definition of a cell in §1, the growth step
+of §2, the nearest-seed rule and blocked-pixel list of §4, §5, §8's remark on ties
+and the growth figures of §10 describe Distance; Propagation's are in
+[cell-propagation.md](cell-propagation.md).
 
 ## 4. Growth: the nearest seed within the radius
 

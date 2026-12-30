@@ -2879,9 +2879,12 @@ within `radiusPx` of it, and everything that decides the pixel lies within
 Two paths of mathematically equal cost may compare either way in floating point,
 but every tile whose halo holds them computes the same sums, so it compares them
 alike. That the halo suffices is tested, not proven, as for the watershed
-(`ExpandCells.PropagationTilingInvariantAtThreeSizes`). CellProfiler's cost,
-√(λ · Δd² + ΔI²), can fall below the step's length; a path within the cap could
-then leave the radius, which is why it is not used.
+(`ExpandCells.PropagationTilingInvariantAtThreeSizes`).
+
+CellProfiler's propagation weighs the spatial distance against the intensity
+difference with a regularisation factor λ (0: intensity only; large: distance only).
+At small λ a step can cost less than its length, so the straight-line reach is not
+bounded by the cap, which is why this library's cost keeps the step length as a floor.
 
 **What the weight decides.** The weight settles the competition between
 neighbouring nuclei, not where a cell ends. Crossing an edge once adds only about

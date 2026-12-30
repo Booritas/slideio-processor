@@ -85,9 +85,11 @@ growth by distance already has, 2 · `maximumNucleusSizePx` + 2 · `radiusPx`. E
 costs are settled by a global order, and every tile that holds two paths computes the
 same sums for them. That the halo suffices is tested, not proven.
 
-CellProfiler's cost, √(λ · Δd² + ΔI²), can fall below the step's length, so a path
-within the cap could leave the radius and the halo would have to grow. Its λ values
-therefore do not carry over to `intensityWeight`.
+CellProfiler's propagation weighs the spatial distance against the intensity
+difference with a regularisation factor λ (0: intensity only; large: distance only).
+At small λ a step can cost less than its length, so the straight-line reach is not
+bounded by the cap, which is why this library's cost keeps the step length as a floor.
+CellProfiler's λ values therefore do not carry over to `intensityWeight`.
 
 The declared working set is that of growth by distance, 509 bytes per halo'd pixel:
 the flood takes 46 of them, before the tracing that sets the peak.
