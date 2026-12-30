@@ -63,7 +63,15 @@ with contrast the difference between the cytoplasm and the dim gap, in plane 0's
 units. With a radius of 40 pixels and a contrast of 1 that is a weight of 20, the
 setting of `ExpandCells.PropagationStopsAtADimGap`. Where a nucleus touches the gap,
 the step into it is free of the intensity term and crossing costs only about
-w · contrast; use up to twice the weight, R / contrast, there.
+w · contrast; use up to twice the weight, R / contrast, there. That weight moves the
+border with a neighbour across the gap. It does not stop a cell at bare glass: a
+sharp-edged nucleus whose detected outline touches the glass takes its free step onto
+it, and the glass is flat, so the cell grows into it at any weight. The bindings'
+example measured 745 cytoplasm pixels, 227 of them on glass, at weights 117, 469 and
+1000 alike, against 265 on glass by distance. A blurred edge is charged on the way
+out: the same nucleus blurred by one pixel, with the ceiling, reached 7 pixels onto
+the glass at 117 and 2 at 469. To end cells at the tissue, bind a tissue mask as
+`limit`.
 
 The contrast between nucleus and cytoplasm does not enter the rule, because the step
 out of a nucleus costs only its length. A nucleus is where paths start, and its
@@ -98,7 +106,13 @@ plane 0.** Stain denser than the cytoplasm then costs nothing beyond the path's 
 however soft its edge, and a gap paler than the cytoplasm costs what it did. To read
 the value, run the stage once with `"Distance"` on the same planes and take a typical
 `cytoplasm.plane.0.mean` over the cells, such as the median. That mean is over a whole
-ring, so soft nuclear edges in it raise it and gaps in it lower it.
+ring, so soft nuclear edges in it raise it and gaps in it lower it. It reads high
+exactly where the ceiling is needed: in the bindings' example the ring of a soft
+blue nucleus read 0.078 for a cytoplasm of 0.051, and that value as the ceiling left
+the cell at 578 pixels at weight 117 and 371 at 234, against 706 and 661 with 0.051.
+Prefer the reading of cells with little stain beyond the nucleus, in IHC the positive
+cells, or the lower values; if raising the weight shrinks the cells, the ceiling is
+too high.
 
 - **Below the cytoplasm** the ceiling takes contrast from every gap. The contrast in
   the rule for the weight is then the ceiling minus the gap.
@@ -160,8 +174,9 @@ the flood takes 46 of them, before the tracing that sets the peak.
 ## 7. Follow-up
 
 The mode reaches Python by name, through the parameter bag. The bindings' example
-`ihc_scoring.py` does not offer it yet; the planned options are `--cell-growth`,
-`--cell-intensity-weight` and `--cell-intensity-ceiling`.
+`ihc_scoring.py` offers it as `--cell-growth propagation` with `--cell-intensity-weight`
+and `--cell-intensity-ceiling` (bindings main 768b76a); its manual's section 3.4 gives
+the measured figures quoted here.
 
 ## References
 
