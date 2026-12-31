@@ -168,7 +168,9 @@ Re-running discards the stage's edges and annotations first.
 
 ```cpp
 /// The sink for parent edges of this run. Edges it accepts are attributed to the stage and
-/// discarded with it; the store keeps an earlier parent of a child (see EdgeWriter::assertParent).
+/// discarded with it; a child that already has a parent row, visible or not, makes
+/// assertParent throw (see EdgeWriter::assertParent), so a rule asks parentOf() first and
+/// treats the remaining refusal per object.
 virtual EdgeSink& edges() = 0;
 ```
 
