@@ -94,8 +94,9 @@ unchanged (a competitor that leaves the halo still shows a side longer than size
 With `membraneThreshold` T set and `membranePlane` i chosen, for each cell:
 
 1. The nucleus centroid, as an offset from the nucleus's anchor pixel a: c = (Σ (x − a.x),
-   Σ (y − a.y)) / n over the n nucleus pixels, integer sums divided once. A cell holds its
-   anchor pixel, so n ≥ 1. Offsets, not halo coordinates, so that the arithmetic is the
+   Σ (y − a.y)) / n over the n nucleus pixels, integer sums divided once. With anchors as
+   this library's segmenters store them the anchor pixel is a nucleus pixel, so n ≥ 1; a
+   raster whose anchors lie off their objects can give n = 0, and completeness is then absent. Offsets, not halo coordinates, so that the arithmetic is the
    same at every tile size.
 2. Each membrane pixel q goes to the sector k = ⌊36 · (atan2(q.y − a.y − c.y, q.x − a.x − c.x)
    + π) / 2π⌋, clamped to 0..35. Within the sector, plane i's samples that are not NaN are
