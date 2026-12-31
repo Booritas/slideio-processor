@@ -566,7 +566,7 @@ can change without touching this module (design 4). The spec preserves that —
 it stores names and parameter bags, never `OperationPtr`s, even when built
 through `PipelineSpec::then` from a typed factory. Two internal uses of `algorithm` remain:
 the built-in object rules (`06-algorithm.md` 6.11) read their parameters through its
-internal `detail::BagReader`, and `object.neighbours` also uses its internal
+internal `detail::BagReader`, and `object.neighbours` and `object.relate` also use its internal
 `detail::centroidOf` (`algorithm/detail/polygon_centroid.hpp`). The engine library
 resolves both without a link.
 
@@ -1817,25 +1817,32 @@ An `InvalidArgumentError` of cases 2 and 4 becomes a `StageError` whose message 
 not declare with dependsOn`. A refusal changes nothing: the status, the earlier
 annotations and the vocabulary stay as they were.
 
-**The run.** After the re-run preparation, whose `discardAnnotationsOfStage`
-removes what the stage asserted before and leaves the objects:
+**The run.** After the re-run preparation, which removes the annotations and the parent
+edges the stage asserted before and leaves the objects:
 
-1. `rule.prepare(context, selection)`, once. The rule registers its labels here;
+1. the stage's `EdgeWriter` is bound to the context, then `rule.prepare(context,
+   selection)` runs, once. The rule registers its labels here;
 2. one cursor over the selection, objects of `Complete` stages only, and
    `rule.apply(view, writer)` for each object, with the stage's
    `AnnotationWriter` as the sink;
-3. the writer's flush, then the counters and `Complete`.
+3. the annotation writer's flush, then the edge writer's, then the counters, in which
+   `edgesAsserted` is the edge writer's `assertedCount()`, and `Complete`.
+
+The edge writer is unbound on every way out of the pass. The context outlives the discard
+of a failed run, and a writer flushes as it is destroyed: one the context still held would
+store its pending edges after the discard.
 
 Everything runs on the thread that called `run()`. After every
 `batchSizeAnnotations()` objects, and at the end, the runner reports the objects
 visited of the selection's count and checks the cancellation token. The stage's own
-annotations are invisible until it is `Complete`, so a batch committed during the
-pass does not change what the cursor or the rule sees.
+annotations and edges are invisible until it is `Complete`, so a batch committed during
+the pass does not change what the cursor or the rule sees.
 
 **The context.** `workspace/detail/rule_context.hpp` implements what a rule is
 given. `StageRuleContext` answers from the store and the registries: the objects,
 the asserted measurements, stages and layers by name, another stage's rule from its
-definition, and the workspace's pixel size, override included. `StoreLabelResolver`
+definition, the workspace's pixel size, override included, a layer's parent, an object's
+visible parent edge and the bound edge writer. `StoreLabelResolver`
 finds labels in the vocabulary, and `add` registers one it does not find as a
 workspace-local label (`VocabularyRegistry::addLocal`), counting it in
 `labelsRegistered`: the names are the caller's own classes, not an import's.

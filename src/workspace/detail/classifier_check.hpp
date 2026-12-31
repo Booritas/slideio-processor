@@ -31,16 +31,16 @@ struct ClassifierMismatch {
 ClassifierMismatch classifierMismatch(const char* rule, const OperationParameters& parameters,
                                       const char* classifier, const char* classMeasurement, int64_t bins);
 
-// For a rule with the parameters `labelledBy`, `label` and `classMeasurement`, which reads only the
-// objects one classifier put in one class. The mismatch names one of the three.
-
-// Whether the stage `labelledBy` exists and `stage` declares it with dependsOn.
+// Whether the stage `labelledBy` exists and `stage` declares it with dependsOn. For a rule with the
+// parameters `labelledBy`, `label` and `classMeasurement`, which reads only the objects one
+// classifier put in one class; a mismatch names `labelledBy`.
 ClassifierMismatch undeclaredClassifier(const RuleContext& context, const StageDeclarationView& stage,
                                         const std::string& labelledBy);
 
-// Sets `bin` to the index of `label` among the classes of the stage `labelledBy`, which exists.
-// A stage that is not object.threshold_classes, a class it does not have and a measurement it does
-// not assert are mismatches, and `bin` is then unchanged.
+// Sets `bin` to the index of `label` among the classes of the stage `labelledBy`, which exists, for
+// the same rules. A stage that is not object.threshold_classes, a class it does not have and a
+// measurement it does not assert are mismatches that name `labelledBy`, `label` or
+// `classMeasurement`, and `bin` is then unchanged.
 ClassifierMismatch findClassBin(const RuleContext& context, const std::string& labelledBy, const std::string& label,
                                 const std::string& classMeasurement, size_t& bin);
 

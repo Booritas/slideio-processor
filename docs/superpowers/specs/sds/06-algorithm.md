@@ -29,8 +29,8 @@ void registerMeasurementOperations();
 
 This is the coupling of the module's operations to the rest of the library.
 `workspace` also reads the parameters of its built-in object rules through the
-module's internal `detail::BagReader`, and `object.neighbours` computes centroids with
-its internal `detail::centroidOf` (6.11). Operations
+module's internal `detail::BagReader`, and `object.neighbours` and `object.relate` compute
+centroids with its internal `detail::centroidOf` (6.11). Operations
 self-register by name; `workspace` resolves stages against the catalog and
 never links this module. That is what makes the catalog a leaf, and what let
 its contents be settled last (6.10) without touching anything above it.
@@ -3955,3 +3955,109 @@ pixel size.
 
 **Correctness reference:** analytic, the smallest distance between two outlines, 0
 when they touch or overlap (`docs/algorithms/neighbours.md`).
+
+### `object.relate`
+
+Relates each object to the regions of another layer: attaches it to the region that
+holds it and measures its signed distance to a region boundary.
+**Requirements:** UR-SPA-2, UR-RES-5, UR-STG-14.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `regions` | string | required | the layer whose objects are the regions |
+| `label` | string | `""` | when set, only regions of this class count; alone it is the regions' own label |
+| `labelledBy` | string | `""` | the `object.threshold_classes` stage that asserted the class; needs `label` |
+| `classMeasurement` | string | `"class"` | the measurement `labelledBy` asserted with the bin index |
+| `prefix` | string | `"region"` | the start of the measurement names, `<prefix>.<figure>` |
+| `assignParent` | bool | `true` | give an object without a parent the region that holds it |
+| `maximumDistancePx` | double | absent | when set, finite and above 0: no distance is recorded beyond it |
+
+**Containment.** A region holds an object when `Polygon::contains` accepts the object's
+`anchor()`, the test of the restriction and of `AggregateQuery::groupByRegionsOf`. Of several holders, the one
+with the smallest `ObjectId` is taken. The regions are the objects of complete stages
+(`StageVisibility::CompletedOnly`), and no filter of the stage's selection applies to them.
+With `label` alone a region counts when its record's `label()` is that label; with
+`labelledBy`, when the value of `classMeasurement` that the stage asserted on it lies in
+the bin of `label`. The filter applies to containment and to distance alike.
+
+**The distance** is between the object's outline and the region's rings, holes included,
+with no containment test: 0 when they touch or cross. `detail::RegionIndex`
+(`workspace/rules/detail/region_index.hpp`, internal) holds the segments of one region
+under a uniform grid of square cells. The cell side is the region's mean segment length,
+rounded up, at least 1, doubled until the grid has no more cells than the region has
+segments, or than 4. The rule keeps the indices of the 8 regions asked for last. An object
+with very many vertices whose box spans most of a region's outline approaches the all-pairs
+cost.
+
+**Creating the rule** refuses, with an `InvalidArgumentError` naming the key: a missing or
+empty `regions`; `labelledBy` without `label`; a `classMeasurement` other than `class` with
+`labelledBy`; an empty `prefix` or one that ends with a dot; and a `maximumDistancePx`
+that is not finite or not above 0. **`validate`** refuses a `regions` layer that the
+workspace does not have, that is the selection's layer or that the stage does not name
+with `readsLayer`; a `labelledBy` that the workspace does not have, that the stage does not
+name with `dependsOn` or that does not run `object.threshold_classes`; a `label` that is
+not one of that classifier's `classes`; and, with `assignParent`, a `regions` layer that is
+not a proper ancestor of the selection's layer. That last message names the regions' layer
+by name and the selection's layer by id, since `RuleContext` has no call from an id to a
+name. A `label` without `labelledBy` that no region has, or that the vocabulary does not
+hold, is not refused.
+
+**`prepare`** resolves the regions' layer, the pixel size, the label and the classifier's
+bin. It registers no label. One pass over the regions finds whether any counts and the
+union of their boxes. With `assignParent`, and a region that counts, it compares the number
+of attached objects of the selection's layer under `CompletedOnly` and under
+`IncludeInFlight`; a difference says that edges exist which `parentOf` does not see.
+
+**`apply`** checks the cancellation token. An object with an empty geometry is skipped.
+Otherwise:
+
+1. Unless no region counts, query the regions that intersect the anchor pixel and take the
+   holder.
+2. With a holder and `assignParent`, assert the parent edge unless the object has a parent:
+   one `parentOf` reads, or, when `prepare` found a difference, one that an `AttachedOnly`,
+   `IncludeInFlight` query of the object's box returns. The first parent wins. The rule
+   looks first because a second edge of a child fails the commit and drops the writer's
+   whole batch. An edge another stage commits between `prepare` and the flush still fails
+   the run.
+3. With a holder, measure to its boundary. Otherwise search: query the regions whose boxes
+   meet the object's box grown by 1, 2, 4 and so on until one counts, then once more grown
+   by `ceil(d) + 1` for the smallest distance `d` found, unless the last growth was that
+   large. A tie goes to the smaller `ObjectId`. When the grown box covers the union of the
+   regions' boxes, one query of all regions ends the search. With `maximumDistancePx` the
+   search ends after the first growth beyond it; without, a growth of 65536 is followed by
+   a query of all regions.
+
+It asserts on the object:
+
+| Measurement | Unit | Asserted |
+|---|---|---|
+| `<prefix>.inside` | `Dimensionless` | always |
+| `<prefix>.distance` | `Pixels` | with a region whose outline distance is at most `maximumDistancePx` |
+| `<prefix>.centroidDistance` | `Pixels` | as `distance` |
+| `<prefix>.distance.um` | `Micrometres` | as `distance`, when the pixel size is known |
+| `<prefix>.centroidDistance.um` | `Micrometres` | as `centroidDistance`, when the pixel size is known |
+
+Both distances are positive for an object a region holds and negative otherwise; 0 has no
+sign. `centroidDistance` is from the object's area-weighted, unrounded centroid to the
+rings of the same region. The outline's distance decides the cap for both.
+
+A re-run discards the stage's edges and annotations. The stage reads the regions' layer,
+so it goes stale with the regions' producer (`04-workspace.md` 4.5).
+
+**Verified by** (`tests/workspace/test_object_relate.cpp`,
+`tests/workspace/test_region_index.cpp`):
+`ObjectRelate.CountsAndDistancesByHand`,
+`ObjectRelate.TheCapDropsFarDistancesOnBothSides`,
+`ObjectRelate.OfTwoRegionsEquallyNearTheSmallerIdMeasures`,
+`ObjectRelate.AnEarlierParentSurvives`,
+`ObjectRelate.AnEdgeOfAnUnfinishedStageStaysAndCostsNoOtherEdge`,
+`ObjectRelate.TheRegionsOwnLabelAndAnAssertedOneAreToldApart`,
+`ObjectRelate.Refusals`,
+`ObjectRelate.ClassifierRefusals`,
+`ObjectRelate.StaleWithTheRegionsProducerAndRerunReplacesTheEdges`,
+`ObjectRelate.AgreesWithBruteForce`,
+`ObjectRelate.IdenticalAtTwoTileSizes` and
+`RegionIndex.AgreesWithBruteForceOnRandomPolygons`, among others.
+
+**Correctness reference:** analytic, the smallest distance between an outline and a
+region's rings, positive inside and negative outside (`docs/algorithms/relate.md`).

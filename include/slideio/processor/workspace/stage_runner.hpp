@@ -95,9 +95,9 @@ namespace slideio::processor {
  * selection that a Complete stage produced, all on the thread that called run(). The
  * cancellation token is checked, and progress reported as objects visited of the
  * selection's count, after every AnnotationWriter::batchSizeAnnotations() objects and at the
- * end. A re-run discards the stage's annotations and leaves the objects, which are other
- * stages'. A label the rule registers stays in the vocabulary when the run then fails or is
- * cancelled; a refused run registers none.
+ * end. A re-run discards the stage's annotations and parent edges and leaves the objects,
+ * which are other stages'. A label the rule registers stays in the vocabulary when the run
+ * then fails or is cancelled; a refused run registers none.
  *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause

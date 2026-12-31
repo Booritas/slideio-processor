@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.34 (draft) |
+| **Version** | 0.35 (draft) |
 | **Date** | 2026-12-31 |
 | **Status** | For review |
+
+**Changes in 0.35** — **UR-SPA-2 added**, the relation of objects to the regions of
+another layer: each object is attached by a parent edge to the region that holds its
+anchor pixel and gets signed distances to a region boundary. It is the object rule
+`object.relate` (SDS `06-algorithm.md` §6.11), so the v1 catalog stays at thirty-six
+operations. An object stage may now assert parent edges (UR-STG-3, UR-STG-14). Design
+`superpowers/specs/2026-12-31-region-relation-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.34** — **UR-SPA-1 added**, the neighbourhood of an object: the
 objects within a radius of it, edge to edge, those that touch it and the distance to
@@ -1451,6 +1459,25 @@ or be able to corrupt what it writes.
   (`tests/workspace/test_object_neighbours.cpp`,
   `tests/workspace/test_polygon_distance.cpp`).
 
+- **UR-SPA-2 (Must)** — The library shall **relate the objects of a layer to the regions
+  of another**: for each selected object, whether a region holds its anchor pixel; a
+  parent edge (UR-RES-5) to that region, unless the caller switches it off or the object
+  already has a parent, which is kept; and the signed distances from the object's outline
+  and from its centroid to a region boundary, positive inside and negative outside, stored
+  on the object as measurements in pixels, and in micrometres when the pixel size is
+  known. The boundary is that of the holding region, or else of the nearest one. The
+  regions that count can be restricted by their own label or to one class that a named
+  classifying stage asserted, and the distances by a largest distance. The figures and
+  edges go stale with the objects, the regions, the classifier and the parameters.
+  *Acceptance:* hand-laid regions and objects give `inside`, both distances and the parent,
+  a hole counting as outside; a distance exactly at the limit is kept; an existing parent
+  survives; each class filter counts only its regions; an undeclared regions layer or
+  classifier and, with a parent to assign, a layer that is no ancestor are refused before
+  the run; a re-run after the regions change replaces the edges;
+  random regions give the figures of an all-pairs computation; the figures are identical
+  at two tile sizes (`tests/workspace/test_object_relate.cpp`,
+  `tests/workspace/test_region_index.cpp`).
+
 ## 10. Multi-stage processing and workspaces
 
 Analysis proceeds as a sequence of named stages — for example background
@@ -1495,7 +1522,8 @@ will contain.
   produces no objects outside those regions, and a stage run at level 0 and
   restricted to a layer written at level 0 admits exactly the objects whose anchor
   pixel the layer's objects cover under the fill rule (for outlines along pixel
-  lines, exactly the anchors inside them).
+  lines, exactly the anchors inside them); an object stage attaches stored objects to
+  regions written by an earlier stage (`tests/workspace/test_object_relate.cpp`).
 
 - **UR-STG-4 (Must)** — Each stage shall record its state — at minimum
   `pending`, `running`, `complete`, `failed` — together with its configuration
@@ -1602,8 +1630,9 @@ will contain.
 - **UR-STG-14 (Must)** — A stage shall be able to **select the objects of one
   layer and run a rule over them** in place of a pipeline: the selection as an
   object query naming the layer, the rule by catalog name with its parameters.
-  Such a stage annotates that layer only, writes nothing, reads no raster and has
-  no restriction; the declaration is part of its record, so other parameters are
+  Such a stage annotates that layer only, writes no object and no raster, reads no raster
+  and has no restriction; its rule may assert parent edges for objects (UR-RES-5), which
+  a re-run discards; the declaration is part of its record, so other parameters are
   a changed stage and mark it and its dependents stale; a rule's parameters that
   name a layer or a stage must be declared as reads or dependencies, else the run
   is refused naming both.

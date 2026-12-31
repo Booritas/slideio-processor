@@ -322,7 +322,8 @@ private:
         const double limit = std::min(values_.maximumDistancePx, kMaxReach);
         Nearest best;
         for (int64_t reach = 1;; reach *= 2) {
-            // A box around every region finds them all, so nothing is left to widen for.
+            // A box around every region finds them all, so this one pass is exact. The search below
+            // would end at this step too; what the branch saves is its exact pass.
             if (covers(grown(box, reach), extent_)) {
                 scan(regionQuery(), outline, best);
                 return best;

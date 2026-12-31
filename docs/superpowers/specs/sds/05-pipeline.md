@@ -794,8 +794,9 @@ UR-ALG-6, UR-ALG-8, UR-EXT-5.
 The registry is what keeps `algorithm` a leaf: `workspace` resolves stages
 against it by name and never links the catalog (design 4). Its built-in object
 rules read their parameters through `algorithm`'s internal reader, and
-`object.neighbours` also uses its internal `detail::centroidOf`
-(`algorithm/detail/polygon_centroid.hpp`), which the engine library resolves without a
+`object.neighbours` and `object.relate` also use its internal
+`detail::centroidOf` (`algorithm/detail/polygon_centroid.hpp`), which the engine
+library resolves without a
 link (`06-algorithm.md` 6.11). A user-defined operation registers the same way a
 built-in does (UR-EXT-5).
 
@@ -868,7 +869,8 @@ the path.
 ## 5.3a Object rules — `pipeline/object_rule.hpp`
 
 An **object rule** computes over stored objects rather than pixels: it is given the
-objects a stage selects, one at a time, and annotates them. The module declares the
+objects a stage selects, one at a time, annotates them and may assert parent edges.
+The module declares the
 interfaces and the catalog holds the factories. The stage that runs a rule belongs
 to `workspace`, which implements `LabelResolver`, `StageDeclarationView` and
 `RuleContext`.
@@ -912,6 +914,9 @@ public:
                            OperationParameters& parameters) const = 0;
     virtual bool pixelSizeMicrometres(double& out) const = 0;   // false when unknown
     virtual const CancellationToken& cancellation() const = 0;
+    virtual EdgeSink& edges() = 0;                              // parent edges of this run
+    virtual LayerId parentLayer(LayerId layer) const = 0;       // invalid for none
+    virtual bool parentOf(ObjectId child, ObjectId& out) const = 0;  // visible edges
 };
 
 class ObjectRule {
@@ -953,6 +958,17 @@ the stage's declarations before anything changes, and must not write. `prepare` 
 runs once: it registers the labels the rule asserts and computes what `apply` needs
 from the whole selection. `apply` runs once per selected object and returns `true`
 when it annotated the object, `false` when it skipped it.
+
+**Parent edges.** `edges` is the sink for the parent edges of the run, for `prepare` and
+`apply` and not for `validate`, which must not write. The edges it accepts belong to the
+running stage and are discarded with its output, and the run flushes it after the last
+`apply`. An object has one parent edge at most. Asserting one for an object that another
+stage attached fails the run, even to the same parent, and the sink's whole pending batch
+is dropped when it commits, so a rule asks `parentOf` first. `parentOf` answers from the
+edges of `Complete` stages only, whichever stage asserted them, so it does not see the run's
+own. `parentLayer` gives the parent of a semantic layer, and an invalid id for the pixel
+layer, a primitive layer or an unknown one; `validate` uses it to refuse what the sink
+would refuse during the run.
 
 **`ObjectView`** refers to the record and the annotation store and owns neither, so
 both must outlive it; a view of a cursor's record lasts until the cursor moves.
