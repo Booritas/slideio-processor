@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14, UR-ALG-9
+// Requirements: UR-SPA-1, UR-STG-14, UR-ALG-9
 #include <workspace/rules/builtin_rules.hpp>
 
 #include <workspace/detail/classifier_check.hpp>

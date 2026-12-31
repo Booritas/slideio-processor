@@ -155,6 +155,7 @@ A stage can also run a rule over stored objects instead of a pipeline:
 `object.threshold_classes`, which sorts them into classes by a measurement.
 `object.score` then scores each region from the classes of the cells it holds: cell
 counts, positivity, H-score and Allred ([docs/algorithms/scoring.md](docs/algorithms/scoring.md)).
+`object.neighbours` counts each object's neighbours within a radius, edge to edge ([docs/algorithms/neighbours.md](docs/algorithms/neighbours.md)).
 
 Stored objects can be summarised in one query: `Workspace::aggregate` gives counts,
 statistics, percentiles, histograms, density and area fraction of a selection, grouped

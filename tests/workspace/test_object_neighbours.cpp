@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14
+// Requirements: UR-SPA-1, UR-STG-14
 // The built-in rule object.neighbours run by StageRunner: the objects of a layer within a radius of
 // each selected object, edge to edge, are counted, and the nearest one's distances are asserted.
 #include "common/temp_path.hpp"

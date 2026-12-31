@@ -1,4 +1,4 @@
-// Requirements: UR-CLS-1, UR-STG-14
+// Requirements: UR-CLS-1, UR-STG-14, UR-SPA-1
 #pragma once
 
 // The built-in object rules and their registration with OperationCatalog. Not installed.

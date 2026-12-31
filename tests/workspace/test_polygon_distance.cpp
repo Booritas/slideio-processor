@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14
+// Requirements: UR-SPA-1, UR-STG-14
 // The geometry of the rule object.neighbours: the edge distance between two polygons, the
 // distance between two boxes, and the unrounded centroid shared with the measurements.
 #include <algorithm/detail/polygon_centroid.hpp>
