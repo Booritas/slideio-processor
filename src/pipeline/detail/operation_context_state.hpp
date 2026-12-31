@@ -75,12 +75,14 @@ struct OperationContextState {
     /// read points it at a total of its own, which it discards.
     std::atomic<int64_t>* droppedCounter = nullptr;
     /// The run's totals of raw objects a refinement removed, selected objects it left
-    /// whole and raw objects it found oversize, one per object, counted by the tile that
-    /// owns the object; null in an accumulation pass, where the count calls validate and
-    /// drop. A lazy read points them at totals of its own, which it discards.
+    /// whole and raw objects it found oversize, one per object, and of raw objects that
+    /// disappeared into merged groups, counted by the tile that owns the object or the
+    /// group; null in an accumulation pass, where the count calls validate and drop. A
+    /// lazy read points them at totals of its own, which it discards.
     std::atomic<int64_t>* removedCounter = nullptr;
     std::atomic<int64_t>* keptWholeCounter = nullptr;
     std::atomic<int64_t>* oversizeCounter = nullptr;
+    std::atomic<int64_t>* mergedCounter = nullptr;
 };
 
 /// Builds the context the framework hands to Operation::apply().

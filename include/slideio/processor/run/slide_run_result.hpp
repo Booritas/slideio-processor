@@ -200,6 +200,18 @@ public:
      */
     int64_t stageOversizeObjects(int32_t index) const;
     /**
+     * @brief Returns the raw objects that disappeared into groups a stage's
+     * refinement merged (StageRunner::mergedObjects()).
+     * @param index Position in file order, from 0 to stageCount() - 1.
+     * @return The count; 0 for a stage that did not run.
+     * @throws InvalidArgumentError When index is out of range.
+     * @par Thread-safety
+     * Safe to call concurrently on a const result.
+     * @par Requirements
+     * UR-API-2, UR-SEG-18
+     */
+    int64_t stageMergedObjects(int32_t index) const;
+    /**
      * @brief Returns the objects an import stage took from its file
      * (StageRunner::objectsImported()).
      * @param index Position in file order, from 0 to stageCount() - 1.
@@ -298,7 +310,7 @@ private:
     friend class SlideRun;
     void addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
                   int64_t droppedPixels, int64_t removedObjects, int64_t keptWholeObjects,
-                  int64_t oversizeObjects, int64_t objectsImported,
+                  int64_t oversizeObjects, int64_t mergedObjects, int64_t objectsImported,
                   int64_t labelsRegistered, int64_t featuresSkipped,
                   int64_t objectsAnnotated, int64_t objectsSkipped);
     void addExport(const char* file, int64_t bytes);

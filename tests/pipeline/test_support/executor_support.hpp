@@ -32,6 +32,8 @@ namespace slideio::processor::testing_support {
 ///   a negative value included;
 /// - "dropped" (default 0): when not 0, every apply calls context.countDroppedPixels(dropped),
 ///   a negative value included;
+/// - "merged" (default 0): when not 0, every apply calls context.countMergedObjects(merged),
+///   a negative value included;
 /// - "droppedArea" (default 0): when not 0, every apply calls context.countDroppedPixels() with the
 ///   area of its tile rect at the level, so a run's total is the area of the tiles evaluated.
 /// Every apply is counted, and the number running at once is tracked. The counters
@@ -66,6 +68,7 @@ private:
     int64_t copy_ = 0;
     int64_t truncated_ = 0;
     int64_t dropped_ = 0;
+    int64_t merged_ = 0;
     int64_t droppedArea_ = 0;
     bool fails_ = false;  ///< Both failX and failY given.
 };

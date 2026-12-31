@@ -519,9 +519,11 @@ TEST(SlideRun, ReportsDroppedPixelsPerStage) {
     EXPECT_EQ(dropping.stageRemovedObjects(0), 0);
     EXPECT_EQ(dropping.stageKeptWholeObjects(0), 0);
     EXPECT_EQ(dropping.stageOversizeObjects(0), 0);
+    EXPECT_EQ(dropping.stageMergedObjects(0), 0);
     EXPECT_THROW(dropping.stageRemovedObjects(1), InvalidArgumentError);
     EXPECT_THROW(dropping.stageKeptWholeObjects(1), InvalidArgumentError);
     EXPECT_THROW(dropping.stageOversizeObjects(1), InvalidArgumentError);
+    EXPECT_THROW(dropping.stageMergedObjects(1), InvalidArgumentError);
 
     const SlideRunResult failing = run(WatershedUnreached::Fail, 200);
     ASSERT_EQ(failing.stageCount(), 1);

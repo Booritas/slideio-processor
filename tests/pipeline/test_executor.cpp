@@ -441,6 +441,35 @@ TEST(OperationContext, CountDroppedPixelsRejectsNegative) {
     EXPECT_EQ(p.droppedPixelCount(), 0);
 }
 
+TEST(Executor, CountMergedObjectsReachesThePipeline) {
+    auto scene = truncationScene();
+    for (const int32_t workers : {1, 4}) {
+        Pipeline p(scene, config(64, workers), probe(intParams({{"merged", 5}})));
+        EXPECT_EQ(p.mergedObjectCount(), 0) << "a fresh pipeline";
+        p.run(nullptr, CancellationToken());
+        EXPECT_EQ(p.mergedObjectCount(), 30) << workers << " workers";
+        p.run(nullptr, CancellationToken());
+        EXPECT_EQ(p.mergedObjectCount(), 30) << workers << " workers, second run";
+        EXPECT_EQ(p.keptWholeObjectCount(), 0) << "the counters are independent";
+    }
+    Pipeline quiet(scene, config(64, 4), probe(OperationParameters()));
+    quiet.run(nullptr, CancellationToken());
+    EXPECT_EQ(quiet.mergedObjectCount(), 0);
+}
+
+TEST(OperationContext, CountMergedObjectsRejectsNegative) {
+    auto scene = truncationScene();
+    Pipeline p(scene, config(64, 2), probe(intParams({{"merged", -1}})));
+    try {
+        p.run(nullptr, CancellationToken());
+        FAIL() << "no TileError";
+    } catch (const TileError& e) {
+        EXPECT_STREQ(e.operationName(), "test.probe");
+        EXPECT_NE(std::string(e.cause()).find("countMergedObjects"), std::string::npos) << e.cause();
+    }
+    EXPECT_EQ(p.mergedObjectCount(), 0);
+}
+
 TEST(Executor, FinishContextCarriesLevelScale) {
     ts::registerTestOperations();
     // Level 1 is 2.5 times smaller than level 0, a scale no power-of-two default could fake.

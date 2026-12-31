@@ -220,6 +220,10 @@ void OperationContext::countOversizeObjects(int64_t count) {
     countInto("countOversizeObjects", count, impl_->state.oversizeCounter);
 }
 
+void OperationContext::countMergedObjects(int64_t count) {
+    countInto("countMergedObjects", count, impl_->state.mergedCounter);
+}
+
 void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer) {
     emitSeamFragment(fragment, layer, nullptr, 0);
 }

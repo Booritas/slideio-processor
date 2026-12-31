@@ -526,6 +526,19 @@ public:
      * UR-EXE-1, UR-SEG-11
      */
     int64_t oversizeObjectCount() const noexcept;
+    /**
+     * @brief The raw objects that disappeared into groups the last run's
+     * refinement merged (OperationContext::countMergedObjects()): for each
+     * merged group that is not oversize, its members less one. 0 before the
+     * first run.
+     * @return The count of objects merged away.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-EXE-1, UR-SEG-18
+     */
+    int64_t mergedObjectCount() const noexcept;
 
     /**
      * @brief The derived-from edges the last run asserted for tagged objects.

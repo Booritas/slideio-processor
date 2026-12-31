@@ -170,11 +170,12 @@ std::vector<ObjectRecord> runWithAnchors(const std::shared_ptr<slideio::Scene>& 
 LayerId rasterLayer();
 
 /// What a refining run counted: Pipeline::removedObjectCount(),
-/// keptWholeObjectCount() and oversizeObjectCount().
+/// keptWholeObjectCount(), oversizeObjectCount() and mergedObjectCount().
 struct RefinementCounts {
     int64_t removed = 0;
     int64_t keptWhole = 0;
     int64_t oversize = 0;
+    int64_t merged = 0;
 };
 
 /// As runEagerObjects, with each of @p rasters bound as an auxiliary raster

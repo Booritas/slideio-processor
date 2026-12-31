@@ -104,9 +104,9 @@ namespace slideio::processor {
  * it wraps, else its message, cut to at most 4096 bytes. The stored counters
  * (StageStateReader::counters()) of a Complete stage are one JSON object of integers, its
  * keys objectsWritten, edgesAsserted, derivedEdges, truncatedObjects, droppedPixels,
- * removedObjects, keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered,
- * featuresSkipped, objectsAnnotated and objectsSkipped, in that order: the values of the
- * accessors below. objectsImported and featuresSkipped are 0 for a stage with a pipeline or
+ * removedObjects, keptWholeObjects, oversizeObjects, mergedObjects, objectsImported,
+ * labelsRegistered, featuresSkipped, objectsAnnotated and objectsSkipped, in that order: the
+ * values of the accessors below. objectsImported and featuresSkipped are 0 for a stage with a pipeline or
  * an object rule, labelsRegistered is 0 for a stage with a pipeline, and objectsAnnotated and
  * objectsSkipped are 0 for a stage with a pipeline or an import. A Failed or Cancelled stage
  * has the empty object, and a
@@ -332,6 +332,18 @@ public:
      * UR-STG-3, UR-SEG-11
      */
     int64_t oversizeObjects() const noexcept;
+    /**
+     * @brief The raw objects that disappeared into groups the last run's
+     * refinement merged (Pipeline::mergedObjectCount()); 0 before run() and
+     * after a failed run.
+     * @return The count; each run reports its own, not a sum.
+     * @throws Nothing.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-3, UR-SEG-18
+     */
+    int64_t mergedObjects() const noexcept;
     /**
      * @brief The objects the last run imported from the stage's file
      * (ImportResult::objectsImported(), or the regions of a label mask); 0 before run(),

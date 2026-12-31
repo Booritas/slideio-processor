@@ -672,6 +672,7 @@ public:
         removed = 0;
         keptWhole = 0;
         oversize = 0;
+        merged = 0;
         imported = 0;
         registered = 0;
         skipped = 0;
@@ -758,6 +759,7 @@ public:
         put("removedObjects", removed);
         put("keptWholeObjects", keptWhole);
         put("oversizeObjects", oversize);
+        put("mergedObjects", merged);
         put("objectsImported", imported);
         put("labelsRegistered", registered);
         put("featuresSkipped", skipped);
@@ -903,6 +905,7 @@ public:
         removed = pipeline.removedObjectCount();
         keptWhole = pipeline.keptWholeObjectCount();
         oversize = pipeline.oversizeObjectCount();
+        merged = pipeline.mergedObjectCount();
 
         for (int32_t i = 0; i < definition.writtenLayerCount(); ++i) {
             layers.recordAnalysisLevel(definition.writtenLayerAt(i), pipeline.analysisLevel());
@@ -1100,6 +1103,7 @@ public:
     int64_t removed = 0;
     int64_t keptWhole = 0;
     int64_t oversize = 0;
+    int64_t merged = 0;
     int64_t imported = 0;
     int64_t registered = 0;
     int64_t skipped = 0;
@@ -1154,6 +1158,8 @@ int64_t StageRunner::removedObjects() const noexcept { return impl_->removed; }
 int64_t StageRunner::keptWholeObjects() const noexcept { return impl_->keptWhole; }
 
 int64_t StageRunner::oversizeObjects() const noexcept { return impl_->oversize; }
+
+int64_t StageRunner::mergedObjects() const noexcept { return impl_->merged; }
 
 int64_t StageRunner::objectsImported() const noexcept { return impl_->imported; }
 

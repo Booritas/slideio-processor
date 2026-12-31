@@ -317,7 +317,8 @@ TEST(ImportStage, GeoJsonLandsInTheLayerAsAStage) {
     EXPECT_STREQ(f.states().outcome(id), "");
     EXPECT_STREQ(f.states().counters(id),
                  R"({"objectsWritten":3,"edgesAsserted":0,"derivedEdges":0,"truncatedObjects":0,"droppedPixels":0,)"
-                 R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"objectsImported":3,)"
+                 R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"mergedObjects":0,)"
+                 R"("objectsImported":3,)"
                  R"("labelsRegistered":0,"featuresSkipped":1,"objectsAnnotated":0,"objectsSkipped":0})");
 }
 
@@ -594,7 +595,8 @@ TEST(ImportStage, LabelMaskRegionsBecomeObjectsWithMaskValue) {
         EXPECT_EQ(runner.objectsImported(), 3);
         EXPECT_STREQ(f.states().counters(id),
                      R"({"objectsWritten":3,"edgesAsserted":0,"derivedEdges":0,"truncatedObjects":0,"droppedPixels":0,)"
-                     R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"objectsImported":3,)"
+                     R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"mergedObjects":0,)"
+                     R"("objectsImported":3,)"
                      R"("labelsRegistered":0,"featuresSkipped":0,"objectsAnnotated":0,"objectsSkipped":0})");
     }
 }

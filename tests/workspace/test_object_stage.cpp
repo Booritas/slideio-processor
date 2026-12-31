@@ -373,7 +373,8 @@ TEST(ObjectStage, RunsTheRuleOverTheSelectionAndCounts) {
     EXPECT_STREQ(f.states().outcome(id), "");
     EXPECT_STREQ(f.states().counters(id),
                  R"({"objectsWritten":0,"edgesAsserted":0,"derivedEdges":0,"truncatedObjects":0,"droppedPixels":0,)"
-                 R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"objectsImported":0,)"
+                 R"("removedObjects":0,"keptWholeObjects":0,"oversizeObjects":0,"mergedObjects":0,)"
+                 R"("objectsImported":0,)"
                  R"("labelsRegistered":1,"featuresSkipped":0,"objectsAnnotated":5,"objectsSkipped":4})");
 }
 

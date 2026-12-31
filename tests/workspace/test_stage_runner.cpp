@@ -1197,9 +1197,9 @@ TEST(StageRunner, CompletionStoresTheCounters) {
         {"derivedEdges", runner.derivedEdges()},         {"truncatedObjects", runner.truncatedObjects()},
         {"droppedPixels", runner.droppedPixels()},       {"removedObjects", runner.removedObjects()},
         {"keptWholeObjects", runner.keptWholeObjects()}, {"oversizeObjects", runner.oversizeObjects()},
-        {"objectsImported", runner.objectsImported()},   {"labelsRegistered", runner.labelsRegistered()},
-        {"featuresSkipped", runner.featuresSkipped()},   {"objectsAnnotated", runner.objectsAnnotated()},
-        {"objectsSkipped", runner.objectsSkipped()}};
+        {"mergedObjects", runner.mergedObjects()},       {"objectsImported", runner.objectsImported()},
+        {"labelsRegistered", runner.labelsRegistered()}, {"featuresSkipped", runner.featuresSkipped()},
+        {"objectsAnnotated", runner.objectsAnnotated()}, {"objectsSkipped", runner.objectsSkipped()}};
     std::vector<std::pair<std::string, int64_t>> stored;
     for (const auto& member : counters.GetObject()) {
         ASSERT_TRUE(member.value.IsInt64()) << member.name.GetString();

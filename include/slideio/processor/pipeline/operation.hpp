@@ -264,12 +264,15 @@ public:
      * @brief Emits a whole object tagged with the object it derives from.
      *
      * As objectSink()->emit(record), except that the tag travels with the
-     * record to the run's finishing step (ObjectFinishContext::provenance)
-     * and its object sink: the list form of ObjectSink::emitTagged() with one
-     * tag, or none for -1, and join key 0. A sink overriding only the
-     * single-tag forms is reached through the list form's default when there
-     * is a tag; with -1 the record reaches its emitKept().
-     * The record is filtered as any object emitted through objectSink() is.
+     * record to the run's finishing step (ObjectFinishContext::provenance).
+     * The sink this call reaches is the one the context is bound to, the
+     * run's tile filter: it gets the list form of ObjectSink::emitTagged()
+     * with one tag, or none for -1, and join key 0. The record is filtered as
+     * any object emitted through objectSink() is. Once the finishing step has
+     * finished it, the pipeline's object sink receives it through the list
+     * form of ObjectSink::emitTaggedOwned(), or through emitOwned() for -1; a
+     * sink overriding only the single-tag forms is reached through those
+     * forms' defaults.
      * @param record The object, read during this call only.
      * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
      * object it derives from, or -1 for none.
@@ -287,9 +290,10 @@ public:
      *
      * The run filters, normalises and finishes @p record itself rather than
      * a copy of it, so an operation emitting many large objects prefers this
-     * form. The sink receives the list form of ObjectSink::emitTaggedOwned(),
-     * whose default reaches emitOwned() for -1. @p record is unspecified
-     * afterwards.
+     * form. The sink the context is bound to, the run's tile filter, gets the
+     * list form of ObjectSink::emitTaggedOwned(); the pipeline's object sink
+     * receives the finished record as for the copying form. @p record is
+     * unspecified afterwards.
      * @param record The object, given up.
      * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
      * object it derives from, or -1 for none.
@@ -307,9 +311,13 @@ public:
      *
      * The tags are sorted, duplicates and -1 dropped, and the list travels with
      * the record to the run's finishing step
-     * (ObjectFinishContext::provenanceTags) and its object sink (the list form
-     * of ObjectSink::emitTagged()), with join key 0. A producer whose tag
-     * decides which tile owns the object must give one tag only.
+     * (ObjectFinishContext::provenanceTags). The sink this call reaches is the
+     * one the context is bound to, the run's tile filter: it gets the list
+     * form of ObjectSink::emitTagged(), with join key 0. Once the finishing
+     * step has finished the record, the pipeline's object sink receives it
+     * through the list form of ObjectSink::emitTaggedOwned(), or through
+     * emitOwned() when no tag remains. A producer whose tag decides which tile
+     * owns the object must give one tag only.
      * @param record The object, read during this call only.
      * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
      * it derives from, in any order, read during this call only; may be null
@@ -330,8 +338,10 @@ public:
      * @brief As emitObject(const ObjectRecord&, const int64_t*, int32_t), for a
      * record the operation gives up.
      *
-     * The sink receives the list form of ObjectSink::emitTaggedOwned().
-     * @p record is unspecified afterwards.
+     * The sink the context is bound to, the run's tile filter, gets the list
+     * form of ObjectSink::emitTaggedOwned(); the pipeline's object sink
+     * receives the finished record as for the copying form. @p record is
+     * unspecified afterwards.
      * @param record The object, given up.
      * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
      * it derives from, in any order, read during this call only; may be null
@@ -724,6 +734,24 @@ public:
      * UR-EXT-4, UR-SEG-11
      */
     void countOversizeObjects(int64_t count);
+    /**
+     * @brief Adds to the run's total of raw objects that disappeared into
+     * groups a refinement merged.
+     *
+     * For a refinement that joins raw objects (segment.refine_objects): a
+     * group of two or more members that is not oversize adds its members less
+     * one, counted once, by the tile that holds the merged mask's first pixel
+     * in row-major order at the analysis level, where admitsAnchor() holds for
+     * it, as countRemovedObjects() counts, so the total does not depend on the
+     * tile size. 0 means nothing was merged.
+     * @param count Objects merged away; not negative. Zero is allowed.
+     * @throws InvalidArgumentError When @p count is negative.
+     * @par Thread-safety
+     * ThreadSafe: the total is atomic.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-18
+     */
+    void countMergedObjects(int64_t count);
 
     /// Records a fragment touching a tile seam, for cross-tile merging.
     /// Level-0 coordinates, like every emitted polygon.

@@ -290,6 +290,8 @@ int64_t Pipeline::keptWholeObjectCount() const noexcept { return impl_->counters
 
 int64_t Pipeline::oversizeObjectCount() const noexcept { return impl_->counters.oversizeObjects.load(); }
 
+int64_t Pipeline::mergedObjectCount() const noexcept { return impl_->counters.mergedObjects.load(); }
+
 int64_t Pipeline::provenanceEdgeCount() const noexcept { return impl_->provenanceEdges; }
 
 int32_t Pipeline::levelCount() const { return lazySource(*this)->levelCount(); }

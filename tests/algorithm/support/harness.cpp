@@ -486,6 +486,7 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
         counts->removed = pipeline.removedObjectCount();
         counts->keptWhole = pipeline.keptWholeObjectCount();
         counts->oversize = pipeline.oversizeObjectCount();
+        counts->merged = pipeline.mergedObjectCount();
     }
     std::vector<ObjectRecord> records = sink.take();
     std::vector<std::vector<int64_t>> tags = sink.takeProvenance();

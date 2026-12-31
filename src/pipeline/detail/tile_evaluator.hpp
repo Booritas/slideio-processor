@@ -35,6 +35,7 @@ struct RunCounters {
     std::atomic<int64_t> removedObjects{0};         ///< What operations reported through OperationContext::countRemovedObjects().
     std::atomic<int64_t> keptWholeObjects{0};       ///< What operations reported through OperationContext::countKeptWholeObjects().
     std::atomic<int64_t> oversizeObjects{0};        ///< What operations reported through OperationContext::countOversizeObjects().
+    std::atomic<int64_t> mergedObjects{0};          ///< What operations reported through OperationContext::countMergedObjects().
 
     void reset() noexcept {
         droppedOutsideTile = 0;
@@ -47,6 +48,7 @@ struct RunCounters {
         removedObjects = 0;
         keptWholeObjects = 0;
         oversizeObjects = 0;
+        mergedObjects = 0;
     }
 };
 

@@ -330,7 +330,8 @@ TEST(OperationContext, SeamFragmentReachesCallback) {
     state.tileIndex = 17;
     state.admitAtTag = true;
     state.seamFragment = [&calls](const Polygon& p, LayerId layer, const IntensityPartial* partials,
-                                  int32_t count, int64_t joinKey, int64_t tileIndex, const detail::ProvenanceTags&, bool admitAtTag) {
+                                  int32_t count, int64_t joinKey, int64_t tileIndex,
+                                  const detail::ProvenanceTags&, bool admitAtTag) {
         calls.push_back({p.boundingBox(), layer, std::vector<IntensityPartial>(partials, partials + count), joinKey,
                          tileIndex, admitAtTag});
     };

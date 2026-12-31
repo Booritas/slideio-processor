@@ -22,6 +22,7 @@ public:
         int64_t removedObjects = 0;
         int64_t keptWholeObjects = 0;
         int64_t oversizeObjects = 0;
+        int64_t mergedObjects = 0;
         int64_t objectsImported = 0;
         int64_t labelsRegistered = 0;
         int64_t featuresSkipped = 0;
@@ -101,6 +102,10 @@ int64_t SlideRunResult::stageOversizeObjects(int32_t index) const {
     return impl_->stages[checked(index, stageCount(), "stage")].oversizeObjects;
 }
 
+int64_t SlideRunResult::stageMergedObjects(int32_t index) const {
+    return impl_->stages[checked(index, stageCount(), "stage")].mergedObjects;
+}
+
 int64_t SlideRunResult::stageObjectsImported(int32_t index) const {
     return impl_->stages[checked(index, stageCount(), "stage")].objectsImported;
 }
@@ -135,12 +140,13 @@ int64_t SlideRunResult::exportBytes(int32_t index) const {
 
 void SlideRunResult::addStage(const char* name, bool ran, int64_t objectsWritten, int64_t truncatedObjects,
                               int64_t droppedPixels, int64_t removedObjects, int64_t keptWholeObjects,
-                              int64_t oversizeObjects, int64_t objectsImported, int64_t labelsRegistered,
+                              int64_t oversizeObjects, int64_t mergedObjects, int64_t objectsImported,
+                              int64_t labelsRegistered,
                               int64_t featuresSkipped, int64_t objectsAnnotated, int64_t objectsSkipped) {
     if (!impl_) impl_ = std::make_unique<Impl>();
     impl_->stages.push_back(Impl::Stage{name, ran, objectsWritten, truncatedObjects, droppedPixels, removedObjects,
-                                        keptWholeObjects, oversizeObjects, objectsImported, labelsRegistered,
-                                        featuresSkipped, objectsAnnotated, objectsSkipped});
+                                        keptWholeObjects, oversizeObjects, mergedObjects, objectsImported,
+                                        labelsRegistered, featuresSkipped, objectsAnnotated, objectsSkipped});
 }
 
 void SlideRunResult::addExport(const char* file, int64_t bytes) {

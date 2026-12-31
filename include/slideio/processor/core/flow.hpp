@@ -110,9 +110,10 @@ public:
      * The framework hands tagged objects to a sink through the two list forms
      * only, this one and the list form of emitTaggedOwned(); the single-tag
      * forms are reached only through their defaults. A sink that needs every
-     * tag, or the join key of an untagged object, overrides both. The default
-     * degrades: with
-     * one tag it calls the single-tag form, with none it returns
+     * tag, or the join key of an untagged object, overrides both; only a sink
+     * handed directly to SeamMerger receives that key, as the pipeline's
+     * finishing step passes untagged objects on with emitOwned(). The default
+     * degrades: with one tag it calls the single-tag form, with none it returns
      * emitKept(record), and with two or more it returns emitKept(record), the
      * tags unseen.
      * @param record The object; copied if retained.

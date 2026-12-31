@@ -50,6 +50,7 @@ ProbeOperation::ProbeOperation(const OperationParameters& parameters) : paramete
     parameters_.getInt("truncated", truncated_);
     parameters_.getInt("dropped", dropped_);
     parameters_.getInt("droppedArea", droppedArea_);
+    parameters_.getInt("merged", merged_);
     if (failKind_ < 0 || failKind_ > 2) {
         throw InvalidArgumentError("test.probe: failKind must be 0, 1 or 2");
     }
@@ -76,6 +77,9 @@ void ProbeOperation::apply(OperationContext& context) {
     }
     if (dropped_ != 0) {
         context.countDroppedPixels(dropped_);
+    }
+    if (merged_ != 0) {
+        context.countMergedObjects(merged_);
     }
     const Rect64 tile = context.tileRectAtLevel();
     if (droppedArea_ != 0) {
