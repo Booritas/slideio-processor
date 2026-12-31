@@ -1231,8 +1231,10 @@ OperationFactoryPtr makeRefineObjectsFactory() {
                  .description("The actions, as the text of a JSON array of objects with the keys select (required: "
                               "the binding of the selection raster), operations (array of {name, parameters}, "
                               "default []: remove the object), minimumPieceAreaPx (integer of at least 0, default "
-                              "0, in level pixels) and maximumNeckRatio (0 to 1, default 1); the first action "
-                              "whose selection holds an object applies to it"),
+                              "0, in level pixels), maximumNeckRatio (0 to 1, default 1), mergeDistancePx "
+                              "(integer, in level pixels, 0 to maximumObjectSizePx; -1 or absent: no merging) and "
+                              "minimumBridgeIntensityFraction (0 to 1, default 0; above 0 needs a mergeDistancePx "
+                              "of at least 1); the first action whose selection holds an object applies to it"),
              ParameterDescriptor::boolean("derivedFromEdges")
                  .defaultBool(true)
                  .description("Whether each object is linked to the object it was derived from"),
