@@ -45,12 +45,20 @@ depends on the data; per-cell memory that grows with the sector count.
 1. **Angular sectors (chosen).** The band is split into 36 sectors of 10° around the
    centroid of the nucleus. A sector is stained when the mean of the chosen plane over its
    band pixels is at or above the threshold; completeness is the stained sectors over the
-   sectors that hold a band pixel with a sample. Insensitive to the band's thickness; reads
-   "complete circumferential" the way a pathologist does; constant memory.
-2. Boundary pixels: the fraction of the 1-pixel outer ring above the threshold. Rejected: a
+   sectors that hold a band pixel with a sample. Reads "complete circumferential" the way a
+   pathologist does, with constant memory. The sector mean is diluted when the band is wider
+   than the membrane (a 1-pixel stain of value v in a 3-pixel band averages about v/3), so
+   the width is chosen at the membrane's thickness and the threshold between the negative
+   and the positive cells' membrane means, not at the positive value: a ring whose sector
+   means sit at the threshold scores about one half.
+2. Sector maximum: a sector is stained when any band pixel reaches the threshold. Faithful
+   to "any visible stain" and independent of the width, but one bright pixel of bleed from a
+   positive neighbour marks a sector. The user chose the mean.
+3. Boundary pixels: the fraction of the 1-pixel outer ring above the threshold. Rejected: a
    membrane 1 to 2 pixels inside the boundary, usual after radius growth, reads as absent.
-3. Band fraction: the fraction of band pixels above the threshold. Rejected: a thin stain all
-   round a 3-pixel band reads 0.33 when the ring is complete.
+4. Band fraction: the fraction of band pixels above the threshold. Rejected: a thin stain all
+   round a 3-pixel band reads 0.33 when the ring is complete, and the sectors recover from
+   that where the width is right.
 
 ## The band
 
@@ -59,9 +67,16 @@ not that cell's pixel: a pixel of another cell, a blocked or unassigned pixel, a
 the level. A cell pixel q that is not a nucleus pixel is **membrane** when some pixel r
 outside the cell has (r.x − q.x)² + (r.y − q.y)² ≤ (W + ½)², that is, when q's centre lies
 within W of the cell's edge, which runs half a pixel beyond the outermost centres. With W = 1
-the band is the cell's 8-connected outline; the discs are round for larger W. The nucleus's
-pixels are never membrane: where the nucleus touches the boundary, the boundary is nucleus.
-The **cytoplasm** is the cell's pixels that are neither nucleus nor membrane.
+the band is the cell's pixels that have an outside pixel among their 8 neighbours (a
+4-connected curve); the discs are round for larger W. The nucleus's pixels are never
+membrane: where the nucleus touches the boundary, the boundary is nucleus. The
+**cytoplasm** is the cell's pixels that are neither nucleus nor membrane.
+
+Every outside pixel counts, whatever made it outside: a neighbouring cell, the radius, the
+limit mask, the level's edge, or a hole inside the cell (a speck in the mask, an enclosed
+oversize nucleus). A cell the tissue mask cuts therefore has membrane along the cut and is
+judged there; telling cuts apart would need the band pass to know why a pixel is outside,
+a different algorithm for a rare case, and a mask that cuts cells is the caller's choice.
 
 The test is a scan of the disc of offsets with dx² + dy² ≤ (W + ½)², precomputed once, over
 the tile's component labels, O(W²) per cell pixel and no new per-pixel memory. The cell's
@@ -78,25 +93,30 @@ unchanged (a competitor that leaves the halo still shows a side longer than size
 
 With `membraneThreshold` T set and `membranePlane` i chosen, for each cell:
 
-1. The nucleus centroid c = the mean of the nucleus pixels' centres (x + ½, y + ½), in halo
-   coordinates. A cell holds its anchor pixel, so the nucleus is not empty.
-2. Each membrane pixel q goes to the sector k = ⌊36 · (atan2(q.y + ½ − c.y, q.x + ½ − c.x) + π)
-   / 2π⌋, clamped to 0..35. Within the sector, plane i's samples that are not NaN are summed.
+1. The nucleus centroid, as an offset from the nucleus's anchor pixel a: c = (Σ (x − a.x),
+   Σ (y − a.y)) / n over the n nucleus pixels, integer sums divided once. A cell holds its
+   anchor pixel, so n ≥ 1. Offsets, not halo coordinates, so that the arithmetic is the
+   same at every tile size.
+2. Each membrane pixel q goes to the sector k = ⌊36 · (atan2(q.y − a.y − c.y, q.x − a.x − c.x)
+   + π) / 2π⌋, clamped to 0..35. Within the sector, plane i's samples that are not NaN are
+   summed.
 3. A sector **holds** the cell when it has at least one sample; it is **stained** when its
    mean is ≥ T. `membrane.completeness` = stained / holding sectors, in 0..1.
 4. No holding sector (no membrane pixel, or every one NaN on plane i): the measurement is
    absent, like a mean over an empty compartment.
 
-Sectors the nucleus fills to the boundary, or that the limit or the radius cut off, hold
-nothing and drop out of the denominator; the document says so, since a cell at the tissue edge
-is then judged on the boundary it has.
+Sectors the nucleus itself fills to the boundary hold nothing and drop out of the
+denominator; every other sector holds band pixels, a cut by the limit or the radius included,
+and is judged on them.
 
 Both passes run per cell over the bounding box of its outer ring (the traced ring's vertices,
 in pixel-corner coordinates, give it), in row-major order, inside the emission's `decorate`
 hook, with one 36-entry sum-and-count array reused for every cell. Membrane and cytoplasm sums
 are accumulated directly, each over its own pixels in row-major order, not by subtraction, so
-each mean is the row-major double sum the documentation promises. The nucleus sums stay as
-today.
+each mean is the row-major double sum the documentation promises. The first pass stays as it
+is, summing the nucleus and the non-nucleus rest: `nucleus.*`, `cell.*` and `nucleus.fraction`
+are computed from those two sums exactly as today, so they are bit-identical with and
+without a width.
 
 ## Parameters
 
@@ -124,17 +144,17 @@ Set whatever the selection says, like the other compartments', only when a width
 | `membrane.plane.<i>.integrated` | `Intensity` | with `IntensityIntegrated` only; as the others |
 | `membrane.completeness` | `Dimensionless` | with `membraneThreshold` only; as defined above |
 
-`cytoplasm.*` are then over the cytoplasm as redefined. `nucleus.fraction` becomes the nucleus
-pixel count over the cell's pixel count, which is the present value when no width is set.
-`cell.*` are unchanged (nucleus + cytoplasm + membrane = the cell).
+`cytoplasm.*` are then over the cytoplasm as redefined. `nucleus.fraction` keeps its formula,
+nucleus area over nucleus plus non-nucleus area, which with a width reads nucleus over the
+whole cell. `cell.*` are unchanged (nucleus + cytoplasm + membrane = the cell).
 
 ## Exactness under tiling
 
 Every cell is measured whole by the tile that holds its anchor, over a halo that, with W,
 holds every pixel the band test reads, assigned as the whole level would assign it. The
-centroid, the sectors and the sums depend only on the cell's pixels, the plane's samples and
-the fixed sector count, in a fixed order. `atan2` is evaluated on identical arguments at
-every tile size. So cells, measurements and edges are identical at tile sizes 64, 100 and
+centroid, the sectors and the sums depend only on the cell's pixels as offsets from its
+anchor, the plane's samples and the fixed sector count, in a fixed order, so `atan2` is
+evaluated on identical arguments at every tile size. So cells, measurements and edges are identical at tile sizes 64, 100 and
 257, which the existing invariance tests extend to a membrane configuration.
 
 ## Working set
@@ -147,10 +167,11 @@ configuration on the adversarial inputs.
 ## Documentation
 
 cell-expansion.md: §3.3 the three rows, §7 the table and a new §7.1 "The membrane band and
-completeness" (band, sectors, what drops out, choosing W and T: W from the membrane's
-thickness in analysis-level pixels, T from the marker plane's value on stained membranes,
-read from a run without a threshold as `membrane.plane.<i>.mean` over cells one judges
-positive), §8 the halo, §11 choosing parameters, §12 validation. SDS 06 §6.7
+completeness" (band, sectors, what drops out, choosing W and T: W at the membrane's
+thickness in analysis-level pixels, since a wider band dilutes the sector means; T between
+the `membrane.plane.<i>.mean` of cells one judges negative and of cells one judges positive,
+read from a run without a threshold, since a ring whose sector means sit at T scores about
+one half), §8 the halo, §11 choosing parameters, §12 validation. SDS 06 §6.7
 `segment.expand_cells`: parameter table and measurements. requirements.md: UR-SEG-17 (Should)
 and "Changes in 0.33". traceability.md: the new tests under UR-SEG-17. roadmap-mcp.md row 1.5
 marked done. Catalog descriptor rows for the three parameters.
@@ -160,16 +181,19 @@ marked done. Catalog descriptor rows for the three parameters.
 - Parameters: round trip by name and typed; the refusals (plane or threshold without width;
   width 0 and 33; non-finite threshold; plane beyond the input's planes); recorded only when set;
   moved-from refused.
-- A disc nucleus grown by the radius with W = 1: the membrane is the 8-connected outline of
-  the cell, hand-counted; W = 3 against a brute-force band computed from the cell's pixels by
+- A disc nucleus grown by the radius with W = 1: the membrane is the cell's pixels with an
+  outside 8-neighbour, hand-counted; W = 3 against a brute-force band computed from the cell's pixels by
   the (W + ½)² rule; nucleus + cytoplasm + membrane pixel counts = the cell's; `nucleus.fraction`
   equals nucleus over the cell's pixel count.
 - Two touching cells: the band of each runs along their shared border.
 - Completeness: a plane that is high on the band's right half only → 0.5 with 36 sectors
   (hand-derived within the sector quantisation; pin the exact value); high everywhere → 1;
-  nowhere → 0; a nucleus touching the limit → the cut sectors drop out (pin the value); every
-  band sample NaN → absent; no width → no `membrane.*` and the present cytoplasm numbers.
-- A run with W set equals one without it in every `nucleus.*` and `cell.*` number.
+  nowhere → 0; a cell cut by the limit → membrane along the cut, judged there (pin the
+  value); a nucleus that itself reaches the boundary → those sectors drop out (pin the
+  value); every band sample NaN → absent; no width → no `membrane.*` and the present
+  cytoplasm numbers.
+- A run with W set equals one without it bit for bit in every `nucleus.*`, `cell.*` and
+  `nucleus.fraction` number, at level scale 1.1 too.
 - Tiling invariance at 64, 100 and 257 with W = 3 and a threshold, in both growth modes; the
   non-integer level-scale test with W.
 - Working set bounded with W on the adversarial inputs; catalog mirrors the operation.
