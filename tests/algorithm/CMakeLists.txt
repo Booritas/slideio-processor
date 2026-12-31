@@ -49,6 +49,7 @@ add_executable(slideio_processor_algorithm_tests
     test_contours.cpp
     test_local_maxima.cpp
     test_watershed.cpp
+    test_refine_merge.cpp
     test_refine_objects.cpp
     test_expand_cells.cpp
     test_measure_intensity.cpp
@@ -71,12 +72,14 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/colour_math.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/sample_codec.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/cv_plane.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/exact_distance.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/histogram_threshold.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/labelled_distance.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/measurement_finish.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/polygon_centroid.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/propagate_labels.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/refine_merge.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/refine_pieces.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/ring_simplify.cpp
