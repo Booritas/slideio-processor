@@ -2,17 +2,26 @@
 // The built-in rule object.neighbours run by StageRunner: the objects of a layer within a radius of
 // each selected object, edge to edge, are counted, and the nearest one's distances are asserted.
 #include "common/temp_path.hpp"
+#include "core/fake_object_source.hpp"
 #include "pipeline/test_support/test_rules.hpp"
 #include "workspace/support/test_slide.hpp"
 
+#include <workspace/rules/detail/polygon_distance.hpp>
+
+#include <algorithm/detail/polygon_centroid.hpp>
+
 #include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
+#include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
+#include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
@@ -27,12 +36,15 @@
 
 #include <rapidjson/document.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <limits>
 #include <map>
+#include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -67,19 +79,78 @@ Outline squareAt(Point64 at) { return rectangle(at.x, at.y, at.x + 10, at.y + 10
 
 std::vector<Outline> handScene() { return {squareAt(kA), squareAt(kB), squareAt(kC), squareAt(kD), squareAt(kE)}; }
 
-std::string collection(const std::vector<Outline>& outlines) {
+// `properties` holds the members of each feature's properties object; empty for none.
+std::string collection(const std::vector<Outline>& outlines, const std::vector<std::string>& properties = {}) {
     std::string out = R"({"type":"FeatureCollection","features":[)";
     for (size_t i = 0; i < outlines.size(); ++i) {
         if (i > 0) out += ",";
         out += R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[)";
         for (const Point64& p : outlines[i]) out += "[" + std::to_string(p.x) + "," + std::to_string(p.y) + "],";
         const Point64& first = outlines[i].front();
-        out += "[" + std::to_string(first.x) + "," + std::to_string(first.y) + R"(]]]},"properties":{}})";
+        out += "[" + std::to_string(first.x) + "," + std::to_string(first.y) + R"(]]]},"properties":{)" +
+               (properties.empty() ? std::string() : properties[i]) + "}}";
     }
     return out + "]}";
 }
 
 OperationParameters radius(double px) { return OperationParameters().setDouble("radiusPx", px); }
+
+// The producer measurements `score` and `other` of a cell.
+std::string scored(const std::string& score, const std::string& other = "0.1") {
+    return R"("measurements.score":)" + score + R"(,"measurements.other":)" + other;
+}
+
+// Counts the cells the stage `classify` called `label`.
+OperationParameters classRadius(double px, const char* label = "positive") {
+    return radius(px).setString("label", label).setString("labelledBy", "classify");
+}
+
+int64_t cross(Point64 o, Point64 a, Point64 b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); }
+
+// The convex hull without collinear points; fewer than three points when they lie on one line.
+Outline hullOf(Outline points) {
+    std::sort(points.begin(), points.end(),
+              [](Point64 a, Point64 b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+    // The lower chain from left to right, then the upper one from right to left.
+    const auto chain = [](const auto first, const auto last) {
+        Outline out;
+        for (auto p = first; p != last; ++p) {
+            while (out.size() >= 2 && cross(out[out.size() - 2], out.back(), *p) <= 0) out.pop_back();
+            out.push_back(*p);
+        }
+        out.pop_back();  // the first point of the other chain
+        return out;
+    };
+    Outline hull = chain(points.begin(), points.end());
+    const Outline upper = chain(points.rbegin(), points.rend());
+    hull.insert(hull.end(), upper.begin(), upper.end());
+    return hull;
+}
+
+// The hulls of six random points each in a disc of radius 20 placed on a 2000 x 2000 field, no
+// two with one anchor. The generator's own numbers are used: the standard fixes them for a seed,
+// and not those of its distributions.
+std::vector<Outline> randomHulls(size_t count) {
+    std::mt19937 random(20261231u);
+    const auto below = [&random](uint32_t n) { return static_cast<int64_t>(random() % n); };
+    std::set<std::pair<int64_t, int64_t>> anchors;
+    std::vector<Outline> hulls;
+    while (hulls.size() < count) {
+        const Point64 centre{20 + below(1960), 20 + below(1960)};
+        Outline points;
+        while (points.size() < 6) {
+            const int64_t dx = below(41) - 20;
+            const int64_t dy = below(41) - 20;
+            if (dx * dx + dy * dy <= 400) points.push_back({centre.x + dx, centre.y + dy});
+        }
+        const Outline hull = hullOf(points);
+        if (hull.size() < 3) continue;
+        Polygon polygon;
+        polygon.addRing(hull.data(), static_cast<int64_t>(hull.size()), false);
+        if (anchors.insert({polygon.anchor().x, polygon.anchor().y}).second) hulls.push_back(hull);
+    }
+    return hulls;
+}
 
 struct Figure {
     double value;
@@ -117,6 +188,74 @@ void expectFigures(const Figures& actual, const Figures& expected, const char* o
     for (const auto& figure : actual) EXPECT_EQ(expected.count(figure.first), 1u) << figure.first << " was asserted";
 }
 
+// A vocabulary that holds nothing.
+class NoLabels : public LabelResolver {
+public:
+    LabelId find(const char*) const override { return LabelId(); }
+    LabelId add(const char*) override { throw InvalidArgumentError("the rule adds no label"); }
+    const char* nameOf(LabelId) const override { return ""; }
+};
+
+// A context over objects in memory, on layer 1. Its classifier has the classes "negative" and
+// "positive", and its vocabulary holds neither. It cancels its own token when the rule asks for
+// the token for the `cancelAt`th time; 0 for never.
+class MemoryContext : public RuleContext {
+public:
+    MemoryContext(ObjectSource& objects, const AnnotationStore& notes, int64_t cancelAt = 0)
+        : objects_(objects), notes_(notes), cancelAt_(cancelAt), token_(source_.token()) {}
+    ObjectSource& objects() const override { return objects_; }
+    ObjectView view(const ObjectRecord& record) const override { return ObjectView(record, notes_); }
+    LabelResolver& labels() override { return labels_; }
+    StageId stageNamed(const char*) const override { return StageId(1); }
+    LayerId layerNamed(const char*) const override { return LayerId(1); }
+    bool stageRule(StageId, const char*& name, OperationParameters& parameters) const override {
+        const double cutoff = 0.5;
+        const char* const classes[] = {"negative", "positive"};
+        name = "object.threshold_classes";
+        parameters = OperationParameters()
+                         .setString("measurement", "score")
+                         .setDoubleArray("cutoffs", &cutoff, 1)
+                         .setStringArray("classes", classes, 2);
+        return true;
+    }
+    bool pixelSizeMicrometres(double&) const override { return false; }
+    const CancellationToken& cancellation() const override {
+        if (++asked_ == cancelAt_) source_.cancel();
+        return token_;
+    }
+    int64_t asked() const { return asked_; }
+
+private:
+    ObjectSource& objects_;
+    const AnnotationStore& notes_;
+    int64_t cancelAt_;
+    NoLabels labels_;
+    mutable CancellationSource source_;
+    CancellationToken token_;
+    mutable int64_t asked_ = 0;
+};
+
+// Objects that must not be read.
+class UnreadObjects : public ObjectSource {
+public:
+    CursorPtr query(const ObjectQuery&) override { throw InvalidArgumentError("the store was queried"); }
+    int64_t count(const ObjectQuery&) const override { throw InvalidArgumentError("the store was counted"); }
+    bool get(ObjectId, ObjectRecord&) const override { throw InvalidArgumentError("the store was read"); }
+};
+
+// Keeps the measurements asserted, by name.
+class FigureSink : public AnnotationSink {
+public:
+    void assertLabel(ObjectId, LabelId) override { ADD_FAILURE() << "a label was asserted"; }
+    void assertMeasurement(ObjectId, const char* name, double value, MeasurementUnit unit) override {
+        figures[name] = {value, unit};
+    }
+    void flush() override {}
+    int64_t assertedCount() const override { return static_cast<int64_t>(figures.size()); }
+
+    Figures figures;
+};
+
 }  // namespace
 
 // A workspace on a slide without a pixel size; open() gives it the layer `cells`, imported.
@@ -127,23 +266,30 @@ protected:
     }
 
     // `pixelSize` above 0 is the workspace's pixel size in micrometres.
-    void open(const std::vector<Outline>& outlines, double pixelSize = 0.0) {
+    void open(const std::vector<Outline>& outlines, double pixelSize = 0.0,
+              const std::vector<std::string>& properties = {}, int32_t side = 600) {
         fs::create_directories(dir.path());
         const std::string slide =
-            testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600, 1, 0).u8string();
+            testing_support::writeBlobSlide(dir.path() / "slide.tif", side, side, 1, 0).u8string();
         const std::string path = (dir.path() / "ws").u8string();
         workspace = pixelSize > 0.0
                         ? Workspace::create(path.c_str(), slide.c_str(), 0, Configuration::defaults(), pixelSize)
                         : Workspace::create(path.c_str(), slide.c_str(), 0, Configuration::defaults());
-        cells = import("cells", outlines);
+        cells = import("cells", outlines, properties);
+    }
+
+    // As open(), each cell with its scores.
+    void openScored(const std::vector<Outline>& outlines, const std::vector<std::string>& scores) {
+        open(outlines, 0.0, scores);
     }
 
     // Declares a layer and fills it from the outlines.
-    LayerId import(const std::string& name, const std::vector<Outline>& outlines) {
+    LayerId import(const std::string& name, const std::vector<Outline>& outlines,
+                   const std::vector<std::string>& properties = {}) {
         const LayerId layer =
             workspace->layerLifecycle().declareSemantic(name.c_str(), workspace->layers().pixelLayer());
         const std::string path = (dir.path() / (name + ".geojson")).u8string();
-        writeFile(fs::u8path(path), collection(outlines));
+        writeFile(fs::u8path(path), collection(outlines, properties));
         StageDefinition def(("import-" + name).c_str());
         def.writesLayer(layer).importsFile(ImportKind::GeoJson, path.c_str());
         StageRunner(*workspace, workspace->stages().declare(def)).run();
@@ -153,6 +299,25 @@ protected:
     StageDefinition definition(const OperationParameters& parameters) const {
         StageDefinition def("neighbours");
         def.selectsObjects(ObjectQuery().layer(cells)).objectRule(kNeighbours, parameters);
+        return def;
+    }
+
+    // Declares and runs a classifier of the cells: "positive" from the cut-off up, else "negative".
+    StageId classify(double cutoff = 0.5, const char* stage = "classify", const char* measurement = "score") {
+        const char* const classes[] = {"negative", "positive"};
+        StageDefinition def(stage);
+        def.selectsObjects(ObjectQuery().layer(cells))
+            .objectRule("object.threshold_classes", OperationParameters()
+                                                        .setString("measurement", measurement)
+                                                        .setDoubleArray("cutoffs", &cutoff, 1)
+                                                        .setStringArray("classes", classes, 2));
+        return run(def);
+    }
+
+    // The stage, depending on `classify`.
+    StageDefinition classDefinition(const OperationParameters& parameters) const {
+        StageDefinition def = definition(parameters);
+        def.dependsOn("classify");
         return def;
     }
 
@@ -388,4 +553,281 @@ TEST_F(ObjectNeighbours, TheCatalogDescribesTheRule) {
     for (const char* name : {"radiusPx", "layer", "label", "labelledBy", "classMeasurement", "prefix"}) {
         EXPECT_TRUE(properties.HasMember(name)) << name;
     }
+}
+
+TEST_F(ObjectNeighbours, OnlyTheNamedClassCounts) {
+    // A, a cell 1 px to its right, and a positive one 5 px below A.
+    constexpr Point64 kNear{11, 0};
+    constexpr Point64 kBelow{0, 15};
+    openScored({squareAt(kA), squareAt(kNear), squareAt(kBelow)}, {scored("0.9"), scored("0.1"), scored("0.9")});
+    classify();
+    const StageId id = run(classDefinition(classRadius(8)));
+    // A: the positive cell below, 15 - 10 = 5 away, centroids 15 apart. The negative one is nearer.
+    expectFigures(figures(id, kA), found(1, 0, 5, 15), "A");
+    expectFigures(figures(id, kBelow), found(1, 0, 5, 15), "the cell below");
+    // The class is the neighbour's, not the object's: a negative cell counts its positive ones, A at
+    // 1 and the one below at (1, 5).
+    expectFigures(figures(id, kNear), found(2, 0, 1, 11), "the negative cell");
+
+    // Of the class in bin 0, A and the cell below each have the one, and it has none.
+    run(classDefinition(classRadius(8, "negative")));
+    expectFigures(figures(id, kA), found(1, 0, 1, 11), "A, negatives");
+    expectFigures(figures(id, kBelow), found(1, 0, std::sqrt(26.0), std::sqrt(121.0 + 225.0)), "below, negatives");
+    expectFigures(figures(id, kNear), alone(), "the negative cell, negatives");
+}
+
+TEST_F(ObjectNeighbours, TheSameLabelFromAnotherStageDoesNotCount) {
+    // `classify` calls A positive and B negative. `again` calls both positive.
+    openScored({squareAt(kA), squareAt(kB)}, {scored("0.9", "0.9"), scored("0.1", "0.9")});
+    classify();
+    classify(0.5, "again", "other");
+    // Both carry the label, so the label alone would not tell them apart.
+    LabelId positive;
+    {
+        const StorePtr store = workspace->store();
+        ASSERT_TRUE(store->vocabulary().find("positive", positive));
+        ASSERT_EQ(store->objects().count(ObjectQuery().layer(cells).label(positive)), 2);
+    }
+    const StageId id = run(classDefinition(classRadius(5)));
+    expectFigures(figures(id, kA), alone(), "A");
+    expectFigures(figures(id, kB), found(1, 0, 3, 13), "B");
+}
+
+TEST_F(ObjectNeighbours, AClassNobodyHasGivesZeroEverywhere) {
+    openScored(handScene(), std::vector<std::string>(5, scored("0.1")));
+    classify();
+    const StageId id = run(classDefinition(classRadius(10)));
+    EXPECT_EQ(workspace->stages().status(id), StageStatus::Complete);
+    for (const Point64 at : {kA, kB, kC, kD, kE}) expectFigures(figures(id, at), alone(), "a cell");
+}
+
+TEST_F(ObjectNeighbours, ALabelTheVocabularyDoesNotHoldIsAnEmptyPool) {
+    // A classifier that ran has registered its classes, so only a context in memory shows this.
+    open({squareAt(kA)});
+    const StorePtr store = workspace->store();
+    UnreadObjects objects;
+    MemoryContext context(objects, store->annotations());
+    const ObjectRulePtr rule = OperationCatalog::instance().createRule(kNeighbours, classRadius(5));
+    rule->prepare(context, ObjectQuery().layer(LayerId(1)));
+    const ObjectRecord cell = rec(1, 0, 0, 10);
+    FigureSink sink;
+    EXPECT_TRUE(rule->apply(context.view(cell), sink));
+    expectFigures(sink.figures, alone(), "the cell");
+}
+
+TEST_F(ObjectNeighbours, ClassifierRefusals) {
+    openScored(handScene(), std::vector<std::string>(5, scored("0.9")));
+    classify();
+    const std::string gate = "cannot run: object.neighbours: parameter ";
+    expectRefused(definition(classRadius(5)),
+                  gate + "'labelledBy' names stage \"classify\", which the stage does not declare with dependsOn");
+    expectRefused(definition(classRadius(5).setString("labelledBy", "nowhere")),
+                  gate + "'labelledBy' names stage \"nowhere\", which the workspace does not have");
+    // The runner refuses a dependency no stage has before it asks the rule.
+    StageDefinition unknown = definition(classRadius(5).setString("labelledBy", "nowhere"));
+    unknown.dependsOn("nowhere");
+    expectRefused(unknown, "cannot run: its dependency \"nowhere\" is not declared");
+
+    // A stage with another rule, and one without a rule.
+    const LayerId regions = import("regions", {rectangle(0, 0, 300, 300)});
+    StageDefinition score("score");
+    score.selectsObjects(ObjectQuery().layer(regions))
+        .objectRule("object.score", OperationParameters()
+                                        .setString("cells", "cells")
+                                        .setString("classes", "classify")
+                                        .setInt("bins", 2)
+                                        .setString("prefix", "ki67"));
+    score.readsLayer(cells).dependsOn("classify");
+    run(score);
+    for (const char* stage : {"score", "import-cells"}) {
+        StageDefinition other = definition(classRadius(5).setString("labelledBy", stage));
+        other.dependsOn(stage);
+        expectRefused(other, gate + "'labelledBy' names stage \"" + stage +
+                                 "\", which does not run object.threshold_classes");
+    }
+
+    // Names are compared exactly.
+    for (const char* label : {"strong", "Positive"}) {
+        expectRefused(classDefinition(classRadius(5, label)),
+                      gate + "'label' is \"" + label +
+                          "\" but stage \"classify\" has the classes \"negative\", \"positive\"");
+    }
+    expectRefused(classDefinition(classRadius(5).setString("classMeasurement", "grade")),
+                  gate + "'classMeasurement' is \"grade\" but stage \"classify\" asserts \"class\"");
+}
+
+TEST_F(ObjectNeighbours, StaleWithTheClassifier) {
+    // A 0.9, B 0.6; C, D and E 0.1.
+    openScored(handScene(), {scored("0.9"), scored("0.6"), scored("0.1"), scored("0.1"), scored("0.1")});
+    const StageId classes = classify();
+    const StageId id = run(classDefinition(classRadius(3)));
+    const StageRegistry& stages = workspace->stages();
+    EXPECT_FALSE(stages.isStale(id));
+    expectFigures(figures(id, kA), found(1, 0, 3, 13), "A");
+    expectFigures(figures(id, kB), found(1, 0, 3, 13), "B");
+
+    // From 0.7 up only A is positive.
+    ASSERT_EQ(classify(0.7), classes);
+    EXPECT_TRUE(stages.isStale(id));
+    StageRunner(*workspace, id).run();
+    EXPECT_FALSE(stages.isStale(id));
+    expectFigures(figures(id, kA), alone(), "A after");
+    expectFigures(figures(id, kB), found(1, 0, 3, 13), "B after");
+}
+
+TEST_F(ObjectNeighbours, OnlyObjectsOfCompletedStagesAreAskedFor) {
+    // The runner does not start the stage before the stages it depends on are complete, so the
+    // query itself is checked.
+    open({squareAt(kA)});
+    const StorePtr store = workspace->store();
+    FakeObjectSource objects({rec(1, 0, 0, 10), rec(1, 13, 0, 10)});
+    MemoryContext context(objects, store->annotations());
+    const ObjectRulePtr rule = OperationCatalog::instance().createRule(kNeighbours, radius(3));
+    rule->prepare(context, ObjectQuery().layer(LayerId(1)).visibility(StageVisibility::IncludeInFlight));
+    const ObjectRecord cell = rec(1, 0, 0, 10);
+    FigureSink sink;
+    EXPECT_TRUE(rule->apply(context.view(cell), sink));
+    expectFigures(sink.figures, found(1, 0, 3, 13), "the cell");
+    EXPECT_EQ(objects.lastQuery().visibilityValue(), StageVisibility::CompletedOnly);
+}
+
+TEST_F(ObjectNeighbours, ACancelledTokenStopsTheRun) {
+    open(handScene());
+    const StageId id = workspace->stages().declare(definition(radius(10)));
+    CancellationSource source;
+    source.cancel();
+    StageRunner runner(*workspace, id);
+    runner.cancellation(source.token());
+    EXPECT_THROW(runner.run(), CancelledError);
+    EXPECT_EQ(workspace->stages().status(id), StageStatus::Pending);
+    for (const Point64 at : {kA, kB, kC, kD, kE}) EXPECT_TRUE(figures(id, at).empty());
+}
+
+TEST_F(ObjectNeighbours, CancellationAmongTheCandidatesStopsTheObject) {
+    open({squareAt(kA)});
+    const StorePtr store = workspace->store();
+    FakeObjectSource objects(std::vector<ObjectRecord>(1000, rec(1, 13, 0, 10)));
+    MemoryContext context(objects, store->annotations(), 100);
+    const ObjectRulePtr rule = OperationCatalog::instance().createRule(kNeighbours, radius(3));
+    rule->prepare(context, ObjectQuery().layer(LayerId(1)));
+    const ObjectRecord cell = rec(1, 0, 0, 10);
+    FigureSink sink;
+    EXPECT_THROW(rule->apply(context.view(cell), sink), CancelledError);
+    EXPECT_EQ(context.asked(), 100) << "the search went on after the cancellation";
+    EXPECT_TRUE(sink.figures.empty());
+}
+
+TEST_F(ObjectNeighbours, AgreesWithAllPairs) {
+    constexpr double kRadius = 25.0;
+    open(randomHulls(300), 0.0, {}, 2000);
+    const StageId id = run(radius(kRadius));
+
+    std::vector<ObjectRecord> records;
+    {
+        const StorePtr store = workspace->store();
+        const CursorPtr cursor = store->objects().query(ObjectQuery().layer(cells));
+        while (cursor->next()) records.push_back(cursor->current());
+    }
+    ASSERT_EQ(records.size(), 300u);
+
+    int withoutOne = 0;
+    int withSeveral = 0;
+    int withTouching = 0;
+    for (const ObjectRecord& object : records) {
+        int count = 0;
+        int touching = 0;
+        double nearest = std::numeric_limits<double>::infinity();
+        const ObjectRecord* neighbour = nullptr;
+        for (const ObjectRecord& other : records) {
+            if (other.id() == object.id()) continue;
+            const double distance = detail::edgeDistance(object.geometry(), other.geometry());
+            if (distance > kRadius) continue;
+            ++count;
+            if (distance == 0.0) ++touching;
+            if (neighbour == nullptr || distance < nearest ||
+                (distance == nearest && other.id() < neighbour->id())) {
+                nearest = distance;
+                neighbour = &other;
+            }
+        }
+        Figures expected = alone();
+        if (neighbour != nullptr) {
+            double x = 0.0;
+            double y = 0.0;
+            double otherX = 0.0;
+            double otherY = 0.0;
+            detail::centroidOf(object.geometry(), x, y);
+            detail::centroidOf(neighbour->geometry(), otherX, otherY);
+            expected = found(count, touching, nearest, std::hypot(otherX - x, otherY - y));
+        }
+        const Point64 at = object.geometry().anchor();
+        expectFigures(figures(id, at), expected, (std::to_string(at.x) + ", " + std::to_string(at.y)).c_str());
+        if (count == 0) ++withoutOne;
+        if (count > 1) ++withSeveral;
+        if (touching > 0) ++withTouching;
+    }
+    // The scene holds every case.
+    EXPECT_GT(withoutOne, 20);
+    EXPECT_GT(withSeveral, 20);
+    EXPECT_GT(withTouching, 20);
+}
+
+TEST_F(ObjectNeighbours, IdenticalAtTwoTileSizes) {
+    // Nine discs of radius 20 centred at 100, 300 and 500 in x and y, found by a segmentation. The
+    // tile seams at 320 (64 px) and 514 (257 px) cut discs. A disc covers the pixels from 20 before
+    // its centre to 20 after, so its outline is 41 across and the next disc in its row or column is
+    // 200 - 41 = 159 away. One on the diagonal is more than 200 away.
+    fs::create_directories(dir.path());
+    const std::string slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600).u8string();
+    std::map<std::pair<int64_t, int64_t>, Figures> byAnchor[2];
+    const int32_t tileSizes[] = {64, 257};
+    for (int i = 0; i < 2; ++i) {
+        SCOPED_TRACE(tileSizes[i]);
+        const Configuration config = ConfigurationBuilder(Configuration::defaults())
+                                         .tileSize(tileSizes[i], tileSizes[i])
+                                         .tileSizeFromSlide(false)
+                                         .build();
+        const std::string path = (dir.path() / ("ws" + std::to_string(tileSizes[i]))).u8string();
+        workspace = Workspace::create(path.c_str(), slide.c_str(), 0, config);
+        cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
+        PipelineSpec spec;
+        spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+        spec.operation("pixel.threshold_fixed",
+                       OperationParameters().setDouble("value", 128.0).setString("direction", "Below"));
+        spec.operation("segment.connected_components", OperationParameters());
+        StageDefinition segment("segment");
+        segment.writesLayer(cells).pipeline(spec);
+        run(segment);
+
+        const StageId id = run(radius(165));
+        std::vector<Point64> anchors;
+        {
+            const StorePtr store = workspace->store();
+            const CursorPtr cursor = store->objects().query(ObjectQuery().layer(cells));
+            while (cursor->next()) anchors.push_back(cursor->current().geometry().anchor());
+        }
+        for (const Point64 at : anchors) byAnchor[i][{at.x, at.y}] = figures(id, at);
+        workspace->close();
+        workspace.reset();
+    }
+
+    ASSERT_EQ(byAnchor[0].size(), 9u);
+    std::map<double, int> discsByCount;
+    for (const auto& [at, expected] : byAnchor[0]) {
+        SCOPED_TRACE(std::to_string(at.first) + ", " + std::to_string(at.second));
+        ASSERT_EQ(expected.size(), 4u);
+        ++discsByCount[expected.at("neighbours.count").value];
+        EXPECT_EQ(expected.at("neighbours.distance").value, 159.0);
+        const auto other = byAnchor[1].find(at);
+        ASSERT_NE(other, byAnchor[1].end()) << "no such object at the other tile size";
+        ASSERT_EQ(other->second.size(), expected.size());
+        for (const auto& [name, figure] : expected) {
+            ASSERT_EQ(other->second.count(name), 1u) << name;
+            EXPECT_EQ(other->second.at(name).value, figure.value) << name;  // bit for bit
+            EXPECT_EQ(other->second.at(name).unit, figure.unit) << name;
+        }
+    }
+    EXPECT_EQ(byAnchor[1].size(), 9u);
+    // Four corners, four sides and the middle.
+    EXPECT_EQ(discsByCount, (std::map<double, int>{{2, 4}, {3, 4}, {4, 1}}));
 }

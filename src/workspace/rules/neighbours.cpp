@@ -1,6 +1,7 @@
 // Requirements: UR-STG-14, UR-ALG-9
 #include <workspace/rules/builtin_rules.hpp>
 
+#include <workspace/detail/classifier_check.hpp>
 #include <workspace/rules/detail/polygon_distance.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -15,7 +16,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -27,6 +30,7 @@ namespace slideio::processor::detail {
 namespace {
 
 constexpr const char* kName = "object.neighbours";
+constexpr const char* kClassifier = "object.threshold_classes";
 // More than any distance on a slide: an object's anchor fits 32 bits a coordinate. It keeps the
 // grown box inside int64 whatever the radius.
 constexpr double kMaxReach = 1099511627776.0;  // 2^40
@@ -98,14 +102,24 @@ public:
                 refuse("layer", layer + "the stage does not declare with readsLayer");
             }
         }
-        // Class filter: check `labelledBy` and `label` against the classifier here.
+        if (!filtered()) return;
+        const char* const stageName = values_.labelledBy.c_str();
+        const std::string classifier = "names stage \"" + values_.labelledBy + "\", which ";
+        if (!context.stageNamed(stageName).isValid()) refuse("labelledBy", classifier + "the workspace does not have");
+        if (!stage.dependsOnStage(stageName)) {
+            refuse("labelledBy", classifier + "the stage does not declare with dependsOn");
+        }
+        binOfLabel(context);
     }
 
     void prepare(RuleContext& context, const ObjectQuery& selection) override {
         context_ = &context;
         pool_ = values_.layer.empty() ? selection.layerValue() : context.layerNamed(values_.layer.c_str());
         if (!context.pixelSizeMicrometres(pixelSize_)) pixelSize_ = 0.0;
-        // Class filter: resolve the classifier's stage, the bin of `label` and its LabelId here.
+        if (!filtered()) return;
+        classifier_ = context.stageNamed(values_.labelledBy.c_str());
+        bin_ = static_cast<double>(binOfLabel(context));
+        label_ = context.labels().find(values_.label.c_str());
     }
 
     bool apply(const ObjectView& object, AnnotationSink& sink) override {
@@ -134,22 +148,60 @@ public:
     }
 
 private:
+    // Whether only the objects of one class count.
+    bool filtered() const { return !values_.label.empty(); }
+
+    // The index of `label` among the classes of the stage `labelledBy`, which exists. Refuses a
+    // stage that is no classifier, a class it does not have and a measurement it does not assert.
+    size_t binOfLabel(const RuleContext& context) const {
+        const char* rule = nullptr;
+        OperationParameters parameters;
+        const StageId classifier = context.stageNamed(values_.labelledBy.c_str());
+        if (!context.stageRule(classifier, rule, parameters) || std::strcmp(rule, kClassifier) != 0) {
+            refuse("labelledBy", "names stage \"" + values_.labelledBy + "\", which does not run " + kClassifier);
+        }
+        const int32_t count = parameters.getStringArray("classes", nullptr, 0);
+        std::vector<const char*> classes(static_cast<size_t>(count));
+        parameters.getStringArray("classes", classes.data(), count);
+        const ClassifierMismatch mismatch = classifierMismatch(
+            rule, parameters, values_.labelledBy.c_str(), values_.classMeasurement.c_str(), int64_t{count});
+        if (mismatch.parameter != nullptr) refuse(mismatch.parameter, mismatch.problem);
+
+        std::string names;
+        for (size_t bin = 0; bin < classes.size(); ++bin) {
+            if (values_.label == classes[bin]) return bin;
+            names += (bin == 0 ? "\"" : ", \"") + std::string(classes[bin]) + "\"";
+        }
+        refuse("label",
+               "is \"" + values_.label + "\" but stage \"" + values_.labelledBy + "\" has the classes " + names);
+    }
+
+    // Whether the classifier itself put the object in the class. The query's label does not tell:
+    // it matches a label of that name whichever stage asserted it.
+    bool inClass(const ObjectRecord& candidate) const {
+        double value = 0.0;
+        // Bin b holds b <= value < b + 1.
+        return context_->view(candidate).assertedMeasurement(values_.classMeasurement.c_str(), classifier_, value) &&
+               std::floor(value) == bin_;
+    }
+
     // Nothing of the stage's selection but its layer applies to the pool.
     Neighbours neighboursOf(const ObjectId& self, const Polygon& outline) const {
-        const Rect64 box = outline.boundingBox();
-        const ObjectQuery query = ObjectQuery()
-                                      .layer(pool_)
-                                      .intersecting(grown(box, reach_))
-                                      .visibility(StageVisibility::CompletedOnly);
         Neighbours found;
+        // A label the vocabulary does not hold is on no object.
+        if (filtered() && !label_.isValid()) return found;
+        const Rect64 box = outline.boundingBox();
+        ObjectQuery query;
+        query.layer(pool_).intersecting(grown(box, reach_)).visibility(StageVisibility::CompletedOnly);
+        if (filtered()) query.label(label_);
         const CursorPtr cursor = context_->objects().query(query);
         while (cursor->next()) {
             context_->cancellation().throwIfCancelled();
             const ObjectRecord& candidate = cursor->current();
             if (candidate.id() == self) continue;
-            // Class filter: drop a candidate whose asserted bin is not that of `label` here.
             const Polygon& other = candidate.geometry();
             if (other.isEmpty() || boxDistance(box, other.boundingBox()) > values_.radiusPx) continue;
+            if (filtered() && !inClass(candidate)) continue;
             const double distance = edgeDistance(outline, other);
             if (distance > values_.radiusPx) continue;
             ++found.count;
@@ -168,6 +220,9 @@ private:
     int64_t reach_;
     const RuleContext* context_ = nullptr;  // from prepare(); it outlives the pass
     LayerId pool_;
+    StageId classifier_;  // of `labelledBy`; it, bin_ and label_ are set when filtered()
+    double bin_ = 0.0;    // the index of `label` among its classes
+    LabelId label_;       // invalid when the vocabulary does not hold `label`
     double pixelSize_ = 0.0;  // micrometres; 0 when not known
 };
 
@@ -175,8 +230,8 @@ class NeighboursFactory : public ObjectRuleFactory {
 public:
     const char* name() const override { return kName; }
 
-    // Refuses every value it can tell is wrong without a workspace; whether `layer` names what the
-    // stage declares is validate()'s.
+    // Refuses every value it can tell is wrong without a workspace; whether `layer` and
+    // `labelledBy` name what the stage declares, and `label` a class, is validate()'s.
     ObjectRulePtr create(const OperationParameters& parameters) const override {
         BagReader bag(kName, parameters);
         Values values;
