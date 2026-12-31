@@ -150,8 +150,8 @@ struct NucleusBox {
     bool oversize = false;
 };
 
-// One compartment of one cell, its nucleus or its cytoplasm: its pixels and,
-// per input plane, the sum and the number of its samples, accumulated in
+// One compartment of one cell, its nucleus, cytoplasm or membrane: its pixels
+// and, per input plane, the sum and the number of its samples, accumulated in
 // double in row-major order over the halo rect as the standard measurements
 // are: NaN samples skipped, infinite ones counted.
 struct CompartmentSums {
@@ -159,6 +159,28 @@ struct CompartmentSums {
     double sum[kMaximumPlanes] = {};
     int64_t samples[kMaximumPlanes] = {};
 };
+
+// What the membrane pass over one cell finds: its pixels outside the nucleus,
+// split into the membrane band and the cytoplasm inside it.
+struct MembranePass {
+    CompartmentSums membrane;
+    CompartmentSums cytoplasm;
+};
+
+// The offsets (dx, dy) other than (0, 0) with dx^2 + dy^2 <= width^2 + width,
+// which for integers is (width + 1/2)^2: a pixel is membrane when one of them
+// leads outside its cell.
+std::vector<std::pair<int32_t, int32_t>> membraneOffsets(int32_t width) {
+    std::vector<std::pair<int32_t, int32_t>> offsets;
+    for (int32_t dy = -width; dy <= width; ++dy) {
+        for (int32_t dx = -width; dx <= width; ++dx) {
+            if ((dx != 0 || dy != 0) && dx * dx + dy * dy <= width * width + width) {
+                offsets.emplace_back(dx, dy);
+            }
+        }
+    }
+    return offsets;
+}
 
 // Sets `<compartment>.plane.<plane>.mean` from @p sum over @p samples samples;
 // nothing when there is no sample.
@@ -470,8 +492,9 @@ public:
 
         // One pass over the cells' pixels sums each cell's compartments:
         // sums[2 * (entry - 1)] its nucleus, the pixels the nuclei raster gives
-        // its nucleus's anchor, and the next its cytoplasm, the rest; over
-        // input plane p at (x, y) of the halo rect, in row-major order.
+        // its nucleus's anchor, and the next the rest, its cytoplasm and any
+        // membrane; over input plane p at (x, y) of the halo rect, in
+        // row-major order.
         const int32_t planes = in.planeCount();
         std::vector<CompartmentSums> sums(2 * static_cast<size_t>(emitted));
         // 8. The same pass writes the output plane: a tile pixel of a cell
@@ -513,33 +536,110 @@ public:
             }
         }
 
+        // With a membrane width, a second pass per cell splits the rest into
+        // membrane and cytoplasm.
+        const bool hasMembrane = membraneWidth_ > 0;
+        const std::vector<std::pair<int32_t, int32_t>> discOffsets =
+            hasMembrane ? membraneOffsets(membraneWidth_) : std::vector<std::pair<int32_t, int32_t>>();
+        // Whether pixel (x, y) of the halo rect is one of region's; a pixel
+        // beyond the rect is not.
+        const auto inRegion = [&](int64_t x, int64_t y, int32_t region) {
+            if (x < 0 || y < 0 || x >= width || y >= height) {
+                return false;
+            }
+            const int32_t component = components[static_cast<size_t>(y * width + x)];
+            return component != 0 && traced.regionOfLabel[static_cast<size_t>(component)] == region;
+        };
+        // Whether pixel (x, y) of region, outside its nucleus, is membrane.
+        const auto isMembranePixel = [&](int64_t x, int64_t y, int32_t region) {
+            for (const auto& offset : discOffsets) {
+                if (!inRegion(x + offset.first, y + offset.second, region)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        // The pass over one cell: the box of its outer ring, whose vertices
+        // are pixel corners, in row-major order.
+        const auto measureMembrane = [&](int32_t region) {
+            const detail::TracedRing& outer = traced.ring(region, 0);
+            const Point64* points = traced.ringPoints(outer);
+            int64_t minX = points[0].x;
+            int64_t minY = points[0].y;
+            int64_t maxX = minX;
+            int64_t maxY = minY;
+            for (int32_t i = 1; i < outer.count; ++i) {
+                minX = std::min(minX, points[i].x);
+                minY = std::min(minY, points[i].y);
+                maxX = std::max(maxX, points[i].x);
+                maxY = std::max(maxY, points[i].y);
+            }
+            const int64_t tag = tags[static_cast<size_t>(region)];
+            MembranePass pass;
+            for (int64_t y = minY; y < maxY; ++y) {
+                for (int64_t x = minX; x < maxX; ++x) {
+                    if (!inRegion(x, y, region) || loadInt64(nuclei, x, y) == tag) {
+                        continue;
+                    }
+                    CompartmentSums& own = isMembranePixel(x, y, region) ? pass.membrane : pass.cytoplasm;
+                    ++own.pixels;
+                    for (int32_t p = 0; p < planes; ++p) {
+                        const auto* row = static_cast<const uint8_t*>(in.planeData(p)) + y * in.planeRowStrideBytes(p);
+                        const double v = detail::sampleAsDouble(detail::readSample(row, x, in.planeType(p)));
+                        if (!std::isnan(v)) {
+                            own.sum[p] += v;
+                            ++own.samples[p];
+                        }
+                    }
+                }
+            }
+            return pass;
+        };
+
         // 7. The cells, whole, each tagged with its nucleus's anchor and
         // measured by compartment: areas in level-0 square pixels, the whole
-        // cell's sums those of its nucleus plus those of its cytoplasm.
+        // cell's sums those of its nucleus plus those of the rest, so the same
+        // to the bit with and without a membrane.
         const double pixelArea = scale * scale;
         const std::function<void(int32_t, ObjectRecord&)> decorate = [&](int32_t region, ObjectRecord& record) {
             const size_t first = 2 * static_cast<size_t>(entries[static_cast<size_t>(region)] - 1);
             const CompartmentSums& nucleus = sums[first];
-            const CompartmentSums& cytoplasm = sums[first + 1];
+            const CompartmentSums& rest = sums[first + 1];
+            MembranePass pass;
+            if (hasMembrane) {
+                pass = measureMembrane(region);
+            }
+            const CompartmentSums& membrane = pass.membrane;
+            const CompartmentSums& cytoplasm = hasMembrane ? pass.cytoplasm : rest;
             MeasurementSet& set = record.measurements();
             const double nucleusArea = static_cast<double>(nucleus.pixels) * pixelArea;
-            const double cytoplasmArea = static_cast<double>(cytoplasm.pixels) * pixelArea;
+            const double restArea = static_cast<double>(rest.pixels) * pixelArea;
             set.set("nucleus.area", nucleusArea, MeasurementUnit::SquarePixels);
-            set.set("cytoplasm.area", cytoplasmArea, MeasurementUnit::SquarePixels);
+            set.set("cytoplasm.area", static_cast<double>(cytoplasm.pixels) * pixelArea,
+                    MeasurementUnit::SquarePixels);
+            if (hasMembrane) {
+                set.set("membrane.area", static_cast<double>(membrane.pixels) * pixelArea,
+                        MeasurementUnit::SquarePixels);
+            }
             // Over the compartments' sum, not the polygon's `area`, so exact
             // at any level scale and never above 1; a cell holds its nucleus's
             // anchor pixel, so the sum is positive.
-            set.set("nucleus.fraction", nucleusArea / (nucleusArea + cytoplasmArea), MeasurementUnit::Dimensionless);
+            set.set("nucleus.fraction", nucleusArea / (nucleusArea + restArea), MeasurementUnit::Dimensionless);
             for (int32_t p = 0; p < planes; ++p) {
                 setPlaneMean(set, "nucleus", p, nucleus.sum[p], nucleus.samples[p]);
                 setPlaneMean(set, "cytoplasm", p, cytoplasm.sum[p], cytoplasm.samples[p]);
-                setPlaneMean(set, "cell", p, nucleus.sum[p] + cytoplasm.sum[p],
-                             nucleus.samples[p] + cytoplasm.samples[p]);
+                if (hasMembrane) {
+                    setPlaneMean(set, "membrane", p, membrane.sum[p], membrane.samples[p]);
+                }
+                setPlaneMean(set, "cell", p, nucleus.sum[p] + rest.sum[p], nucleus.samples[p] + rest.samples[p]);
                 if (plan_.integrated()) {
                     setPlaneIntegrated(set, "nucleus", p, nucleus.sum[p], nucleus.samples[p], pixelArea);
                     setPlaneIntegrated(set, "cytoplasm", p, cytoplasm.sum[p], cytoplasm.samples[p], pixelArea);
-                    setPlaneIntegrated(set, "cell", p, nucleus.sum[p] + cytoplasm.sum[p],
-                                       nucleus.samples[p] + cytoplasm.samples[p], pixelArea);
+                    if (hasMembrane) {
+                        setPlaneIntegrated(set, "membrane", p, membrane.sum[p], membrane.samples[p], pixelArea);
+                    }
+                    setPlaneIntegrated(set, "cell", p, nucleus.sum[p] + rest.sum[p],
+                                       nucleus.samples[p] + rest.samples[p], pixelArea);
                 }
             }
         };

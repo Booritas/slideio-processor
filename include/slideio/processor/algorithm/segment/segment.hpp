@@ -2163,7 +2163,10 @@ private:
  *   asserts the nucleus a child of its cell, and EmitEdge::NoEdge without.
  * - **Measurements.** Each cell also carries its compartments, whatever the
  *   measurement selection: its nucleus, the cell's pixels the `nuclei` raster
- *   gives its nucleus's anchor, and its cytoplasm, the rest. `nucleus.area`
+ *   gives its nucleus's anchor, and its cytoplasm, the rest. That is without
+ *   `membraneWidthPx`; with it the rest is cytoplasm and membrane, as the next
+ *   item says, and stands for the cytoplasm in the formulas of
+ *   `nucleus.fraction` and of the cell's sums here. `nucleus.area`
  *   and `cytoplasm.area` are their pixel counts times the level scale squared,
  *   in MeasurementUnit::SquarePixels (level-0 pixels; `area` stays the
  *   cell's). `nucleus.fraction` is `nucleus.area / (nucleus.area +
@@ -2183,6 +2186,22 @@ private:
  *   selected, `nucleus.plane.<i>.integrated`, `cytoplasm.plane.<i>.integrated`
  *   and `cell.plane.<i>.integrated` are those sums times the level scale
  *   squared, absent where the mean is.
+ * - **Membrane.** With `membraneWidthPx` W set, the cell has a third
+ *   compartment, the membrane, a band inside its boundary: the cell's pixels
+ *   outside the nucleus with a pixel that is not the cell's within
+ *   dx^2 + dy^2 <= (W + 1/2)^2. Every pixel that is not the cell's counts: a
+ *   neighbouring cell's, one growth did not reach, one `limit` blocks, one
+ *   beyond the level, and one of a hole inside the cell. At W = 1 the band is
+ *   the pixels with such a pixel among their 8 neighbours. The nucleus is never
+ *   membrane, also where it touches the boundary. The cytoplasm is then the
+ *   cell's pixels in neither, so the `cytoplasm.*` measurements shrink to
+ *   those. `membrane.area`, `membrane.plane.<i>.mean` and, with
+ *   MeasurementKind::IntensityIntegrated, `membrane.plane.<i>.integrated` are
+ *   to the membrane what the others are to their compartments, with the same
+ *   units and absent in the same cases; without a width none is set. The
+ *   `nucleus.*` and `cell.*` measurements are the same with and without a
+ *   width; so is `nucleus.fraction`, whose divisor is always the area of the
+ *   whole cell: nucleus, cytoplasm and membrane.
  *
  * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
  * the tile owning it, and each nucleus competing for it has a pixel within

@@ -180,6 +180,35 @@ std::vector<int32_t> referenceCells(const Layout& layout, int64_t radius, int64_
     return cell;
 }
 
+// The brute-force membrane of @p shape's cell, read from the design alone: the
+// cell's pixels in @p reference, as row-major indices, that are not its
+// nucleus's and have a pixel outside the cell, or beyond the level, within
+// dx^2 + dy^2 <= width^2 + width, which for integers is (width + 1/2)^2.
+std::set<int64_t> referenceBand(const std::vector<int32_t>& reference, const Layout& layout, int32_t shape,
+                                int32_t width) {
+    const auto inCell = [&](int64_t x, int64_t y) {
+        return x >= 0 && y >= 0 && x < layout.width() && y < layout.height() &&
+               reference[static_cast<size_t>(y * layout.width() + x)] == shape;
+    };
+    const int64_t reach = width;
+    std::set<int64_t> band;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (!inCell(x, y) || layout.shapeAt(x, y) == shape) {
+                continue;
+            }
+            for (int64_t dy = -reach; dy <= reach; ++dy) {
+                for (int64_t dx = -reach; dx <= reach; ++dx) {
+                    if (dx * dx + dy * dy <= reach * reach + reach && !inCell(x + dx, y + dy)) {
+                        band.insert(y * layout.width() + x);
+                    }
+                }
+            }
+        }
+    }
+    return band;
+}
+
 // Expects the run's cells to be @p reference's, pixel for pixel: one object
 // per grown shape, tagged with its anchor, whose area is its pixel count.
 void expectCells(const Layout& layout, const std::vector<int32_t>& reference, const Cells& cells,
@@ -1076,6 +1105,29 @@ TEST(ExpandCells, NaNSamplesAreSkippedPerCompartment) {
         EXPECT_NEAR(measurement(cell, planeMean("cytoplasm", 0).c_str()), mean, 1e-9) << label;
         EXPECT_NEAR(measurement(cell, planeMean("cell", 0).c_str()), mean, 1e-9) << label;
     }
+
+    // The same cell with a membrane of 2 pixels, all of them NaN: it has an
+    // area and no mean, and the cytoplasm inside it keeps its own.
+    const std::set<int64_t> band = referenceBand(reference, layout, 0, 2);
+    ASSERT_FALSE(band.empty());
+    ASSERT_LT(static_cast<int64_t>(band.size()), cytoplasmPixels);
+    const auto nanBand = ts::makeSyntheticScene(
+        {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32},
+        [copy, band](int, int64_t x, int64_t y) {
+            return band.count(y * copy.width() + x) != 0 ? std::numeric_limits<double>::quiet_NaN() : 7.0;
+        });
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "membrane, tile " + std::to_string(tileSize);
+        PipelineSpec spec;
+        spec.then(makeExpandCells(cellParameters(4, 20).membraneWidthPx(2)));
+        const std::vector<ObjectRecord> objects = ts::runWithRasters(nanBand, spec, tileSize, {{"nuclei", &raw}});
+        ASSERT_EQ(objects.size(), 1u) << label;
+        const ObjectRecord& cell = objects[0];
+        EXPECT_EQ(measurement(cell, "membrane.area"), static_cast<double>(band.size())) << label;
+        EXPECT_FALSE(has(cell, planeMean("membrane", 0))) << label;
+        EXPECT_EQ(measurement(cell, planeMean("cytoplasm", 0).c_str()), 7.0) << label;
+        EXPECT_EQ(measurement(cell, planeMean("cell", 0).c_str()), 7.0) << label;
+    }
 }
 
 namespace {
@@ -1406,6 +1458,283 @@ TEST(ExpandCells, IntegratedIsOptIn) {
     const MeasurementSet& set = cells.objects[0].measurements();
     for (int32_t i = 0; i < set.count(); ++i) {
         EXPECT_FALSE(contains(set.at(i).name(), ".integrated")) << set.at(i).name();
+    }
+}
+
+namespace {
+
+// The hand sums of one compartment on a scene whose plane 0 holds the column
+// and plane 1 the row: exact integers, which together tell pixel sets of one
+// size apart.
+struct HandSums {
+    int64_t pixels = 0;
+    double sum[2] = {0.0, 0.0};
+    double mean(int32_t plane) const { return sum[plane] / static_cast<double>(pixels); }
+};
+
+struct HandCell {
+    HandSums nucleus;
+    HandSums membrane;
+    HandSums cytoplasm;
+};
+
+HandCell handCell(const std::vector<int32_t>& reference, const Layout& layout, int32_t shape, int32_t width) {
+    const std::set<int64_t> band = referenceBand(reference, layout, shape, width);
+    HandCell hand;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            const int64_t i = y * layout.width() + x;
+            if (reference[static_cast<size_t>(i)] != shape) {
+                continue;
+            }
+            HandSums& own = layout.shapeAt(x, y) == shape ? hand.nucleus
+                            : band.count(i) != 0          ? hand.membrane
+                                                          : hand.cytoplasm;
+            ++own.pixels;
+            own.sum[0] += static_cast<double>(x);
+            own.sum[1] += static_cast<double>(y);
+        }
+    }
+    return hand;
+}
+
+// The cells of @p layout on that scene.
+Cells runOnColumnsAndRows(const Layout& layout, const ExpandCellsParameters& parameters, const Rasters& rasters,
+                          int32_t tileSize) {
+    const auto scene = ts::makeSyntheticScene(
+        {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32, slideio::DataType::DT_Float32},
+        [](int channel, int64_t x, int64_t y) { return static_cast<double>(channel == 0 ? x : y); });
+    PipelineSpec spec;
+    spec.then(makeExpandCells(parameters));
+    Cells result;
+    result.objects = ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance);
+    return result;
+}
+
+// The cell grown from shape @p shape, or null.
+const ObjectRecord* cellOf(const Cells& cells, const Layout& layout, int32_t shape) {
+    const auto tagged = std::find(cells.provenance.begin(), cells.provenance.end(), layout.anchor(shape));
+    return tagged == cells.provenance.end() ? nullptr
+                                            : &cells.objects[static_cast<size_t>(tagged - cells.provenance.begin())];
+}
+
+// Expects @p cell's membrane and cytoplasm to be @p hand's, by area and by the
+// means of the column and the row.
+void expectMembrane(const ObjectRecord& cell, const HandCell& hand, const std::string& label) {
+    EXPECT_EQ(measurement(cell, "membrane.area"), static_cast<double>(hand.membrane.pixels)) << label;
+    EXPECT_EQ(measurement(cell, "cytoplasm.area"), static_cast<double>(hand.cytoplasm.pixels)) << label;
+    for (int32_t p = 0; p < 2; ++p) {
+        EXPECT_EQ(measurement(cell, planeMean("membrane", p).c_str()), hand.membrane.mean(p)) << label << ", " << p;
+        EXPECT_EQ(measurement(cell, planeMean("cytoplasm", p).c_str()), hand.cytoplasm.mean(p)) << label << ", " << p;
+    }
+}
+
+// The disc of CompartmentMeasurementsMatchHandSums with a membrane of
+// @p width: the three compartments are the hand-counted ones and make up the
+// cell, whose own numbers and whose nucleus's are those of a run without one.
+void expectMembraneOfOneDisc(int32_t width) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const HandCell hand = handCell(referenceCells(layout, 4, 20, kNothingBlocked), layout, 0, width);
+    ASSERT_GT(hand.membrane.pixels, 0);
+    ASSERT_GT(hand.cytoplasm.pixels, 0);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "width " + std::to_string(width) + ", tile " + std::to_string(tileSize);
+        const Cells plain = runOnColumnsAndRows(layout, cellParameters(4, 20), {{"nuclei", &raw}}, tileSize);
+        const Cells cells =
+            runOnColumnsAndRows(layout, cellParameters(4, 20).membraneWidthPx(width), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(plain.objects.size(), 1u) << label;
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const ObjectRecord& cell = cells.objects[0];
+        expectMembrane(cell, hand, label);
+        const double nucleus = measurement(cell, "nucleus.area");
+        const double membrane = measurement(cell, "membrane.area");
+        const double cytoplasm = measurement(cell, "cytoplasm.area");
+        EXPECT_EQ(nucleus, static_cast<double>(hand.nucleus.pixels)) << label;
+        EXPECT_EQ(nucleus + cytoplasm + membrane, measurement(cell, "area")) << label;
+        EXPECT_EQ(measurement(cell, "nucleus.fraction"), nucleus / (nucleus + cytoplasm + membrane)) << label;
+        EXPECT_EQ(unitOf(cell, "membrane.area"), MeasurementUnit::SquarePixels) << label;
+        for (int32_t p = 0; p < 2; ++p) {
+            EXPECT_EQ(unitOf(cell, planeMean("membrane", p).c_str()), MeasurementUnit::Intensity) << label;
+            for (const char* compartment : {"nucleus", "cell"}) {
+                const std::string name = planeMean(compartment, p);
+                ASSERT_TRUE(has(plain.objects[0], name)) << label << ": " << name;
+                EXPECT_EQ(measurement(cell, name.c_str()), measurement(plain.objects[0], name.c_str()))
+                    << label << ": " << name;
+            }
+        }
+        EXPECT_FALSE(has(cell, planeMean("membrane", 2))) << label << ": a plane the input does not have";
+    }
+}
+
+} // namespace
+
+TEST(ExpandCells, MembraneWidthOneIsTheOutline) {
+    // At width 1 the band is the pixels outside the nucleus with one of their
+    // 8 neighbours outside the cell.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    const std::vector<int32_t> reference = referenceCells(layout, 4, 20, kNothingBlocked);
+    const auto inCell = [&](int64_t x, int64_t y) {
+        return reference[static_cast<size_t>(y * layout.width() + x)] == 0;
+    };
+    size_t outline = 0;
+    for (int64_t y = 1; y < layout.height() - 1; ++y) {
+        for (int64_t x = 1; x < layout.width() - 1; ++x) {
+            const bool whole = inCell(x - 1, y - 1) && inCell(x, y - 1) && inCell(x + 1, y - 1) && inCell(x - 1, y) &&
+                               inCell(x + 1, y) && inCell(x - 1, y + 1) && inCell(x, y + 1) && inCell(x + 1, y + 1);
+            outline += inCell(x, y) && layout.shapeAt(x, y) != 0 && !whole ? 1 : 0;
+        }
+    }
+    ASSERT_EQ(referenceBand(reference, layout, 0, 1).size(), outline);
+    expectMembraneOfOneDisc(1);
+}
+
+TEST(ExpandCells, MembraneWidthThreeMatchesTheBruteForceBand) { expectMembraneOfOneDisc(3); }
+
+TEST(ExpandCells, TwoTouchingCellsHaveMembraneAlongTheirBorder) {
+    const Layout layout(96, 80, {disc(40, 40, 5), disc(54, 40, 5)});
+    ts::AnchorSource raw = layout.raw();
+    const std::vector<int32_t> reference = referenceCells(layout, 8, 20, kNothingBlocked);
+    for (int32_t s = 0; s < 2; ++s) {
+        // The band of the same disc grown alone, less what the neighbour took:
+        // what the cell's membrane would be were the shared border not one.
+        const Layout alone(96, 80, {s == 0 ? disc(40, 40, 5) : disc(54, 40, 5)});
+        int64_t withoutBorder = 0;
+        for (const int64_t i : referenceBand(referenceCells(alone, 8, 20, kNothingBlocked), alone, 0, 2)) {
+            withoutBorder += reference[static_cast<size_t>(i)] == s ? 1 : 0;
+        }
+        const HandCell hand = handCell(reference, layout, s, 2);
+        for (const int32_t tileSize : {256, 16}) {
+            const std::string label = "shape " + std::to_string(s) + ", tile " + std::to_string(tileSize);
+            const Cells cells =
+                runOnColumnsAndRows(layout, cellParameters(8, 20).membraneWidthPx(2), {{"nuclei", &raw}}, tileSize);
+            const ObjectRecord* cell = cellOf(cells, layout, s);
+            ASSERT_NE(cell, nullptr) << label;
+            expectMembrane(*cell, hand, label);
+            EXPECT_GT(measurement(*cell, "membrane.area"), static_cast<double>(withoutBorder)) << label;
+        }
+    }
+}
+
+TEST(ExpandCells, MembraneRunsAlongALimitCutAndTheLevelEdge) {
+    // Cell 0 would reach column -6, so the level's edge cuts it at column 0.
+    // The limit cuts cell 1 at column 47 and leaves a hole in it at (40, 33).
+    const Layout layout(64, 48, {disc(6, 24, 4), disc(40, 24, 4)});
+    ts::AnchorSource raw = layout.raw();
+    const auto blocked = [](int64_t x, int64_t y) { return x >= 47 || (x == 40 && y == 33); };
+    ts::AnchorSource limit([blocked](int64_t x, int64_t y) -> int64_t { return blocked(x, y) ? 0 : 1; },
+                           DataType::UInt16);
+    const std::vector<int32_t> reference = referenceCells(layout, 8, 20, blocked);
+    // A pixel of each on the cut, and one inside cell 1 that only the hole
+    // makes membrane.
+    ASSERT_EQ(referenceBand(reference, layout, 0, 2).count(24 * 64 + 0), 1u);
+    ASSERT_EQ(referenceBand(reference, layout, 1, 2).count(24 * 64 + 46), 1u);
+    ASSERT_EQ(referenceBand(reference, layout, 1, 2).count(31 * 64 + 40), 1u);
+    for (const int32_t tileSize : {256, 16}) {
+        const Cells cells = runOnColumnsAndRows(layout, cellParameters(8, 20).limit("tissue").membraneWidthPx(2),
+                                                {{"nuclei", &raw}, {"tissue", &limit}}, tileSize);
+        for (int32_t s = 0; s < 2; ++s) {
+            const std::string label = "shape " + std::to_string(s) + ", tile " + std::to_string(tileSize);
+            const ObjectRecord* cell = cellOf(cells, layout, s);
+            ASSERT_NE(cell, nullptr) << label;
+            expectMembrane(*cell, handCell(reference, layout, s, 2), label);
+        }
+    }
+}
+
+TEST(ExpandCells, MembraneWiderThanTheCellLeavesNoCytoplasm) {
+    const Layout layout(64, 48, {disc(30, 24, 4)});
+    ts::AnchorSource raw = layout.raw();
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = runOnColumnsAndRows(
+            layout, cellParameters(4, 20).measurements(standardAndIntegrated()).membraneWidthPx(12),
+            {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const ObjectRecord& cell = cells.objects[0];
+        ASSERT_TRUE(has(cell, "cytoplasm.area")) << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.area"), 0.0) << label;
+        EXPECT_FALSE(has(cell, planeMean("cytoplasm", 0))) << label;
+        EXPECT_FALSE(has(cell, "cytoplasm.plane.0.integrated")) << label;
+        EXPECT_GT(measurement(cell, "membrane.area"), 0.0) << label;
+        EXPECT_EQ(measurement(cell, "membrane.area"), measurement(cell, "area") - measurement(cell, "nucleus.area"))
+            << label;
+    }
+}
+
+TEST(ExpandCells, MembraneIntegratedIsOptIn) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const HandCell hand = handCell(referenceCells(layout, 4, 20, kNothingBlocked), layout, 0, 2);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const ExpandCellsParameters standard = cellParameters(4, 20).membraneWidthPx(2);
+        const Cells without = runOnColumnsAndRows(layout, standard, {{"nuclei", &raw}}, tileSize);
+        const Cells with = runOnColumnsAndRows(
+            layout, ExpandCellsParameters(standard).measurements(standardAndIntegrated()), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(without.objects.size(), 1u) << label;
+        ASSERT_EQ(with.objects.size(), 1u) << label;
+        for (int32_t p = 0; p < 2; ++p) {
+            const std::string plane = ".plane." + std::to_string(p) + ".integrated";
+            EXPECT_FALSE(has(without.objects[0], "membrane" + plane)) << label;
+            EXPECT_EQ(measurement(with.objects[0], ("membrane" + plane).c_str()), hand.membrane.sum[p]) << label;
+            EXPECT_EQ(measurement(with.objects[0], ("cytoplasm" + plane).c_str()), hand.cytoplasm.sum[p]) << label;
+            EXPECT_EQ(unitOf(with.objects[0], ("membrane" + plane).c_str()), MeasurementUnit::Intensity) << label;
+        }
+    }
+}
+
+TEST(ExpandCells, NoWidthLeavesEveryNumberAsBefore) {
+    // The nuclei of NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize, 1.25
+    // level-0 pixels per level pixel, on a plane whose sums are not exact, so
+    // that adding in another order would show.
+    const Layout layout(320, 96, {rect(257, 41, 8, 8), rect(103, 20, 6, 6), rect(109, 21, 6, 6), rect(65, 65, 8, 8)});
+    const auto level0 = [](int64_t v) { return static_cast<int64_t>(std::llround(1.25 * static_cast<double>(v))); };
+    std::vector<int64_t> anchors0;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        const int64_t anchor = layout.anchor(s);
+        anchors0.push_back(ts::packedPixel(level0(anchor & ((int64_t(1) << 31) - 1)), level0(anchor >> 31)));
+    }
+    ts::AnchorSource raw([layout, anchors0](int64_t x, int64_t y) -> int64_t {
+        const int32_t s = layout.shapeAt(x, y);
+        return s < 0 ? -1 : anchors0[static_cast<size_t>(s)];
+    });
+    const auto scene = ts::makeSyntheticScene(
+        {{400, 120, 0, 0}, {320, 96, 0, 0}}, {slideio::DataType::DT_Float64}, [](int, int64_t x, int64_t y) {
+            return 0.1 * static_cast<double>(x) + 0.7 * static_cast<double>(y);
+        });
+    const auto runAt = [&](const ExpandCellsParameters& parameters, int32_t tileSize) {
+        PipelineSpec spec;
+        spec.then(makeExpandCells(ExpandCellsParameters(parameters).measurements(standardAndIntegrated())));
+        spec.analysisLevel(1);
+        return ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}});
+    };
+    const auto startsWith = [](const std::string& text, const char* prefix) { return text.rfind(prefix, 0) == 0; };
+    for (const int32_t tileSize : {512, 65}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const std::vector<ObjectRecord> without = runAt(cellParameters(6, 40), tileSize);
+        const std::vector<ObjectRecord> with = runAt(cellParameters(6, 40).membraneWidthPx(3), tileSize);
+        ASSERT_EQ(without.size(), 4u) << label;
+        ASSERT_EQ(with.size(), without.size()) << label;
+        for (size_t c = 0; c < without.size(); ++c) {
+            const MeasurementSet& set = without[c].measurements();
+            int32_t compared = 0;
+            for (int32_t i = 0; i < set.count(); ++i) {
+                const std::string name = set.at(i).name();
+                EXPECT_FALSE(startsWith(name, "membrane.")) << label << ": " << name;
+                if (startsWith(name, "nucleus.") || startsWith(name, "cell.")) {
+                    EXPECT_EQ(measurement(with[c], name.c_str()), set.at(i).value()) << label << ": " << name;
+                    ++compared;
+                }
+            }
+            // nucleus.area and .fraction, and the mean and the integrated
+            // intensity of the nucleus and of the cell.
+            EXPECT_EQ(compared, 6) << label;
+            EXPECT_GT(measurement(with[c], "membrane.area"), 0.0) << label;
+            EXPECT_EQ(measurement(with[c], "membrane.area") + measurement(with[c], "cytoplasm.area"),
+                      measurement(without[c], "cytoplasm.area"))
+                << label;
+        }
     }
 }
 
