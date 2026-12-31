@@ -103,6 +103,9 @@ does not count. An object the classifier skipped does not count.
 
 The class restricts the pool only. The objects that get figures can be of any class.
 
+The classifier must have classified the objects of the pool layer. A classifier of
+another layer gives count 0 and touching 0 on every object, without an error.
+
 A class that no object has gives count 0 and touching 0 on every object. A label
 that the store's vocabulary does not hold does the same, without a query. Neither is
 an error.
@@ -182,9 +185,9 @@ polygon computation. For each other candidate the edge distance costs the produc
 the two vertex counts.
 
 The rule keeps no memory per object. It runs on one thread, like every object stage.
-A radius far larger than the objects makes every object a candidate of every other.
-That is allowed and slow. The rule does not cap the radius. The cancellation token
-is checked for every object and for every candidate.
+A radius far larger than the objects makes every object within it a candidate, which
+can be thousands for each object. That is allowed and slow. The rule does not cap the
+radius. The cancellation token is checked for every object and for every candidate.
 
 ## 9. Staleness
 

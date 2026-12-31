@@ -295,6 +295,10 @@ object rule, the runner):
   jittered regular polygons.
 - The internal layout of `polygon_distance.cpp` (a segment helper, ring iteration).
 
+Follow-up: refuse a `labelledBy` stage that classified a layer other than the pool.
+Today every count is then 0 without an error. A refusal needs the rule to know the
+classifier's selection layer, which the public interface does not expose today.
+
 ## 10. Bindings follow-up (not this design)
 
 `ObjectRule.neighbours(radius_px, layer="", label="", labelled_by="", class_measurement="class", prefix="neighbours")`

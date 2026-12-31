@@ -566,7 +566,9 @@ can change without touching this module (design 4). The spec preserves that —
 it stores names and parameter bags, never `OperationPtr`s, even when built
 through `PipelineSpec::then` from a typed factory. One use of `algorithm` remains: the
 built-in object rules (`06-algorithm.md` 6.11) read their parameters through its
-internal `detail::BagReader`, which the engine library resolves without a link.
+internal `detail::BagReader`, and `object.neighbours` also uses its internal
+`detail::centroidOf` (`algorithm/detail/polygon_centroid.hpp`). The engine library
+resolves both without a link.
 
 `writesLayer` is the authority on which layers a stage may write, and
 `writtenLayerCount` / `writtenLayerAt` are what `StageRunner` validates each

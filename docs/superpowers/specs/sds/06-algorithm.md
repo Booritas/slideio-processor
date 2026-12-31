@@ -3,10 +3,9 @@
 **Module:** `algorithm` · **Library:** `slideio-processor-engine` · **Depends on:** `core`, `config`, `pipeline`
 
 The catalog. A leaf module — nothing depends on its operations, and only the
-parameter reader is used from outside, by `workspace`'s object rules (6.11) —
-compiled against public headers only, so UR-EXT-2 holds for every entry rather
-than for one
-demonstration filter.
+parameter reader and a centroid helper are used from outside, by `workspace`'s object
+rules (6.11) — compiled against public headers only, so UR-EXT-2 holds for every entry
+rather than for one demonstration filter.
 
 Conventions in [00-conventions.md](00-conventions.md).
 
@@ -30,7 +29,8 @@ void registerMeasurementOperations();
 
 This is the coupling of the module's operations to the rest of the library.
 `workspace` also reads the parameters of its built-in object rules through the
-module's internal `detail::BagReader` (6.11). Operations
+module's internal `detail::BagReader`, and `object.neighbours` computes centroids with
+its internal `detail::centroidOf` (6.11). Operations
 self-register by name; `workspace` resolves stages against the catalog and
 never links this module. That is what makes the catalog a leaf, and what let
 its contents be settled last (6.10) without touching anything above it.
@@ -3902,7 +3902,9 @@ classes it has.
 
 **`prepare`** resolves the pool's layer and the pixel size and, with `label`, the
 classifier, the bin of the class and its label. It registers no label. A label the
-vocabulary does not hold leaves the pool empty.
+vocabulary does not hold leaves the pool empty. The classifier must have classified the
+objects of the pool layer. A classifier of another layer gives count 0 on every object,
+without an error.
 
 **`apply`** checks the cancellation token. An object with an empty geometry is
 skipped. Otherwise:

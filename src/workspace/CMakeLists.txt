@@ -24,8 +24,9 @@ target_compile_definitions(slideio-processor-workspace PRIVATE SLIDEIO_PROCESSOR
 # the raster source of a label-mask import, the masks module's public header, all resolved in the
 # engine or the data library it links; it never links algorithm, whose operations it resolves by
 # name through OperationCatalog. The object rules read their parameters with algorithm's internal
-# detail::BagReader, resolved in the engine too; its header includes others from src/algorithm,
-# which only the rules' sources have on their path.
+# detail::BagReader, and object.neighbours uses its detail::centroidOf, both resolved in the engine
+# too. BagReader's header includes others from src/algorithm, which only the rules' sources have
+# on their path.
 target_link_libraries(slideio-processor-workspace
     PUBLIC slideio-processor-data slideio::slideio
     PRIVATE rapidjson)

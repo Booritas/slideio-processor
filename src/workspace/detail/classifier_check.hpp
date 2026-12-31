@@ -1,8 +1,8 @@
 // Requirements: UR-CLS-2
 #pragma once
 
-// Whether the classes a stage asserts are the ones a caller is about to score: the one check
-// behind the rule object.score and Workspace::scoreSummary. Not installed.
+// Whether the classes a stage asserts are the ones a caller is about to read: the one check
+// behind the rules object.score and object.neighbours and Workspace::scoreSummary. Not installed.
 
 #include <cstdint>
 #include <string>
