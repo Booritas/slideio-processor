@@ -2013,10 +2013,10 @@ public:
      * The band is split into 36 sectors of 10 degrees around the nucleus's
      * centroid. A sector is stained when the mean of plane membranePlane()
      * over its band pixels is at or above the threshold, and the completeness
-     * is the stained share of the sectors that hold a sample. Set it between
-     * the membrane means of cells judged negative and of cells judged
-     * positive: a ring whose sector means lie at the threshold scores about
-     * one half.
+     * is the stained share of the sectors that hold a sample other than NaN.
+     * Set it between the membrane means of cells judged negative and of cells
+     * judged positive: a ring whose sector means lie at the threshold scores
+     * about one half.
      * @param threshold The threshold, in the units of that plane; finite.
      * makeExpandCells() refuses one set without a membrane width.
      * @return These parameters, so calls can be chained.
@@ -2100,8 +2100,9 @@ private:
 
 /**
  * @brief Creates `segment.expand_cells`: Joint over one to three planes of one
- * type, every input type, halo `2 * maximumNucleusSizePx + 2 * radiusPx` on
- * every side, one `Int32` output plane, producing objects: one cell per nucleus.
+ * type, every input type, halo `2 * maximumNucleusSizePx + 2 * radiusPx +
+ * membraneWidthPx` on every side, the width 0 when unset, one `Int32` output
+ * plane, producing objects: one cell per nucleus.
  *
  * The nuclei are read from the `Int64` anchor raster bound under `nuclei`: each
  * pixel holds the packed level-0 anchor of the nucleus covering it, or -1;
@@ -2190,7 +2191,9 @@ private:
  * oversize alike, and one that does not is judged on its whole box, which
  * makes the cells the same at every tile size. That holds for Propagation
  * growth too: a step never costs less than its length, so a path of cost at
- * most `radiusPx` stays within `radiusPx` of both its ends.
+ * most `radiusPx` stays within `radiusPx` of both its ends. The membrane band
+ * is judged by pixels up to `membraneWidthPx` beyond the cell's; the halo grows
+ * by that width, so the same holds of the nuclei competing for them.
  *
  * The run counts the oversize nuclei (OperationContext::countOversizeObjects()),
  * each by the tile whose rect holds its anchor pixel and only where the run's

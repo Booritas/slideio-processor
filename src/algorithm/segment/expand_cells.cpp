@@ -91,10 +91,10 @@ constexpr double kNoCeiling = std::numeric_limits<double>::infinity();
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the halo rect (the tile grown by 2 * maximumNucleusSizePx +
-// 2 * radiusPx + membraneWidthPx on every side), cells emitted included (the run's tile filter
-// and finishing sink handle each inside apply()). Every halo pixel can be a
-// nucleus of its own, so a component and a traced region of its own, and
-// every tile pixel a cell. In bytes per pixel:
+// 2 * radiusPx + membraneWidthPx on every side), cells emitted included (the
+// run's tile filter and finishing sink handle each inside apply()). Every halo
+// pixel can be a nucleus of its own, so a component and a traced region of its
+// own, and every tile pixel a cell. In bytes per pixel:
 // - The nuclei's boxes, held throughout: per nucleus a hash-map node, its
 //   anchor and box beside two links (48 under MSVC), and its buckets (16
 //   each, up to two per node after growth): 80, 96 while they are rehashed.
@@ -982,7 +982,7 @@ OperationFactoryPtr makeExpandCellsFactory() {
              ParameterDescriptor::real("membraneThreshold")
                  .description("With membraneWidthPx: a 10-degree sector of the band is stained when its mean of "
                               "membranePlane is at or above this; membrane.completeness is the stained share of the "
-                              "sectors holding band pixels; absent: no completeness"),
+                              "sectors holding samples other than NaN; absent: no completeness"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),
