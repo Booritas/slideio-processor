@@ -13,6 +13,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/threshold_classes.cpp
     rules/score.cpp
     rules/neighbours.cpp
+    rules/relate.cpp
     rules/detail/polygon_distance.cpp
     rules/detail/region_index.cpp
     stage_runner.cpp
@@ -25,14 +26,14 @@ target_compile_definitions(slideio-processor-workspace PRIVATE SLIDEIO_PROCESSOR
 # the raster source of a label-mask import, the masks module's public header, all resolved in the
 # engine or the data library it links; it never links algorithm, whose operations it resolves by
 # name through OperationCatalog. The object rules read their parameters with algorithm's internal
-# detail::BagReader, and object.neighbours uses its detail::centroidOf, both resolved in the engine
-# too. BagReader's header includes others from src/algorithm, which only the rules' sources have
-# on their path.
+# detail::BagReader, and object.neighbours and object.relate use its detail::centroidOf, both
+# resolved in the engine too. BagReader's header includes others from src/algorithm, which only the
+# rules' sources have on their path.
 target_link_libraries(slideio-processor-workspace
     PUBLIC slideio-processor-data slideio::slideio
     PRIVATE rapidjson)
 target_include_directories(slideio-processor-workspace
     PUBLIC ${PROJECT_SOURCE_DIR}/include
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
-set_source_files_properties(rules/threshold_classes.cpp rules/score.cpp rules/neighbours.cpp PROPERTIES
+set_source_files_properties(rules/threshold_classes.cpp rules/score.cpp rules/neighbours.cpp rules/relate.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src/algorithm)

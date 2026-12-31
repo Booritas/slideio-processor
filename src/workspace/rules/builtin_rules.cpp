@@ -40,6 +40,7 @@ void registerBuiltinRules() {
     registerOne("object.threshold_classes", &makeThresholdClassesFactory);
     registerOne("object.score", &makeScoreFactory);
     registerOne("object.neighbours", &makeNeighboursFactory);
+    registerOne("object.relate", &makeRelateFactory);
 }
 
 } // namespace slideio::processor::detail

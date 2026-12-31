@@ -1,4 +1,4 @@
-// Requirements: UR-SPA-1, UR-STG-14
+// Requirements: UR-SPA-1, UR-SPA-2, UR-STG-14
 #include "polygon_distance.hpp"
 
 #include <algorithm>
