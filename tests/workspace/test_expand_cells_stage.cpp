@@ -458,7 +458,7 @@ TEST(ExpandCellsStage, MembraneThroughAWorkspace) {
         const StageId cellStage = f.stages().declare(
             ::cellStage(f.nuclei, f.cells, "cells", true, LayerId(), CellGrowth::Distance, 0.0, nullptr,
                         membrane ? 2 : 0, membrane ? &threshold : nullptr));
-        // The stage records the three keys by name, and only when they were set.
+        // The declared stage carries the three keys, and only when they were set.
         const PipelineSpec& recorded = f.stages().definition(cellStage).pipeline();
         ASSERT_EQ(recorded.operationCount(), 2) << label;
         const OperationParameters& parameters = recorded.operationParameters(1);

@@ -2100,9 +2100,8 @@ private:
 
 /**
  * @brief Creates `segment.expand_cells`: Joint over one to three planes of one
- * type, every input type, halo `2 * maximumNucleusSizePx + 2 * radiusPx +
- * membraneWidthPx` on every side, the width 0 when unset, one `Int32` output
- * plane, producing objects: one cell per nucleus.
+ * type, every input type, halo `2 * maximumNucleusSizePx + 2 * radiusPx` on
+ * every side, one `Int32` output plane, producing objects: one cell per nucleus.
  *
  * The nuclei are read from the `Int64` anchor raster bound under `nuclei`: each
  * pixel holds the packed level-0 anchor of the nucleus covering it, or -1;
@@ -2206,10 +2205,11 @@ private:
  *   into 36 sectors of 10 degrees around the centroid of the nucleus's pixels.
  *   A sector holds when input plane `membranePlane` has a sample other than NaN
  *   on it, and is stained when the mean of those samples is at or above T; the
- *   completeness is the stained sectors over the holding ones. Sectors where
- *   the nucleus itself reaches the boundary hold nothing and drop out; those
- *   along a cut by `limit`, a neighbour or the level's edge are judged like any
- *   other. It is absent when no sector holds: no membrane pixel, or every one
+ *   completeness is the stained sectors over the holding ones. Sectors that
+ *   hold nothing drop out: those where the nucleus itself reaches the boundary,
+ *   those whose samples are all NaN and, in a small cell, those that no band
+ *   pixel's centre falls into. Those along a cut by `limit`, a neighbour or the
+ *   level's edge are judged like any other. It is absent when no sector holds: no membrane pixel, or every one
  *   NaN on that plane; and when the cell has no pixel of its nucleus, which
  *   takes a raster whose anchor is not a pixel of the nucleus.
  *
@@ -2221,8 +2221,8 @@ private:
  * makes the cells the same at every tile size. That holds for Propagation
  * growth too: a step never costs less than its length, so a path of cost at
  * most `radiusPx` stays within `radiusPx` of both its ends. The membrane band
- * is judged by pixels up to `membraneWidthPx` beyond the cell's; the halo grows
- * by that width, so the same holds of the nuclei competing for them.
+ * needs no more halo than the cell itself: it asks only whether a pixel is the
+ * cell's, which a pixel beyond the halo never is.
  *
  * The run counts the oversize nuclei (OperationContext::countOversizeObjects()),
  * each by the tile whose rect holds its anchor pixel and only where the run's

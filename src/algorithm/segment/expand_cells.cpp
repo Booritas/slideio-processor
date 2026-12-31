@@ -95,8 +95,8 @@ constexpr double kNoCeiling = std::numeric_limits<double>::infinity();
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the halo rect (the tile grown by 2 * maximumNucleusSizePx +
-// 2 * radiusPx + membraneWidthPx on every side), cells emitted included (the
-// run's tile filter and finishing sink handle each inside apply()). Every halo
+// 2 * radiusPx on every side), cells emitted included (the run's tile filter
+// and finishing sink handle each inside apply()). Every halo
 // pixel can be a nucleus of its own, so a component and a traced region of its
 // own, and every tile pixel a cell. In bytes per pixel:
 // - The nuclei's boxes, held throughout: per nucleus a hash-map node, its
@@ -320,10 +320,11 @@ public:
     // within size - 1 + 2 * radius; size + 1 beyond that, a competitor that
     // leaves the halo shows a side longer than size, so every tile judges it
     // oversize alike. The same holds for Propagation growth: a path costs at
-    // least its length, so one within the radius stays within it. The membrane
-    // band asks which cell a pixel up to its width beyond the cell belongs to,
-    // so everything that decides it lies that much further out.
-    Halo halo() const override { return Halo::uniform(2 * size_ + 2 * radius_ + membraneWidth_); }
+    // least its length, so one within the radius stays within it. A membrane
+    // width adds nothing: a pixel carries a cell's label only within the radius
+    // of the cell's own nucleus, so this halo decides whether any pixel is the
+    // cell's, and a pixel beyond it never is.
+    Halo halo() const override { return Halo::uniform(2 * size_ + 2 * radius_); }
     DataType outputType(DataType) const override { return DataType::Int32; }
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
         if (inputPlaneCount < 1 || inputPlaneCount > kMaximumPlanes) {

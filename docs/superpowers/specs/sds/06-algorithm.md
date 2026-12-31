@@ -240,7 +240,7 @@ the operation and the parameter.
 | | `targetLayer` | string | absent: valid only when exactly one layer is bound | the name of a bound layer |
 | `segment.expand_cells` | `nuclei` | string | required | not empty: the binding of the nucleus layer's `ObjectAnchor` raster, one `Int64` plane |
 | | `radiusPx` | int | required | 1 to 4096: the farthest a cell reaches from its nucleus, in analysis-level pixels |
-| | `maximumNucleusSizePx` | int | required | 1 to 4096: the declared size, analysis-level pixels; a nucleus whose bounding box is wider or higher is oversize and grows no cell; the halo is 2 times this plus 2 times `radiusPx` plus `membraneWidthPx` |
+| | `maximumNucleusSizePx` | int | required | 1 to 4096: the declared size, analysis-level pixels; a nucleus whose bounding box is wider or higher is oversize and grows no cell; the halo is 2 times this plus 2 times `radiusPx` |
 | | `limit` | string | `""`: none | not `nuclei`: the binding of a raster growth may not enter, a pixel whose first plane is 0 or NaN being claimed by no cell but its own nucleus's |
 | | `growth` | string | `"Distance"` | `"Distance"`: a pixel goes to the nearest nucleus; or `"Propagation"`: to the nucleus with the cheapest path over plane 0 (6.7); recorded only as `"Propagation"` |
 | | `intensityWeight` | double | absent: 0 with `"Propagation"` | finite, at least 0: what an intensity change costs a path against distance, in pixels per unit of plane 0; recorded only when set; refused with `"Distance"` |
@@ -337,7 +337,7 @@ beside it saying which buffers it counts:
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
 | `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells. With `PlaneMean` selected, 192 more, as for `segment.watershed` | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
 | `segment.refine_objects` | 328 per pixel of the halo'd tile (`maximumObjectSizePx` plus the largest action chain's halo on every side): the tracer, flood and emission as `segment.watershed` declares them (288), the emitted entries (32 with the vector's slack) and their provenance tags (8), the grouping of the raw objects' parts being freed before tracing. With `PlaneMean` selected, 192 more, as for `segment.watershed`. The meter measures at most 285 per halo'd pixel (298 per tile pixel, MSVC) on adversarial inputs at `maximumObjectSizePx` 3, every pixel its own object with three measured planes, and at most 422 with `"Area,PlaneMean"` | 16384, plus, when an action has a chain, one block at a time: (*S* + 2*h*)² pixels × 320 bytes (the input planes at the widest type, the chain's label plane and the pieces' labels, and the larger of the absorption's and the neck test's scratch), plus (*S* + 4*h*)² pixels × the chain's per-pixel figure, plus the chain's `workingSetBytesPerCall()` once, for *S* = `maximumObjectSizePx` and *h* the largest action chain's halo (below) |
-| `segment.expand_cells` | 509 per pixel of the halo'd tile (`2 · maximumNucleusSizePx + 2 · radiusPx + membraneWidthPx` on every side), itemised in `kBytesPerPixel`: the nuclei's boxes in a hash map (96), the tracing and emission as `segment.watershed` declares them (288), per region its chosen flag, tag and cell index (13), and the two compartments' sums per cell, at most one per tile pixel (2 × 56). The growth's own arrays (27) are freed before tracing and so are not in the peak. Those of `"Propagation"` growth are 46: the copy of plane 0 (8), the heap's entries (16) and places (4), the settled flags (1), the seed copy (8), the blocked flags (1) and the labels (8); they are freed at the same point, but for the labels, and lie far below the 413 of tracing and emission, so the declaration is the same for both. `PlaneMean` adds nothing: the compartment means come from those sums. Nor does a membrane width, whose sums and sectors are kept for one cell at a time; the inputs with a membrane peak at 116. The meter measures at most 456.3 per halo'd pixel (MSVC) on adversarial inputs, every pixel a nucleus of its own with three measured planes in a 257-pixel tile; 361 with one plane, 231 on one-pixel nuclei on a checkerboard, and under 46 on long thin cells. The figure is declared per halo'd pixel and so bounds tile concurrency and the memory budget: at `radiusPx` 10 and `maximumNucleusSizePx` 120 with 256-pixel tiles the halo'd side is 776 pixels, about 306 MB declared per tile, dominated by numerous tiny cells | 16384, and with `membraneWidthPx` W 8 · (2W + 1)² more for the offsets of the band's disc (33800 at W = 32) |
+| `segment.expand_cells` | 509 per pixel of the halo'd tile (`2 · maximumNucleusSizePx + 2 · radiusPx` on every side), itemised in `kBytesPerPixel`: the nuclei's boxes in a hash map (96), the tracing and emission as `segment.watershed` declares them (288), per region its chosen flag, tag and cell index (13), and the two compartments' sums per cell, at most one per tile pixel (2 × 56). The growth's own arrays (27) are freed before tracing and so are not in the peak. Those of `"Propagation"` growth are 46: the copy of plane 0 (8), the heap's entries (16) and places (4), the settled flags (1), the seed copy (8), the blocked flags (1) and the labels (8); they are freed at the same point, but for the labels, and lie far below the 413 of tracing and emission, so the declaration is the same for both. `PlaneMean` adds nothing: the compartment means come from those sums. Nor does a membrane width, whose sums and sectors are kept for one cell at a time; the inputs with a membrane peak at 117. The meter measures at most 456.3 per halo'd pixel (MSVC) on adversarial inputs, every pixel a nucleus of its own with three measured planes in a 257-pixel tile; 361 with one plane, 231 on one-pixel nuclei on a checkerboard, and under 46 on long thin cells. The figure is declared per halo'd pixel and so bounds tile concurrency and the memory budget: at `radiusPx` 10 and `maximumNucleusSizePx` 120 with 256-pixel tiles the halo'd side is 776 pixels, about 306 MB declared per tile, dominated by numerous tiny cells | 16384, and with `membraneWidthPx` W 8 · (2W + 1)² more for the offsets of the band's disc (33800 at W = 32) |
 
 The catalog's parameter-free figures for `segment.tissue_detect` (`accumulatedStateBytes`, `workingSetBytesPerTile`, the supported types and the plane count) describe the default, brightfield operation; a run uses the figures of its own instance. Those of `segment.multiresolution` describe the default bag, whose seed scale of 0 is not yet derived: the factory evaluates `accumulatedStateBytesOver()` at a seed scale of 1, the most seeds a level can hold.
 
@@ -1468,8 +1468,7 @@ OperationPtr makeRefineObjects(const RefineObjectsParameters&);
 enum class CellGrowth : int32_t { Distance, Propagation };
 
 /// segment.expand_cells — Joint over one to three planes of one type, every
-/// input type, halo 2 * maximumNucleusSizePx + 2 * radiusPx + membraneWidthPx
-/// (0 when unset), one Int32 plane,
+/// input type, halo 2 * maximumNucleusSizePx + 2 * radiusPx, one Int32 plane,
 /// writes one cell per nucleus, tagged with the nucleus's anchor
 /// (EmitEdge::Contains, or NoEdge without containsEdges).
 class ExpandCellsParameters {
@@ -2880,8 +2879,7 @@ the halo therefore shows a side of at least `maximumNucleusSizePx + 1` inside
 it, so every tile judges it oversize alike, and one that does not leave it is
 judged on its whole box. That is why the halo is
 `2 · maximumNucleusSizePx + 2 · radiusPx` on every side, twice the size and
-not once, plus `membraneWidthPx` when it is set (*Membrane*, below): with only
-`maximumNucleusSizePx + 2 · radiusPx`, an oversize
+not once: with only `maximumNucleusSizePx + 2 · radiusPx`, an oversize
 competitor cut by the halo's edge could look eligible in one tiling and oversize
 in another. With twice the size in the halo, any nucleus that can influence a
 tile's pixels is seen whole in that tile's halo, so it is judged the same at
@@ -2992,9 +2990,10 @@ means. T is chosen between the `membrane.plane.<i>.mean` of negative and of posi
 cells, read from a run without a threshold: a ring whose sector means sit at T scores
 about one half.
 
-The band is judged by pixels up to W beyond the cell's, within
-`maximumNucleusSizePx - 1 + radiusPx + W` of the tile's rect, and each must be
-assigned as exactly as the cell's own, so the halo grows by W. The centroid and the
+The halo is the same with and without a width. The band asks only whether a pixel is
+the cell's, and a pixel can be the cell's only within `radiusPx` of the cell's own
+nucleus, where the halo already decides every label. A pixel beyond the halo is never
+the cell's, and the band test reads it as outside. The centroid and the
 sectors are computed from offsets to the nucleus's anchor pixel, so the arithmetic is
 the same in every tile. The band test costs O(W²) per cell pixel.
 `docs/algorithms/cell-expansion.md` §7.1 describes the band in full.
@@ -3012,9 +3011,10 @@ count does not depend on the tile size and agrees with what the run keeps. It re
 that is neither mode, an `intensityWeight` or `intensityCeiling` set with
 `"Distance"`, and a `membranePlane` or `membraneThreshold` set without
 `membraneWidthPx` ("parameter 'membranePlane' applies only with membraneWidthPx"),
-each as `InvalidArgumentError` naming the key. A `membraneWidthPx` outside 1 to 32, a
-`membranePlane` outside 0 to 2 and a non-finite `membraneThreshold` are refused by
-their setters, and by name at creation. A negative or
+each as `InvalidArgumentError` naming the key. A `membraneWidthPx` outside 1 to 32 and
+a `membranePlane` outside 0 to 2 are refused by their setters, and by name at
+creation. A non-finite `membraneThreshold` is refused by its setter, and by name
+already by `OperationParameters::setDouble()`. A negative or
 non-finite `intensityWeight` and a non-finite `intensityCeiling` are refused by
 their setters, and by name at creation. By name, an absent `radiusPx`
 or `maximumNucleusSizePx` is refused as required ("parameter 'radiusPx' is
@@ -3032,8 +3032,9 @@ is a nucleus of its own, and under 46 on long thin cells. It is a declaration,
 so it bounds how many tiles run at once and what the memory budget admits, and
 the halo'd tile is large because the halo is: at `radiusPx` 10 and
 `maximumNucleusSizePx` 120 with 256-pixel tiles the halo'd side is 776 pixels,
-about 306 MB declared per tile. A membrane width W adds nothing per pixel; it widens
-the halo and adds 8 · (2W + 1)² bytes per tile for the offsets of the band's disc.
+about 306 MB declared per tile. A membrane width W adds nothing per pixel and leaves
+the halo as it is; it adds 8 · (2W + 1)² bytes per tile for the offsets of the band's
+disc.
 
 Verified by `tests/algorithm/test_expand_cells.cpp`: by-name and typed creation
 (`ExpandCells.ParametersRoundTripByNameAndTyped`), the refusals
@@ -3567,7 +3568,7 @@ them apart, counts them with `ruleCount` and creates them with `createRule`.
 | `segment.contours` | 6.7 | PerChannel | none |
 | `segment.multiresolution` | 6.7 | Joint, uniform types, one to four planes, global context | 2 · `maximumMarkerSpacingPx` + 2; 1 with `AuxiliaryRaster` |
 | `segment.refine_objects` | 6.7 | Joint, uniform types, one to three planes; the raw objects and each selection are auxiliary rasters | `maximumObjectSizePx` + the largest action chain's halo |
-| `segment.expand_cells` | 6.7 | Joint, uniform types, one to three planes; the nuclei and the optional limit are auxiliary rasters | 2 · `maximumNucleusSizePx` + 2 · `radiusPx` + `membraneWidthPx` (0 when unset), in both growth modes |
+| `segment.expand_cells` | 6.7 | Joint, uniform types, one to three planes; the nuclei and the optional limit are auxiliary rasters | 2 · `maximumNucleusSizePx` + 2 · `radiusPx`, in both growth modes |
 | `measure.intensity` | 6.8 | Joint, uniform types; the objects are an auxiliary raster | `maximumObjectSizePx` + 1 |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per

@@ -591,12 +591,13 @@ TEST(ExpandCells, MembraneParametersRecordedOnlyWhenSet) {
         for (const OperationPtr& op : {width, all}) {
             const OperationPtr again = catalog.create(kName, op->parameters());
             EXPECT_EQ(jsonOf(again->parameters()), jsonOf(op->parameters())) << label;
-            // The band test looks the width further, over the labels already there.
+            // The band test needs no more halo: a pixel carries a cell's label only
+            // within the radius of the cell's own nucleus.
             for (const OperationPtr& same : {op, again}) {
-                EXPECT_EQ(same->halo().left, unset->halo().left + 3) << label;
-                EXPECT_EQ(same->halo().top, unset->halo().top + 3) << label;
-                EXPECT_EQ(same->halo().right, unset->halo().right + 3) << label;
-                EXPECT_EQ(same->halo().bottom, unset->halo().bottom + 3) << label;
+                EXPECT_EQ(same->halo().left, unset->halo().left) << label;
+                EXPECT_EQ(same->halo().top, unset->halo().top) << label;
+                EXPECT_EQ(same->halo().right, unset->halo().right) << label;
+                EXPECT_EQ(same->halo().bottom, unset->halo().bottom) << label;
                 EXPECT_EQ(same->workingSetBytesPerLevelPixel(), unset->workingSetBytesPerLevelPixel()) << label;
             }
         }

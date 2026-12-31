@@ -83,11 +83,11 @@ the tile's component labels, O(W²) per cell pixel and no new per-pixel memory. 
 own pixels are the component's pixels that the one-piece rule kept (cell-expansion.md §4),
 so a piece that was dropped is outside.
 
-**Halo.** A cell's pixels lie within `maximumNucleusSizePx` + `radiusPx` of its tile, and the
-band test looks W further. For r to be judged "outside" correctly, r must be assigned exactly,
-which needs every nucleus within `radiusPx` of r in view with all its pixels: the halo becomes
-2 · size + 2 · radius + W (with W = 0 when no width is given). The oversize argument of §8 is
-unchanged (a competitor that leaves the halo still shows a side longer than size).
+**Halo.** Unchanged: 2 · size + 2 · radius, with or without a width. The band test asks only
+whether r is this cell's, not whose it is otherwise. A pixel can carry a cell's label only
+within `radiusPx` of the cell's own nucleus, and there the present halo already decides every
+label (cell-expansion.md §8). A pixel beyond the halo can never be the cell's, so reading it
+as outside is right.
 
 ## Completeness
 
@@ -96,8 +96,9 @@ With `membraneThreshold` T set and `membranePlane` i chosen, for each cell:
 1. The nucleus centroid, as an offset from the nucleus's anchor pixel a: c = (Σ (x − a.x),
    Σ (y − a.y)) / n over the n nucleus pixels, integer sums divided once. With anchors as
    this library's segmenters store them the anchor pixel is a nucleus pixel, so n ≥ 1; a
-   raster whose anchors lie off their objects can give n = 0, and completeness is then absent. Offsets, not halo coordinates, so that the arithmetic is the
-   same at every tile size.
+   raster whose anchors lie off their objects can give n = 0, and completeness is then
+   absent. Offsets, not halo coordinates, so that the arithmetic is the same at every tile
+   size.
 2. Each membrane pixel q goes to the sector k = ⌊36 · (atan2(q.y − a.y − c.y, q.x − a.x − c.x)
    + π) / 2π⌋, clamped to 0..35. Within the sector, plane i's samples that are not NaN are
    summed.
@@ -106,9 +107,10 @@ With `membraneThreshold` T set and `membranePlane` i chosen, for each cell:
 4. No holding sector (no membrane pixel, or every one NaN on plane i): the measurement is
    absent, like a mean over an empty compartment.
 
-Sectors the nucleus itself fills to the boundary hold nothing and drop out of the
-denominator; every other sector holds band pixels, a cut by the limit or the radius included,
-and is judged on them.
+Sectors that hold nothing drop out of the denominator: those the nucleus itself fills to the
+boundary, those whose samples are all NaN and, in a small cell, those no band pixel's centre
+falls into. Every other sector is judged on its band pixels, along a cut by the limit or the
+radius too.
 
 Both passes run per cell over the bounding box of its outer ring (the traced ring's vertices,
 in pixel-corner coordinates, give it), in row-major order, inside the emission's `decorate`
@@ -124,11 +126,11 @@ without a width.
 | Key | Type | Default | Range / rule |
 |---|---|---|---|
 | `membraneWidthPx` | int | absent (no membrane compartment) | 1 to 32, analysis-level pixels; recorded only when set |
-| `membranePlane` | int | 0 | 0 to 2; refused without `membraneWidthPx` ("parameter 'membranePlane' applies only with membraneWidthPx"); refused when the input has fewer planes ("membranePlane 2 but the input has 1 planes", where the plane count is checked today); recorded only when set |
+| `membranePlane` | int | none declared; the description says "absent: 0" | 0 to 2; refused without `membraneWidthPx` ("parameter 'membranePlane' applies only with membraneWidthPx"); refused when the input has fewer planes ("membranePlane 2 but the input has 1 planes", where the plane count is checked today); recorded only when set |
 | `membraneThreshold` | double | absent (no completeness) | finite; refused without `membraneWidthPx`; recorded only when set |
 
 Why 32: the scan is O(W²) per pixel and a membrane is 1 to 2 µm, so 8 pixels at 0.25 µm; 32
-leaves room for coarse pixels and keeps the halo growth small. Typed API on
+leaves ample room and keeps the scan bounded. Typed API on
 `ExpandCellsParameters`, after the pattern of `intensityCeiling`: `membraneWidthPx(int32_t)`,
 `hasMembraneWidthPx()`, `membraneWidthPx()`; `membranePlane(int32_t)`, `membranePlane()`
 (0 when unset); `membraneThreshold(double)` (refuses a non-finite value), `hasMembraneThreshold()`,
@@ -151,8 +153,8 @@ whole cell. `cell.*` are unchanged (nucleus + cytoplasm + membrane = the cell).
 
 ## Exactness under tiling
 
-Every cell is measured whole by the tile that holds its anchor, over a halo that, with W,
-holds every pixel the band test reads, assigned as the whole level would assign it. The
+Every cell is measured whole by the tile that holds its anchor, over a halo that decides for
+every pixel the band test reads whether it is the cell's, as the whole level would. The
 centroid, the sectors and the sums depend only on the cell's pixels as offsets from its
 anchor, the plane's samples and the fixed sector count, in a fixed order, so `atan2` is
 evaluated on identical arguments at every tile size. So cells, measurements and edges are identical at tile sizes 64, 100 and
@@ -160,10 +162,11 @@ evaluated on identical arguments at every tile size. So cells, measurements and 
 
 ## Working set
 
-No new per-pixel or per-region memory: the disc offsets and the sector array are constants of
-the call. The declared figure stays 509 bytes per halo'd pixel; the declared halo grows by W,
-which the pipeline's accounting takes from `halo()`. The meter test gains a membrane
-configuration on the adversarial inputs.
+No new per-pixel or per-region memory: the disc offsets and the sector array do not scale
+with the tile. The declared figure stays 509 bytes per halo'd pixel, over an unchanged halo.
+The disc offsets are declared per tile: 8 · (2W + 1)² bytes beside the 16384 there, 33800 at
+W = 32. The sector array has a fixed size and lies on the stack. The meter test gains a
+membrane configuration on the adversarial inputs.
 
 ## Documentation
 

@@ -299,9 +299,9 @@ and 257 against a whole-image reference, and through a workspace at 100 and
 
 ```
  ┌───────────────────────────────────────────────────────┐  halo'd context
- │  halo = 2·S + 2·r + W                                 │
+ │  halo = 2·S + 2·r                                     │
  │   ┌───────────────────────────────────────────────┐   │
- │   │  competitors' pixels: within S − 1 + 2r + W   │   │
+ │   │  competitors' pixels: within S − 1 + 2r       │   │
  │   │   ┌───────────────────────────────────────┐   │   │
  │   │   │  the cell's pixels: within S − 1 + r  │   │   │
  │   │   │   ┌───────────────────────────────┐   │   │   │
@@ -313,26 +313,26 @@ and 257 against a whole-image reference, and through a workspace at 100 and
  └───────────────────────────────────────────────────────┘
 ```
 
-with `S` = `maximumNucleusSizePx`, `r` = `radiusPx` and `W` = `membraneWidthPx`, 0
-when unset.
+with `S` = `maximumNucleusSizePx` and `r` = `radiusPx`.
 
 - A cell is owned by the tile whose rect holds its nucleus's anchor pixel. The
   nucleus is at most `S` across, so every pixel of the cell is within
   `S − 1 + r` of that rect.
-- The membrane band (§7.1) is judged by pixels up to `W` beyond the cell's, so within
-  `S − 1 + r + W`. Whether such a pixel is the cell's or a neighbour's must be decided
-  as exactly as for the cell's own pixels. That is why the halo grows by `W`. This
-  part is argued, not pinned by a test of its own.
-- Every nucleus competing for any of these pixels has a pixel within `r` of it, so
-  within `S − 1 + 2r + W` of the rect.
+- Every nucleus competing for such a pixel has a pixel within `r` of it, so
+  within `S − 1 + 2r` of the rect.
 - A competitor is judged on its bounding box within the halo rect. If it leaves
   the halo, the part inside shows a side of at least `S + 1`, so every tile
   judges it **oversize** alike; if it does not leave the halo, it is judged on
   its whole box. Either way the verdict is the one every tiling reaches.
+- The membrane band (§7.1) needs no more halo, whatever its width. It asks only
+  whether a pixel is the cell's, not whose it is otherwise. A pixel can be the cell's
+  only within `r` of the cell's own nucleus, so within `S − 1 + r` of the rect, where
+  the points above decide it. A pixel beyond the halo is never the cell's, and the
+  band test reads it as outside.
 
 That argument needs the halo to hold the competitor's box up to the point where
-the verdict is certain, which is why the halo is **`2·S + 2·r + W`**, twice the size
-and not once. With only `S + 2·r + W` an oversize competitor cut by the halo edge
+the verdict is certain, which is why the halo is **`2·S + 2·r`**, twice the size
+and not once. With only `S + 2·r` an oversize competitor cut by the halo edge
 could show a box within the size cap and look eligible in one tiling, while in
 another tiling it is seen whole and is oversize; the pixels it claimed would
 differ. With twice the size in the halo, any nucleus that can influence a tile's
@@ -372,7 +372,7 @@ holds its nucleus's anchor pixel, and is **tagged** with that anchor.
 
 | Item | Value |
 |---|---|
-| Halo | `2 · maximumNucleusSizePx + 2 · radiusPx + membraneWidthPx` pixels on each side, the width 0 when unset |
+| Halo | `2 · maximumNucleusSizePx + 2 · radiusPx` pixels on each side, with or without a membrane width |
 | Working set per halo'd pixel | 509 bytes declared (measured ≤ 456.3 on adversarial inputs, MSVC) |
 | Working set per tile | 16 KiB; with a membrane width *W*, 8 · (2*W* + 1)² bytes more |
 | Growth | `O(n)` in halo'd pixels, independent of the radius |
@@ -385,8 +385,8 @@ hash map (96), the tracing and emission as `segment.watershed` declares them
 compartments' sums per cell (2 × 56). The growth's own arrays (27 bytes per
 pixel) are freed before tracing and are not in the peak. A membrane width adds
 nothing per pixel, since the sums and sectors of the band are kept for one cell at a
-time. It adds the offsets of the band's disc, 33,800 bytes per tile at the widest,
-and it widens the halo. The inputs measured with a membrane peaked at 116 bytes per
+time. It adds the offsets of the band's disc, 33,800 bytes per tile at the widest.
+The inputs measured with a membrane peaked at 117 bytes per
 halo'd pixel.
 
 **The declaration bounds tile concurrency and memory budgets.** It is paid per
