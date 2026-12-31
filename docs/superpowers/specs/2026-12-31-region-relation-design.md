@@ -25,6 +25,9 @@ The user decided (2026-12-31):
 - **Both distances**: the signed distance from the object's outline to the nearest region
   boundary, and the signed distance from the object's centroid to it.
 - **One rule** doing both, with the parent assignment switchable off.
+- **Both class filters**: `label` alone names the regions' own label (the class an import or
+  a producer gave them, such as "Tumour" from QuPath); `label` with `labelledBy` names a
+  classifier's bin, as in `object.neighbours`.
 
 ## 2. Goals, non-goals, anti-goals
 
@@ -88,18 +91,20 @@ Registered in `builtin_rules.cpp` beside `object.neighbours`; source
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `regions` | text | required, non-empty | the layer whose objects are the regions; the stage must declare it with `readsLayer` |
-| `label` | text | `""` | a class of the regions; counts only regions the classifier put in it |
-| `labelledBy` | text | `""` | the `object.threshold_classes` stage that asserted the class; required with `label`, refused without it; must be in `dependsOn`; its `classes` must hold `label` |
+| `label` | text | `""` | a class of the regions: alone, the regions' own label (`ObjectRecord::label()`, the producer's or the import's, exact to the record, not any asserted label); with `labelledBy`, the classifier's bin |
+| `labelledBy` | text | `""` | an `object.threshold_classes` stage that asserted the class; optional with `label`, refused without it; must be in `dependsOn`; its `classes` must hold `label` |
 | `classMeasurement` | text | `"class"` | must be `"class"` when `label` is set (as `object.neighbours`) |
 | `prefix` | text | `"region"` | measurement prefix, non-empty, not ending in a dot |
 | `assignParent` | bool | `true` | assert a parent edge to the containing region |
-| `maximumDistancePx` | real | absent | when set, finite and > 0: no distance is recorded beyond it |
+| `maximumDistancePx` | real | absent | when set, finite and > 0: no distance is recorded beyond it, inside or outside; a distance exactly at the limit is kept |
 
 **Validation** (before the run): the regions layer exists and is declared with `readsLayer`;
 it is not the selection's layer; with `assignParent` it is a proper ancestor of the selection's
 layer in the layer hierarchy (walked through the registry; the message names both layers and
-says to set `assignParent` to false for distances alone); the classifier checks of
-`object.neighbours`.
+says to set `assignParent` to false for distances alone); with `labelledBy` the classifier
+checks of `object.neighbours`; with `label` alone the label must exist in the vocabulary
+(`labels().find`), else every object is outside and unattached, as an unknown class does in
+`object.neighbours` (my call: an import may legitimately hold no region of a class).
 
 **Per object** (the selection is the stage's `selectsObjects`, `CompletedOnly`; the cancellation
 token checked every object):
@@ -109,16 +114,25 @@ token checked every object):
    and whose polygon `contains(a)`. The containing region is the one with the smallest
    ObjectId when several contain it (overlapping regions are a data error, not refused).
 2. `inside` = 1 when a containing region exists, else 0. With `assignParent` and a containing
-   region: `edges.assertParent(object.id(), region.id())`. The store keeps an earlier parent
-   from any stage (`ON CONFLICT DO NOTHING`): the rule neither knows nor reports it. The
-   algorithm document says so and recommends `AttachmentFilter::UnattachedOnly` on the
-   selection when another stage attaches objects of the same layer.
+   region: when the object has no parent yet (`context.parentOf(object.id(), existing)` is
+   false), `edges.assertParent(object.id(), region.id())`; when it has one, from this or any
+   other stage, the edge is left as it is and the object still gets its measurements (my call:
+   `EdgeWriter::assertParent` throws and rolls back the batch on a second parent, so the rule
+   must look first; a parent a restricted segmentation gave is the same containment and
+   stays). The algorithm document says that the first parent wins and how to re-parent (run
+   the earlier stage without the restriction, or a store change, see §10).
 3. The nearest boundary. Inside: the boundary distance is the smallest distance from the
    object's outline to the containing region's rings (outer ring and holes alike), computed by a
-   new helper `detail::outlineDistance(const Polygon& a, const Polygon& b)`: the smallest
+   new helper `detail::outlineDistance(const Polygon& a, const RegionIndex& b)`: the smallest
    segment-to-segment distance over every ring of both, with no containment test (so an
    object inside a region gets the distance to its boundary, not 0; it is 0 only when the
-   outlines touch or cross). Outside: the smallest `outlineDistance` over the regions of the
+   outlines touch or cross). `RegionIndex` is a region's rings with a uniform grid over its
+   segments, built once per region and kept in a small LRU cache in the rule (my call: a
+   million cells against a tumour outline of 100,000 vertices cannot scan every segment per
+   cell; the cache holds a few regions, say 8, since cells arrive in store order and so mostly
+   region by region; the grid cell size about the region's perimeter over its vertex count).
+   The query for an object's outline walks only the grid cells its segments' boxes touch,
+   widening until the candidate set's lower bound exceeds the best found. Outside: the smallest `outlineDistance` over the regions of the
    class found by a widening search: query the regions layer with the object's box grown by
    `g` for `g = 1, 2, 4, ...`, stop at the first query returning a candidate, take `d0 = min
    outlineDistance` over them, then query once more with the box grown by `ceil(d0) + 1` and
@@ -126,12 +140,15 @@ token checked every object):
    box can be nearer). The widening stops at `maximumDistancePx` when set, else when the grown
    box covers the regions layer's bounding box (the store's `ObjectStore::extent(layer)` or,
    absent such a call, the level's extent from the workspace); no candidate then means no
-   distance.
+   distance. Inside, the same cap applies: a boundary farther than `maximumDistancePx` is not
+   recorded (my call: one rule for both sides; `inside` still says where the object is).
 4. Measurements on the object: `<prefix>.inside` (Dimensionless, always); when a boundary was
    found within reach: `<prefix>.distance` = the boundary distance, positive inside and negative
    outside (0 when the outline touches or crosses the boundary), `<prefix>.centroidDistance` =
    the distance from the unrounded area-weighted centroid (`centroidOf`) to the same nearest
-   region's rings (point to segment minimum over every ring), with the same sign; `.um` twins
+   region's rings (point to segment minimum over every ring), with the same sign (my call: one
+   inside flag per object, from the anchor, the containment the parent uses; a straddling cell
+   whose centroid lies on the other side still reports the anchor's side); `.um` twins
    (Micrometres, times the pixel size) when `pixelSizeMicrometres()` is known. Beyond
    `maximumDistancePx`, or with no region, no distance measurement at all.
 
@@ -152,7 +169,7 @@ Re-running discards the stage's edges and annotations first.
 virtual EdgeSink& edges() = 0;
 ```
 
-and one more for the hierarchy:
+one for the hierarchy:
 
 ```cpp
 /// The parent layer of a semantic layer; an invalid LayerId for the pixel layer or an unknown
@@ -160,9 +177,16 @@ and one more for the hierarchy:
 virtual LayerId parentLayer(LayerId layer) const = 0;
 ```
 
-`StageRuleContext` implements both over the store (`store.edges().writerForStage(stage)`, bound
+and one to read an edge:
+
+```cpp
+/// The parent of an object through a visible edge of any stage; false when unattached.
+virtual bool parentOf(ObjectId child, ObjectId& out) const = 0;
+```
+
+`StageRuleContext` implements all three over the store (`store.edges().writerForStage(stage)`, bound
 by `runObjects` beside the annotation writer and flushed with it; `store.layers().parent`). The
-three test fakes implement them (a `NullEdgeSink` that counts or refuses). `AnnotationSink` is
+three test fakes implement them (a `NullEdgeSink` that counts or refuses, `parentOf` false). `AnnotationSink` is
 unchanged. `ObjectRule::apply` keeps its signature; a rule that writes edges keeps the context
 pointer it received in `prepare`, as `neighbours.cpp` does. This is a public header change of
 the pipeline layer; `public_headers_abi` is unaffected (`LayerId` and references only).
@@ -187,8 +211,11 @@ distance 0, centroid distance 1, parent R1), E (400,400)-(410,410) far away (dis
 same measurements. A class filter: regions classified by area, only the class named counts for
 containment and distance. Refusals: regions layer undeclared, not an ancestor with
 `assignParent`, the selection layer itself, `label` without `labelledBy`, bad `prefix`,
-`maximumDistancePx` ≤ 0. The parent of a cell the restriction already attached stays (an
-earlier segmentation stage's edge survives the rule). Staleness: the regions' producer
+`maximumDistancePx` ≤ 0. The parent of a cell the restriction already attached stays and the
+cell still gets its measurements (an earlier segmentation stage's edge survives the rule; a
+second relate stage over the same layer does not fail). A class filter by the regions' own
+label: regions imported from GeoJSON with two classes, only the named class counts for
+containment and distance; an unknown label gives outside and unattached everywhere. Staleness: the regions' producer
 re-running marks the stage stale; a re-run replaces the edges. Micrometre twins with a pixel
 size and none without. Two tile sizes give identical figures and edges. An all-pairs check over
 random polygons for the nearest-boundary search against a brute-force minimum.
@@ -202,8 +229,9 @@ in 0.35"; traceability rows; roadmap 2.2 done; README.
 ## 9. Left to the builder
 
 The exact search-box arithmetic (the `g` sequence and the final exact query), the layer-extent
-source for the unbounded widening, the test fakes' edge sink, the order of the per-object steps
-in code, the derivations of every test figure.
+source for the unbounded widening, the grid cell size and the cache size of `RegionIndex`, the
+test fakes' edge sink, the order of the per-object steps in code, the derivations of every test
+figure.
 
 ## 10. Follow-ups
 
@@ -211,3 +239,6 @@ in code, the derivations of every test figure.
   assign_parent, maximum_distance_px)`; `ObjectQuery` has no attachment filter in Python yet
   (needed to select the unattached objects); an example.
 - Re-parenting (replacing an earlier parent) needs a store change; not here.
+- A selection with an attachment filter does not go stale when another stage's edges change
+  (the dependency graph knows layers and `dependsOn`, not edges); pre-existing, documented.
+- `object.neighbours` could take `label` alone as the pool's own label the same way.
