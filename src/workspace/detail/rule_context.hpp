@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14
+// Requirements: UR-STG-14, UR-RES-5
 #pragma once
 
 // What StageRunner gives the rule of an object stage: the workspace as an ObjectRule may read
@@ -6,11 +6,13 @@
 
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/pipeline/object_rule.hpp>
+#include <slideio/processor/storage/edge_store.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
 
 #include <cstdint>
 #include <deque>
 #include <string>
+#include <utility>
 
 namespace slideio::processor {
 class LayerRegistry;
@@ -48,12 +50,19 @@ public:
     bool stageRule(StageId stage, const char*& name, OperationParameters& parameters) const override;
     bool pixelSizeMicrometres(double& out) const override;
     const CancellationToken& cancellation() const override { return cancel_; }
+    EdgeSink& edges() override;  // throws InternalError while no writer is bound
+    LayerId parentLayer(LayerId layer) const override;
+    bool parentOf(ObjectId child, ObjectId& out) const override;
+
+    // Gives edges() the stage's writer; null takes it away.
+    void bindEdges(EdgeWriterPtr edges) noexcept { edges_ = std::move(edges); }
 
 private:
     Workspace& workspace_;
     Store& store_;
     const CancellationToken& cancel_;
     StoreLabelResolver labels_;
+    EdgeWriterPtr edges_;
     // Copies of the names stageRule() gave out, so that each stays valid for the life of the
     // context whatever becomes of the definition it was read from.
     mutable std::deque<std::string> ruleNames_;

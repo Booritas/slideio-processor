@@ -4,6 +4,7 @@
 #include "common/temp_path.hpp"
 #include "core/fake_object_source.hpp"
 #include "pipeline/test_support/test_rules.hpp"
+#include "workspace/support/null_edge_sink.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/config/configuration.hpp>
@@ -303,6 +304,9 @@ public:
     bool stageRule(StageId, const char*&, OperationParameters&) const override { return false; }
     bool pixelSizeMicrometres(double&) const override { return false; }
     const CancellationToken& cancellation() const override { return token_; }
+    EdgeSink& edges() override { return edges_; }
+    LayerId parentLayer(LayerId) const override { return LayerId(); }
+    bool parentOf(ObjectId, ObjectId&) const override { return false; }
     int64_t viewed() const { return viewed_; }
 
 private:
@@ -312,6 +316,7 @@ private:
     mutable CancellationSource source_;
     CancellationToken token_;
     mutable int64_t viewed_ = 0;
+    testing_support::NullEdgeSink edges_;
 };
 
 class CountingSink : public AnnotationSink {

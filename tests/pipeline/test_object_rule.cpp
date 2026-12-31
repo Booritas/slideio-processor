@@ -4,6 +4,7 @@
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
+#include <slideio/processor/storage/edge_store.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
 #include <slideio/processor/storage/stage_state_writer.hpp>
@@ -55,10 +56,10 @@ private:
     std::map<std::string, LabelId> ids_;
 };
 
-// A context over a real store, as a runner gives one.
+// A context over a real store, as a runner gives one to the rule of `stage`.
 class StoreContext : public RuleContext {
 public:
-    explicit StoreContext(Store& store) : store_(store) {}
+    StoreContext(Store& store, StageId stage) : store_(store), edges_(store.edges().writerForStage(stage)) {}
     ObjectSource& objects() const override { return store_.objects(); }
     ObjectView view(const ObjectRecord& record) const override { return ObjectView(record, store_.annotations()); }
     LabelResolver& labels() override { return labels_; }
@@ -67,9 +68,13 @@ public:
     bool stageRule(StageId, const char*&, OperationParameters&) const override { return false; }
     bool pixelSizeMicrometres(double&) const override { return false; }
     const CancellationToken& cancellation() const override { return cancellation_; }
+    EdgeSink& edges() override { return *edges_; }
+    LayerId parentLayer(LayerId layer) const override { return store_.layers().parent(layer); }
+    bool parentOf(ObjectId child, ObjectId& out) const override { return store_.edges().parentOf(child, out); }
 
 private:
     Store& store_;
+    EdgeWriterPtr edges_;
     MapLabels labels_;
     CancellationToken cancellation_;
 };
@@ -153,7 +158,7 @@ TEST_F(ObjectRuleTest, ACreatedRuleRunsAgainstAContext) {
     const ObjectRulePtr rule =
         OperationCatalog::instance().createRule(name, OperationParameters().setString("label", "flagged"));
     ASSERT_NE(rule, nullptr);
-    StoreContext context(store());
+    StoreContext context(store(), score);
     rule->validate(context, PlainDeclaration());
     EXPECT_FALSE(context.labels().find("flagged").isValid());
     rule->prepare(context, ObjectQuery());

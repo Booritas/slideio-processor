@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14, UR-EXE-10, UR-CLS-1
+// Requirements: UR-STG-14, UR-EXE-10, UR-CLS-1, UR-RES-5
 // An object stage run by StageRunner: a catalogued rule visits the selected objects of a layer
 // and annotates them, under the transitions, counters and failure handling of a tile stage.
 // The ObjectStage tests use rules of the tests' own, the ThresholdClasses tests the built-in one.
@@ -10,6 +10,7 @@
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/measurement.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
@@ -18,6 +19,7 @@
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/parameter_descriptor.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
+#include <slideio/processor/storage/edge_store.hpp>
 #include <slideio/processor/storage/event_journal.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
@@ -68,6 +70,14 @@ std::string scoredSquares(int unscored = -1) {
     }
     return out + "]}";
 }
+
+// Two regions that hold every scored square between them: the left edges are 0 and 235.
+constexpr const char* kRegions =
+    R"({"type":"FeatureCollection","features":[)"
+    R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[0,0],[235,0],[235,100],[0,100],[0,0]]]},)"
+    R"("properties":{}},)"
+    R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[235,0],[500,0],[500,100],[235,100],[235,0]]]},)"
+    R"("properties":{}}]})";
 
 OperationParameters flagParameters(double threshold) {
     return OperationParameters().setString("label", kLabel).setDouble("threshold", threshold);
@@ -142,7 +152,8 @@ std::string jsonOf(const OperationParameters& parameters) {
 // A workspace whose layer `cells` the stage `import` has filled with the scored squares.
 struct Fixture {
     explicit Fixture(const Configuration& configuration = Configuration::defaults(),
-                     const std::string& squares = scoredSquares(), double dotsPerInch = 0)
+                     const std::string& squares = scoredSquares(), double dotsPerInch = 0,
+                     bool withRegions = false)
         : config(configuration) {
         rule = testing_support::registerScoreFlagRule();
         testing_support::registerRuleOnce(std::make_shared<ProbeRuleFactory>());
@@ -150,15 +161,27 @@ struct Fixture {
         const fs::path slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600, 1, dotsPerInch);
         workspace =
             Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
-        cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
-        const std::string geojson = (dir.path() / "cells.geojson").u8string();
-        writeFile(fs::u8path(geojson), squares);
-        StageDefinition def("import");
-        def.writesLayer(cells).importsFile(ImportKind::GeoJson, geojson.c_str());
-        producer = workspace->stages().declare(def);
-        StageRunner(*workspace, producer).run();
+        LayerId above = workspace->layers().pixelLayer();
+        if (withRegions) {
+            regions = workspace->layerLifecycle().declareSemantic("regions", above);
+            above = regions;
+            import("import-regions", regions, "regions.geojson", kRegions);
+        }
+        cells = workspace->layerLifecycle().declareSemantic("cells", above);
+        producer = import("import", cells, "cells.geojson", squares);
     }
     ~Fixture() { workspace->close(); }
+
+    // Declares and runs a stage that fills a layer from GeoJSON text.
+    StageId import(const char* stage, LayerId layer, const char* file, const std::string& text) {
+        const std::string geojson = (dir.path() / file).u8string();
+        writeFile(fs::u8path(geojson), text);
+        StageDefinition def(stage);
+        def.writesLayer(layer).importsFile(ImportKind::GeoJson, geojson.c_str());
+        const StageId id = workspace->stages().declare(def);
+        StageRunner(*workspace, id).run();
+        return id;
+    }
 
     // The stage `flag`: the rule over `selection`, the whole layer without one.
     StageDefinition flag(const OperationParameters& parameters) { return flag(parameters, ObjectQuery().layer(cells)); }
@@ -170,8 +193,9 @@ struct Fixture {
     StageId declareFlag(double threshold) { return workspace->stages().declare(flag(flagParameters(threshold))); }
 
     // The stage `probe`: the probing rule over the whole layer.
-    StageDefinition probe(const OperationParameters& parameters = OperationParameters()) {
-        StageDefinition def("probe");
+    StageDefinition probe(const OperationParameters& parameters = OperationParameters(),
+                          const char* stage = "probe") {
+        StageDefinition def(stage);
         def.selectsObjects(ObjectQuery().layer(cells)).objectRule(kProbe, parameters);
         return def;
     }
@@ -179,6 +203,7 @@ struct Fixture {
     StageStatus status(StageId stage) { return workspace->stages().status(stage); }
     const StageStateReader& states() { return workspace->store()->stageStates(); }
     VocabularyRegistry& vocabulary() { return workspace->store()->vocabulary(); }
+    const EdgeStore& edges() { return workspace->store()->edges(); }
     int64_t objectCount() { return workspace->store()->objects().count(ObjectQuery().layer(cells)); }
 
     // The left edges of the objects the stage labelled, ascending.
@@ -210,8 +235,42 @@ struct Fixture {
     TempDirectory dir;
     Configuration config;
     WorkspacePtr workspace;
+    LayerId regions;   // above `cells`, holding kRegions; invalid unless asked for
     LayerId cells;
     StageId producer;  // `import`
+};
+
+// A fixture whose `cells` lie beneath the layer `regions`.
+struct RegionFixture : Fixture {
+    explicit RegionFixture(const Configuration& configuration = Configuration::defaults())
+        : Fixture(configuration, scoredSquares(), 0, true) {}
+
+    // The stage `stage`: the probing rule over the cells, reading the regions.
+    StageDefinition relating(const char* stage = "probe") {
+        StageDefinition def = probe(OperationParameters(), stage);
+        def.readsLayer(regions);
+        return def;
+    }
+
+    // The ids of a layer's objects, ascending.
+    std::vector<ObjectId> idsOf(LayerId layer) {
+        std::vector<ObjectId> out;
+        const CursorPtr cursor = workspace->store()->objects().query(ObjectQuery().layer(layer));
+        while (cursor->next()) out.push_back(cursor->current().id());
+        return out;
+    }
+
+    // Expects every cell attached to `region`, by one edge each.
+    void expectEveryCellIn(ObjectId region) {
+        const std::vector<ObjectId> ids = idsOf(cells);
+        EXPECT_EQ(ids.size(), 9u);
+        for (const ObjectId cell : ids) {
+            ObjectId parent;
+            EXPECT_TRUE(edges().parentOf(cell, parent));
+            EXPECT_EQ(parent, region);
+        }
+        EXPECT_EQ(edges().parentEdgeCount(), 9);
+    }
 };
 
 Configuration batchesOf(int64_t size) {
@@ -653,6 +712,122 @@ TEST(ObjectStage, ARuleThatThrowsFailsTheStage) {
     StageRunner(*f.workspace, id).run();
     EXPECT_EQ(f.status(id), StageStatus::Complete);
     EXPECT_EQ(notes.labelAnnotationCount(), 9);
+}
+
+TEST(ObjectStage, ARuleAssertsParentEdges) {
+    RegionFixture f(batchesOf(2));  // so that edges are committed during the pass
+    const std::vector<ObjectId> regions = f.idsOf(f.regions);
+    ASSERT_EQ(regions.size(), 2u);
+    RuleContext* context = nullptr;
+    ObjectId region, previous;
+    Probe probe;
+    probe.prepare = [&](RuleContext& given) {
+        context = &given;
+        const CursorPtr cursor = given.objects().query(ObjectQuery().layer(f.regions));
+        ASSERT_TRUE(cursor->next());
+        region = cursor->current().id();
+    };
+    probe.apply = [&](const ObjectView& object, AnnotationSink&) {
+        ObjectId parent;
+        if (previous.isValid()) {
+            EXPECT_FALSE(context->parentOf(previous, parent)) << "a run sees its own edges";
+        }
+        context->edges().assertParent(object.id(), region);
+        previous = object.id();
+        return true;
+    };
+    StageRunner runner(*f.workspace, f.workspace->stages().declare(f.relating()));
+    runner.run();
+    EXPECT_EQ(region, regions.front());
+    f.expectEveryCellIn(region);
+    EXPECT_EQ(runner.edgesAsserted(), 9);
+    EXPECT_EQ(runner.objectsAnnotated(), 9);
+}
+
+TEST(ObjectStage, RerunDiscardsTheEdgesOfTheStage) {
+    RegionFixture f;
+    const std::vector<ObjectId> regions = f.idsOf(f.regions);
+    ASSERT_EQ(regions.size(), 2u);
+    const StageId id = f.workspace->stages().declare(f.relating());
+    RuleContext* context = nullptr;
+    ObjectId region;
+    Probe probe;
+    probe.prepare = [&](RuleContext& given) { context = &given; };
+    probe.apply = [&](const ObjectView& object, AnnotationSink&) {
+        context->edges().assertParent(object.id(), region);
+        return true;
+    };
+    // An edge of the first run left behind would refuse the second run's, to another region.
+    for (const ObjectId next : regions) {
+        region = next;
+        StageRunner(*f.workspace, id).run();
+        f.expectEveryCellIn(region);
+    }
+}
+
+TEST(ObjectStage, ParentOfAndParentLayerAnswerFromTheStore) {
+    RegionFixture f;
+    const LayerId loose = f.workspace->layerLifecycle().declarePrimitive("loose");
+    const std::vector<ObjectId> regions = f.idsOf(f.regions);
+    const std::vector<ObjectId> cells = f.idsOf(f.cells);
+    ASSERT_EQ(regions.size(), 2u);
+    ASSERT_EQ(cells.size(), 9u);
+    Probe probe;
+    probe.prepare = [&](RuleContext& context) { context.edges().assertParent(cells.front(), regions.back()); };
+    StageRunner(*f.workspace, f.workspace->stages().declare(f.relating("attach"))).run();
+
+    int prepared = 0;
+    probe.prepare = [&](RuleContext& context) {
+        ++prepared;
+        ObjectId parent;
+        EXPECT_FALSE(context.parentOf(cells.back(), parent));
+        EXPECT_FALSE(parent.isValid()) << "an unattached object must leave the argument unchanged";
+        EXPECT_TRUE(context.parentOf(cells.front(), parent));
+        EXPECT_EQ(parent, regions.back());
+
+        const LayerId pixels = f.workspace->layers().pixelLayer();
+        EXPECT_EQ(context.parentLayer(f.cells), f.regions);
+        EXPECT_EQ(context.parentLayer(f.regions), pixels);
+        EXPECT_FALSE(context.parentLayer(pixels).isValid());
+        EXPECT_FALSE(context.parentLayer(loose).isValid()) << "a primitive layer has no parent";
+        EXPECT_FALSE(context.parentLayer(LayerId(999)).isValid());
+        EXPECT_FALSE(context.parentLayer(LayerId()).isValid());
+    };
+    StageDefinition def = f.relating("read");
+    def.dependsOn("attach");
+    StageRunner(*f.workspace, f.workspace->stages().declare(def)).run();
+    EXPECT_EQ(prepared, 1);
+}
+
+TEST(ObjectStage, AFailedRunKeepsNoEdges) {
+    RegionFixture f;
+    const std::vector<ObjectId> regions = f.idsOf(f.regions);
+    const std::vector<ObjectId> cells = f.idsOf(f.cells);
+    ASSERT_EQ(regions.size(), 2u);
+    ASSERT_EQ(cells.size(), 9u);
+    const StageId id = f.workspace->stages().declare(f.relating());
+    // The edge is still pending when the rule throws; it must not be committed afterwards.
+    RuleContext* context = nullptr;
+    Probe probe;
+    probe.prepare = [&](RuleContext& given) {
+        given.edges().assertParent(cells.front(), regions.front());
+        throw InvalidArgumentError("the probe broke in prepare");
+    };
+    StageRunner inPrepare(*f.workspace, id);
+    expectRefused(inPrepare, "the probe broke in prepare", "probe");
+    EXPECT_EQ(f.status(id), StageStatus::Failed);
+    EXPECT_EQ(f.edges().parentEdgeCount(), 0);
+
+    probe.prepare = [&](RuleContext& given) { context = &given; };
+    probe.apply = [&](const ObjectView& object, AnnotationSink&) -> bool {
+        context->edges().assertParent(object.id(), regions.front());
+        throw InvalidArgumentError("the probe broke in apply");
+    };
+    StageRunner inApply(*f.workspace, id);
+    expectRefused(inApply, "the probe broke in apply", "probe");
+    EXPECT_EQ(f.status(id), StageStatus::Failed);
+    EXPECT_EQ(inApply.edgesAsserted(), 0);
+    EXPECT_EQ(f.edges().parentEdgeCount(), 0);
 }
 
 TEST(ObjectStage, SelectsByALabelAnotherStageAsserted) {

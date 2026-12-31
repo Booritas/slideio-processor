@@ -4,6 +4,7 @@
 #include "common/temp_path.hpp"
 #include "core/fake_object_source.hpp"
 #include "pipeline/test_support/test_rules.hpp"
+#include "workspace/support/null_edge_sink.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/rules/detail/polygon_distance.hpp>
@@ -223,6 +224,9 @@ public:
         if (++asked_ == cancelAt_) source_.cancel();
         return token_;
     }
+    EdgeSink& edges() override { return edges_; }
+    LayerId parentLayer(LayerId) const override { return LayerId(); }
+    bool parentOf(ObjectId, ObjectId&) const override { return false; }
     int64_t asked() const { return asked_; }
 
 private:
@@ -230,6 +234,7 @@ private:
     const AnnotationStore& notes_;
     int64_t cancelAt_;
     NoLabels labels_;
+    testing_support::NullEdgeSink edges_;
     mutable CancellationSource source_;
     CancellationToken token_;
     mutable int64_t asked_ = 0;

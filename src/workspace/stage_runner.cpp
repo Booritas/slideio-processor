@@ -137,6 +137,22 @@ private:
     bool changed_ = false;
 };
 
+// Binds a stage's edge writer to the context of its rule for the duration of the pass. The
+// context outlives a failed run's discard, and a writer flushes as it is destroyed: one the
+// context still held would store its pending edges after the discard.
+class EdgeBindingScope {
+public:
+    EdgeBindingScope(detail::StageRuleContext& context, const EdgeWriterPtr& writer) : context_(context) {
+        context_.bindEdges(writer);
+    }
+    EdgeBindingScope(const EdgeBindingScope&) = delete;
+    EdgeBindingScope& operator=(const EdgeBindingScope&) = delete;
+    ~EdgeBindingScope() { context_.bindEdges(nullptr); }
+
+private:
+    detail::StageRuleContext& context_;
+};
+
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
 std::atomic<bool> gFailNextRecording{false};
 std::atomic<bool> gFailNextRerunDiscard{false};
@@ -912,14 +928,16 @@ public:
     }
 
     // The run of an object stage: its rule prepared once, then applied to each selected object
-    // on this thread. The stage's own annotations stay invisible until it is Complete, so the
-    // batches the writer commits on the way do not change what the cursor or the rule sees.
+    // on this thread. The stage's own annotations and edges stay invisible until it is Complete,
+    // so the batches the writers commit on the way do not change what the cursor or the rule sees.
     void runObjects(const Prepared& prepared) {
         Store& store = *prepared.store;
         detail::StageRuleContext& context = *prepared.context;
         ObjectRule& rule = *prepared.rule;
         const ObjectQuery selection =
             ObjectQuery(prepared.definition->selection()).visibility(StageVisibility::CompletedOnly);
+        const EdgeWriterPtr edgeWriter = store.edges().writerForStage(stage);
+        const EdgeBindingScope binding(context, edgeWriter);
         rule.prepare(context, selection);
 
         const AnnotationWriterPtr notes = store.annotations().writerForStage(stage);
@@ -941,6 +959,8 @@ public:
         }
         report(visited);
         notes->flush();
+        edgeWriter->flush();
+        edges = edgeWriter->assertedCount();
         registered = context.labels().registeredCount();
     }
 

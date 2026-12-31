@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14, UR-ALG-9
+// Requirements: UR-STG-14, UR-ALG-9, UR-RES-5, UR-STG-3
 #pragma once
 
 /**
@@ -210,7 +210,7 @@ private:
 };
 
 /**
- * @brief What a rule may read while it runs.
+ * @brief What a rule may read while it runs, and the sink of the parent edges it asserts.
  * @par Thread-safety
  * ThreadConfined.
  * @par Requirements
@@ -312,6 +312,51 @@ public:
      * UR-STG-14
      */
     virtual const CancellationToken& cancellation() const = 0;
+    /**
+     * @brief Returns the sink for the parent edges of this run.
+     *
+     * For prepare() and apply(), not for validate(), which must not write. The edges it
+     * accepts are attributed to the running stage and discarded with its output. An
+     * object has one parent edge at most, whichever stage asserted it. Asserting one for
+     * an object that another stage attached fails the run, even to the same parent, so a
+     * rule asks parentOf() first. The run flushes the sink after the last apply().
+     * @return The sink, valid until the run ends.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-5, UR-STG-3, UR-STG-14
+     */
+    virtual EdgeSink& edges() = 0;
+    /**
+     * @brief Returns the parent of a semantic layer in the layer hierarchy.
+     *
+     * Lets validate() refuse what the sink of edges() would refuse during the run: the
+     * parent's layer must be a proper ancestor of the child's.
+     * @param layer The layer.
+     * @return The parent layer; invalid for the pixel layer, a primitive layer or an
+     * unknown one.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-5, UR-STG-3, UR-STG-14
+     */
+    virtual LayerId parentLayer(LayerId layer) const = 0;
+    /**
+     * @brief Reads the parent of an object through a visible edge, whichever stage asserted it.
+     *
+     * An edge is visible when its stage is Complete, so the edges of the run itself are not.
+     * @param child The object.
+     * @param out Receives the parent when found; otherwise unchanged.
+     * @return True when found; false for an object without a parent and for an unknown one.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-RES-5, UR-STG-3, UR-STG-14
+     */
+    virtual bool parentOf(ObjectId child, ObjectId& out) const = 0;
 };
 
 /**

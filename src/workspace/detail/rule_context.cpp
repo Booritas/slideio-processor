@@ -1,10 +1,12 @@
-// Requirements: UR-STG-14
+// Requirements: UR-STG-14, UR-RES-5
 #include <workspace/detail/rule_context.hpp>
 
 #include <storage/detail/vocabulary_import.hpp>
 
+#include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/storage/annotation_store.hpp>
+#include <slideio/processor/storage/edge_store.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
 #include <slideio/processor/storage/store.hpp>
@@ -64,6 +66,21 @@ bool StageRuleContext::pixelSizeMicrometres(double& out) const {
     out = size;
     return true;
 }
+
+EdgeSink& StageRuleContext::edges() {
+    if (!edges_) throw InternalError("RuleContext::edges: no edge writer is bound");
+    return *edges_;
+}
+
+LayerId StageRuleContext::parentLayer(LayerId layer) const {
+    try {
+        return store_.layers().parent(layer);  // invalid for the pixel layer
+    } catch (const InvalidArgumentError&) {  // unknown or primitive
+        return LayerId();
+    }
+}
+
+bool StageRuleContext::parentOf(ObjectId child, ObjectId& out) const { return store_.edges().parentOf(child, out); }
 
 bool DefinitionView::readsLayerNamed(const char* layer) const {
     LayerId id;
