@@ -164,8 +164,9 @@ Tie for the nearest region outside: the smaller ObjectId. An object with an empt
 skipped (counted skipped). A region with an empty geometry is never a candidate.
 
 **Staleness**: as `object.neighbours`: the stage reads the regions layer, so the regions' producer
-re-running marks it stale (and, since the objects' layer lies beneath the regions layer, the
-objects' writer too: the relate stage runs again only after that writer has, as built); `dependsOn` the classifier; parameter changes replace the stage.
+re-running marks it stale (and, with `assignParent`, the objects' layer lies beneath the regions
+layer, so the objects' writer goes stale too: the relate stage runs again only after that writer
+has, as built); `dependsOn` the classifier; parameter changes replace the stage.
 Re-running discards the stage's edges and annotations first.
 
 ## 6. The interface addition
@@ -222,7 +223,7 @@ distance 0, centroid distance 1, parent R1), E (400,400)-(410,410) far away (dis
 `maximumDistancePx` 50: E has `inside` 0 and no distance. With `assignParent` false: no edges,
 same measurements. A class filter: regions classified by area, only the class named counts for
 containment and distance. Refusals: regions layer undeclared, not an ancestor with
-`assignParent`, the selection layer itself, `label` without `labelledBy`, bad `prefix`,
+`assignParent`, the selection layer itself, `labelledBy` without `label`, bad `prefix`,
 `maximumDistancePx` ≤ 0. The parent of a nucleus that `segment.expand_cells` attached to its
 cell stays and the nucleus still gets its measurements (an earlier stage's edge survives the
 rule; a second relate stage over the same layer does not fail). A class filter by the regions' own
