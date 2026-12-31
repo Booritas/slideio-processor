@@ -18,7 +18,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -30,7 +29,6 @@ namespace slideio::processor::detail {
 namespace {
 
 constexpr const char* kName = "object.neighbours";
-constexpr const char* kClassifier = "object.threshold_classes";
 // More than any distance on a slide: an object's anchor fits 32 bits a coordinate. It keeps the
 // grown box inside int64 whatever the radius.
 constexpr double kMaxReach = 1099511627776.0;  // 2^40
@@ -103,12 +101,8 @@ public:
             }
         }
         if (!filtered()) return;
-        const char* const stageName = values_.labelledBy.c_str();
-        const std::string classifier = "names stage \"" + values_.labelledBy + "\", which ";
-        if (!context.stageNamed(stageName).isValid()) refuse("labelledBy", classifier + "the workspace does not have");
-        if (!stage.dependsOnStage(stageName)) {
-            refuse("labelledBy", classifier + "the stage does not declare with dependsOn");
-        }
+        const ClassifierMismatch undeclared = undeclaredClassifier(context, stage, values_.labelledBy);
+        if (undeclared.parameter != nullptr) refuse(undeclared.parameter, undeclared.problem);
         binOfLabel(context);
     }
 
@@ -154,26 +148,11 @@ private:
     // The index of `label` among the classes of the stage `labelledBy`, which exists. Refuses a
     // stage that is no classifier, a class it does not have and a measurement it does not assert.
     size_t binOfLabel(const RuleContext& context) const {
-        const char* rule = nullptr;
-        OperationParameters parameters;
-        const StageId classifier = context.stageNamed(values_.labelledBy.c_str());
-        if (!context.stageRule(classifier, rule, parameters) || std::strcmp(rule, kClassifier) != 0) {
-            refuse("labelledBy", "names stage \"" + values_.labelledBy + "\", which does not run " + kClassifier);
-        }
-        const int32_t count = parameters.getStringArray("classes", nullptr, 0);
-        std::vector<const char*> classes(static_cast<size_t>(count));
-        parameters.getStringArray("classes", classes.data(), count);
-        const ClassifierMismatch mismatch = classifierMismatch(
-            rule, parameters, values_.labelledBy.c_str(), values_.classMeasurement.c_str(), int64_t{count});
+        size_t bin = 0;
+        const ClassifierMismatch mismatch =
+            findClassBin(context, values_.labelledBy, values_.label, values_.classMeasurement, bin);
         if (mismatch.parameter != nullptr) refuse(mismatch.parameter, mismatch.problem);
-
-        std::string names;
-        for (size_t bin = 0; bin < classes.size(); ++bin) {
-            if (values_.label == classes[bin]) return bin;
-            names += (bin == 0 ? "\"" : ", \"") + std::string(classes[bin]) + "\"";
-        }
-        refuse("label",
-               "is \"" + values_.label + "\" but stage \"" + values_.labelledBy + "\" has the classes " + names);
+        return bin;
     }
 
     // Whether the classifier itself put the object in the class. The query's label does not tell:

@@ -1,6 +1,7 @@
 // Requirements: UR-SPA-2, UR-RES-5, UR-STG-14
 #include <workspace/rules/builtin_rules.hpp>
 
+#include <workspace/detail/classifier_check.hpp>
 #include <workspace/rules/detail/polygon_distance.hpp>
 #include <workspace/rules/detail/region_index.hpp>
 
@@ -35,7 +36,7 @@ constexpr const char* kName = "object.relate";
 // The classifier's fixed name for the measurement that holds a bin.
 constexpr const char* kClassMeasurement = "class";
 constexpr double kNoLimit = std::numeric_limits<double>::infinity();
-// Without a limit the search widens up to here and then reads the whole layer.
+// Without a limit the search widens up to here at most and then reads the whole layer.
 constexpr int64_t kWidestSearch = 65536;
 // More than any distance on a slide: an object's anchor fits 32 bits a coordinate. It keeps the
 // grown box inside int64 whatever the limit.
@@ -73,6 +74,11 @@ void checkValues(const Values& values) {
 
 Rect64 grown(const Rect64& box, int64_t by) {
     return Rect64{box.x - by, box.y - by, box.width + 2 * by, box.height + 2 * by};
+}
+
+bool covers(const Rect64& outer, const Rect64& inner) {
+    return outer.x <= inner.x && outer.y <= inner.y && outer.right() >= inner.right() &&
+           outer.bottom() >= inner.bottom();
 }
 
 using RegionIndexPtr = std::shared_ptr<const RegionIndex>;
@@ -121,6 +127,11 @@ public:
         if (!stage.readsLayerNamed(values_.regions.c_str())) {
             refuse("regions", named + "the stage does not declare with readsLayer");
         }
+        if (byClassifier()) {
+            const ClassifierMismatch undeclared = undeclaredClassifier(context, stage, values_.labelledBy);
+            if (undeclared.parameter != nullptr) refuse(undeclared.parameter, undeclared.problem);
+            binOfLabel(context);
+        }
         if (!values_.assignParent) return;
         LayerId above = context.parentLayer(selected);
         while (above.isValid() && above != regions) above = context.parentLayer(above);
@@ -137,7 +148,13 @@ public:
         context_ = &context;
         regions_ = context.layerNamed(values_.regions.c_str());
         if (!context.pixelSizeMicrometres(pixelSize_)) pixelSize_ = 0.0;
-        if (!values_.assignParent) return;
+        if (filtered()) label_ = context.labels().find(values_.label.c_str());
+        if (byClassifier()) {
+            classifier_ = context.stageNamed(values_.labelledBy.c_str());
+            bin_ = static_cast<double>(binOfLabel(context));
+        }
+        findExtent();
+        if (!values_.assignParent || !anyRegion_) return;
         ObjectQuery attached;
         attached.layer(selection.layerValue()).attachment(AttachmentFilter::AttachedOnly);
         const int64_t visible = context.objects().count(attached.visibility(StageVisibility::CompletedOnly));
@@ -150,12 +167,13 @@ public:
         const Polygon& outline = object.record().geometry();
         if (outline.isEmpty()) return false;
 
-        Nearest nearest = holderOf(outline);
+        Nearest nearest;
+        if (anyRegion_) nearest = holderOf(outline);
         const bool inside = nearest.index != nullptr;
         if (inside) {
             if (values_.assignParent) attach(object.id(), outline, nearest.id);
             nearest.distance = outlineDistance(outline, *nearest.index);
-        } else {
+        } else if (anyRegion_) {
             nearest = nearestOutside(outline);
         }
 
@@ -181,16 +199,57 @@ public:
     }
 
 private:
-    // The regions that may count. Nothing of the stage's selection applies to them.
+    // Whether only the regions of one class count.
+    bool filtered() const { return !values_.label.empty(); }
+    // Whether the class is one a classifier asserted, not the regions' own label.
+    bool byClassifier() const { return !values_.labelledBy.empty(); }
+
+    // The index of `label` among the classes of the stage `labelledBy`, which exists; refuses what
+    // does not fit.
+    size_t binOfLabel(const RuleContext& context) const {
+        size_t bin = 0;
+        const ClassifierMismatch mismatch =
+            findClassBin(context, values_.labelledBy, values_.label, values_.classMeasurement, bin);
+        if (mismatch.parameter != nullptr) refuse(mismatch.parameter, mismatch.problem);
+        return bin;
+    }
+
+    // The regions that may count. Nothing of the stage's selection applies to them. Not to be asked
+    // for when the vocabulary does not hold `label`.
     ObjectQuery regionQuery() const {
         ObjectQuery query;
         query.layer(regions_).visibility(StageVisibility::CompletedOnly);
+        if (filtered()) query.label(label_);
         return query;
     }
 
-    // Whether a region counts, for containment and for distance alike. The filter by `label` and
-    // `labelledBy` belongs here.
-    bool qualifies(const ObjectRecord& region) const { return !region.geometry().isEmpty(); }
+    // Whether a region counts, for containment and for distance alike. The query's label does not
+    // tell: it matches a label of that name whichever stage asserted it.
+    bool qualifies(const ObjectRecord& region) const {
+        if (region.geometry().isEmpty()) return false;
+        if (byClassifier()) {
+            double value = 0.0;
+            // Bin b holds b <= value < b + 1.
+            return context_->view(region).assertedMeasurement(values_.classMeasurement.c_str(), classifier_, value) &&
+                   std::floor(value) == bin_;
+        }
+        return !filtered() || region.label() == label_;
+    }
+
+    // Sets anyRegion_ and extent_ from one pass over the regions.
+    void findExtent() {
+        anyRegion_ = false;
+        extent_ = Rect64{0, 0, 0, 0};
+        if (filtered() && !label_.isValid()) return;  // it is on no region
+        const CursorPtr cursor = context_->objects().query(regionQuery());
+        while (cursor->next()) {
+            context_->cancellation().throwIfCancelled();
+            const ObjectRecord& region = cursor->current();
+            if (!qualifies(region)) continue;
+            anyRegion_ = true;
+            extent_ = extent_.united(region.boundingBox());
+        }
+    }
 
     // The region that holds the anchor of the outline, the one with the smallest id when several
     // do; its distance is not set.
@@ -241,9 +300,10 @@ private:
         const Rect64 box = outline.boundingBox();
         const CursorPtr cursor = context_->objects().query(query);
         while (cursor->next()) {
+            context_->cancellation().throwIfCancelled();
             const ObjectRecord& region = cursor->current();
             if (best.index && region.id() == best.id) continue;
-            if (!qualifies(region) || boxDistance(box, region.geometry().boundingBox()) > best.distance) continue;
+            if (boxDistance(box, region.geometry().boundingBox()) > best.distance || !qualifies(region)) continue;
             RegionIndexPtr index = cache_.indexOf(region.id(), region.geometry());
             const double distance = outlineDistance(outline, *index);
             if (distance < best.distance || (distance == best.distance && region.id() < best.id)) {
@@ -254,14 +314,19 @@ private:
         }
     }
 
-    // The nearest region to an object no region holds. None when the layer has no region that
-    // counts, or none within maximumDistancePx; one it returns may still be beyond that.
+    // The nearest region to an object no region holds, when there is one that counts. None when
+    // there is none within maximumDistancePx; one it returns may still be beyond that.
     Nearest nearestOutside(const Polygon& outline) {
         const Rect64 box = outline.boundingBox();
         const bool limited = values_.maximumDistancePx != kNoLimit;
         const double limit = std::min(values_.maximumDistancePx, kMaxReach);
         Nearest best;
         for (int64_t reach = 1;; reach *= 2) {
+            // A box around every region finds them all, so nothing is left to widen for.
+            if (covers(grown(box, reach), extent_)) {
+                scan(regionQuery(), outline, best);
+                return best;
+            }
             scan(regionQuery().intersecting(grown(box, reach)), outline, best);
             if (best.index) {
                 // A region no farther than the best has its box within that distance. The query
@@ -273,6 +338,7 @@ private:
             }
             // The limit is tested after the search: one at exactly the limit was in it.
             if (limited && static_cast<double>(reach) > limit) return best;
+            // The pass over the whole layer is exact, so the search ends here whatever extent_ is.
             if (!limited && reach >= kWidestSearch) {
                 scan(regionQuery(), outline, best);
                 return best;
@@ -283,6 +349,11 @@ private:
     Values values_;
     RuleContext* context_ = nullptr;  // from prepare(); it outlives the pass
     LayerId regions_;
+    LabelId label_;               // of `label`; invalid without one, or when the vocabulary does not hold it
+    StageId classifier_;          // of `labelledBy`; it and bin_ are set when byClassifier()
+    double bin_ = 0.0;            // the index of `label` among its classes
+    bool anyRegion_ = false;      // whether a region counts at all; without one nothing is searched
+    Rect64 extent_{0, 0, 0, 0};   // the box of the regions that count
     double pixelSize_ = 0.0;      // micrometres; 0 when not known
     bool hiddenParents_ = false;  // whether the selection's layer may have edges parentOf() does not see
     RegionIndexCache cache_;
