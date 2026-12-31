@@ -22,6 +22,7 @@
 #include "detail/sample_codec.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <functional>
@@ -86,6 +87,9 @@ constexpr const char* kBadMembranePlane = "must be from 0 to 2";
 constexpr const char* kBadMembraneThreshold = "must be finite";
 // The input planes are measured from plane 0, so at most kMaxMeasuredPlanes.
 constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
+// The sectors of 10 degrees completeness splits the membrane into.
+constexpr int32_t kSectors = 36;
+constexpr double kPi = 3.14159265358979323846;
 // An intensity ceiling no sample is above, which is what an absent one means.
 constexpr double kNoCeiling = std::numeric_limits<double>::infinity();
 
@@ -160,11 +164,48 @@ struct CompartmentSums {
     int64_t samples[kMaximumPlanes] = {};
 };
 
+// The membrane's samples of one plane by sector around the nucleus's centroid:
+// per sector their sum and number. A fixed size, so nothing is allocated.
+struct SectorSums {
+    std::array<double, kSectors> sum{};
+    std::array<int64_t, kSectors> samples{};
+
+    // Adds sample @p v, NaN skipped, of the pixel (dx, dy) from the centroid.
+    void add(double dx, double dy, double v) {
+        if (std::isnan(v)) {
+            return;
+        }
+        const double turn = std::floor(kSectors * (std::atan2(dy, dx) + kPi) / (2.0 * kPi));
+        const auto k = static_cast<size_t>(std::clamp(static_cast<int32_t>(turn), 0, kSectors - 1));
+        sum[k] += v;
+        ++samples[k];
+    }
+
+    // The share of the sectors with a sample whose mean is at least
+    // @p threshold; absent when no sector has one.
+    std::optional<double> completeness(double threshold) const {
+        int32_t holding = 0;
+        int32_t stained = 0;
+        for (size_t k = 0; k < sum.size(); ++k) {
+            if (samples[k] > 0) {
+                ++holding;
+                stained += sum[k] / static_cast<double>(samples[k]) >= threshold ? 1 : 0;
+            }
+        }
+        if (holding == 0) {
+            return std::nullopt;
+        }
+        return static_cast<double>(stained) / static_cast<double>(holding);
+    }
+};
+
 // What the membrane pass over one cell finds: its pixels outside the nucleus,
-// split into the membrane band and the cytoplasm inside it.
+// split into the membrane band and the cytoplasm inside it, and the band's
+// completeness, absent without a threshold or a sample.
 struct MembranePass {
     CompartmentSums membrane;
     CompartmentSums cytoplasm;
+    std::optional<double> completeness;
 };
 
 // The offsets (dx, dy) other than (0, 0) with dx^2 + dy^2 <= width^2 + width,
@@ -496,6 +537,20 @@ public:
         // membrane; over input plane p at (x, y) of the halo rect, in
         // row-major order.
         const int32_t planes = in.planeCount();
+        const auto sampleAt = [&in](int32_t p, int64_t x, int64_t y) {
+            const auto* row = static_cast<const uint8_t*>(in.planeData(p)) + y * in.planeRowStrideBytes(p);
+            return detail::sampleAsDouble(detail::readSample(row, x, in.planeType(p)));
+        };
+        const auto addPixel = [&](CompartmentSums& own, int64_t x, int64_t y) {
+            ++own.pixels;
+            for (int32_t p = 0; p < planes; ++p) {
+                const double v = sampleAt(p, x, y);
+                if (!std::isnan(v)) {
+                    own.sum[p] += v;
+                    ++own.samples[p];
+                }
+            }
+        };
         std::vector<CompartmentSums> sums(2 * static_cast<size_t>(emitted));
         // 8. The same pass writes the output plane: a tile pixel of a cell
         // holds its index, any other 0.
@@ -519,15 +574,7 @@ public:
                 const bool inNucleus = loadInt64(nuclei, x, y) == tags[static_cast<size_t>(region)];
                 CompartmentSums& own =
                     sums[2 * static_cast<size_t>(entries[static_cast<size_t>(region)] - 1) + (inNucleus ? 0 : 1)];
-                ++own.pixels;
-                for (int32_t p = 0; p < planes; ++p) {
-                    const auto* row = static_cast<const uint8_t*>(in.planeData(p)) + y * in.planeRowStrideBytes(p);
-                    const double v = detail::sampleAsDouble(detail::readSample(row, x, in.planeType(p)));
-                    if (!std::isnan(v)) {
-                        own.sum[p] += v;
-                        ++own.samples[p];
-                    }
-                }
+                addPixel(own, x, y);
                 const int64_t tx = x - offsetX;
                 const int64_t ty = y - offsetY;
                 if (tx >= 0 && ty >= 0 && tx < tile.width && ty < tile.height) {
@@ -575,23 +622,57 @@ public:
                 maxY = std::max(maxY, points[i].y);
             }
             const int64_t tag = tags[static_cast<size_t>(region)];
+            // For completeness, the nucleus's centroid as an offset from its
+            // anchor pixel, so the arithmetic is the same at every tile size.
+            // A cell can lack nucleus pixels only when its anchor pixel is not
+            // the nucleus's own; it then has no centroid and no completeness.
+            int64_t anchorX = 0;
+            int64_t anchorY = 0;
+            double centroidX = 0.0;
+            double centroidY = 0.0;
+            bool hasCentroid = false;
+            if (membraneThreshold_) {
+                Point64 pixel{0, 0};
+                if (!anchorLevelPixel(tag, pixel)) {
+                    internal("a cell's nucleus has no anchor pixel");
+                }
+                anchorX = pixel.x - halo.x;
+                anchorY = pixel.y - halo.y;
+                int64_t count = 0;
+                int64_t sumX = 0;
+                int64_t sumY = 0;
+                for (int64_t y = minY; y < maxY; ++y) {
+                    for (int64_t x = minX; x < maxX; ++x) {
+                        if (inRegion(x, y, region) && loadInt64(nuclei, x, y) == tag) {
+                            ++count;
+                            sumX += x - anchorX;
+                            sumY += y - anchorY;
+                        }
+                    }
+                }
+                if (count > 0) {
+                    centroidX = static_cast<double>(sumX) / static_cast<double>(count);
+                    centroidY = static_cast<double>(sumY) / static_cast<double>(count);
+                    hasCentroid = true;
+                }
+            }
             MembranePass pass;
+            SectorSums sectors;
             for (int64_t y = minY; y < maxY; ++y) {
                 for (int64_t x = minX; x < maxX; ++x) {
                     if (!inRegion(x, y, region) || loadInt64(nuclei, x, y) == tag) {
                         continue;
                     }
-                    CompartmentSums& own = isMembranePixel(x, y, region) ? pass.membrane : pass.cytoplasm;
-                    ++own.pixels;
-                    for (int32_t p = 0; p < planes; ++p) {
-                        const auto* row = static_cast<const uint8_t*>(in.planeData(p)) + y * in.planeRowStrideBytes(p);
-                        const double v = detail::sampleAsDouble(detail::readSample(row, x, in.planeType(p)));
-                        if (!std::isnan(v)) {
-                            own.sum[p] += v;
-                            ++own.samples[p];
-                        }
+                    const bool inMembrane = isMembranePixel(x, y, region);
+                    addPixel(inMembrane ? pass.membrane : pass.cytoplasm, x, y);
+                    if (inMembrane && hasCentroid) {
+                        sectors.add(static_cast<double>(x - anchorX) - centroidX,
+                                    static_cast<double>(y - anchorY) - centroidY, sampleAt(membranePlane_, x, y));
                     }
                 }
+            }
+            if (membraneThreshold_) {
+                pass.completeness = sectors.completeness(*membraneThreshold_);
             }
             return pass;
         };
@@ -620,6 +701,9 @@ public:
             if (hasMembrane) {
                 set.set("membrane.area", static_cast<double>(membrane.pixels) * pixelArea,
                         MeasurementUnit::SquarePixels);
+            }
+            if (pass.completeness) {
+                set.set("membrane.completeness", *pass.completeness, MeasurementUnit::Dimensionless);
             }
             // Over the compartments' sum, not the polygon's `area`, so exact
             // at any level scale and never above 1; a cell holds its nucleus's

@@ -1567,6 +1567,87 @@ void expectMembraneOfOneDisc(int32_t width) {
     }
 }
 
+using Plane = std::function<double(int64_t, int64_t)>;
+
+// The cells grown on one Float32 plane holding plane(x, y).
+Cells runOnPlane(const Layout& layout, const Plane& plane, const ExpandCellsParameters& parameters,
+                 const Rasters& rasters, int32_t tileSize) {
+    const auto scene =
+        ts::makeSyntheticScene({{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32},
+                               [plane](int, int64_t x, int64_t y) { return plane(x, y); });
+    PipelineSpec spec;
+    spec.then(makeExpandCells(parameters));
+    Cells result;
+    result.objects =
+        ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance, nullptr, &result.counts);
+    return result;
+}
+
+// The brute-force completeness of @p shape's membrane, read from the design
+// alone: its band pixels fall into 36 sectors of 10 degrees around the centroid
+// of the nucleus's pixels, taken as offsets from the anchor pixel; a sector
+// holds when @p plane has a sample other than NaN on it and is stained when the
+// mean of those is at least @p threshold. The stained share of the holding
+// sectors, whose number goes to @p holding; NaN when none holds.
+double referenceCompleteness(const std::vector<int32_t>& reference, const Layout& layout, int32_t shape, int32_t width,
+                             const Plane& plane, double threshold, int64_t anchorX, int64_t anchorY,
+                             int32_t* holding = nullptr) {
+    int64_t nucleusPixels = 0;
+    int64_t sumX = 0;
+    int64_t sumY = 0;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            if (layout.shapeAt(x, y) == shape && reference[static_cast<size_t>(y * layout.width() + x)] == shape) {
+                ++nucleusPixels;
+                sumX += x - anchorX;
+                sumY += y - anchorY;
+            }
+        }
+    }
+    const double centroidX = static_cast<double>(sumX) / static_cast<double>(nucleusPixels);
+    const double centroidY = static_cast<double>(sumY) / static_cast<double>(nucleusPixels);
+    const double pi = std::acos(-1.0);
+    std::vector<std::vector<double>> sectors(36);
+    for (const int64_t i : referenceBand(reference, layout, shape, width)) {
+        const int64_t x = i % layout.width();
+        const int64_t y = i / layout.width();
+        const double v = plane(x, y);
+        if (std::isnan(v)) {
+            continue;
+        }
+        const double angle = std::atan2(static_cast<double>(y - anchorY) - centroidY,
+                                        static_cast<double>(x - anchorX) - centroidX);
+        const int32_t k = static_cast<int32_t>(std::floor(36.0 * (angle + pi) / (2.0 * pi)));
+        sectors[static_cast<size_t>(std::min(std::max(k, 0), 35))].push_back(v);
+    }
+    int32_t held = 0;
+    int32_t stained = 0;
+    for (const std::vector<double>& samples : sectors) {
+        if (samples.empty()) {
+            continue;
+        }
+        double sum = 0.0;
+        for (const double v : samples) {
+            sum += v;
+        }
+        ++held;
+        stained += sum / static_cast<double>(samples.size()) >= threshold ? 1 : 0;
+    }
+    if (holding != nullptr) {
+        *holding = held;
+    }
+    return held > 0 ? static_cast<double>(stained) / static_cast<double>(held)
+                    : std::numeric_limits<double>::quiet_NaN();
+}
+
+// The completeness of a layout's shape 0 by that rule, at width 2.
+double completenessOfFirst(const std::vector<int32_t>& reference, const Layout& layout, const Plane& plane,
+                           double threshold, int32_t* holding = nullptr) {
+    const int64_t anchor = layout.anchor(0);
+    return referenceCompleteness(reference, layout, 0, 2, plane, threshold, anchor & ((int64_t(1) << 31) - 1),
+                                 anchor >> 31, holding);
+}
+
 } // namespace
 
 TEST(ExpandCells, MembraneWidthOneIsTheOutline) {
@@ -1684,6 +1765,220 @@ TEST(ExpandCells, MembraneIntegratedIsOptIn) {
     }
 }
 
+TEST(ExpandCells, AnInfiniteMembraneSampleLeavesTheCytoplasmFinite) {
+    // Each compartment is summed over its own pixels: the cytoplasm taken as
+    // the rest less the membrane would be infinity less infinity here.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const std::vector<int32_t> reference = referenceCells(layout, 4, 20, kNothingBlocked);
+    const HandCell hand = handCell(reference, layout, 0, 2);
+    const int64_t infinite = *referenceBand(reference, layout, 0, 2).begin();
+    const Plane plane = [infinite](int64_t x, int64_t y) {
+        return y * 64 + x == infinite ? std::numeric_limits<double>::infinity() : 7.0;
+    };
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells =
+            runOnPlane(layout, plane, cellParameters(4, 20).membraneWidthPx(2), {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const ObjectRecord& cell = cells.objects[0];
+        EXPECT_EQ(measurement(cell, planeMean("cytoplasm", 0).c_str()), 7.0) << label;
+        EXPECT_EQ(measurement(cell, planeMean("membrane", 0).c_str()), std::numeric_limits<double>::infinity())
+            << label;
+        EXPECT_EQ(measurement(cell, "cytoplasm.area"), static_cast<double>(hand.cytoplasm.pixels)) << label;
+        EXPECT_EQ(measurement(cell, "membrane.area"), static_cast<double>(hand.membrane.pixels)) << label;
+    }
+}
+
+TEST(ExpandCells, CompletenessOfAHalfStainedRing) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const Plane plane = [](int64_t x, int64_t) { return x >= 30 ? 1.0 : 0.0; };
+    int32_t holding = 0;
+    const double expected =
+        completenessOfFirst(referenceCells(layout, 4, 20, kNothingBlocked), layout, plane, 0.5, &holding);
+    ASSERT_EQ(holding, 36);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = runOnPlane(layout, plane, cellParameters(4, 20).membraneWidthPx(2).membraneThreshold(0.5),
+                                       {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const double completeness = measurement(cells.objects[0], "membrane.completeness");
+        EXPECT_EQ(completeness, expected) << label;
+        EXPECT_GE(completeness, 0.5 - 2.0 / 36.0) << label;
+        EXPECT_LE(completeness, 0.5 + 2.0 / 36.0) << label;
+        EXPECT_EQ(unitOf(cells.objects[0], "membrane.completeness"), MeasurementUnit::Dimensionless) << label;
+    }
+}
+
+TEST(ExpandCells, CompletenessIsAroundTheNucleusCentroid) {
+    // An L, whose centroid is no pixel centre and not the centre of its box.
+    Shape corner = rect(24, 16, 4, 14);
+    corner.rects.push_back(Rect64{24, 26, 12, 4});
+    const Layout layout(64, 48, {corner});
+    ts::AnchorSource raw = layout.raw();
+    const Plane plane = [](int64_t x, int64_t) { return x >= 26 ? 1.0 : 0.0; };
+    const double expected = completenessOfFirst(referenceCells(layout, 4, 20, kNothingBlocked), layout, plane, 0.5);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = runOnPlane(layout, plane, cellParameters(4, 20).membraneWidthPx(2).membraneThreshold(0.5),
+                                       {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        EXPECT_EQ(measurement(cells.objects[0], "membrane.completeness"), expected) << label;
+    }
+}
+
+TEST(ExpandCells, CompletenessIsOneAndZeroAtTheExtremes) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    struct Case {
+        double value;
+        double threshold;
+        double completeness;
+    };
+    // The last: a mean at the threshold is stained.
+    for (const Case& c : {Case{1.0, 0.5, 1.0}, Case{0.0, 0.5, 0.0}, Case{0.0, 0.0, 1.0}}) {
+        for (const int32_t tileSize : {256, 16}) {
+            const std::string label = "value " + std::to_string(c.value) + ", threshold " +
+                                      std::to_string(c.threshold) + ", tile " + std::to_string(tileSize);
+            const Cells cells = runOnPlane(layout, [&c](int64_t, int64_t) { return c.value; },
+                                           cellParameters(4, 20).membraneWidthPx(2).membraneThreshold(c.threshold),
+                                           {{"nuclei", &raw}}, tileSize);
+            ASSERT_EQ(cells.objects.size(), 1u) << label;
+            EXPECT_EQ(measurement(cells.objects[0], "membrane.completeness"), c.completeness) << label;
+        }
+    }
+}
+
+TEST(ExpandCells, CompletenessReadsTheChosenPlane) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const auto scene = ts::makeSyntheticScene(
+        {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32, slideio::DataType::DT_Float32},
+        [](int channel, int64_t, int64_t) { return static_cast<double>(channel); });
+    for (const int32_t plane : {0, 1}) {
+        for (const int32_t tileSize : {256, 16}) {
+            const std::string label = "plane " + std::to_string(plane) + ", tile " + std::to_string(tileSize);
+            PipelineSpec spec;
+            spec.then(makeExpandCells(
+                cellParameters(4, 20).membraneWidthPx(2).membranePlane(plane).membraneThreshold(0.5)));
+            const std::vector<ObjectRecord> objects = ts::runWithRasters(scene, spec, tileSize, {{"nuclei", &raw}});
+            ASSERT_EQ(objects.size(), 1u) << label;
+            EXPECT_EQ(measurement(objects[0], "membrane.completeness"), static_cast<double>(plane)) << label;
+        }
+    }
+}
+
+TEST(ExpandCells, SectorsTheNucleusFillsDropOut) {
+    // The limit starts within the nucleus's last column, so on the right the
+    // cell's boundary is the nucleus's own and those sectors hold no band.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const auto blocked = [](int64_t x, int64_t) { return x > 35; };
+    ts::AnchorSource limit([blocked](int64_t x, int64_t y) -> int64_t { return blocked(x, y) ? 0 : 1; },
+                           DataType::UInt16);
+    const Plane plane = [](int64_t x, int64_t) { return x >= 30 ? 1.0 : 0.0; };
+    int32_t holding = 0;
+    const double expected =
+        completenessOfFirst(referenceCells(layout, 4, 20, blocked), layout, plane, 0.5, &holding);
+    ASSERT_GT(holding, 0);
+    ASSERT_LT(holding, 36);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = runOnPlane(
+            layout, plane, cellParameters(4, 20).limit("tissue").membraneWidthPx(2).membraneThreshold(0.5),
+            {{"nuclei", &raw}, {"tissue", &limit}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        EXPECT_EQ(measurement(cells.objects[0], "membrane.completeness"), expected) << label;
+    }
+}
+
+TEST(ExpandCells, ACutByTheLimitIsJudged) {
+    // The limit cuts the cell 2 pixels right of the nucleus, whose last column
+    // is 36; the band along the cut, columns 37 and 38, is all that is unstained.
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const auto blocked = [](int64_t x, int64_t) { return x > 38; };
+    ts::AnchorSource limit([blocked](int64_t x, int64_t y) -> int64_t { return blocked(x, y) ? 0 : 1; },
+                           DataType::UInt16);
+    const Plane plane = [](int64_t x, int64_t) { return x >= 37 ? 0.0 : 1.0; };
+    int32_t holding = 0;
+    const double expected =
+        completenessOfFirst(referenceCells(layout, 4, 20, blocked), layout, plane, 0.5, &holding);
+    ASSERT_EQ(holding, 36);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = runOnPlane(
+            layout, plane, cellParameters(4, 20).limit("tissue").membraneWidthPx(2).membraneThreshold(0.5),
+            {{"nuclei", &raw}, {"tissue", &limit}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const double completeness = measurement(cells.objects[0], "membrane.completeness");
+        EXPECT_EQ(completeness, expected) << label;
+        EXPECT_GT(completeness, 0.0) << label;
+        EXPECT_LT(completeness, 1.0) << label;
+    }
+}
+
+TEST(ExpandCells, CompletenessIsAbsentWithoutASampleOrAThreshold) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const std::set<int64_t> band = referenceBand(referenceCells(layout, 4, 20, kNothingBlocked), layout, 0, 2);
+    const Plane ones = [](int64_t, int64_t) { return 1.0; };
+    const Plane nanBand = [band](int64_t x, int64_t y) {
+        return band.count(y * 64 + x) != 0 ? std::numeric_limits<double>::quiet_NaN() : 1.0;
+    };
+    ts::AnchorSource nothing([](int64_t, int64_t) -> int64_t { return 0; }, DataType::UInt16);
+    const ExpandCellsParameters width = cellParameters(4, 20).membraneWidthPx(2);
+    const ExpandCellsParameters both = ExpandCellsParameters(width).membraneThreshold(0.5);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells present = runOnPlane(layout, ones, both, {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(present.objects.size(), 1u) << label;
+        EXPECT_TRUE(has(present.objects[0], "membrane.completeness")) << label;
+
+        const Cells noSample = runOnPlane(layout, nanBand, both, {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(noSample.objects.size(), 1u) << label;
+        EXPECT_GT(measurement(noSample.objects[0], "membrane.area"), 0.0) << label;
+        EXPECT_FALSE(has(noSample.objects[0], "membrane.completeness")) << label;
+
+        const Cells noThreshold = runOnPlane(layout, ones, width, {{"nuclei", &raw}}, tileSize);
+        ASSERT_EQ(noThreshold.objects.size(), 1u) << label;
+        EXPECT_TRUE(has(noThreshold.objects[0], planeMean("membrane", 0))) << label;
+        EXPECT_FALSE(has(noThreshold.objects[0], "membrane.completeness")) << label;
+
+        // Outside the limit the cell is its nucleus, which is never membrane.
+        const Cells nucleusOnly = runOnPlane(layout, ones, ExpandCellsParameters(both).limit("tissue"),
+                                             {{"nuclei", &raw}, {"tissue", &nothing}}, tileSize);
+        ASSERT_EQ(nucleusOnly.objects.size(), 1u) << label;
+        EXPECT_EQ(measurement(nucleusOnly.objects[0], "membrane.area"), 0.0) << label;
+        EXPECT_FALSE(has(nucleusOnly.objects[0], planeMean("membrane", 0))) << label;
+        EXPECT_FALSE(has(nucleusOnly.objects[0], "membrane.completeness")) << label;
+    }
+}
+
+TEST(ExpandCells, CompletenessIsAbsentWithoutANucleusPixel) {
+    // A raster whose anchor lies diagonally off its nucleus, all but that pixel
+    // blocked: growth gives the pixel to the nucleus, no 4-connected path joins
+    // them, and the cell is the pixel alone, with no centroid to look from.
+    const Layout layout(64, 48, {rect(30, 24, 4, 4)});
+    ts::AnchorSource raw([layout](int64_t x, int64_t y) -> int64_t {
+        return layout.shapeAt(x, y) == 0 ? ts::packedPixel(29, 23) : -1;
+    });
+    ts::AnchorSource limit([](int64_t x, int64_t y) -> int64_t { return x == 29 && y == 23 ? 1 : 0; },
+                           DataType::UInt16);
+    for (const int32_t tileSize : {256, 16}) {
+        const std::string label = "tile " + std::to_string(tileSize);
+        const Cells cells = runOnPlane(layout, [](int64_t, int64_t) { return 1.0; },
+                                       cellParameters(4, 20).limit("tissue").membraneWidthPx(2).membraneThreshold(0.5),
+                                       {{"nuclei", &raw}, {"tissue", &limit}}, tileSize);
+        ASSERT_EQ(cells.objects.size(), 1u) << label;
+        const ObjectRecord& cell = cells.objects[0];
+        EXPECT_EQ(measurement(cell, "nucleus.area"), 0.0) << label;
+        EXPECT_EQ(measurement(cell, "membrane.area"), 1.0) << label;
+        EXPECT_FALSE(has(cell, "membrane.completeness")) << label;
+    }
+}
+
 TEST(ExpandCells, NoWidthLeavesEveryNumberAsBefore) {
     // The nuclei of NonIntegerLevelScaleKeepsEveryCellAtEveryTileSize, 1.25
     // level-0 pixels per level pixel, on a plane whose sums are not exact, so
@@ -1776,24 +2071,8 @@ TEST(ExpandCells, MovedFromParametersAreRefused) {
 
 namespace {
 
-using Plane = std::function<double(int64_t, int64_t)>;
-
 ExpandCellsParameters propagationParameters(int32_t radius, int32_t size, double weight) {
     return cellParameters(radius, size).growth(CellGrowth::Propagation).intensityWeight(weight);
-}
-
-// The cells grown on one Float32 plane holding plane(x, y).
-Cells runOnPlane(const Layout& layout, const Plane& plane, const ExpandCellsParameters& parameters,
-                 const Rasters& rasters, int32_t tileSize) {
-    const auto scene =
-        ts::makeSyntheticScene({{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32},
-                               [plane](int, int64_t x, int64_t y) { return plane(x, y); });
-    PipelineSpec spec;
-    spec.then(makeExpandCells(parameters));
-    Cells result;
-    result.objects =
-        ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance, nullptr, &result.counts);
-    return result;
 }
 
 // The cost of the cheapest path between two pixels dx columns and dy rows

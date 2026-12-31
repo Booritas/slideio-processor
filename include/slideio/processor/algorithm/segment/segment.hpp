@@ -2165,21 +2165,19 @@ private:
  *   measurement selection: its nucleus, the cell's pixels the `nuclei` raster
  *   gives its nucleus's anchor, and its cytoplasm, the rest. That is without
  *   `membraneWidthPx`; with it the rest is cytoplasm and membrane, as the next
- *   item says, and stands for the cytoplasm in the formulas of
- *   `nucleus.fraction` and of the cell's sums here. `nucleus.area`
- *   and `cytoplasm.area` are their pixel counts times the level scale squared,
- *   in MeasurementUnit::SquarePixels (level-0 pixels; `area` stays the
- *   cell's). `nucleus.fraction` is `nucleus.area / (nucleus.area +
- *   cytoplasm.area)`, MeasurementUnit::Dimensionless, exact at any level
- *   scale and at most 1; `area`, the polygon's area, can differ from that sum
- *   by O(perimeter) level-0 pixels at a non-integer level scale, where the
- *   polygon's level-0 vertices are rounded. For each input plane i of the
- *   chain (not the scene channels), `nucleus.plane.<i>.mean`,
- *   `cytoplasm.plane.<i>.mean`
+ *   item says. `nucleus.area` and `cytoplasm.area` are their pixel counts
+ *   times the level scale squared, in MeasurementUnit::SquarePixels (level-0
+ *   pixels; `area` stays the cell's). `nucleus.fraction` is `nucleus.area`
+ *   over the area of all the cell's pixels, counted the same way,
+ *   MeasurementUnit::Dimensionless, exact at any level scale and at most 1;
+ *   `area`, the polygon's area, can differ from that by O(perimeter) level-0
+ *   pixels at a non-integer level scale, where the polygon's level-0 vertices
+ *   are rounded. For each input plane i of the chain (not the scene channels),
+ *   `nucleus.plane.<i>.mean`, `cytoplasm.plane.<i>.mean`
  *   and `cell.plane.<i>.mean` are the plane's mean over the compartment, in
  *   MeasurementUnit::Intensity: summed in double in row-major order over the
  *   halo rect, NaN samples skipped and infinite ones counted, the cell's sum
- *   that of its nucleus plus that of its cytoplasm. A mean is absent when its
+ *   that of its nucleus plus that of its other pixels. A mean is absent when its
  *   compartment has no sample that is not NaN: with `cytoplasm.area` 0 no
  *   `cytoplasm.*` mean is set, and a plane NaN on every nucleus pixel sets no
  *   `nucleus.plane.<i>.mean`. With MeasurementKind::IntensityIntegrated
@@ -2202,6 +2200,18 @@ private:
  *   `nucleus.*` and `cell.*` measurements are the same with and without a
  *   width; so is `nucleus.fraction`, whose divisor is always the area of the
  *   whole cell: nucleus, cytoplasm and membrane.
+ * - **Completeness.** With `membraneThreshold` T set as well,
+ *   `membrane.completeness`, MeasurementUnit::Dimensionless, is the share of
+ *   the cell's boundary that is stained, 0 to 1. The membrane's pixels fall
+ *   into 36 sectors of 10 degrees around the centroid of the nucleus's pixels.
+ *   A sector holds when input plane `membranePlane` has a sample other than NaN
+ *   on it, and is stained when the mean of those samples is at or above T; the
+ *   completeness is the stained sectors over the holding ones. Sectors where
+ *   the nucleus itself reaches the boundary hold nothing and drop out; those
+ *   along a cut by `limit`, a neighbour or the level's edge are judged like any
+ *   other. It is absent when no sector holds: no membrane pixel, or every one
+ *   NaN on that plane; and when the cell has no pixel of its nucleus, which
+ *   takes a raster whose anchor is not a pixel of the nucleus.
  *
  * Every pixel of a cell lies within `maximumNucleusSizePx - 1 + radiusPx` of
  * the tile owning it, and each nucleus competing for it has a pixel within
