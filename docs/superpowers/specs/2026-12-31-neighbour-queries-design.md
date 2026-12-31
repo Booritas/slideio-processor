@@ -149,7 +149,7 @@ interface and keeps every value read on a staleness edge.
 `apply`, per selected object O with a non-empty geometry (an empty geometry is skipped and
 returns false):
 
-1. Grow O's bounding box by `ceil(radiusPx)` on every side and query
+1. Grow O's bounding box by `floor(radiusPx) + 1` on every side (as built: `intersecting` may leave out an object whose box only touches the grown box, so `ceil` alone misses a neighbour at an integer distance equal to the radius) and query
    `ObjectQuery().layer(pool).intersecting(box).visibility(CompletedOnly)`, plus
    `.label(labelId)` when set.
 2. For each candidate C with `C.id() != O.id()`: with a class filter, drop C unless the
