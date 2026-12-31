@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -88,6 +89,36 @@ TEST(PolygonDistance, VertexJustOutsideADiagonalEdge) {
     EXPECT_DOUBLE_EQ(edgeDistance(triangle, square(6, 6, 16, 16)), std::sqrt(2.0));
     // (5,5) lies on it, between two vertices.
     EXPECT_EQ(edgeDistance(triangle, square(5, 5, 16, 16)), 0.0);
+}
+
+TEST(PolygonDistance, RayThroughAVertex) {
+    // The line y = 10 meets the outline of this diamond at its corners (0,10) and (20,10) alone,
+    // so the ray of a point on it passes through a vertex.
+    const Polygon diamond = outline({{10, 0}, {20, 10}, {10, 20}, {0, 10}});
+    // Inside: the square has both its corners on y = 10 inside, and their rays pass
+    // through (20,10) once.
+    EXPECT_EQ(edgeDistance(diamond, square(9, 10, 11, 12)), 0.0);
+    EXPECT_EQ(edgeDistance(square(9, 10, 11, 12), diamond), 0.0);
+    // Outside, to the left: the rays pass through both corners, and (0,10) is 3 from (-3,10).
+    EXPECT_DOUBLE_EQ(edgeDistance(diamond, square(-6, 10, -3, 12)), 3.0);
+    // Level with the top corner alone, (10,0): 5 from (5,0) to it, but (5,0) is nearer the side
+    // x + y = 10, by 5 / sqrt(2).
+    EXPECT_DOUBLE_EQ(edgeDistance(diamond, square(2, -3, 5, 0)), std::sqrt(12.5));
+}
+
+TEST(PolygonDistance, OrientationDoesNotMatter) {
+    const auto reversed = [](std::vector<Point64> ring) {
+        std::reverse(ring.begin(), ring.end());
+        return ring;
+    };
+    const Polygon outer = outline(reversed(squareRing(0, 0, 20, 20)));
+    EXPECT_EQ(edgeDistance(outer, square(5, 5, 10, 10)), 0.0);
+    EXPECT_DOUBLE_EQ(edgeDistance(outer, square(23, 0, 30, 10)), 3.0);
+    // Both rings reversed, and the hole alone.
+    const Polygon inner = square(13, 13, 17, 17);
+    const std::vector<Point64> hole = reversed(squareRing(10, 10, 20, 20));
+    EXPECT_DOUBLE_EQ(edgeDistance(withHole(reversed(squareRing(0, 0, 30, 30)), hole), inner), 3.0);
+    EXPECT_DOUBLE_EQ(edgeDistance(withHole(squareRing(0, 0, 30, 30), hole), inner), 3.0);
 }
 
 TEST(PolygonDistance, Symmetric) {
