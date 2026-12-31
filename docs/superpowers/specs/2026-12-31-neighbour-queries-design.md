@@ -119,20 +119,32 @@ Anti-goals:
 |---|---|---|---|
 | `radiusPx` | double | required | the neighbourhood radius in level-0 pixels; finite and above 0 |
 | `layer` | string | `""` | the pool's layer; empty means the layer the stage selects; otherwise a layer the stage declares with `readsLayer` |
-| `label` | string | `""` | when set, only pool objects whose effective label set holds this label count |
-| `labelledBy` | string | `""` | the stage that asserted `label`; required when `label` is set, refused when it is not; must be declared with `dependsOn` |
+| `label` | string | `""` | when set, only pool objects that `labelledBy` put in this class count |
+| `labelledBy` | string | `""` | the `object.threshold_classes` stage that asserted the class; required when `label` is set, refused when it is not; must be declared with `dependsOn` |
+| `classMeasurement` | string | `"class"` | the measurement `labelledBy` asserted with the bin index, as `object.score` reads it |
 | `prefix` | string | `"neighbours"` | the start of the measurement names, `<prefix>.<figure>`; non-empty, no dot at the end |
 
 `validate`: the parameters; `layer`, when set, is declared with `readsLayer` and exists in
 the workspace (as `object.score` checks `cells`); `labelledBy`, when set, is declared with
-`dependsOn` and exists; `label` without `labelledBy` and `labelledBy` without `label` are
-refused by name. The messages follow `score.cpp`'s pattern: the parameter, what it names
-and what is missing.
+`dependsOn`, exists, and is an `object.threshold_classes` stage whose `classes` array holds
+`label` (read through `context.stageRule()`, as `object.score` reads the classifier's
+`cutoffs`); refused by name otherwise, with the class names the stage does have. `label`
+without `labelledBy` and `labelledBy` without `label` are refused by name. The messages
+follow `score.cpp`'s pattern: the parameter, what it names and what is missing.
 
 `prepare`: resolves the pool's `LayerId` (the selection's layer when `layer` is empty) and,
-when `label` is set, the `LabelId` through `context.labels().find()`. A label the vocabulary
-does not hold means no object carries it: the pool is empty, every count is 0 and no
-distance is recorded. That is a true answer, not an error; it is documented.
+when `label` is set, its bin index in the classifier's `classes` and the `LabelId` through
+`context.labels().find()`. A label the vocabulary does not hold means the classifier never
+produced that class: the pool is empty, every count is 0 and no distance is recorded. That is
+a true answer, not an error; it is documented.
+
+**The class filter is exact to the stage (my call after the builder check).** `ObjectQuery::label`
+is existential over every stage's assertions, so it alone would count an object another
+classifier or a producer labelled with the same name, off the staleness edge. The rule uses
+the label query only to narrow the candidates, and then accepts a candidate C only when
+`view(C).assertedMeasurement(classMeasurement, labelledBy)` equals the bin index of `label`
+(a class value is its bin by `floor`, as `object.score` reads it). This needs no new
+interface and keeps every value read on a staleness edge.
 
 `apply`, per selected object O with a non-empty geometry (an empty geometry is skipped and
 returns false):
@@ -140,14 +152,18 @@ returns false):
 1. Grow O's bounding box by `ceil(radiusPx)` on every side and query
    `ObjectQuery().layer(pool).intersecting(box).visibility(CompletedOnly)`, plus
    `.label(labelId)` when set.
-2. For each candidate C with `C.id() != O.id()`: reject when the distance between the two
+2. For each candidate C with `C.id() != O.id()`: with a class filter, drop C unless the
+   classifier's asserted bin matches; reject when the distance between the two
    bounding boxes exceeds `radiusPx`; otherwise compute the edge distance d (6.2). Count C
    when d ≤ `radiusPx`; count it as touching when d = 0; keep the smallest d and the candidate
    that gave it, ties broken by the smaller `ObjectId` so the companion figure is
    deterministic.
 3. Assert on O, `Dimensionless`: `<prefix>.count` and `<prefix>.touching`. When the count is
    above 0: `<prefix>.distance`, the smallest d, in `Pixels`, and `<prefix>.centroidDistance`,
-   the distance between O's and that neighbour's `Polygon::centroid()`, in `Pixels`; each with
+   the distance between O's and that neighbour's area-weighted, unrounded centroids (the
+   same arithmetic `measurement_finish.cpp` records as `centroid.x` and `centroid.y`, moved to
+   a shared internal helper so the figure agrees with the CSV; not the integer
+   `Polygon::centroid()`), in `Pixels`; each with
    a `.um` twin in `Micrometres` when `context.pixelSizeMicrometres()` is known, the value
    times the pixel size. When the count is 0 the two distances are not recorded (absent), so a
    threshold rule on them skips the object as missing.
@@ -172,8 +188,11 @@ double edgeDistance(const Polygon& a, const Polygon& b);
 double boxDistance(const Rect64& a, const Rect64& b);
 ```
 
-`edgeDistance`: if any vertex of a lies inside b (`Polygon::contains`) or any vertex of b
-inside a, the result is 0 (one inside the other, or crossing). Otherwise the result is the
+`edgeDistance`: if any vertex of a lies inside or on b, or any vertex of b inside or on a, the
+result is 0 (one inside the other, touching, or crossing). The point-in-polygon test is the
+helper's own, on the lattice vertex itself with the boundary counted as inside;
+`Polygon::contains` tests the pixel centre (v + ½) and would put a vertex just outside a
+diagonal edge inside it, a false touch (my call after the builder check). Otherwise the result is the
 minimum over all pairs of edges (one from each polygon, every ring) of the segment-to-segment
 distance, which is 0 when the segments intersect. The segment distance is the standard one:
 the minimum of the four point-to-segment distances, or 0 on a proper intersection. All
@@ -220,15 +239,18 @@ object rule, the runner):
 - `polygon_distance` unit tests: two squares 3 px apart (3), diagonal corners (√2·k),
   touching along an edge (0), sharing a vertex (0), one inside the other (0), crossing (0),
   an object inside another's hole (the distance to the hole's ring), a spike through a side
-  (0), symmetry `edgeDistance(a, b) == edgeDistance(b, a)`.
+  (0), a vertex just outside a diagonal edge (the small positive distance, not 0),
+  symmetry `edgeDistance(a, b) == edgeDistance(b, a)`.
 - Hand-laid scene: five squares at known distances; radius 2, 3 and 10 give the counts, the
   touching counts and the nearest distances by hand; the companion centroid distance for the
   nearest; the object itself never counts; an isolated object gets count 0 and no distance.
 - Units: with a pixel size of 0.5 µm the `.um` twins are half the pixel values; without a
   pixel size no twin is written.
 - A labelled pool: a `threshold_classes` stage asserts two classes; `label` + `labelledBy`
-  count only one class; a label nobody carries gives count 0 everywhere; staleness when the
-  classifier re-runs.
+  count only one class; an object carrying the same label from another stage is not counted;
+  a label nobody carries gives count 0 everywhere; a `labelledBy` whose `classes` lack the
+  label, or that is not a `threshold_classes` stage, is refused before the run; staleness
+  when the classifier re-runs.
 - Another layer as the pool: nuclei around cells, `layer` set; a cell's own nucleus is a
   touching neighbour (distance 0), documented.
 - Refusals before the run: `radiusPx` 0, negative, NaN; `layer` not declared with
@@ -259,12 +281,14 @@ object rule, the runner):
 ## 9. Left to the builder
 
 - The exact wording of refusal messages, following `score.cpp`.
+- Where the shared unrounded-centroid helper lives (an internal header the engine library
+  resolves, as `detail::BagReader` is shared).
 - Whether the brute-force test's random polygons are convex hulls of random points or
   jittered regular polygons.
 - The internal layout of `polygon_distance.cpp` (a segment helper, ring iteration).
 
 ## 10. Bindings follow-up (not this design)
 
-`ObjectRule.neighbours(radius_px, layer="", label="", labelled_by="", prefix="neighbours")`
+`ObjectRule.neighbours(radius_px, layer="", label="", labelled_by="", class_measurement="class", prefix="neighbours")`
 in `slideio_processor/stages.py` beside `threshold_classes` and `score`; an example or an
 extension of `ihc_scoring.py` that records, for each cell, the neighbours of a class.
