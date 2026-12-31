@@ -122,9 +122,14 @@ constexpr double kNoCeiling = std::numeric_limits<double>::infinity();
 // of its own, three measured planes, a 257-pixel tile (361 with one plane);
 // 231 on one-pixel nuclei on a checkerboard, and under 46 on long thin cells.
 // PlaneMean adds nothing: the compartment means come from the sums above.
+// Nor does a membrane width, per pixel: the pass over one cell keeps its sums
+// and sectors on the stack. Its disc offsets, held while the cells are emitted,
+// depend on the width alone and are declared per tile
+// (membraneOffsetsBytes()).
 constexpr int64_t kBytesPerPixel = 96 + 288 + 1 + 8 + 4 + 2 * 56;
 // What does not scale with the tile: one object being emitted, its record and
 // the finishing sink's copy, as for segment.connected_components.
+// A membrane width adds its disc offsets.
 constexpr int64_t kBytesPerTile = 16384;
 
 [[noreturn]] void fail(const std::string& problem) {
@@ -208,11 +213,27 @@ struct MembranePass {
     std::optional<double> completeness;
 };
 
+// One pixel's offset from another, (dx, dy).
+using PixelOffset = std::pair<int32_t, int32_t>;
+
+// The most offsets membraneOffsets(width) holds: those of the square around the
+// disc, (2 * width + 1)^2.
+constexpr int64_t maximumMembraneOffsets(int32_t width) {
+    const int64_t side = 2 * int64_t{width} + 1;
+    return side * side;
+}
+
+// What membraneOffsets(width) allocates: 33800 bytes at the largest width, 32.
+constexpr int64_t membraneOffsetsBytes(int32_t width) {
+    return maximumMembraneOffsets(width) * static_cast<int64_t>(sizeof(PixelOffset));
+}
+
 // The offsets (dx, dy) other than (0, 0) with dx^2 + dy^2 <= width^2 + width,
 // which for integers is (width + 1/2)^2: a pixel is membrane when one of them
-// leads outside its cell.
-std::vector<std::pair<int32_t, int32_t>> membraneOffsets(int32_t width) {
-    std::vector<std::pair<int32_t, int32_t>> offsets;
+// leads outside its cell. Reserved once, so that growing never holds two copies.
+std::vector<PixelOffset> membraneOffsets(int32_t width) {
+    std::vector<PixelOffset> offsets;
+    offsets.reserve(static_cast<size_t>(maximumMembraneOffsets(width)));
     for (int32_t dy = -width; dy <= width; ++dy) {
         for (int32_t dx = -width; dx <= width; ++dx) {
             if ((dx != 0 || dy != 0) && dx * dx + dy * dy <= width * width + width) {
@@ -320,7 +341,9 @@ public:
         return plan_.finish(record, context);
     }
     int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
-    int64_t workingSetBytesPerTile() const override { return kBytesPerTile; }
+    int64_t workingSetBytesPerTile() const override {
+        return kBytesPerTile + (membraneWidth_ > 0 ? membraneOffsetsBytes(membraneWidth_) : 0);
+    }
     // Always named: the run admits each cell at its nucleus's anchor.
     const char* provenanceBinding() const override { return nuclei_.c_str(); }
     EmitEdge provenanceEdge() const override { return containsEdges_ ? EmitEdge::Contains : EmitEdge::NoEdge; }
@@ -586,8 +609,8 @@ public:
         // With a membrane width, a second pass per cell splits the rest into
         // membrane and cytoplasm.
         const bool hasMembrane = membraneWidth_ > 0;
-        const std::vector<std::pair<int32_t, int32_t>> discOffsets =
-            hasMembrane ? membraneOffsets(membraneWidth_) : std::vector<std::pair<int32_t, int32_t>>();
+        const std::vector<PixelOffset> discOffsets =
+            hasMembrane ? membraneOffsets(membraneWidth_) : std::vector<PixelOffset>();
         // Whether pixel (x, y) of the halo rect is one of region's; a pixel
         // beyond the rect is not.
         const auto inRegion = [&](int64_t x, int64_t y, int32_t region) {

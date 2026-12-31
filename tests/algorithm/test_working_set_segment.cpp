@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16, UR-SEG-17
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
@@ -1217,9 +1217,11 @@ TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {
 namespace {
 
 // segment.expand_cells with the nuclei bound as "anchors"; the weight is given
-// with Propagation growth only.
+// with Propagation growth only, the membrane width when positive and the
+// membrane threshold when not null.
 OperationPtr expandCells(int32_t radiusPx, int32_t maximumNucleusSizePx, const MeasurementSelection& measurements,
-                         CellGrowth growth = CellGrowth::Distance, double intensityWeight = 0.0) {
+                         CellGrowth growth = CellGrowth::Distance, double intensityWeight = 0.0,
+                         int32_t membraneWidthPx = 0, const double* threshold = nullptr) {
     ExpandCellsParameters parameters = ExpandCellsParameters()
                                            .nuclei("anchors")
                                            .radiusPx(radiusPx)
@@ -1228,8 +1230,18 @@ OperationPtr expandCells(int32_t radiusPx, int32_t maximumNucleusSizePx, const M
     if (growth == CellGrowth::Propagation) {
         parameters.growth(growth).intensityWeight(intensityWeight);
     }
+    if (membraneWidthPx > 0) {
+        parameters.membraneWidthPx(membraneWidthPx);
+    }
+    if (threshold != nullptr) {
+        parameters.membraneThreshold(*threshold);
+    }
     return makeExpandCells(parameters);
 }
+
+// The membrane threshold of the meter inputs that have one, the middle of the
+// values of plane 0 there.
+constexpr double kThreshold = 8.0;
 
 // One meter input of segment.expand_cells: its nuclei raster, by halo'd pixel
 // coordinates (the tile lies inside its level, so these are level coordinates
@@ -1241,6 +1253,8 @@ struct ExpandInput {
     std::function<int64_t(int64_t x, int64_t y)> anchor;
     CellGrowth growth = CellGrowth::Distance;
     double intensityWeight = 0.0;
+    int32_t membraneWidthPx = 0;
+    const double* threshold = nullptr;
 };
 
 // Inputs that maximise what expansion allocates beside its blocks: the most
@@ -1277,6 +1291,17 @@ std::vector<ExpandInput> adversarialExpandInputs() {
         {"propagation-sparse", 24, 4,
          [](int64_t x, int64_t y) { return x % 16 == 0 && y % 16 == 0 ? packedPixel(x, y) : int64_t{-1}; },
          CellGrowth::Propagation, 0.25},
+        // Many small cells, each with a membrane pass and its measurements.
+        {"membrane on every-other-row nuclei", 2, 1,
+         [](int64_t x, int64_t y) { return x % 2 == 0 && y % 2 == 0 ? packedPixel(x, y) : int64_t{-1}; },
+         CellGrowth::Distance, 0.0, 2, &kThreshold},
+        {"membrane on propagation-sparse", 24, 4,
+         [](int64_t x, int64_t y) { return x % 16 == 0 && y % 16 == 0 ? packedPixel(x, y) : int64_t{-1}; },
+         CellGrowth::Propagation, 0.25, 4, &kThreshold},
+        // The widest membrane, so the most disc offsets.
+        {"membrane width 32 on sparse nuclei", 4, 1,
+         [](int64_t x, int64_t y) { return x % 16 == 0 && y % 16 == 0 ? packedPixel(x, y) : int64_t{-1}; },
+         CellGrowth::Distance, 0.0, 32, &kThreshold},
     };
 }
 
@@ -1286,7 +1311,8 @@ void expectExpandCellsBounded(const MeasurementSelection& measurements) {
     for (const int64_t tile : ts::kWorkingSetTileSizes) {
         for (const ExpandInput& input : adversarialExpandInputs()) {
             const OperationPtr probe = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements,
-                                                   input.growth, input.intensityWeight);
+                                                   input.growth, input.intensityWeight, input.membraneWidthPx,
+                                                   input.threshold);
             const int64_t haloSide = tile + probe->halo().left + probe->halo().right;
             const ts::WorkingSetAuxiliary anchors = anchorsOf(input.anchor, haloSide, haloSide);
             for (const int32_t intensityPlanes : {0, 2}) {
@@ -1295,7 +1321,8 @@ void expectExpandCellsBounded(const MeasurementSelection& measurements) {
                     [](int64_t x, int64_t y) { return static_cast<double>((x * 3 + y) % 17); }, haloSide, haloSide,
                     intensityPlanes, 0);
                 const OperationPtr op = expandCells(input.radiusPx, input.maximumNucleusSizePx, measurements,
-                                                    input.growth, input.intensityWeight);
+                                                    input.growth, input.intensityWeight, input.membraneWidthPx,
+                                                    input.threshold);
                 int64_t peak = 0;
                 try {
                     peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,
@@ -1328,6 +1355,26 @@ TEST(WorkingSetSegment, ExpandCellsPlaneMeanBoundedOnAdversarialInputs) {
 
 TEST(WorkingSetSegment, ExpandCellsIntegratedBoundedOnAdversarialInputs) {
     expectExpandCellsBounded(allKinds());
+}
+
+// The disc offsets a membrane width adds do not scale with the tile, so the
+// per-tile figure holds them: a pair of int32 for each pixel but the centre
+// within (width + 1/2) of it. Without a width the figure is as it was.
+TEST(WorkingSetSegment, ExpandCellsDeclaresTheDiscOffsets) {
+    const auto declared = [](int32_t membraneWidthPx) {
+        return expandCells(4, 1, MeasurementSelection::standard(), CellGrowth::Distance, 0.0, membraneWidthPx)
+            ->workingSetBytesPerTile();
+    };
+    EXPECT_EQ(declared(0), 16384);
+    for (const int32_t width : {1, 8, 32}) {
+        int64_t offsets = 0;
+        for (int32_t dy = -width; dy <= width; ++dy) {
+            for (int32_t dx = -width; dx <= width; ++dx) {
+                offsets += (dx != 0 || dy != 0) && dx * dx + dy * dy <= width * width + width ? 1 : 0;
+            }
+        }
+        EXPECT_GE(declared(width), declared(0) + offsets * 8) << "width " << width;
+    }
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsExpandCells) {

@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-12, UR-SEG-16
+// Requirements: UR-SEG-12, UR-SEG-16, UR-SEG-17
 // segment.expand_cells through the workspace: a stage grows cells from the nuclei a stage
 // before it wrote, with a parent edge from each nucleus to its cell when the nuclei lie
 // beneath the cells, a tissue layer as the limit, the same cells at any tile size.
@@ -64,10 +64,12 @@ PipelineSpec tissueChain() {
 
 // Grey, then cells grown 10 px from the nuclei bound as "nuclei" into the layer `cells`
 // named `cellsName`; the tissue layer bound as "tissue" stops them when it is valid. The
-// weight, and the ceiling when not null, are given with Propagation growth only.
+// weight, and the ceiling when not null, are given with Propagation growth only; a positive
+// membrane width with plane 0, the grey, and the membrane threshold when not null.
 StageDefinition cellStage(LayerId nuclei, LayerId cells, const char* cellsName = "cells", bool containsEdges = true,
                           LayerId tissue = LayerId(), CellGrowth growth = CellGrowth::Distance,
-                          double intensityWeight = 0.0, const double* intensityCeiling = nullptr) {
+                          double intensityWeight = 0.0, const double* intensityCeiling = nullptr,
+                          int32_t membraneWidthPx = 0, const double* membraneThreshold = nullptr) {
     const bool limited = tissue.isValid();
     ExpandCellsParameters parameters = ExpandCellsParameters()
                                            .nuclei("nuclei")
@@ -79,6 +81,10 @@ StageDefinition cellStage(LayerId nuclei, LayerId cells, const char* cellsName =
     if (growth == CellGrowth::Propagation) {
         parameters.growth(growth).intensityWeight(intensityWeight);
         if (intensityCeiling != nullptr) parameters.intensityCeiling(*intensityCeiling);
+    }
+    if (membraneWidthPx > 0) {
+        parameters.membraneWidthPx(membraneWidthPx).membranePlane(0);
+        if (membraneThreshold != nullptr) parameters.membraneThreshold(*membraneThreshold);
     }
     PipelineSpec spec;
     spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
@@ -432,4 +438,56 @@ TEST(ExpandCellsStage, PropagationWithALimitFromATissueLayer) {
     EXPECT_TRUE(difference.empty()) << "100-px tiles against 256-px tiles: " << difference;
     const std::string ceilingDifference = differenceOf(cellsAt[1], cellsAt[2]);
     EXPECT_TRUE(ceilingDifference.empty()) << "with a ceiling against without: " << ceilingDifference;
+}
+
+TEST(ExpandCellsStage, MembraneThroughAWorkspace) {
+    // The nine discs, dark on white, so every cell's membrane is white, above the
+    // threshold, all round. The last run has no membrane.
+    const double threshold = 100.0;
+    std::vector<ObjectRecord> cellsAt[3];
+    const int32_t tileSizes[] = {100, 256, 256};
+    for (int i = 0; i < 3; ++i) {
+        const bool membrane = i < 2;
+        const std::string label = std::to_string(tileSizes[i]) + "-px tiles" + (membrane ? "" : ", no membrane");
+        const Configuration config = ConfigurationBuilder(Configuration::defaults())
+                                         .tileSize(tileSizes[i], tileSizes[i])
+                                         .tileSizeFromSlide(false)
+                                         .build();
+        Fixture f(SlideKind::Blobs, config);
+        StageRunner(*f.workspace, f.nucleiStage).run();
+        const StageId cellStage = f.stages().declare(
+            ::cellStage(f.nuclei, f.cells, "cells", true, LayerId(), CellGrowth::Distance, 0.0, nullptr,
+                        membrane ? 2 : 0, membrane ? &threshold : nullptr));
+        // The stage records the three keys by name, and only when they were set.
+        const PipelineSpec& recorded = f.stages().definition(cellStage).pipeline();
+        ASSERT_EQ(recorded.operationCount(), 2) << label;
+        const OperationParameters& parameters = recorded.operationParameters(1);
+        int64_t width = -1;
+        int64_t plane = -1;
+        double value = -1.0;
+        EXPECT_EQ(parameters.getInt("membraneWidthPx", width), membrane) << label;
+        EXPECT_EQ(parameters.getInt("membranePlane", plane), membrane) << label;
+        EXPECT_EQ(parameters.getDouble("membraneThreshold", value), membrane) << label;
+        if (membrane) {
+            EXPECT_EQ(width, 2) << label;
+            EXPECT_EQ(plane, 0) << label;
+            EXPECT_EQ(value, threshold) << label;
+        }
+        StageRunner(*f.workspace, cellStage).run();
+        ASSERT_EQ(f.stages().status(cellStage), StageStatus::Complete) << label;
+        cellsAt[i] = f.recordsOf(f.cells);
+        ASSERT_EQ(cellsAt[i].size(), 9u) << label;
+        for (const ObjectRecord& cell : cellsAt[i]) {
+            if (membrane) {
+                EXPECT_GT(measurementOf(cell, "membrane.area"), 0.0) << label;
+                EXPECT_EQ(measurementOf(cell, "membrane.completeness"), 1.0) << label;
+            } else {
+                Measurement m;
+                EXPECT_FALSE(cell.measurements().find("membrane.area", m)) << label;
+                EXPECT_FALSE(cell.measurements().find("membrane.completeness", m)) << label;
+            }
+        }
+    }
+    const std::string difference = differenceOf(cellsAt[1], cellsAt[0]);
+    EXPECT_TRUE(difference.empty()) << "100-px tiles against 256-px tiles: " << difference;
 }
