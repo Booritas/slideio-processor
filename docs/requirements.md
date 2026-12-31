@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.32 (draft) |
-| **Date** | 2026-12-30 |
+| **Version** | 0.33 (draft) |
+| **Date** | 2026-12-31 |
 | **Status** | For review |
+
+**Changes in 0.33** — **UR-SEG-17 added**, the membrane as a third compartment of a
+cell and its completeness: a band of a caller-given width inside the cell's boundary,
+measured as the nucleus and the cytoplasm are, and the share of the ring around the
+nucleus that is stained. Both are parameters of `segment.expand_cells` (SDS
+`06-algorithm.md` §6.7), so the v1 catalog stays at thirty-six operations. Design
+`superpowers/specs/2026-12-31-membrane-compartment-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.32** — **UR-SEG-16 added**, the growth of objects into cells by
 propagation: a pixel goes to the object with the cheapest path over an intensity
@@ -1046,6 +1054,32 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > **The weight does not stop a cell at the cytoplasm's edge.** It decides the
   > border between neighbouring cells. Where a cell ends is set by the radius and
   > by the limit raster, for example a cytoplasm mask.
+
+- **UR-SEG-17 (Should)** — The growth of objects into cells (UR-SEG-12, UR-SEG-16)
+  shall be able to measure a **membrane** as a third compartment: a band of a
+  caller-given width inside the cell's boundary, outside the nucleus. The cytoplasm
+  shall then be the rest of the cell, and the membrane shall be measured as the other
+  compartments are. Every boundary shall count, whether a neighbouring cell, the
+  radius, the limit raster or the level's edge made it. Given a threshold and one of
+  the input planes, a cell shall also carry the **completeness** of its membrane: of 36
+  equal angular sectors around the centroid of the nucleus, the share whose mean of
+  that plane over the band is at or above the threshold, counted over the sectors that
+  hold a band pixel with a sample. A mean and the completeness shall be absent, not
+  zero, without a sample, and the completeness also without a threshold. The result
+  shall be **identical at three tile sizes**. Without a width nothing shall change.
+  *Acceptance:* at width 1 the band is the cell's outline, the pixels outside the
+  nucleus with an outside pixel among their 8 neighbours; at width 3 it equals a
+  brute-force band; the numbers of the nucleus and of the whole cell are the same with
+  and without a width; a ring stained on one half has a completeness of about one half;
+  a cell cut by the limit raster has membrane along the cut and is judged there;
+  sectors the nucleus fills to the boundary are not counted; the completeness is absent
+  without a threshold, without a sample, and in a cell that holds no pixel of its
+  nucleus; and the cells and their measurements are identical at three tile sizes in
+  both growth modes (`tests/algorithm/test_expand_cells.cpp`).
+
+  > **The band is not a detected membrane.** It lies inside the boundary that growth
+  > produced. A cell whose real membrane lies elsewhere is measured where its boundary
+  > is.
 
 ## 9. Results, storage and interoperability
 

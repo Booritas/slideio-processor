@@ -180,6 +180,8 @@ struct SectorSums {
         if (std::isnan(v)) {
             return;
         }
+        // atan2(0, 0) can be asked for, a concave nucleus's centroid lying on a
+        // band pixel: it is 0, so that pixel has a sector too.
         const double turn = std::floor(kSectors * (std::atan2(dy, dx) + kPi) / (2.0 * kPi));
         const auto k = static_cast<size_t>(std::clamp(static_cast<int32_t>(turn), 0, kSectors - 1));
         sum[k] += v;
@@ -1203,7 +1205,8 @@ OperationFactoryPtr makeExpandCellsFactory() {
         "counted once and blocks its neighbours. With growth Propagation: the nucleus with the cheapest path, ties "
         "to the smaller anchor, equal to a brute-force relaxation",
         "O(n) in the pixels of the halo'd tile for the distance transform, labelling and the passes over it, plus "
-        "O(v) in the vertices of the traced rings; O(n log n) for growth Propagation in place of the transform");
+        "O(v) in the vertices of the traced rings; O(n log n) for growth Propagation in place of the transform; "
+        "with membraneWidthPx W, O(W^2) per cell pixel for the band test");
 }
 
 } // namespace detail
