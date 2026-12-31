@@ -47,9 +47,12 @@ differs from what `edgeDistance` would say for the same outlines.
 
 - Parent edges: `EdgeWriter::assertParent(child, parent)` requires both layers semantic and the
   parent's layer a proper ancestor of the child's (`LayerRegistry::parent` chain); the table
-  `parent_edges` has `child_rowid` as its primary key and the insert is `ON CONFLICT DO
-  NOTHING`: one parent per object, the first asserted wins, from whichever stage. A stage's
-  edges are discarded when it re-runs (`discardPriorOutput`).
+  `parent_edges` has `child_rowid` as its primary key: one parent per object. The writer's
+  insert is `ON CONFLICT DO NOTHING`, after which the writer throws `InvalidArgumentError` and
+  rolls the batch back unless the existing edge is the same parent from the same stage (so a
+  second parent, or the same parent from another stage, fails the batch: the rule must look
+  before it asserts, §5 step 2). A stage's edges are discarded when it re-runs
+  (`discardPriorOutput`).
 - A rule reaches the store through `RuleContext` and writes through `AnnotationSink`
   (`assertLabel`, `assertMeasurement`); no edge sink today. `RuleContext` is implemented by
   `StageRuleContext` and by three test fakes.
