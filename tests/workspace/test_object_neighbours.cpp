@@ -774,9 +774,9 @@ TEST_F(ObjectNeighbours, AgreesWithAllPairs) {
 
 TEST_F(ObjectNeighbours, IdenticalAtTwoTileSizes) {
     // Nine discs of radius 20 centred at 100, 300 and 500 in x and y, found by a segmentation. The
-    // tile seams at 320 (64 px) and 514 (257 px) cut discs. A disc covers the pixels from 20 before
-    // its centre to 20 after, so its outline is 41 across and the next disc in its row or column is
-    // 200 - 41 = 159 away. One on the diagonal is more than 200 away.
+    // tile seams at 320 and 512 (64 px) and at 514 (257 px) cut discs. A disc covers the pixels from
+    // 20 before its centre to 20 after, so its outline is 41 across and the next disc in its row or
+    // column is 200 - 41 = 159 away. One on the diagonal is more than 200 away.
     fs::create_directories(dir.path());
     const std::string slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", 600, 600).u8string();
     std::map<std::pair<int64_t, int64_t>, Figures> byAnchor[2];

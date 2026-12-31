@@ -129,14 +129,19 @@ the workspace (as `object.score` checks `cells`); `labelledBy`, when set, is dec
 `dependsOn`, exists, and is an `object.threshold_classes` stage whose `classes` array holds
 `label` (read through `context.stageRule()`, as `object.score` reads the classifier's
 `cutoffs`); refused by name otherwise, with the class names the stage does have. `label`
-without `labelledBy` and `labelledBy` without `label` are refused by name. The messages
+without `labelledBy` and `labelledBy` without `label` are refused by name. As built: an
+empty `classMeasurement` is refused, as in `object.score`; with `label` set, a
+`classMeasurement` other than `class` is refused too, because the classifier asserts only
+`class` and another name would count 0 without an error; and existence is checked before the
+`readsLayer` or `dependsOn` declaration. The messages
 follow `score.cpp`'s pattern: the parameter, what it names and what is missing.
 
 `prepare`: resolves the pool's `LayerId` (the selection's layer when `layer` is empty) and,
 when `label` is set, its bin index in the classifier's `classes` and the `LabelId` through
 `context.labels().find()`. A label the vocabulary does not hold means the classifier never
 produced that class: the pool is empty, every count is 0 and no distance is recorded. That is
-a true answer, not an error; it is documented.
+a true answer, not an error; it is documented. As built: every object then gets count 0 and
+touching 0, no distances are recorded and the store is not queried.
 
 **The class filter is exact to the stage (my call after the builder check).** `ObjectQuery::label`
 is existential over every stage's assertions, so it alone would count an object another
@@ -152,9 +157,11 @@ returns false):
 1. Grow O's bounding box by `floor(radiusPx) + 1` on every side (as built: `intersecting` may leave out an object whose box only touches the grown box, so `ceil` alone misses a neighbour at an integer distance equal to the radius) and query
    `ObjectQuery().layer(pool).intersecting(box).visibility(CompletedOnly)`, plus
    `.label(labelId)` when set.
-2. For each candidate C with `C.id() != O.id()`: with a class filter, drop C unless the
-   classifier's asserted bin matches; reject when the distance between the two
-   bounding boxes exceeds `radiusPx`; otherwise compute the edge distance d (6.2). Count C
+2. For each candidate C with `C.id() != O.id()`, in this order (as built): reject when C's
+   geometry is empty or the distance between the two bounding boxes exceeds `radiusPx`; with
+   a class filter, drop C unless the classifier's asserted bin matches; otherwise compute the
+   edge distance d (6.2). The box test comes before the class check because it reads nothing
+   from the store. Count C
    when d ≤ `radiusPx`; count it as touching when d = 0; keep the smallest d and the candidate
    that gave it, ties broken by the smaller `ObjectId` so the companion figure is
    deterministic.
@@ -183,6 +190,7 @@ is not a neighbour.
 /// The smallest distance between the outlines of a and b, in the polygons' units;
 /// 0 when they touch, cross or one lies inside the other. Every ring counts, holes
 /// included: an object inside another's hole is as far as the hole's edge.
+/// As built: infinity when either polygon is empty.
 double edgeDistance(const Polygon& a, const Polygon& b);
 /// The smallest distance between two axis-aligned boxes; 0 when they overlap or touch.
 double boxDistance(const Rect64& a, const Rect64& b);

@@ -3858,3 +3858,98 @@ annotated.
 **Correctness reference:** Allred, Harvey, Berardo and Clark 1998 for the Allred score and
 McCarty et al. 1985 for the H-score; the intensity score from binned cells is this
 library's definition (`docs/algorithms/scoring.md`).
+
+### `object.neighbours`
+
+Counts the objects within a radius of each object, edge to edge, and measures the
+distance to the nearest.
+**Requirements:** UR-SPA-1, UR-STG-14.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `radiusPx` | double | required | the neighbourhood radius in level-0 pixels, finite and above 0 |
+| `layer` | string | `""` | the pool's layer; empty means the layer the stage selects |
+| `label` | string | `""` | when set, only pool objects that `labelledBy` put in this class count |
+| `labelledBy` | string | `""` | the `object.threshold_classes` stage that asserted the class; set exactly when `label` is |
+| `classMeasurement` | string | `"class"` | the measurement `labelledBy` asserted with the bin index |
+| `prefix` | string | `"neighbours"` | the start of the measurement names, `<prefix>.<figure>` |
+
+**The distance** between two objects is `edgeDistance`
+(`workspace/rules/detail/polygon_distance.hpp`, internal): 0 when a vertex of one
+polygon lies inside or on the other, or two edges cross, else the smallest distance
+between an edge of one and an edge of the other. Every ring counts, holes included.
+The point-in-polygon test is made on the lattice vertex itself, the boundary counted
+as inside; `Polygon::contains` tests the pixel centre and is not used. An empty
+polygon is infinitely far.
+
+**The pool** is the objects of `layer`, or of the layer the stage selects, of
+complete stages (`StageVisibility::CompletedOnly`). No other filter of the stage's
+selection applies to it. With `label`, the label query only narrows the candidates: a
+candidate counts when the value of `classMeasurement` that the stage `labelledBy`
+asserted on it lies in the bin of `label`, so the same label from another stage does
+not count.
+
+**Creating the rule** refuses, with an `InvalidArgumentError` naming the key: a
+missing `radiusPx`, or one that is not finite or not above 0; `label` without
+`labelledBy` and `labelledBy` without `label`; an empty `classMeasurement`; an empty
+`prefix`; and a `prefix` that ends with a dot. **`validate`** refuses a `layer` that
+the workspace does not have or the stage does not name with `readsLayer`; a
+`labelledBy` that the workspace does not have, that the stage does not name with
+`dependsOn` or that does not run `object.threshold_classes`; a `classMeasurement`
+other than `class` when `label` is set, the one measurement that rule asserts; and a
+`label` that is not one of the classifier's `classes`, compared exactly, with the
+classes it has.
+
+**`prepare`** resolves the pool's layer and the pixel size and, with `label`, the
+classifier, the bin of the class and its label. It registers no label. A label the
+vocabulary does not hold leaves the pool empty.
+
+**`apply`** checks the cancellation token. An object with an empty geometry is
+skipped. Otherwise:
+
+1. Unless the pool is empty, query the objects of the pool layer whose box intersects
+   the object's box grown by `floor(radiusPx) + 1`, with the label filter when `label`
+   is set. The query may leave out a box that only touches the rectangle, so a growth
+   of exactly the radius would lose a neighbour at a whole radius. The growth is
+   capped so that it fits 64 bits.
+2. For each candidate, checking the token: drop the object itself; drop an empty
+   geometry and a box farther than `radiusPx`; with `label`, drop a candidate the
+   classifier did not put in the bin; then compute the edge distance and drop it above
+   `radiusPx`.
+3. Count the rest, count those at distance 0 as touching, and keep the nearest, a tie
+   going to the smaller `ObjectId`.
+
+It asserts on the object:
+
+| Measurement | Unit | Asserted |
+|---|---|---|
+| `<prefix>.count` | `Dimensionless` | always |
+| `<prefix>.touching` | `Dimensionless` | always |
+| `<prefix>.distance` | `Pixels` | with a count above 0 |
+| `<prefix>.centroidDistance` | `Pixels` | with a count above 0 |
+| `<prefix>.distance.um` | `Micrometres` | as `distance`, when the pixel size is known |
+| `<prefix>.centroidDistance.um` | `Micrometres` | as `centroidDistance`, when the pixel size is known |
+
+`centroidDistance` is between the object's and the nearest neighbour's area-weighted,
+unrounded centroids (`algorithm/detail/polygon_centroid.hpp`, the arithmetic of the
+measured `centroid.x` and `centroid.y`). Each `.um` twin is the pixel value times the
+pixel size.
+
+**Verified by** (`tests/workspace/test_object_neighbours.cpp`,
+`tests/workspace/test_polygon_distance.cpp`):
+`ObjectNeighbours.CountsAndDistancesByHand`,
+`ObjectNeighbours.TouchingAlongAnEdgeIsCountedAtDistanceZero`,
+`ObjectNeighbours.BoxWithinRadiusButOutlineBeyondIsNotCounted`,
+`ObjectNeighbours.MicrometreTwinsWhenThePixelSizeIsKnown`,
+`ObjectNeighbours.AnotherLayerAsThePool`,
+`ObjectNeighbours.OnlyTheNamedClassCounts`,
+`ObjectNeighbours.TheSameLabelFromAnotherStageDoesNotCount`,
+`ObjectNeighbours.ClassifierRefusals`,
+`ObjectNeighbours.StaleWithTheClassifier`,
+`ObjectNeighbours.AgreesWithAllPairs`,
+`ObjectNeighbours.IdenticalAtTwoTileSizes`,
+`PolygonDistance.InsideAHoleMeasuresToTheHole` and
+`PolygonDistance.SpikeThroughASideIsZero`, among others.
+
+**Correctness reference:** analytic, the smallest distance between two outlines, 0
+when they touch or overlap (`docs/algorithms/neighbours.md`).

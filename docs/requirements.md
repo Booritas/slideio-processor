@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.33 (draft) |
+| **Version** | 0.34 (draft) |
 | **Date** | 2026-12-31 |
 | **Status** | For review |
+
+**Changes in 0.34** — **UR-SPA-1 added**, the neighbourhood of an object: the
+objects within a radius of it, edge to edge, those that touch it and the distance to
+the nearest, over a pool that can be another layer or one class. It is the object
+rule `object.neighbours` (SDS `06-algorithm.md` §6.11), so the v1 catalog stays at
+thirty-six operations. Design
+`superpowers/specs/2026-12-31-neighbour-queries-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.33** — **UR-SEG-17 added**, the membrane as a third compartment of a
 cell and its completeness: a band of a caller-given width inside the cell's boundary,
@@ -1420,6 +1428,28 @@ or be able to corrupt what it writes.
   classifier re-runs; the summary of the whole layer equals a whole-slide
   region's figures (`tests/workspace/test_object_score.cpp`,
   `tests/reporting/test_scores.cpp`).
+
+## 9c. Spatial relations
+
+- **UR-SPA-1 (Must)** — The library shall **measure the neighbourhood of the objects
+  of a layer**: for each selected object, the number of objects within a radius of
+  it, the distance between two objects being the smallest distance between their
+  outlines and 0 when they touch or overlap; the number that touch it; and, when
+  there is one, the edge distance and the centroid distance to the nearest, stored on
+  the object as measurements in pixels, and in micrometres when the pixel size is
+  known. The objects counted are those of the selected layer or of another declared
+  layer, and can be restricted to one class that a named classifying stage asserted.
+  The figures go stale with the objects, the classifier and the parameters.
+  *Acceptance:* hand-laid objects at known distances give the counts, the touching
+  counts and both distances, an object exactly at the radius counted and an object
+  never counting itself; the distance is 0 for shared edges and vertices, containment
+  and crossing, and reaches to the edge of a hole; micrometre twins with a pixel size
+  and none without; a class counts only the objects the named stage put in it; an
+  undeclared layer or classifier and an unknown class are refused before the run;
+  staleness when the classifier re-runs; random objects give the figures of an
+  all-pairs computation; the figures are identical at two tile sizes
+  (`tests/workspace/test_object_neighbours.cpp`,
+  `tests/workspace/test_polygon_distance.cpp`).
 
 ## 10. Multi-stage processing and workspaces
 
