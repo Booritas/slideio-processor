@@ -1,5 +1,6 @@
 // Requirements: UR-STG-14, UR-ALG-9
 #include <slideio/processor/core/control.hpp>
+#include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/pipeline/object_rule.hpp>
@@ -69,7 +70,13 @@ public:
     bool pixelSizeMicrometres(double&) const override { return false; }
     const CancellationToken& cancellation() const override { return cancellation_; }
     EdgeSink& edges() override { return *edges_; }
-    LayerId parentLayer(LayerId layer) const override { return store_.layers().parent(layer); }
+    LayerId parentLayer(LayerId layer) const override {
+        try {
+            return store_.layers().parent(layer);  // invalid for the pixel layer
+        } catch (const InvalidArgumentError&) {  // unknown or primitive
+            return LayerId();
+        }
+    }
     bool parentOf(ObjectId child, ObjectId& out) const override { return store_.edges().parentOf(child, out); }
 
 private:

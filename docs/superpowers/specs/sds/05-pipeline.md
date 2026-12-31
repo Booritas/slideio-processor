@@ -964,11 +964,15 @@ when it annotated the object, `false` when it skipped it.
 running stage and are discarded with its output, and the run flushes it after the last
 `apply`. An object has one parent edge at most. Asserting one for an object that another
 stage attached fails the run, even to the same parent, and the sink's whole pending batch
-is dropped when it commits, so a rule asks `parentOf` first. `parentOf` answers from the
+is dropped when it commits, so a rule looks before it asserts. `parentOf` answers from the
 edges of `Complete` stages only, whichever stage asserted them, so it does not see the run's
-own. `parentLayer` gives the parent of a semantic layer, and an invalid id for the pixel
-layer, a primitive layer or an unknown one; `validate` uses it to refuse what the sink
-would refuse during the run.
+own. A parent row of a stage that is not `Complete`, a crashed one for example, is not seen
+either and refuses the assert at the batch's commit all the same. A rule looks for those
+with a query of the child under `AttachmentFilter::AttachedOnly` and
+`StageVisibility::IncludeInFlight` before it asserts, as `object.relate` does
+(`hasHiddenParent`). `parentLayer` gives the parent of a semantic layer, and an invalid id
+for the pixel layer, a primitive layer or an unknown one; `validate` uses it to refuse what
+the sink would refuse during the run.
 
 **`ObjectView`** refers to the record and the annotation store and owns neither, so
 both must outlive it; a view of a cursor's record lasts until the cursor moves.

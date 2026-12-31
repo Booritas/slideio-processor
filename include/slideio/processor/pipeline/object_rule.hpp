@@ -316,10 +316,16 @@ public:
      * @brief Returns the sink for the parent edges of this run.
      *
      * For prepare() and apply(), not for validate(), which must not write. The edges it
-     * accepts are attributed to the running stage and discarded with its output. An
-     * object has one parent edge at most, whichever stage asserted it. Asserting one for
-     * an object that another stage attached fails the run, even to the same parent, so a
-     * rule asks parentOf() first. The run flushes the sink after the last apply().
+     * accepts are attributed to the running stage and discarded with its output. The run
+     * flushes the sink after the last apply().
+     *
+     * An object has one parent edge at most, whichever stage asserted it. Asserting one for
+     * an object that another stage attached fails the run, even to the same parent, and the
+     * commit drops the sink's whole pending batch, so a rule looks before it asserts.
+     * parentOf() sees the edges of Complete stages only. A parent row of a stage that is
+     * not Complete, a crashed one for example, refuses the assert too: a rule finds it with
+     * a query of the child under AttachmentFilter::AttachedOnly and
+     * StageVisibility::IncludeInFlight, as object.relate does.
      * @return The sink, valid until the run ends.
      * @throws ProcessorError Implementation-defined.
      * @par Thread-safety
@@ -347,6 +353,8 @@ public:
      * @brief Reads the parent of an object through a visible edge, whichever stage asserted it.
      *
      * An edge is visible when its stage is Complete, so the edges of the run itself are not.
+     * False therefore does not promise that edges() will accept a parent for the child; see
+     * there.
      * @param child The object.
      * @param out Receives the parent when found; otherwise unchanged.
      * @return True when found; false for an object without a parent and for an unknown one.
@@ -361,7 +369,7 @@ public:
 
 /**
  * @brief A computation over stored objects: it annotates the objects a stage
- * selects.
+ * selects, and may assert parent edges through RuleContext::edges().
  *
  * The calls come in one order: validate(), then prepare() once, then apply()
  * once per selected object.

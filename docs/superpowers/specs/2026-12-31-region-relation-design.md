@@ -98,7 +98,7 @@ Registered in `builtin_rules.cpp` beside `object.neighbours`; source
 | `regions` | text | required, non-empty | the layer whose objects are the regions; the stage must declare it with `readsLayer` |
 | `label` | text | `""` | a class of the regions: alone, the regions' own label (`ObjectRecord::label()`, the producer's or the import's, exact to the record, not any asserted label); with `labelledBy`, the classifier's bin |
 | `labelledBy` | text | `""` | an `object.threshold_classes` stage that asserted the class; optional with `label`, refused without it; must be in `dependsOn`; its `classes` must hold `label` |
-| `classMeasurement` | text | `"class"` | must be `"class"` when `label` is set (as `object.neighbours`) |
+| `classMeasurement` | text | `"class"` | must be `"class"` with `labelledBy` (as `object.neighbours`); not checked for `label` alone |
 | `prefix` | text | `"region"` | measurement prefix, non-empty, not ending in a dot |
 | `assignParent` | bool | `true` | assert a parent edge to the containing region |
 | `maximumDistancePx` | real | absent | when set, finite and > 0: no distance is recorded beyond it, inside or outside; a distance exactly at the limit is kept |
@@ -146,10 +146,9 @@ token checked every object):
    outlineDistance` over them, then query once more with the box grown by `ceil(d0) + 1` and
    take the minimum over every candidate with `boxDistance <= d0` (exact: no region beyond that
    box can be nearer). The widening stops at `maximumDistancePx` when set, else when the grown
-   box covers the regions layer's bounding box (the store's `ObjectStore::extent(layer)` or,
-   absent such a call, the level's extent from the workspace); no candidate then means no
-   distance. Inside, the same cap applies: a boundary farther than `maximumDistancePx` is not
-   recorded (my call: one rule for both sides; `inside` still says where the object is; the outline distance decides for both figures, as built).
+   box covers the union of the bounding boxes of the regions that count (computed in
+   `prepare`); no candidate then means no distance. Inside, the same cap applies: a boundary
+   farther than `maximumDistancePx` is not recorded (my call: one rule for both sides; `inside` still says where the object is; the outline distance decides for both figures, as built).
 4. Measurements on the object: `<prefix>.inside` (Dimensionless, always); when a boundary was
    found within reach: `<prefix>.distance` = the boundary distance, positive inside and negative
    outside (0 when the outline touches or crosses the boundary), `<prefix>.centroidDistance` =
@@ -171,7 +170,7 @@ Re-running discards the stage's edges and annotations first.
 
 ## 6. The interface addition
 
-`RuleContext` gains one pure virtual:
+`RuleContext` gains three pure virtuals. The first is:
 
 ```cpp
 /// The sink for parent edges of this run. Edges it accepts are attributed to the stage and
@@ -206,7 +205,7 @@ the pipeline layer; `public_headers_abi` is unaffected (`LayerId` and references
 
 ## 7. Tests
 
-`tests/workspace/test_outline_distance.cpp` (or in `test_polygon_distance.cpp`): a point inside a
+`tests/workspace/test_region_index.cpp`: a point inside a
 square gets the distance to the nearest side; nested squares give the gap between the outlines;
 touching and crossing outlines give 0; holes count; argument order does not matter.
 
