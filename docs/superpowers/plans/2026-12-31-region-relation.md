@@ -33,7 +33,7 @@
 
 ## Review Focus
 
-1. A cell the restricted segmentation already attached: the rule must not fail the stage and must still record its distances (Task 4 `AnEarlierParentSurvives`).
+1. An object another stage already attached (a nucleus `segment.expand_cells` attached to its cell; a restricted segmentation stores no edge): the rule must not fail the stage and must still record its distances (Task 4 `AnEarlierParentSurvives`).
 2. An object inside a hole of a region: `inside` 0 and a negative distance to the hole's ring, no parent (Task 3 `CountsAndDistancesByHand`, cell B).
 3. A region layer with no qualifying region (an empty layer, or a label nobody carries): every object `inside` 0, no distances, no edge, no error (Task 4 `ALabelNobodyHasGivesOutsideEverywhere`, Task 3 `AnEmptyRegionsLayerGivesOutsideEverywhere`).
 4. A huge region: the per-object cost must not scan every segment; the index's answer equals the brute force (Task 2 `AgreesWithBruteForceOnRandomPolygons`, Task 4 timing-free check that the all-pairs test completes in the suite's time).
@@ -121,7 +121,7 @@
   - `OnlyRegionsOfTheClassifiersClassCount` (regions classified by area through `object.threshold_classes`; `label` + `labelledBy`: a cell inside a region of another class is outside, its distance negative to the nearest region of the class).
   - `TheRegionsOwnLabelCounts` (regions imported from GeoJSON with QuPath-shaped `classification` names "Tumour" and "Stroma" under `ImportPolicy::Permissive`, see `tests/workspace/test_import_stage.cpp` for the property text; `label` "Tumour" alone: only the Tumour region holds and measures; a cell in the Stroma region is outside with a negative distance to the Tumour boundary).
   - `ALabelNobodyHasGivesOutsideEverywhere` (`label` "Necrosis": `inside` 0, no distances, no edges, no error).
-  - `AnEarlierParentSurvives` (cells written by a restricted segmentation stage over `regions`, or by a probe edge from another object stage: the relate stage runs without error, `parentOf` still gives the earlier parent, the measurements are recorded).
+  - `AnEarlierParentSurvives` (nuclei attached to cells by `segment.expand_cells`, or a probe edge from another object stage; a restricted segmentation stores no edge: the relate stage runs without error, `parentOf` still gives the earlier parent, the measurements are recorded).
   - `StaleWithTheRegionsProducerAndRerunReplacesTheEdges` (re-run the regions import: the relate stage is stale; run it again: exactly one parent per cell, the edges attributed to the new run).
   - `StaleWithTheClassifier` (as in the neighbours tests).
   - `AgreesWithBruteForce` (30 random regions, no overlaps enforced: 300 random cells; for each cell compute by hand: the holding region by `contains(anchor)` with the smallest ObjectId, the nearest region by the all-pairs `outlineDistance`, the signed figures; compare).

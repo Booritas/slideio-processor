@@ -10,10 +10,12 @@ boundary of a region in another layer, as a measurement, and the assignment of o
 regions that contain them (CellProfiler's RelateObjects, invasive-margin analyses: how many
 lymphocytes lie within 100 µm inside or outside the tumour edge).
 
-Today a segmentation stage restricted to a layer stores a parent edge from each object it writes
-to the region whose interior holds the object's anchor pixel (`EmitEdge::Contains`), `summarise`
-groups by `parent` (the edges) or by `regions_of` (anchor inside, computed at query time), and
-the CSV export carries `parent_id`. What does not exist: attaching objects after the fact to
+Today parent edges come from `segment.expand_cells` (each nucleus to its cell) and from a
+tagging stage with a `Contains` tag (`EmitEdge::Contains`); a segmentation stage restricted to a
+layer admits the objects whose anchor pixel lies in a region but stores no edge (corrected
+after Task 4: the first text of this design said it did). `summarise` groups by `parent` (the
+edges) or by `regions_of` (anchor inside, computed at query time), and the CSV export carries
+`parent_id`. What does not exist: attaching objects after the fact to
 regions that arrive later or are imported as annotations, and any distance to a boundary. Object
 rules assert labels and measurements only.
 
@@ -124,9 +126,9 @@ token checked every object):
    this or any other stage, the edge is left as it is and the object still gets its
    measurements (my call: `EdgeWriter::assertParent` queues the edge and the batch's commit
    throws and drops the whole batch on an existing row, so a refusal cannot be caught per
-   object; the rule must look first; a parent a restricted segmentation gave is the same
-   containment and stays). The algorithm document says that the first parent wins and how to re-parent (run
-   the earlier stage without the restriction, or a store change, see §10).
+   object; the rule must look first; a parent `segment.expand_cells` gave a nucleus stays).
+   The algorithm document says that the first parent wins and how to re-parent (re-run the
+   stage that asserted the edge without it, or a store change, see §10).
 3. The nearest boundary. Inside: the boundary distance is the smallest distance from the
    object's outline to the containing region's rings (outer ring and holes alike), computed by a
    new helper `detail::outlineDistance(const Polygon& a, const RegionIndex& b)`: the smallest
@@ -162,7 +164,8 @@ Tie for the nearest region outside: the smaller ObjectId. An object with an empt
 skipped (counted skipped). A region with an empty geometry is never a candidate.
 
 **Staleness**: as `object.neighbours`: the stage reads the regions layer, so the regions' producer
-re-running marks it stale; `dependsOn` the classifier; parameter changes replace the stage.
+re-running marks it stale (and, since the objects' layer lies beneath the regions layer, the
+objects' writer too: the relate stage runs again only after that writer has, as built); `dependsOn` the classifier; parameter changes replace the stage.
 Re-running discards the stage's edges and annotations first.
 
 ## 6. The interface addition
@@ -220,9 +223,9 @@ distance 0, centroid distance 1, parent R1), E (400,400)-(410,410) far away (dis
 same measurements. A class filter: regions classified by area, only the class named counts for
 containment and distance. Refusals: regions layer undeclared, not an ancestor with
 `assignParent`, the selection layer itself, `label` without `labelledBy`, bad `prefix`,
-`maximumDistancePx` ≤ 0. The parent of a cell the restriction already attached stays and the
-cell still gets its measurements (an earlier segmentation stage's edge survives the rule; a
-second relate stage over the same layer does not fail). A class filter by the regions' own
+`maximumDistancePx` ≤ 0. The parent of a nucleus that `segment.expand_cells` attached to its
+cell stays and the nucleus still gets its measurements (an earlier stage's edge survives the
+rule; a second relate stage over the same layer does not fail). A class filter by the regions' own
 label: regions imported from GeoJSON with two classes, only the named class counts for
 containment and distance; an unknown label gives outside and unattached everywhere. Staleness: the regions' producer
 re-running marks the stage stale; a re-run replaces the edges. Micrometre twins with a pixel
