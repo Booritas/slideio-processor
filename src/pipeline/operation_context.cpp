@@ -1,13 +1,15 @@
-// Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4, UR-SEG-4, UR-SEG-11
+// Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4, UR-SEG-4, UR-SEG-11, UR-SEG-18
 #include <slideio/processor/pipeline/operation.hpp>
 
 #include <slideio/processor/core/error.hpp>
 
 #include <core/detail/level_mapping.hpp>
 #include <pipeline/detail/operation_context_state.hpp>
+#include <pipeline/detail/provenance_tags.hpp>
 #include <pipeline/detail/restriction.hpp>
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 namespace slideio::processor {
@@ -25,6 +27,15 @@ const ChannelSelection& allChannels() noexcept {
 const CancellationToken& neverCancelled() noexcept {
     static const CancellationToken token;
     return token;
+}
+// What emitObject() requires of a tag list.
+void checkTags(const int64_t* tags, int32_t count) {
+    if (count < 0) {
+        throw InvalidArgumentError("emitObject: count must not be negative");
+    }
+    if (tags == nullptr && count > 0) {
+        throw InvalidArgumentError("emitObject: tags must not be null when count is positive");
+    }
 }
 } // namespace
 
@@ -239,17 +250,29 @@ void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer, 
 }
 
 void OperationContext::emitObject(const ObjectRecord& record, int64_t provenance) {
-    if (impl_->state.objectSink == nullptr) {
-        throw InternalError("emitObject: this run has no object sink");
-    }
-    impl_->state.objectSink->emitTagged(record, provenance, 0);
+    emitObject(record, &provenance, provenance == -1 ? 0 : 1);
 }
 
 void OperationContext::emitObject(ObjectRecord&& record, int64_t provenance) {
+    emitObject(std::move(record), &provenance, provenance == -1 ? 0 : 1);
+}
+
+void OperationContext::emitObject(const ObjectRecord& record, const int64_t* tags, int32_t count) {
+    checkTags(tags, count);
     if (impl_->state.objectSink == nullptr) {
         throw InternalError("emitObject: this run has no object sink");
     }
-    impl_->state.objectSink->emitTaggedOwned(std::move(record), provenance, 0);
+    const detail::ProvenanceTags list(tags, count);
+    impl_->state.objectSink->emitTagged(record, list.data(), list.count(), 0);
+}
+
+void OperationContext::emitObject(ObjectRecord&& record, const int64_t* tags, int32_t count) {
+    checkTags(tags, count);
+    if (impl_->state.objectSink == nullptr) {
+        throw InternalError("emitObject: this run has no object sink");
+    }
+    const detail::ProvenanceTags list(tags, count);
+    impl_->state.objectSink->emitTaggedOwned(std::move(record), list.data(), list.count(), 0);
 }
 
 } // namespace slideio::processor

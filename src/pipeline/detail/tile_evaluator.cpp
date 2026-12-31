@@ -62,31 +62,57 @@ bool TileObjectFilter::emitOwned(ObjectRecord&& record) {
 }
 
 bool TileObjectFilter::emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) {
-    if (!admitsTagged(record, provenance)) {
-        return false;
-    }
-    if (ringsAreNormalised(record.geometry())) {
-        return passed(target_->emitTagged(record, provenance, joinKey));
-    }
-    ObjectRecord normalised(record);
-    normalise(normalised);
-    return passed(target_->emitTagged(normalised, provenance, joinKey));
+    return passTagged(record, ProvenanceTags(provenance), joinKey);
 }
 
 bool TileObjectFilter::emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) {
-    if (!admitsTagged(record, provenance)) {
+    return passTaggedOwned(std::move(record), ProvenanceTags(provenance), joinKey);
+}
+
+bool TileObjectFilter::emitTagged(const ObjectRecord& record, const int64_t* provenance, int32_t provenanceCount,
+                                  int64_t joinKey) {
+    return passTagged(record, ProvenanceTags(provenance, provenanceCount), joinKey);
+}
+
+bool TileObjectFilter::emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t provenanceCount,
+                                       int64_t joinKey) {
+    return passTaggedOwned(std::move(record), ProvenanceTags(provenance, provenanceCount), joinKey);
+}
+
+bool TileObjectFilter::passTagged(const ObjectRecord& record, const ProvenanceTags& tags, int64_t joinKey) {
+    if (!admitsTagged(record, tags)) {
+        return false;
+    }
+    if (ringsAreNormalised(record.geometry())) {
+        return passed(target_->emitTagged(record, tags.data(), tags.count(), joinKey));
+    }
+    ObjectRecord normalised(record);
+    normalise(normalised);
+    return passed(target_->emitTagged(normalised, tags.data(), tags.count(), joinKey));
+}
+
+bool TileObjectFilter::passTaggedOwned(ObjectRecord&& record, const ProvenanceTags& tags, int64_t joinKey) {
+    if (!admitsTagged(record, tags)) {
         return false;
     }
     if (!ringsAreNormalised(record.geometry())) {
         normalise(record);
     }
-    return passed(target_->emitTaggedOwned(std::move(record), provenance, joinKey));
+    return passed(target_->emitTaggedOwned(std::move(record), tags.data(), tags.count(), joinKey));
 }
 
 bool TileObjectFilter::admits(const ObjectRecord& record) { return admitsPoint(record.geometry().anchor()); }
 
-bool TileObjectFilter::admitsTagged(const ObjectRecord& record, int64_t provenance) {
-    return (admitAtTag_ && provenance != -1) ? admitsPoint(unpackAnchor(provenance)) : admits(record);
+bool TileObjectFilter::admitsTagged(const ObjectRecord& record, const ProvenanceTags& tags) {
+    if (!admitAtTag_ || tags.empty()) {
+        return admits(record);
+    }
+    if (tags.count() > 1) {
+        throw InternalError(("TileObjectFilter: a producer admitting at its tag emitted " +
+                             std::to_string(tags.count()) + " tags")
+                                .c_str());
+    }
+    return admitsPoint(unpackAnchor(tags.first()));
 }
 
 bool TileObjectFilter::admitsPoint(Point64 anchor) {

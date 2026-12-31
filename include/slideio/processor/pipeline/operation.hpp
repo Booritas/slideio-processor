@@ -171,11 +171,18 @@ struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS ObjectFinishContext {
     double  levelScale = 1.0; ///< The analysis level's scale, level-0 pixels per level pixel; 1.0 by default.
     /// The packed anchor of the object the record derives from, as the
     /// operation tagged it (OperationContext::emitObject(), the six-argument
-    /// emitSeamFragment()); -1 when untagged.
+    /// emitSeamFragment()); -1 when untagged. The first, smallest, of
+    /// provenanceTags when there are several.
     int64_t provenance = -1;
     /// The join key the record's seam fragments were merged under; 0 for an
     /// object emitted whole.
     int64_t joinKey = 0;
+    /// Every packed anchor the record derives from, ascending and without
+    /// duplicates; null when untagged. Valid during the finishObject() call
+    /// only. UR-SEG-11, UR-SEG-18.
+    const int64_t* provenanceTags = nullptr;
+    /// The number of entries of provenanceTags.
+    int32_t provenanceTagCount = 0;
 };
 
 /**
@@ -290,6 +297,52 @@ public:
      * UR-EXT-4, UR-SEG-11
      */
     void emitObject(ObjectRecord&& record, int64_t provenance);
+    /**
+     * @brief As emitObject(const ObjectRecord&, int64_t), for an object
+     * deriving from several objects.
+     *
+     * The tags are sorted, duplicates and -1 dropped, and the list travels with
+     * the record to the run's finishing step
+     * (ObjectFinishContext::provenanceTags) and its object sink (the list form
+     * of ObjectSink::emitTaggedOwned()), with join key 0. A producer whose tag
+     * decides which tile owns the object must give one tag only.
+     * @param record The object, read during this call only.
+     * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
+     * it derives from, in any order, read during this call only; may be null
+     * when @p count is 0.
+     * @param count The number of entries of @p tags.
+     * @throws InvalidArgumentError When @p count is negative, or @p tags is
+     * null and @p count positive.
+     * @throws InternalError When the run has no object sink, or the producer's
+     * tag decides ownership and several tags are given.
+     * @throws ProcessorError What the sink throws.
+     * @par Thread-safety
+     * ThreadConfined; the sink behind it is ThreadSafe.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11, UR-SEG-18
+     */
+    void emitObject(const ObjectRecord& record, const int64_t* tags, int32_t count);
+    /**
+     * @brief As emitObject(const ObjectRecord&, const int64_t*, int32_t), for a
+     * record the operation gives up.
+     *
+     * @p record is unspecified afterwards.
+     * @param record The object, given up.
+     * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
+     * it derives from, in any order, read during this call only; may be null
+     * when @p count is 0.
+     * @param count The number of entries of @p tags.
+     * @throws InvalidArgumentError When @p count is negative, or @p tags is
+     * null and @p count positive.
+     * @throws InternalError When the run has no object sink, or the producer's
+     * tag decides ownership and several tags are given.
+     * @throws ProcessorError What the sink throws.
+     * @par Thread-safety
+     * ThreadConfined; the sink behind it is ThreadSafe.
+     * @par Requirements
+     * UR-EXT-4, UR-SEG-11, UR-SEG-18
+     */
+    void emitObject(ObjectRecord&& record, const int64_t* tags, int32_t count);
 
     /// Where asserted containment goes (UR-RES-5). Null when the run has no
     /// store behind it — a directly-constructed Pipeline — so an operation

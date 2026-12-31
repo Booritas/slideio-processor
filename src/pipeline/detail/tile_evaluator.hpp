@@ -1,7 +1,8 @@
-// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-11
+// Requirements: UR-EXT-3, UR-IMG-5, UR-ALG-5, UR-EXE-1, UR-STG-3, UR-SEG-11, UR-SEG-18
 #pragma once
 
 #include <pipeline/detail/operation_context_state.hpp>
+#include <pipeline/detail/provenance_tags.hpp>
 #include <pipeline/detail/restriction.hpp>
 #include <pipeline/detail/run_plan.hpp>
 #include <pipeline/detail/scene_reader.hpp>
@@ -68,7 +69,8 @@ struct RunCounters {
 /// level-0 anchor, unpackAnchor(provenance), rather than its own, through the
 /// same tile, ROI and mask tests; so the tile holding the tagged object owns it.
 /// An untagged object, and every object handed to emit(), emitKept() or
-/// emitOwned(), is judged by its own anchor.
+/// emitOwned(), is judged by its own anchor. Admission at the tag needs exactly
+/// one: an object with several (UR-SEG-18) is then an InternalError.
 class TileObjectFilter : public ObjectSink {
 public:
     /// `target`, `mask`, `restriction` and `counters` are borrowed; `mask` and
@@ -89,6 +91,15 @@ public:
     /// As emitTagged(), normalising @p record itself rather than a copy of it
     /// and passing it on with the target's emitTaggedOwned().
     bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) override;
+    /// As emitTagged(), for a list of tags, passed on with the target's list
+    /// form. Throws InternalError when admitting at the tag and given several.
+    /// UR-SEG-11, UR-SEG-18.
+    bool emitTagged(const ObjectRecord& record, const int64_t* provenance, int32_t provenanceCount,
+                    int64_t joinKey) override;
+    /// As the list form of emitTagged(), normalising @p record itself rather
+    /// than a copy of it and passing it on with the target's emitTaggedOwned().
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t provenanceCount,
+                         int64_t joinKey) override;
     void flush() override {}
     /// The objects the target kept, not those its finishing step discarded.
     int64_t emittedCount() const override { return emitted_.load(); }
@@ -97,8 +108,12 @@ private:
     // Whether @p record's anchor passes admitsPoint().
     bool admits(const ObjectRecord& record);
     // Whether @p record passes admitsPoint() at its tag's anchor when admitting
-    // at the tag and @p provenance is not -1, else at its own anchor.
-    bool admitsTagged(const ObjectRecord& record, int64_t provenance);
+    // at the tag and it has one, else at its own anchor. Throws InternalError
+    // when admitting at the tag and @p tags holds several.
+    bool admitsTagged(const ObjectRecord& record, const ProvenanceTags& tags);
+    // The two forms of emitTagged(), on a normalised list.
+    bool passTagged(const ObjectRecord& record, const ProvenanceTags& tags, int64_t joinKey);
+    bool passTaggedOwned(ObjectRecord&& record, const ProvenanceTags& tags, int64_t joinKey);
     // Whether the level-0 @p point lies in the tile, the ROI and the mask;
     // counts the object as dropped when not.
     bool admitsPoint(Point64 point);

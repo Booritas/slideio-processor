@@ -334,9 +334,14 @@ public:
                      std::vector<int64_t>& provenance)
         : op_(op), context_{pixelSizeMicrons, 0}, out_(out), provenance_(provenance) {}
 
-    void emit(const ObjectRecord& record) override { finish(record, -1); }
-    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t) override {
-        return finish(record, provenance);
+    using ObjectSink::emitTagged;
+    void emit(const ObjectRecord& record) override { finish(record, {}); }
+    bool emitTagged(const ObjectRecord& record, const int64_t* provenance, int32_t count, int64_t) override {
+        return finish(record, std::vector<int64_t>(provenance, provenance + count));
+    }
+    using ObjectSink::emitTaggedOwned;
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        return emitTagged(record, provenance, count, joinKey);
     }
     void flush() override {}
     int64_t emittedCount() const override {
@@ -345,19 +350,21 @@ public:
     }
 
 private:
-    bool finish(const ObjectRecord& record, int64_t provenance) {
+    bool finish(const ObjectRecord& record, const std::vector<int64_t>& tags) {
         std::lock_guard<std::mutex> lock(mutex_);
         ObjectRecord finished(record);
         Polygon geometry = record.geometry();
         detail::normaliseRings(geometry);
         finished.setGeometry(geometry);
         ObjectFinishContext context = context_;
-        context.provenance = provenance;
+        context.provenance = tags.empty() ? -1 : tags.front();
+        context.provenanceTags = tags.empty() ? nullptr : tags.data();
+        context.provenanceTagCount = static_cast<int32_t>(tags.size());
         if (!op_.finishObject(finished, context)) {
             return false;
         }
         out_.push_back(std::move(finished));
-        provenance_.push_back(provenance);
+        provenance_.push_back(context.provenance);
         return true;
     }
 
@@ -370,10 +377,15 @@ private:
 
 class CollectingSink : public ObjectSink {
 public:
-    void emit(const ObjectRecord& record) override { keep(record, -1, 0); }
-    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override {
-        keep(record, provenance, joinKey);
+    using ObjectSink::emitTagged;
+    void emit(const ObjectRecord& record) override { keep(record, {}, 0); }
+    bool emitTagged(const ObjectRecord& record, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        keep(record, std::vector<int64_t>(provenance, provenance + count), joinKey);
         return true;
+    }
+    using ObjectSink::emitTaggedOwned;
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        return emitTagged(record, provenance, count, joinKey);
     }
     void flush() override {}
     int64_t emittedCount() const override {
@@ -384,8 +396,8 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         return std::move(records_);
     }
-    // Each taken record's tag, -1 for an untagged one; parallel to take().
-    std::vector<int64_t> takeProvenance() {
+    // Each taken record's tags, empty for an untagged one; parallel to take().
+    std::vector<std::vector<int64_t>> takeProvenance() {
         std::lock_guard<std::mutex> lock(mutex_);
         return std::move(provenance_);
     }
@@ -396,16 +408,16 @@ public:
     }
 
 private:
-    void keep(const ObjectRecord& record, int64_t provenance, int64_t joinKey) {
+    void keep(const ObjectRecord& record, std::vector<int64_t> tags, int64_t joinKey) {
         std::lock_guard<std::mutex> lock(mutex_);
         records_.push_back(record);
-        provenance_.push_back(provenance);
+        provenance_.push_back(std::move(tags));
         joinKeys_.push_back(joinKey);
     }
 
     mutable std::mutex mutex_;
     std::vector<ObjectRecord> records_;
-    std::vector<int64_t> provenance_;
+    std::vector<std::vector<int64_t>> provenance_;
     std::vector<int64_t> joinKeys_;
 };
 
@@ -441,7 +453,8 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
                                      int64_t* truncatedObjects = nullptr, const NamedRasters* rasters = nullptr,
                                      std::vector<int64_t>* provenance = nullptr,
                                      std::vector<int64_t>* joinKeys = nullptr,
-                                     RefinementCounts* counts = nullptr) {
+                                     RefinementCounts* counts = nullptr,
+                                     std::vector<std::vector<int64_t>>* provenanceLists = nullptr) {
     const Configuration config =
         ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(workers).build();
     Pipeline pipeline(scene, config, spec);
@@ -471,7 +484,7 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
         counts->oversize = pipeline.oversizeObjectCount();
     }
     std::vector<ObjectRecord> records = sink.take();
-    const std::vector<int64_t> tags = sink.takeProvenance();
+    std::vector<std::vector<int64_t>> tags = sink.takeProvenance();
     const std::vector<int64_t> keys = sink.takeJoinKeys();
     std::vector<size_t> order(records.size());
     for (size_t i = 0; i < order.size(); ++i) {
@@ -486,10 +499,16 @@ std::vector<ObjectRecord> runObjects(const std::shared_ptr<slideio::Scene>& scen
     if (joinKeys != nullptr) {
         joinKeys->clear();
     }
+    if (provenanceLists != nullptr) {
+        provenanceLists->clear();
+    }
     for (const size_t i : order) {
         sorted.push_back(std::move(records[i]));
         if (provenance != nullptr) {
-            provenance->push_back(tags[i]);
+            provenance->push_back(tags[i].empty() ? -1 : tags[i].front());
+        }
+        if (provenanceLists != nullptr) {
+            provenanceLists->push_back(std::move(tags[i]));
         }
         if (joinKeys != nullptr) {
             joinKeys->push_back(keys[i]);
@@ -592,9 +611,10 @@ std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& 
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
                                          int32_t workers, std::vector<int64_t>* provenance,
                                          std::vector<int64_t>* joinKeys, RefinementCounts* counts,
-                                         int64_t* droppedPixels) {
+                                         int64_t* droppedPixels,
+                                         std::vector<std::vector<int64_t>>* provenanceLists) {
     return runObjects(scene, spec, tileSize, workers, nullptr, nullptr, droppedPixels, nullptr, &rasters, provenance,
-                      joinKeys, counts);
+                      joinKeys, counts, provenanceLists);
 }
 
 std::string objectsDifference(const std::vector<ObjectRecord>& reference, const std::vector<ObjectRecord>& objects) {

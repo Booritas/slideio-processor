@@ -182,13 +182,16 @@ struct RefinementCounts {
 /// each returned object's join key as the sink was handed it, 0 for an object
 /// that left whole rather than merged from seam fragments; parallel too. When
 /// @p counts is not null it receives the run's refinement counts, and when
-/// @p droppedPixels is not null Pipeline::droppedPixelCount().
+/// @p droppedPixels is not null Pipeline::droppedPixelCount(). When
+/// @p provenanceLists is not null it receives each returned object's tags, every
+/// one of them, empty for an untagged object; parallel too.
 std::vector<ObjectRecord> runWithRasters(const std::shared_ptr<slideio::Scene>& scene, const PipelineSpec& spec,
                                          int32_t tileSize,
                                          const std::vector<std::pair<std::string, TileRasterSource*>>& rasters,
                                          int32_t workers = 4, std::vector<int64_t>* provenance = nullptr,
                                          std::vector<int64_t>* joinKeys = nullptr,
-                                         RefinementCounts* counts = nullptr, int64_t* droppedPixels = nullptr);
+                                         RefinementCounts* counts = nullptr, int64_t* droppedPixels = nullptr,
+                                         std::vector<std::vector<int64_t>>* provenanceLists = nullptr);
 
 /// The first difference between @p objects and @p reference, compared object
 /// by object: ids, layers, rings point for point and every measurement

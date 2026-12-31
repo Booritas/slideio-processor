@@ -1,4 +1,4 @@
-// Requirements: UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4, UR-SEG-11
+// Requirements: UR-RES-2, UR-RES-5, UR-RES-6, UR-EXT-4, UR-SEG-11, UR-SEG-18
 #pragma once
 
 /**
@@ -103,6 +103,51 @@ public:
      * @throws ProcessorError Implementation-defined.
      */
     virtual bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey);
+    /**
+     * @brief As emitTagged(const ObjectRecord&, int64_t, int64_t), for an
+     * object deriving from several objects.
+     *
+     * A sink that needs every tag overrides this and the list form of
+     * emitTaggedOwned(). The default degrades: with
+     * one tag it calls the single-tag form, with none it returns
+     * emitKept(record), and with two or more it returns emitKept(record), the
+     * tags unseen.
+     * @param record The object; copied if retained.
+     * @param provenance The packed anchors of the objects it derives from,
+     * ascending and without duplicates; may be null when @p provenanceCount is
+     * 0. Valid during this call only.
+     * @param provenanceCount The number of entries of @p provenance.
+     * @param joinKey The join key its seam fragments were merged under; 0 for
+     * an object emitted whole.
+     * @return True when the sink kept the object, false when it discarded it.
+     * @throws ProcessorError Implementation-defined.
+     * @par Requirements
+     * UR-SEG-11, UR-SEG-18
+     */
+    virtual bool emitTagged(const ObjectRecord& record, const int64_t* provenance, int32_t provenanceCount,
+                            int64_t joinKey);
+    /**
+     * @brief As emitTagged(const ObjectRecord&, const int64_t*, int32_t,
+     * int64_t), for a record the caller gives up.
+     *
+     * The sink may move from @p record or finish it in place, as emitOwned()
+     * allows; the caller must not rely on its state afterwards. The default
+     * calls the single-tag emitTaggedOwned() with one tag, and emitOwned()
+     * otherwise.
+     * @param record The object, handed over.
+     * @param provenance The packed anchors of the objects it derives from,
+     * ascending and without duplicates; may be null when @p provenanceCount is
+     * 0. Valid during this call only.
+     * @param provenanceCount The number of entries of @p provenance.
+     * @param joinKey The join key its seam fragments were merged under; 0 for
+     * an object emitted whole.
+     * @return True when the sink kept the object, false when it discarded it.
+     * @throws ProcessorError Implementation-defined.
+     * @par Requirements
+     * UR-SEG-11, UR-SEG-18
+     */
+    virtual bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t provenanceCount,
+                                 int64_t joinKey);
 };
 
 /**

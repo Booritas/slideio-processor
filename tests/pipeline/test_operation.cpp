@@ -376,6 +376,7 @@ public:
         int64_t provenance;
         int64_t joinKey;
     };
+    using ObjectSink::emitTagged;
     void emit(const ObjectRecord&) override { ++untagged; }
     bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override {
         tagged.push_back({record.layer(), provenance, joinKey});

@@ -11,6 +11,7 @@
 #include <slideio/processor/pipeline/pipeline.hpp>
 
 #include <pipeline/detail/finishing_sink.hpp>
+#include <pipeline/detail/operation_context_state.hpp>
 #include <pipeline/detail/packed_anchor.hpp>
 #include <pipeline/detail/pipeline_impl.hpp>
 #include <pipeline/detail/restriction.hpp>
@@ -227,15 +228,17 @@ public:
         records.push_back(std::move(record));
         return true;
     }
-    bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t) override {
+    using ObjectSink::emitTagged;
+    using ObjectSink::emitTaggedOwned;
+    bool emitTagged(const ObjectRecord& record, const int64_t* provenance, int32_t count, int64_t) override {
         owned.push_back(false);
-        tags.push_back(provenance);
+        tags.insert(tags.end(), provenance, provenance + count);
         records.push_back(record);
         return true;
     }
-    bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t) override {
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t count, int64_t) override {
         owned.push_back(true);
-        tags.push_back(provenance);
+        tags.insert(tags.end(), provenance, provenance + count);
         records.push_back(std::move(record));
         return true;
     }
@@ -243,7 +246,7 @@ public:
     int64_t emittedCount() const override { return static_cast<int64_t>(owned.size()); }
 
     std::vector<bool> owned;
-    std::vector<int64_t> tags;  ///< Per tagged record, its provenance.
+    std::vector<int64_t> tags;  ///< Every tag of every tagged record, in arrival order.
     std::vector<ObjectRecord> records;
 };
 
@@ -592,19 +595,29 @@ private:
     OperationParameters parameters_;
 };
 
-// A sink keeping the provenance and join key of each record it receives; an
-// untagged record is kept as (-1, 0).
+// A sink keeping the tags, the first of them and the join key of each record it
+// receives; an untagged record is kept as (-1, 0) with no tags.
 class TagSink : public ObjectSink {
 public:
-    void emit(const ObjectRecord&) override { tags.emplace_back(-1, 0); }
-    bool emitTagged(const ObjectRecord&, int64_t provenance, int64_t joinKey) override {
-        tags.emplace_back(provenance, joinKey);
+    using ObjectSink::emitTagged;
+    void emit(const ObjectRecord&) override {
+        tags.emplace_back(-1, 0);
+        lists.emplace_back();
+    }
+    bool emitTagged(const ObjectRecord&, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        tags.emplace_back(count > 0 ? provenance[0] : -1, joinKey);
+        lists.emplace_back(provenance, provenance + count);
         return true;
     }
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        return emitTagged(record, provenance, count, joinKey);
+    }
+    using ObjectSink::emitTaggedOwned;
     void flush() override {}
     int64_t emittedCount() const override { return static_cast<int64_t>(tags.size()); }
 
     std::vector<std::pair<int64_t, int64_t>> tags;
+    std::vector<std::vector<int64_t>> lists;
 };
 
 } // namespace
@@ -649,6 +662,83 @@ TEST(ObjectFinishing, FinishContextSeesProvenanceAndJoinKey) {
 
 namespace {
 
+// An object producer noting every tag each finishObject() call sees.
+class TagListRecorder : public ProvenanceRecorder {
+public:
+    bool finishObject(ObjectRecord&, const ObjectFinishContext& context) const override {
+        lists.emplace_back(context.provenanceTags, context.provenanceTags + context.provenanceTagCount);
+        firsts.push_back(context.provenance);
+        return true;
+    }
+
+    mutable std::vector<std::vector<int64_t>> lists;
+    mutable std::vector<int64_t> firsts;
+};
+
+// A sink overriding only the single-tag emitTagged() and emitKept(), noting how
+// each record arrived.
+class SingleTagSink : public ObjectSink {
+public:
+    using ObjectSink::emitTagged;
+    void emit(const ObjectRecord&) override { arrivals.emplace_back("emit"); }
+    bool emitKept(const ObjectRecord&) override {
+        arrivals.emplace_back("kept");
+        return true;
+    }
+    bool emitTagged(const ObjectRecord&, int64_t provenance, int64_t joinKey) override {
+        arrivals.push_back("tagged " + std::to_string(provenance) + " " + std::to_string(joinKey));
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return static_cast<int64_t>(arrivals.size()); }
+
+    std::vector<std::string> arrivals;
+};
+
+} // namespace
+
+TEST(ObjectFinishing, FinishContextSeesEveryTag) {
+    TagListRecorder producer;
+    TagSink target;
+    detail::FinishingSink finishing(target, {{kLayer, &producer}}, 0.0, 0, 1.0);
+    detail::RunCounters counters;
+    detail::TileObjectFilter filter(&finishing, Rect64{0, 0, 100, 100}, nullptr, nullptr, counters);
+    detail::OperationContextState state;
+    state.objectSink = &filter;
+    const auto context = detail::makeOperationContext(std::move(state));
+
+    const int64_t tags[] = {7, 3, 3, -1};
+    context->emitObject(squareRecord(true), tags, 4);
+    context->emitObject(squareRecord(false), tags, 4);
+    ObjectRecord owned = squareRecord(true);
+    context->emitObject(std::move(owned), 9);
+    context->emitObject(squareRecord(true), -1);
+
+    const std::vector<std::vector<int64_t>> expected{{3, 7}, {3, 7}, {9}, {}};
+    EXPECT_EQ(producer.lists, expected);
+    EXPECT_EQ(producer.firsts, (std::vector<int64_t>{3, 3, 9, -1}));
+    EXPECT_EQ(target.lists, expected) << "the finishing sink passes the list on";
+
+    EXPECT_THROW(context->emitObject(squareRecord(true), tags, -1), InvalidArgumentError);
+    EXPECT_THROW(context->emitObject(squareRecord(true), nullptr, 2), InvalidArgumentError);
+}
+
+TEST(ObjectFinishing, DefaultListFormDegradesToTheSingleTagForm) {
+    SingleTagSink sink;
+    ObjectSink& base = sink;
+    const int64_t tags[] = {77, 78};
+    EXPECT_TRUE(base.emitTagged(squareRecord(true), tags, 1, 5));
+    EXPECT_TRUE(base.emitTagged(squareRecord(true), nullptr, 0, 5));
+    EXPECT_TRUE(base.emitTagged(squareRecord(true), tags, 2, 5));
+    EXPECT_TRUE(base.emitTaggedOwned(squareRecord(true), tags, 1, 6));
+    EXPECT_TRUE(base.emitTaggedOwned(squareRecord(true), nullptr, 0, 6));
+    EXPECT_TRUE(base.emitTaggedOwned(squareRecord(true), tags, 2, 6));
+    EXPECT_EQ(sink.arrivals,
+              (std::vector<std::string>{"tagged 77 5", "kept", "kept", "tagged 77 6", "kept", "kept"}));
+}
+
+namespace {
+
 // A sink noting how each record arrived: "owned", "tagged p k" or "tagged-owned p k".
 class ArrivalSink : public ObjectSink {
 public:
@@ -657,18 +747,30 @@ public:
         arrivals.emplace_back("owned");
         return true;
     }
-    bool emitTagged(const ObjectRecord&, int64_t provenance, int64_t joinKey) override {
-        arrivals.push_back("tagged " + std::to_string(provenance) + " " + std::to_string(joinKey));
+    using ObjectSink::emitTagged;
+    using ObjectSink::emitTaggedOwned;
+    bool emitTagged(const ObjectRecord&, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        arrivals.push_back("tagged " + joined(provenance, count) + " " + std::to_string(joinKey));
         return true;
     }
-    bool emitTaggedOwned(ObjectRecord&&, int64_t provenance, int64_t joinKey) override {
-        arrivals.push_back("tagged-owned " + std::to_string(provenance) + " " + std::to_string(joinKey));
+    bool emitTaggedOwned(ObjectRecord&&, const int64_t* provenance, int32_t count, int64_t joinKey) override {
+        arrivals.push_back("tagged-owned " + joined(provenance, count) + " " + std::to_string(joinKey));
         return true;
     }
     void flush() override {}
     int64_t emittedCount() const override { return static_cast<int64_t>(arrivals.size()); }
 
     std::vector<std::string> arrivals;
+
+private:
+    // The tags, comma-separated.
+    static std::string joined(const int64_t* tags, int32_t count) {
+        std::string text;
+        for (int32_t i = 0; i < count; ++i) {
+            text += (i == 0 ? "" : ",") + std::to_string(tags[i]);
+        }
+        return text;
+    }
 };
 
 } // namespace
@@ -696,11 +798,11 @@ TEST(ObjectFinishing, OwnedTaggedRecordIsFinishedInPlace) {
     EXPECT_EQ(plain.arrivals, (std::vector<std::string>{"owned", "tagged-owned 78 0"}));
 
     // The default of emitTaggedOwned() is emitTagged(): a sink overriding only
-    // that still sees the tag.
-    TagSink fallback;
+    // the single-tag form of that still sees the tag.
+    SingleTagSink fallback;
     detail::FinishingSink toFallback(fallback, {{kLayer, &producer}}, 0.0, 0, 1.0);
     EXPECT_TRUE(toFallback.emitTaggedOwned(squareRecord(true), 79, 2));
-    EXPECT_EQ(fallback.tags, (std::vector<Tag>{{79, 2}}));
+    EXPECT_EQ(fallback.arrivals, (std::vector<std::string>{"tagged 79 2"}));
 }
 
 namespace {
@@ -843,6 +945,120 @@ TEST(Provenance, StoredTaggedObjectsGetOneEdgeEach) {
     EXPECT_EQ(untaggedSink.emittedCount(), 4);
     EXPECT_TRUE(none.derivedFrom.empty());
     EXPECT_EQ(untagged.provenanceEdgeCount(), 0);
+}
+
+namespace {
+
+const int64_t kAnchorA = detail::packAnchor(Point64{10, 10});
+const int64_t kAnchorB = detail::packAnchor(Point64{30, 20});
+const int64_t kAnchorC = detail::packAnchor(Point64{50, 30});
+
+// Emits one square per tile, tagged with three anchors given out of order, or
+// with two when its edge is Contains.
+class ListTaggingOperation : public Operation {
+public:
+    explicit ListTaggingOperation(EmitEdge edge) : edge_(edge) {}
+    const char* name() const override {
+        return edge_ == EmitEdge::Contains ? "test.listTaggingContains" : "test.listTagging";
+    }
+    ChannelArity arity() const override { return ChannelArity::PerChannel; }
+    bool requiresUniformTypes() const override { return false; }
+    DataTypeSet supportedTypes() const override { return DataTypeSet().add(DataType::Byte); }
+    Halo halo() const override { return Halo::none(); }
+    DataType outputType(DataType) const override { return DataType::Byte; }
+    const OperationParameters& parameters() const override { return parameters_; }
+    void apply(OperationContext& context) override {
+        ObjectRecord record = squareRecord(true);
+        record.setLayer(context.targetLayer());
+        const int64_t tags[] = {kAnchorC, kAnchorA, kAnchorB};
+        context.emitObject(record, tags, edge_ == EmitEdge::Contains ? 2 : 3);
+    }
+    bool producesObjects() const override { return true; }
+    bool finishesObjects() const override { return false; }
+    const char* provenanceBinding() const override { return "raw"; }
+    EmitEdge provenanceEdge() const override { return edge_; }
+
+private:
+    EmitEdge edge_;
+    OperationParameters parameters_;
+};
+
+PipelineSpec listTaggingSpec(EmitEdge edge) {
+    ts::registerTestOperations();
+    const OperationFactoryPtr factory = std::make_shared<ts::PrototypeFactory>(
+        edge == EmitEdge::Contains
+            ? [](const OperationParameters&) -> OperationPtr {
+                  return std::make_shared<ListTaggingOperation>(EmitEdge::Contains);
+              }
+            : [](const OperationParameters&) -> OperationPtr {
+                  return std::make_shared<ListTaggingOperation>(EmitEdge::DerivedFrom);
+              },
+        "Analytic: one fixed square per tile", "O(1)");
+    OperationCatalog& catalog = OperationCatalog::instance();
+    if (!catalog.isRegistered(factory->name())) {
+        catalog.registerFactory(factory);
+    }
+    PipelineSpec spec;
+    spec.operation(factory->name(), OperationParameters());
+    return spec;
+}
+
+} // namespace
+
+TEST(Provenance, ListTaggedObjectGetsOneEdgePerTag) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(256), listTaggingSpec(EmitEdge::DerivedFrom));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    p.runInto(sink, nullptr, CancellationToken());
+
+    ASSERT_EQ(sink.emittedCount(), 1);
+    const ObjectId derived = ObjectId::fromAnchor(kLayer, Point64{10, 10});
+    std::vector<ObjectId> primitives;
+    for (const auto& edge : edges.derivedFrom) {
+        EXPECT_TRUE(edge.first == derived);
+        primitives.push_back(edge.second);
+    }
+    std::sort(primitives.begin(), primitives.end());
+    std::vector<ObjectId> expected{ObjectId::fromAnchor(kRawLayer, Point64{10, 10}),
+                                   ObjectId::fromAnchor(kRawLayer, Point64{30, 20}),
+                                   ObjectId::fromAnchor(kRawLayer, Point64{50, 30})};
+    std::sort(expected.begin(), expected.end());
+    EXPECT_TRUE(primitives == expected) << primitives.size() << " edges";
+    EXPECT_TRUE(edges.parents.empty());
+    EXPECT_EQ(p.provenanceEdgeCount(), 3);
+}
+
+TEST(ObjectFinishing, AdmitAtTagRefusesSeveralTags) {
+    const std::shared_ptr<slideio::Scene> scene = runScene();
+    ZeroSource raw;
+    CountingEdgeSink edges;
+    Pipeline p(scene, config(256), listTaggingSpec(EmitEdge::Contains));
+    p.bindLayer("objects", kLayer).auxiliaryRaster("raw", &raw, kRawLayer).edgeSink(&edges);
+    ts::CollectingObjectSink sink;
+    try {
+        p.runInto(sink, nullptr, CancellationToken());
+        FAIL() << "a producer admitting at its tag emitted two tags";
+    } catch (const TileError& e) {
+        // The run reports the InternalError of the tile as its cause.
+        const std::string message = e.what();
+        EXPECT_NE(message.find("admitting at its tag"), std::string::npos) << message;
+        EXPECT_NE(message.find("2 tags"), std::string::npos) << message;
+    }
+
+    // At the filter itself it is an InternalError; one tag, however often it is
+    // given, is not several.
+    OwnershipSink target;
+    detail::RunCounters counters;
+    detail::TileObjectFilter filter(&target, Rect64{0, 0, 100, 100}, nullptr, nullptr, counters, true);
+    const int64_t several[] = {kAnchorA, kAnchorB};
+    EXPECT_THROW(filter.emitTagged(squareRecord(true), several, 2, 0), InternalError);
+    EXPECT_THROW(filter.emitTaggedOwned(squareRecord(true), several, 2, 0), InternalError);
+    const int64_t repeated[] = {kAnchorA, kAnchorA, -1};
+    EXPECT_TRUE(filter.emitTagged(squareRecord(true), repeated, 3, 0));
+    EXPECT_EQ(target.tags, (std::vector<int64_t>{kAnchorA}));
 }
 
 TEST(Provenance, ProducerWithoutABindingAssertsNoEdge) {

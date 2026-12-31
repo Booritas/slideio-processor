@@ -871,6 +871,7 @@ public:
         int64_t provenance;
         int64_t joinKey;
     };
+    using ObjectSink::emitTagged;
     void emit(const ObjectRecord& record) override { tagged.push_back({record, -1, 0}); }
     bool emitTagged(const ObjectRecord& record, int64_t provenance, int64_t joinKey) override {
         tagged.push_back({record, provenance, joinKey});
@@ -928,6 +929,8 @@ public:
         int64_t provenance;
         int64_t joinKey;
     };
+    using ObjectSink::emitTagged;
+    using ObjectSink::emitTaggedOwned;
     void emit(const ObjectRecord&) override { ADD_FAILURE() << "a merged object arrived copied, through emit()"; }
     bool emitTagged(const ObjectRecord&, int64_t, int64_t) override {
         ADD_FAILURE() << "a merged object arrived copied, through emitTagged()";
