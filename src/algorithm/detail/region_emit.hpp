@@ -6,8 +6,10 @@
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/pipeline/operation.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <vector>
 
 namespace slideio::processor::detail {
 
@@ -34,10 +36,10 @@ namespace slideio::processor::detail {
 /// a finished object on context.targetLayer() with applyStandardMeasurements()
 /// over its polygon and partials, emitted to context.objectSink(); when the
 /// run supplied no object sink it is not emitted. When @p provenance is not
-/// null, region r is tagged with @p provenance[r] (the six-argument
-/// emitSeamFragment(), or context.emitObject() for a finished object); null
-/// leaves every region untagged. When @p decorate is not null, it is called with
-/// each finished record and its region index in @p traced just before emission,
+/// null, region r is tagged with @p provenance[r] (none when that is -1),
+/// through context.emitSeamFragment(), or context.emitObject() for a finished
+/// object; null leaves every region untagged. When @p decorate is not null, it
+/// is called with each finished record and its region index in @p traced just before emission,
 /// so the caller can add measurements; a seam fragment has no record, so what
 /// it must carry travels in its join key (ObjectFinishContext::joinKey). Throws
 /// what OperationContext::toLevel0(), emitSeamFragment() and emitObject() throw.
@@ -48,10 +50,29 @@ namespace slideio::processor::detail {
 /// Memory: one IntensityPartial (48 bytes) per region and measured plane (those
 /// of @p planeMeanInput included), and one buffer of the longest ring's
 /// vertices, both allocated once; then, one region at a time, its polygon and
-/// its record.
+/// its record. With tags, one list per region of at most one entry is built
+/// from @p provenance.
 void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
                  const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys = nullptr,
                  const BlockView* planeMeanInput = nullptr, const int64_t* provenance = nullptr,
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
+                 double integratedLevelScale = 0.0);
+
+/// As the form above, for regions deriving from several objects: region r is
+/// tagged with provenanceLists[r], one list per region of @p traced, in any
+/// order; an empty list leaves it untagged, and null leaves every region
+/// untagged. UR-SEG-11, UR-SEG-18.
+void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
+                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
+                 const BlockView* planeMeanInput, const std::vector<int64_t>* provenanceLists,
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
+                 double integratedLevelScale = 0.0);
+
+/// As the forms above with a literal nullptr for the tags: every region is
+/// untagged. It keeps such a call from being ambiguous between them.
+void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
+                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
+                 const BlockView* planeMeanInput, std::nullptr_t provenance,
                  const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
                  double integratedLevelScale = 0.0);
 
@@ -77,6 +98,14 @@ void emitRegions(OperationContext& context, const int32_t* labels, int64_t strid
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
                       const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
                       int32_t firstIntensityPlane, const int64_t* provenance = nullptr,
+                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
+                      double integratedLevelScale = 0.0);
+
+/// As the form above, region r tagged with provenanceLists[r] as the list
+/// form of emitRegions() does. UR-SEG-11, UR-SEG-18.
+void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
+                      const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
+                      int32_t firstIntensityPlane, const std::vector<int64_t>* provenanceLists,
                       const std::function<void(int32_t region, ObjectRecord& record)>* decorate = nullptr,
                       double integratedLevelScale = 0.0);
 

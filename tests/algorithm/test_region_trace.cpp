@@ -383,12 +383,20 @@ public:
         for (size_t r = 0; keyed_ && r < regions.regions.size(); ++r) {
             keys.push_back(100 + static_cast<int64_t>(r));
         }
-        detail::emitRegions(context, labels.data(), width, regions, in, 1, keyed_ ? keys.data() : nullptr);
+        if (lists_.empty()) {
+            detail::emitRegions(context, labels.data(), width, regions, in, 1, keyed_ ? keys.data() : nullptr);
+        } else {
+            detail::emitRegions(context, labels.data(), width, regions, in, 1, nullptr, nullptr, lists_.data());
+        }
     }
+
+    // One tag list per region, in raster order; empty emits untagged.
+    void tag(std::vector<std::vector<int64_t>> lists) { lists_ = std::move(lists); }
 
 private:
     bool eightConnected_;
     bool keyed_;
+    std::vector<std::vector<int64_t>> lists_;
     OperationParameters parameters_;
     detail::MeasurementPlan plan_;
 };
@@ -452,6 +460,21 @@ TEST(RegionEmit, FragmentsCarryTheirRegionKeys) {
     ASSERT_EQ(result.fragments.size(), 2u);
     EXPECT_EQ(result.fragments[0].boundingBox(), (Rect64{0, 0, 2, 2}));
     EXPECT_EQ(result.fragmentKeys, (std::vector<int64_t>{100, 102}));
+}
+
+TEST(RegionEmit, RegionsCarryTheirTagLists) {
+    // Regions 0 and 2 (in raster order) touch the tile's edge; region 1 is interior.
+    auto pixel = [](int32_t, int64_t x, int64_t y) {
+        const bool corner = x <= 1 && y <= 1;
+        const bool interior = x >= 4 && x <= 5 && y >= 3 && y <= 4;
+        const bool far = x >= 8 && y >= 6;
+        return corner || interior || far ? 1.0 : 0.0;
+    };
+    RegionsOperation op;
+    op.tag({{5, 9}, {7, 8}, {}});
+    const ts::DirectObjects result = ts::applyDirectObjects(op, {DataType::Byte}, {0}, 10, 8, pixel);
+    EXPECT_EQ(result.provenanceLists, (std::vector<std::vector<int64_t>>{{7, 8}}));
+    EXPECT_EQ(result.fragmentProvenanceLists, (std::vector<std::vector<int64_t>>{{5, 9}, {}}));
 }
 
 TEST(RegionEmit, NoIntensityPlanesMeansNoIntensityMeasurements) {

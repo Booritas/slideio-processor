@@ -921,6 +921,104 @@ TEST(SeamMerger, MergedObjectCarriesItsFragmentsProvenance) {
 
 namespace {
 
+// A sink keeping each merged object with every tag and the join key the list form
+// of emitTaggedOwned() handed it over with.
+class ListSink : public ObjectSink {
+public:
+    struct Tagged {
+        ObjectRecord record;
+        std::vector<int64_t> tags;
+        int64_t joinKey;
+    };
+    using ObjectSink::emitTaggedOwned;
+    void emit(const ObjectRecord&) override { ADD_FAILURE() << "a merged object arrived copied, through emit()"; }
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t provenanceCount,
+                         int64_t joinKey) override {
+        tagged.push_back({std::move(record), std::vector<int64_t>(provenance, provenance + provenanceCount), joinKey});
+        return true;
+    }
+    void flush() override {}
+    int64_t emittedCount() const override { return static_cast<int64_t>(tagged.size()); }
+
+    std::vector<Tagged> tagged;
+};
+
+} // namespace
+
+// Fragments tagged with one list, in any order, merge into one object carrying
+// the whole list, sorted, without duplicates and without -1.
+TEST(SeamMerger, MergedObjectCarriesItsFragmentsTagList) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    auto merger = mergerFor(grid);
+    ListSink sink;
+    const int64_t ascending[] = {5, 9};
+    const int64_t unsorted[] = {9, -1, 5, 5};
+    merger->addFragment(0, rectangle(5, 2, 5, 4), kLayer, nullptr, 0, 3, ascending, 2, false);
+    merger->addFragment(1, rectangle(10, 2, 5, 4), kLayer, nullptr, 0, 3, unsorted, 4, false);
+    merger->notifyTileComplete(0, sink);
+    merger->notifyTileComplete(1, sink);
+    merger->resolve(sink, nullptr, CancellationToken());
+
+    ASSERT_EQ(sink.tagged.size(), 1u);
+    EXPECT_EQ(sink.tagged[0].tags, (std::vector<int64_t>{5, 9}));
+    EXPECT_EQ(sink.tagged[0].joinKey, 3);
+    EXPECT_EQ(measurement(sink.tagged[0].record, "area"), 40.0);
+}
+
+TEST(SeamMerger, DisagreeingTagListsAreInternalError) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    auto merger = mergerFor(grid);
+    const int64_t both[] = {5, 9};
+    const int64_t one[] = {5};
+    merger->addFragment(0, rectangle(5, 2, 5, 4), kLayer, nullptr, 0, 4242, both, 2, false);
+    try {
+        merger->addFragment(1, rectangle(10, 2, 5, 4), kLayer, nullptr, 0, 4242, one, 1, false);
+        FAIL() << "no InternalError";
+    } catch (const InternalError& e) {
+        EXPECT_NE(std::string(e.what()).find("different provenance"), std::string::npos) << e.what();
+        EXPECT_NE(std::string(e.what()).find("5,9"), std::string::npos) << e.what();
+    }
+}
+
+// A budget holding one fragment only: the object is written out and still
+// carries its list.
+TEST(SeamMerger, SpilledFragmentKeepsItsTagList) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    // One fragment of 4 points (16 bytes each, and 64 more) and the two edge contacts.
+    SeamMerger merger(grid, makeMemoryBudget(4 * 16 + 64 + 2 * detail::kSeamEdgeContactBytes), scratch().c_str());
+    ListSink sink;
+    const int64_t tags[] = {5, 9};
+    merger.addFragment(0, rectangle(5, 2, 5, 4), kLayer, nullptr, 0, 3, tags, 2, false);
+    merger.addFragment(1, rectangle(10, 2, 5, 4), kLayer, nullptr, 0, 3, tags, 2, false);
+    merger.notifyTileComplete(0, sink);
+    merger.notifyTileComplete(1, sink);
+    merger.resolve(sink, nullptr, CancellationToken());
+
+    EXPECT_GT(merger.spilledFragmentCount(), 0);
+    ASSERT_EQ(sink.tagged.size(), 1u);
+    EXPECT_EQ(sink.tagged[0].tags, (std::vector<int64_t>{5, 9}));
+    EXPECT_EQ(sink.tagged[0].joinKey, 3);
+    EXPECT_EQ(measurement(sink.tagged[0].record, "area"), 40.0);
+}
+
+TEST(SeamMerger, TagListIsValidatedAndAdmissionAtTheTagTakesOneTag) {
+    const TileGrid grid = gridOf(3, 3, 10, 10);
+    auto merger = mergerFor(grid);
+    const Polygon fragment = rectangle(5, 2, 5, 4);
+    const int64_t tags[] = {5, 9};
+    EXPECT_THROW(merger->addFragment(0, fragment, kLayer, nullptr, 0, 0, tags, -1, false), InvalidArgumentError);
+    EXPECT_THROW(merger->addFragment(0, fragment, kLayer, nullptr, 0, 0, nullptr, 1, false), InvalidArgumentError);
+    // Which tag would decide the owner?
+    EXPECT_THROW(merger->addFragment(0, fragment, kLayer, nullptr, 0, 0, tags, 2, true), InternalError);
+    EXPECT_EQ(merger->fragmentCount(), 0);
+    // {5, 5, -1} is one tag.
+    const int64_t one[] = {5, 5, -1};
+    merger->addFragment(0, fragment, kLayer, nullptr, 0, 0, one, 3, true);
+    EXPECT_EQ(merger->fragmentCount(), 1);
+}
+
+namespace {
+
 // A sink that takes a merged object only when it is handed over: a copy is a failure.
 class OwnedTaggedSink : public ObjectSink {
 public:
@@ -940,8 +1038,10 @@ public:
         tagged.push_back({std::move(record), -1, 0});
         return true;
     }
-    bool emitTaggedOwned(ObjectRecord&& record, int64_t provenance, int64_t joinKey) override {
-        tagged.push_back({std::move(record), provenance, joinKey});
+    bool emitTaggedOwned(ObjectRecord&& record, const int64_t* provenance, int32_t provenanceCount,
+                         int64_t joinKey) override {
+        EXPECT_LE(provenanceCount, 1);
+        tagged.push_back({std::move(record), provenanceCount == 1 ? provenance[0] : -1, joinKey});
         return true;
     }
     void flush() override {}

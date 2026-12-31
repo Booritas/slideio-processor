@@ -96,6 +96,10 @@ struct DirectObjects {
     /// Each seam fragment's provenance tag, -1 for an untagged one; parallel to
     /// fragments.
     std::vector<int64_t> fragmentProvenance;
+    /// Every tag of each finished object, ascending; parallel to objects.
+    std::vector<std::vector<int64_t>> provenanceLists;
+    /// Every tag of each seam fragment, ascending; parallel to fragments.
+    std::vector<std::vector<int64_t>> fragmentProvenanceLists;
 };
 
 /// As applyDirect, for an operation producing objects: the context has an

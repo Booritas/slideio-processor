@@ -4,6 +4,7 @@
 #include <pipeline/detail/engine_test_export.hpp>
 #include <pipeline/detail/fragment_merge.hpp>
 #include <pipeline/detail/fragment_spill.hpp>
+#include <pipeline/detail/provenance_tags.hpp>
 
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/flow.hpp>
@@ -35,10 +36,10 @@ struct SeamFragment {
     Polygon polygon;                        ///< Level-0 geometry.
     std::vector<IntensityPartial> partials; ///< One per channel, distinct channels.
     Point64 anchor{0, 0};                   ///< polygon.anchor(), the canonical-order key.
-    /// The packed anchor of the object it derives from, -1 for none. Not written
-    /// to the scratch file: its component keeps it in memory, as it keeps the
-    /// layer, and a fragment read back takes it from there.
-    int64_t provenance = -1;
+    /// The packed anchors of the objects it derives from. Not written to the
+    /// scratch file: its component keeps them in memory, as it keeps the
+    /// layer, and a fragment read back takes them from there.
+    ProvenanceTags provenance;
     /// Whether its object is admitted at its tag's anchor (SeamMerger::addFragment);
     /// kept beside the provenance, in memory.
     bool admitAtTag = false;
@@ -58,7 +59,7 @@ struct FragmentSlot {
 struct SeamComponent {
     LayerId layer;                         ///< The layer every member belongs to.
     int64_t joinKey = 0;                   ///< The join key every member carries.
-    int64_t provenance = -1;               ///< The provenance every member carries.
+    ProvenanceTags provenance;             ///< The provenance every member carries.
     bool admitAtTag = false;               ///< Whether the object is admitted at its tag (every member agrees).
     std::vector<int64_t> members;          ///< Fragment ids.
     std::unordered_set<int64_t> openTiles; ///< Tiles held or expected that have not completed.
@@ -187,7 +188,7 @@ struct SpilledFragment {
 struct ClosedComponent {
     LayerId layer;
     int64_t joinKey = 0;     ///< The join key every member carries.
-    int64_t provenance = -1; ///< The provenance every member carries.
+    ProvenanceTags provenance; ///< The provenance every member carries.
     bool admitAtTag = false; ///< Whether the object is admitted at its tag's anchor.
     std::vector<std::unique_ptr<SeamFragment>> fragments;
     std::vector<SpilledFragment> spilled;

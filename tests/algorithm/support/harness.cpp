@@ -331,8 +331,9 @@ namespace {
 class DirectObjectSink : public ObjectSink {
 public:
     DirectObjectSink(const Operation& op, double pixelSizeMicrons, std::vector<ObjectRecord>& out,
-                     std::vector<int64_t>& provenance)
-        : op_(op), context_{pixelSizeMicrons, 0}, out_(out), provenance_(provenance) {}
+                     std::vector<int64_t>& provenance, std::vector<std::vector<int64_t>>& provenanceLists)
+        : op_(op), context_{pixelSizeMicrons, 0}, out_(out), provenance_(provenance),
+          provenanceLists_(provenanceLists) {}
 
     using ObjectSink::emitTagged;
     void emit(const ObjectRecord& record) override { finish(record, {}); }
@@ -365,6 +366,7 @@ private:
         }
         out_.push_back(std::move(finished));
         provenance_.push_back(context.provenance);
+        provenanceLists_.push_back(tags);
         return true;
     }
 
@@ -372,6 +374,7 @@ private:
     ObjectFinishContext context_;
     std::vector<ObjectRecord>& out_;
     std::vector<int64_t>& provenance_;
+    std::vector<std::vector<int64_t>>& provenanceLists_;
     mutable std::mutex mutex_;
 };
 
@@ -428,14 +431,15 @@ DirectObjects applyDirectObjects(Operation& op, const std::vector<DataType>& inp
                                  const std::function<double(int32_t plane, int64_t x, int64_t y)>& pixel,
                                  double pixelSizeMicrons) {
     DirectObjects result;
-    DirectObjectSink sink(op, pixelSizeMicrons, result.objects, result.provenance);
+    DirectObjectSink sink(op, pixelSizeMicrons, result.objects, result.provenance, result.provenanceLists);
     ObjectPlumbing plumbing;
     plumbing.sink = &sink;
     plumbing.fragments = [&result](const Polygon& fragment, LayerId, const IntensityPartial*, int32_t,
-                                   int64_t joinKey, int64_t, int64_t provenance, bool) {
+                                   int64_t joinKey, int64_t, const detail::ProvenanceTags& tags, bool) {
         result.fragments.push_back(fragment);
         result.fragmentKeys.push_back(joinKey);
-        result.fragmentProvenance.push_back(provenance);
+        result.fragmentProvenance.push_back(tags.first());
+        result.fragmentProvenanceLists.emplace_back(tags.data(), tags.data() + tags.count());
     };
     applyRaw(op, inputTypes, sourceChannels, width, height, encodePlanes(inputTypes, width, height, pixel),
              [](const ApplyCall& apply) { apply(); }, pixelSizeMicrons, &plumbing);

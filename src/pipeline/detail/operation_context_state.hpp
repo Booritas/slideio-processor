@@ -1,6 +1,8 @@
 // Requirements: UR-EXT-1, UR-EXT-3, UR-EXT-4, UR-SEG-11
 #pragma once
 
+#include <pipeline/detail/provenance_tags.hpp>
+
 #include <slideio/processor/pipeline/operation.hpp>
 
 #include <atomic>
@@ -18,12 +20,12 @@ class RestrictionFilter;
 /// The seam merger's entry point: a fragment, its layer, its intensity partials
 /// (`count` of them, null when none), its join key (fragments join only with
 /// fragments of an equal key), the index of the tile that emitted it, its
-/// provenance (the packed anchor of the object it derives from, -1 for none)
+/// provenance tags (the packed anchors of the objects it derives from)
 /// and whether its producer admits at the tag (OperationContextState::admitAtTag),
 /// so the merged object is admitted at the tag's anchor rather than its own.
 using SeamFragmentCallback =
     std::function<void(const Polygon&, LayerId, const IntensityPartial*, int32_t count, int64_t joinKey,
-                       int64_t tileIndex, int64_t provenance, bool admitAtTag)>;
+                       int64_t tileIndex, const ProvenanceTags& tags, bool admitAtTag)>;
 
 /// Everything an OperationContext reports, as plain members. Every
 /// pointer is borrowed from the run and must outlive the context built from it.

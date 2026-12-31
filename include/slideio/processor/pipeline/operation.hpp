@@ -170,7 +170,7 @@ struct SLIDEIO_PROCESSOR_ENGINE_EXPORTS ObjectFinishContext {
     int32_t level;            ///< The run's analysis level.
     double  levelScale = 1.0; ///< The analysis level's scale, level-0 pixels per level pixel; 1.0 by default.
     /// The packed anchor of the object the record derives from, as the
-    /// operation tagged it (OperationContext::emitObject(), the six-argument
+    /// operation tagged it (OperationContext::emitObject(), the tagged forms of
     /// emitSeamFragment()); -1 when untagged. The first, smallest, of
     /// provenanceTags when there are several.
     int64_t provenance = -1;
@@ -265,8 +265,10 @@ public:
      *
      * As objectSink()->emit(record), except that the tag travels with the
      * record to the run's finishing step (ObjectFinishContext::provenance)
-     * and its object sink (ObjectSink::emitTaggedOwned() with join key 0;
-     * a sink overriding only emitTagged() is reached through its default).
+     * and its object sink: the list form of ObjectSink::emitTagged() with one
+     * tag, or none for -1, and join key 0. A sink overriding only the
+     * single-tag forms is reached through the list form's default when there
+     * is a tag; with -1 the record reaches its emitKept().
      * The record is filtered as any object emitted through objectSink() is.
      * @param record The object, read during this call only.
      * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
@@ -285,7 +287,9 @@ public:
      *
      * The run filters, normalises and finishes @p record itself rather than
      * a copy of it, so an operation emitting many large objects prefers this
-     * form. @p record is unspecified afterwards.
+     * form. The sink receives the list form of ObjectSink::emitTaggedOwned(),
+     * whose default reaches emitOwned() for -1. @p record is unspecified
+     * afterwards.
      * @param record The object, given up.
      * @param provenance The packed anchor (ObjectId::anchorPacked()) of the
      * object it derives from, or -1 for none.
@@ -304,7 +308,7 @@ public:
      * The tags are sorted, duplicates and -1 dropped, and the list travels with
      * the record to the run's finishing step
      * (ObjectFinishContext::provenanceTags) and its object sink (the list form
-     * of ObjectSink::emitTaggedOwned()), with join key 0. A producer whose tag
+     * of ObjectSink::emitTagged()), with join key 0. A producer whose tag
      * decides which tile owns the object must give one tag only.
      * @param record The object, read during this call only.
      * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
@@ -326,6 +330,7 @@ public:
      * @brief As emitObject(const ObjectRecord&, const int64_t*, int32_t), for a
      * record the operation gives up.
      *
+     * The sink receives the list form of ObjectSink::emitTaggedOwned().
      * @p record is unspecified afterwards.
      * @param record The object, given up.
      * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
@@ -796,8 +801,8 @@ public:
      *
      * The merged object carries the tag to the run's finishing step
      * (ObjectFinishContext::provenance) and its object sink
-     * (ObjectSink::emitTaggedOwned()). Every fragment of one object must carry the
-     * same tag: fragments that join with different tags are an InternalError
+     * (the list form of ObjectSink::emitTaggedOwned()). Every fragment of one
+     * object must carry the same tag: fragments that join with different tags are an InternalError
      * of the run, naming the join key. A producer whose provenanceEdge() is
      * not EmitEdge::DerivedFrom has the merged object admitted at the tag's
      * anchor, as emitObject() admits its tagged objects.
@@ -820,6 +825,36 @@ public:
      */
     void emitSeamFragment(const Polygon& fragment, LayerId layer, const IntensityPartial* partials,
                           int32_t partialCount, int64_t joinKey, int64_t provenance);
+    /**
+     * @brief As the six-argument form, for an object deriving from several
+     * objects.
+     *
+     * The tags are sorted, duplicates and -1 dropped. Every fragment of one
+     * object must carry the same list: fragments that join with different
+     * lists are an InternalError of the run, naming the join key. A producer
+     * whose tag decides which tile owns the object must give one tag only.
+     * @param fragment The fragment, in level-0 coordinates.
+     * @param layer The layer the merged object belongs to.
+     * @param partials One partial per channel, read during this call only;
+     * may be null when @p partialCount is 0.
+     * @param partialCount Number of partials; not negative.
+     * @param joinKey The region's identity; any value.
+     * @param tags The packed anchors (ObjectId::anchorPacked()) of the objects
+     * it derives from, in any order, read during this call only; may be null
+     * when @p tagCount is 0.
+     * @param tagCount The number of entries of @p tags; not negative.
+     * @throws InvalidArgumentError When @p partialCount or @p tagCount is
+     * negative, or @p partials or @p tags is null while its count is positive.
+     * @throws InternalError When the run has no seam merger, as for the
+     * four-argument form, when the fragment joins one tagged differently, or
+     * when the producer's tag decides ownership and several tags are given.
+     * @par Thread-safety
+     * ThreadConfined; the merger behind it is ThreadSafe.
+     * @par Requirements
+     * UR-SEG-3, UR-SEG-4, UR-SEG-8, UR-SEG-11, UR-SEG-18
+     */
+    void emitSeamFragment(const Polygon& fragment, LayerId layer, const IntensityPartial* partials,
+                          int32_t partialCount, int64_t joinKey, const int64_t* tags, int32_t tagCount);
 
 private:
     friend struct detail::OperationContextAccess;

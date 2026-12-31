@@ -141,7 +141,7 @@ int64_t measureWorkingSetPeakOn(Operation& op, const std::vector<DataType>& type
     detail::FinishingSink finishing(store, {{LayerId(1), &op}}, 0.5, 0, 1.0, &counters.droppedByFilter);
     detail::TileObjectFilter objects(&finishing, tileRect, nullptr, nullptr, counters);
     detail::SeamFragmentCallback fragments = [](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t,
-                                                int64_t, int64_t, bool) {};
+                                                int64_t, const detail::ProvenanceTags&, bool) {};
     DiscardAnnotations annotations;
     std::vector<std::pair<std::string, LayerId>> auxiliaryLayers;
     if (auxiliary != nullptr && auxiliary->layer.isValid()) {

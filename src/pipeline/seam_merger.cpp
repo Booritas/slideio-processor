@@ -28,6 +28,15 @@ namespace {
 
 std::string layerText(LayerId layer) { return "layer " + std::to_string(layer.value()); }
 
+// The tags, comma-separated; "none" when there are none.
+std::string tagText(const detail::ProvenanceTags& tags) {
+    std::string text;
+    for (int32_t i = 0; i < tags.count(); ++i) {
+        text += (i == 0 ? "" : ",") + std::to_string(tags.data()[i]);
+    }
+    return text.empty() ? "none" : text;
+}
+
 void checkTile(const TileGrid& grid, int64_t tileIndex, const char* where) {
     if (tileIndex < 0 || tileIndex >= grid.tileCount()) {
         throw InvalidArgumentError((std::string("SeamMerger::") + where + ": tile index " +
@@ -147,13 +156,12 @@ void SeamMerger::Impl::unite(int64_t a, int64_t b) {
 }
 
 void SeamMerger::Impl::join(int64_t id, int64_t other, int64_t joinKey) {
-    const int64_t ours = components_.at(find(id)).provenance;
-    const int64_t theirs = components_.at(find(other)).provenance;
+    const detail::ProvenanceTags& ours = components_.at(find(id)).provenance;
+    const detail::ProvenanceTags& theirs = components_.at(find(other)).provenance;
     if (ours != theirs) {
         // The operation tagged fragments of one object with different objects.
         throw InternalError(("SeamMerger::addFragment: fragments joining under join key " + std::to_string(joinKey) +
-                             " carry different provenance (" + std::to_string(theirs) + " and " +
-                             std::to_string(ours) + ")")
+                             " carry different provenance (" + tagText(theirs) + " and " + tagText(ours) + ")")
                                 .c_str());
     }
     unite(id, other);
@@ -565,18 +573,20 @@ void SeamMerger::Impl::emit(detail::ClosedComponent& component, ObjectSink& sink
 
     // Tested at the tag's anchor for a producer admitting at the tag, else at the object's own.
     const std::function<bool(Point64)> admits = currentFilter();
-    const Point64 judged = component.admitAtTag && component.provenance != -1
-                               ? detail::unpackAnchor(component.provenance)
+    // addFragment() refuses several tags on a fragment admitted at its tag.
+    const Point64 judged = component.admitAtTag && !component.provenance.empty()
+                               ? detail::unpackAnchor(component.provenance.first())
                                : merged.anchor();
     if (admits && !admits(judged)) {
         return;
     }
     // Handed over uncopied either way: the finishing step finishes it in place.
-    if (component.provenance == -1 && component.joinKey == 0) {
+    if (component.provenance.empty() && component.joinKey == 0) {
         sink.emitOwned(std::move(record));
         return;
     }
-    sink.emitTaggedOwned(std::move(record), component.provenance, component.joinKey);
+    sink.emitTaggedOwned(std::move(record), component.provenance.data(), component.provenance.count(),
+                         component.joinKey);
 }
 
 SeamMerger::SeamMerger(const TileGrid& grid, MemoryBudgetPtr budget, const char* scratchDirectory) {
@@ -612,6 +622,13 @@ SeamMerger::~SeamMerger() = default;
 void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId layer,
                              const IntensityPartial* partials, int32_t partialCount, int64_t joinKey,
                              int64_t provenance, bool admitAtTag) {
+    addFragment(tileIndex, fragment, layer, partials, partialCount, joinKey, &provenance, provenance == -1 ? 0 : 1,
+                admitAtTag);
+}
+
+void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId layer,
+                             const IntensityPartial* partials, int32_t partialCount, int64_t joinKey,
+                             const int64_t* tags, int32_t tagCount, bool admitAtTag) {
     checkTile(impl_->grid, tileIndex, "addFragment");
     if (fragment.isEmpty()) {
         throw InvalidArgumentError("SeamMerger::addFragment: the fragment is empty");
@@ -625,11 +642,24 @@ void SeamMerger::addFragment(int64_t tileIndex, const Polygon& fragment, LayerId
     if (partials == nullptr && partialCount > 0) {
         throw InvalidArgumentError("SeamMerger::addFragment: partials are null but the partial count is positive");
     }
+    if (tagCount < 0) {
+        throw InvalidArgumentError("SeamMerger::addFragment: the tag count is negative");
+    }
+    if (tags == nullptr && tagCount > 0) {
+        throw InvalidArgumentError("SeamMerger::addFragment: tags are null but the tag count is positive");
+    }
+    detail::ProvenanceTags provenance(tags, tagCount);
+    // Fragments bypass the tile filter, so its one-tag rule is applied here.
+    if (admitAtTag && provenance.count() > 1) {
+        throw InternalError(("SeamMerger::addFragment: a fragment admitted at its tag carries " +
+                             std::to_string(provenance.count()) + " tags")
+                                .c_str());
+    }
     auto held = std::make_unique<detail::SeamFragment>();
     held->tile = tileIndex;
     held->polygon = fragment;
     held->anchor = fragment.anchor();
-    held->provenance = provenance;
+    held->provenance = std::move(provenance);
     held->admitAtTag = admitAtTag;
     held->partials.assign(partials, partials + partialCount);
     for (size_t i = 0; i < held->partials.size(); ++i) {

@@ -71,8 +71,9 @@ public:
     int64_t emittedCount() const override;
 
     /// From now on, records the target keeps on one of @p layers add one
-    /// (ObjectRecord::id(), tag) pair per tag to @p buffer. @p buffer is borrowed and must outlive the sink; null stops
-    /// the buffering. Not to be called while records are being emitted.
+    /// (ObjectRecord::id(), tag) pair per tag to @p buffer. @p buffer is
+    /// borrowed and must outlive the sink; null stops the buffering. Not to be
+    /// called while records are being emitted.
     void traceProvenance(std::vector<std::pair<ObjectId, int64_t>>* buffer, std::vector<LayerId> layers);
 
 private:

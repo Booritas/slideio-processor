@@ -71,13 +71,14 @@ namespace {
 // the level; only regions r with chosen[r] set are measured and emitted (every
 // region when @p chosen is null); with @p whole, none goes to the seam merger.
 // Each plane of @p planeMeanInput, when not null, adds a partial per region after
-// the intensity ones. Region r is tagged with provenance[r] when @p provenance is
-// not null. @p decorate, when not null, sees each finished object record just
-// before it is emitted.
+// the intensity ones. Region r is tagged with provenanceLists[r] when
+// @p provenanceLists is not null. @p decorate, when not null, sees each
+// finished object record just before it is emitted.
 void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
               const TracedRegions& traced, const uint8_t* chosen, bool whole, const BlockView& input,
               int32_t firstIntensityPlane, const int64_t* joinKeys, const BlockView* planeMeanInput,
-              const int64_t* provenance, const std::function<void(int32_t, ObjectRecord&)>* decorate,
+              const std::vector<int64_t>* provenanceLists,
+              const std::function<void(int32_t, ObjectRecord&)>* decorate,
               double integratedLevelScale) {
     const std::vector<TracedRegion>& regions = traced.regions;
     if (regions.empty()) {
@@ -165,8 +166,10 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
             }
             if (fragment) {
                 const int64_t joinKey = joinKeys != nullptr ? joinKeys[r] : 0;
-                if (provenance != nullptr) {
-                    context.emitSeamFragment(polygon, context.targetLayer(), own, planes, joinKey, provenance[r]);
+                if (provenanceLists != nullptr) {
+                    const std::vector<int64_t>& tags = provenanceLists[r];
+                    context.emitSeamFragment(polygon, context.targetLayer(), own, planes, joinKey, tags.data(),
+                                             static_cast<int32_t>(tags.size()));
                 } else {
                     context.emitSeamFragment(polygon, context.targetLayer(), own, planes, joinKey);
                 }
@@ -179,12 +182,25 @@ void emitFrom(OperationContext& context, const int32_t* labels, int64_t stride, 
         if (decorate != nullptr) {
             (*decorate)(static_cast<int32_t>(r), record);
         }
-        if (provenance != nullptr) {
-            context.emitObject(std::move(record), provenance[r]);
+        if (provenanceLists != nullptr) {
+            const std::vector<int64_t>& tags = provenanceLists[r];
+            context.emitObject(std::move(record), tags.data(), static_cast<int32_t>(tags.size()));
         } else {
             sink->emitOwned(std::move(record));
         }
     }
+}
+
+// One list per region holding provenance[r], empty where that is -1; no lists
+// when @p provenance is null.
+std::vector<std::vector<int64_t>> listsOf(const int64_t* provenance, size_t regions) {
+    std::vector<std::vector<int64_t>> lists(provenance != nullptr ? regions : 0);
+    for (size_t r = 0; r < lists.size(); ++r) {
+        if (provenance[r] != -1) {
+            lists[r].push_back(provenance[r]);
+        }
+    }
+    return lists;
 }
 
 } // namespace
@@ -194,8 +210,27 @@ void emitRegions(OperationContext& context, const int32_t* labels, int64_t strid
                  const BlockView* planeMeanInput, const int64_t* provenance,
                  const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
                  double integratedLevelScale) {
+    const std::vector<std::vector<int64_t>> lists = listsOf(provenance, traced.regions.size());
+    emitRegions(context, labels, stride, traced, input, firstIntensityPlane, joinKeys, planeMeanInput,
+                provenance != nullptr ? lists.data() : nullptr, decorate, integratedLevelScale);
+}
+
+void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
+                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
+                 const BlockView* planeMeanInput, const std::vector<int64_t>* provenanceLists,
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
+                 double integratedLevelScale) {
     emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
-             joinKeys, planeMeanInput, provenance, decorate, integratedLevelScale);
+             joinKeys, planeMeanInput, provenanceLists, decorate, integratedLevelScale);
+}
+
+void emitRegions(OperationContext& context, const int32_t* labels, int64_t stride, const TracedRegions& traced,
+                 const BlockView& input, int32_t firstIntensityPlane, const int64_t* joinKeys,
+                 const BlockView* planeMeanInput, std::nullptr_t,
+                 const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
+                 double integratedLevelScale) {
+    emitFrom(context, labels, stride, context.tileRectAtLevel(), traced, nullptr, false, input, firstIntensityPlane,
+             joinKeys, planeMeanInput, nullptr, decorate, integratedLevelScale);
 }
 
 void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
@@ -203,8 +238,18 @@ void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t 
                       int32_t firstIntensityPlane, const int64_t* provenance,
                       const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
                       double integratedLevelScale) {
+    const std::vector<std::vector<int64_t>> lists = listsOf(provenance, traced.regions.size());
+    emitWholeRegions(context, labels, stride, area, traced, chosen, input, firstIntensityPlane,
+                     provenance != nullptr ? lists.data() : nullptr, decorate, integratedLevelScale);
+}
+
+void emitWholeRegions(OperationContext& context, const int32_t* labels, int64_t stride, const Rect64& area,
+                      const TracedRegions& traced, const uint8_t* chosen, const BlockView& input,
+                      int32_t firstIntensityPlane, const std::vector<int64_t>* provenanceLists,
+                      const std::function<void(int32_t region, ObjectRecord& record)>* decorate,
+                      double integratedLevelScale) {
     emitFrom(context, labels, stride, area, traced, chosen, true, input, firstIntensityPlane, nullptr, nullptr,
-             provenance, decorate, integratedLevelScale);
+             provenanceLists, decorate, integratedLevelScale);
 }
 
 } // namespace slideio::processor::detail

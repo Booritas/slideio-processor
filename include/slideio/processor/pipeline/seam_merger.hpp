@@ -136,8 +136,8 @@ public:
     /// the merged object's and must be valid. A fragment written to the
     /// scratch file keeps its key: it still joins only fragments of that key.
     /// The fragments of one object must carry one provenance, which the merged
-    /// object is emitted with (ObjectSink::emitTaggedOwned()); an object whose
-    /// provenance is -1 and whose key is 0 is emitted untagged
+    /// object is emitted with (the list form of ObjectSink::emitTaggedOwned());
+    /// an object whose provenance is -1 and whose key is 0 is emitted untagged
     /// (ObjectSink::emitOwned()), as before. Either way the record is handed
     /// over, not copied. With @p admitAtTag the restriction test the run sets
     /// is applied to the tag's anchor rather than the merged object's own, as
@@ -173,6 +173,29 @@ public:
     void addFragment(int64_t tileIndex, const Polygon&, LayerId, const IntensityPartial* partials,
                      int32_t partialCount, int64_t joinKey = 0, int64_t provenance = -1,
                      bool admitAtTag = false);
+    /// As the other form, for a fragment deriving from several objects. The
+    /// tags are sorted, duplicates and -1 dropped, and the fragments of one
+    /// object must carry the same list. The merged object is emitted with the
+    /// list; with no tags and join key 0 it is emitted untagged. The join key
+    /// of an untagged object reaches only a sink overriding the list form of
+    /// ObjectSink::emitTaggedOwned().
+    /// @param tags The packed anchors of the objects the fragment derives
+    /// from, in any order, read during this call only; may be null when
+    /// @p tagCount is 0.
+    /// @param tagCount The number of entries of @p tags; not negative.
+    /// @param admitAtTag As for the other form; needs at most one tag.
+    /// @throws InvalidArgumentError As the other form, and when @p tagCount is
+    /// negative, or @p tags is null while @p tagCount is positive.
+    /// @throws InternalError As the other form, and when @p admitAtTag is true
+    /// and there are several tags; then nothing is recorded.
+    /// @throws IoError As the other form.
+    /// @throws std::bad_alloc When memory is exhausted.
+    /// @par Thread-safety
+    /// Safe to call concurrently. Never waits for memory.
+    /// @par Requirements
+    /// UR-SEG-3, UR-EXE-2, UR-SEG-11, UR-SEG-18
+    void addFragment(int64_t tileIndex, const Polygon&, LayerId, const IntensityPartial* partials,
+                     int32_t partialCount, int64_t joinKey, const int64_t* tags, int32_t tagCount, bool admitAtTag);
 
     /// Reports that a tile is finished. Components all of whose bordering
     /// tiles have completed are merged and emitted to `sink` immediately,

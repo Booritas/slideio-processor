@@ -236,17 +236,29 @@ void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer,
 
 void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer, const IntensityPartial* partials,
                                         int32_t partialCount, int64_t joinKey, int64_t provenance) {
+    emitSeamFragment(fragment, layer, partials, partialCount, joinKey, &provenance, provenance == -1 ? 0 : 1);
+}
+
+void OperationContext::emitSeamFragment(const Polygon& fragment, LayerId layer, const IntensityPartial* partials,
+                                        int32_t partialCount, int64_t joinKey, const int64_t* tags,
+                                        int32_t tagCount) {
     if (partialCount < 0) {
         throw InvalidArgumentError("emitSeamFragment: partialCount must not be negative");
     }
     if (partials == nullptr && partialCount > 0) {
         throw InvalidArgumentError("emitSeamFragment: partials must not be null when partialCount is positive");
     }
+    if (tagCount < 0) {
+        throw InvalidArgumentError("emitSeamFragment: tagCount must not be negative");
+    }
+    if (tags == nullptr && tagCount > 0) {
+        throw InvalidArgumentError("emitSeamFragment: tags must not be null when tagCount is positive");
+    }
     if (!impl_->state.seamFragment) {
         throw InternalError("emitSeamFragment: this run has no seam merger");
     }
-    impl_->state.seamFragment(fragment, layer, partials, partialCount, joinKey, impl_->state.tileIndex, provenance,
-                              impl_->state.admitAtTag);
+    impl_->state.seamFragment(fragment, layer, partials, partialCount, joinKey, impl_->state.tileIndex,
+                              detail::ProvenanceTags(tags, tagCount), impl_->state.admitAtTag);
 }
 
 void OperationContext::emitObject(const ObjectRecord& record, int64_t provenance) {
