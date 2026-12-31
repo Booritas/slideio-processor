@@ -564,7 +564,8 @@ Operations are named rather than passed as objects, and resolved against
 linking `algorithm`: the catalog is a leaf nothing depends on, so its contents
 can change without touching this module (design 4). The spec preserves that —
 it stores names and parameter bags, never `OperationPtr`s, even when built
-through `PipelineSpec::then` from a typed factory. One use of `algorithm` remains: the
+through `PipelineSpec::then` from a typed factory. Two internal uses of `algorithm` remain:
+the
 built-in object rules (`06-algorithm.md` 6.11) read their parameters through its
 internal `detail::BagReader`, and `object.neighbours` also uses its internal
 `detail::centroidOf` (`algorithm/detail/polygon_centroid.hpp`). The engine library
