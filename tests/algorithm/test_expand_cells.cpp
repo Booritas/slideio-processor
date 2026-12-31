@@ -2027,10 +2027,9 @@ namespace {
 // ts::AnchorSource's Int64 raster for a level of a known, non-integer scale.
 // That class takes the scale from the block's level-0 rect, whose rounded sides
 // put the origin a pixel off for some blocks (at 1.25, one of 447 pixels from
-// level pixel 162). The blocks the W = 3 test below asks for, up to 441 pixels
-// wide at 257-pixel tiles, are not among them. A known scale of at least 1 gives
-// the level pixel exactly for every block: the rect's origin is within half a
-// level-0 pixel of it.
+// level pixel 162). The blocks the W = 3 test below asks for are not among them.
+// A known scale of at least 1 gives the level pixel exactly for every block: the
+// rect's origin is within half a level-0 pixel of it.
 class ScaledAnchorSource : public TileRasterSource {
 public:
     ScaledAnchorSource(std::function<int64_t(int64_t, int64_t)> value, double scale)

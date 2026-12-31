@@ -324,11 +324,6 @@ with `S` = `maximumNucleusSizePx` and `r` = `radiusPx`.
   the halo, the part inside shows a side of at least `S + 1`, so every tile
   judges it **oversize** alike; if it does not leave the halo, it is judged on
   its whole box. Either way the verdict is the one every tiling reaches.
-- The membrane band (§7.1) needs no more halo, whatever its width. It asks only
-  whether a pixel is the cell's, not whose it is otherwise. A pixel can be the cell's
-  only within `r` of the cell's own nucleus, so within `S − 1 + r` of the rect, where
-  the points above decide it. A pixel beyond the halo is never the cell's, and the
-  band test reads it as outside.
 
 That argument needs the halo to hold the competitor's box up to the point where
 the verdict is certain, which is why the halo is **`2·S + 2·r`**, twice the size
@@ -339,6 +334,12 @@ differ. With twice the size in the halo, any nucleus that can influence a tile's
 pixels is seen whole in that tile's halo, or shows a side over the cap there, so
 it is judged the same at every tile size. This is pinned by the test
 `ExpandCells.OversizeCompetitorCutByTheHaloIsJudgedTheSame`.
+
+The membrane band (§7.1) needs no more halo, whatever its width. It asks only
+whether a pixel is the cell's, not whose it is otherwise. A pixel can be the cell's
+only within `r` of the cell's own nucleus, so within `S − 1 + r` of the rect, where
+the argument above decides it. A pixel beyond the halo is never the cell's, and the
+band test reads it as outside.
 
 The tie rule (§5) depends on seed positions only, and the limit raster is read
 over the same halo rect, so neither adds a dependence on the tiling. The centroid and
