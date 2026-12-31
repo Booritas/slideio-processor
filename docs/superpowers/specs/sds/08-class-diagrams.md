@@ -111,7 +111,8 @@ An arrow is *depends on*. Three absences carry the design:
 
 - **`algorithm` is a leaf** — no arrow points at it. The one use left out of the
   diagram is internal: `workspace`'s built-in object rules read their parameters
-  through `algorithm`'s reader (`06-algorithm.md` 6.11). `workspace` resolves
+  through `algorithm`'s reader, and `object.neighbours` also uses its
+  `detail::centroidOf` (`06-algorithm.md` 6.11). `workspace` resolves
   operations by name through `pipeline::OperationCatalog`, so the catalog's
   contents can change without touching anything above it (design 4), which is
   what let the v1 catalog be settled last and what keeps v1.1 additions free
@@ -1753,9 +1754,9 @@ anyone implement one and a forgotten check would silently violate UR-STG-3.
 
 The catalog is what keeps `algorithm` a leaf. `workspace` resolves stages
 against it by name and never links it, though its built-in object rules read their
-parameters through `algorithm`'s internal reader, and a user-defined
-operation registers
-exactly as a built-in does (UR-EXT-5).
+parameters through `algorithm`'s internal reader and `object.neighbours` uses its
+internal `detail::centroidOf`, and a user-defined operation registers exactly as a
+built-in does (UR-EXT-5).
 
 An `ObjectRule` works on stored objects instead of pixels, so it shares the
 catalog with the operations but not their interface: a name is one or the

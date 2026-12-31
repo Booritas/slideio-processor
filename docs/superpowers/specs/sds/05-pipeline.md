@@ -793,8 +793,10 @@ UR-ALG-6, UR-ALG-8, UR-EXT-5.
 
 The registry is what keeps `algorithm` a leaf: `workspace` resolves stages
 against it by name and never links the catalog (design 4). Its built-in object
-rules only read their parameters through `algorithm`'s internal reader
-(`06-algorithm.md` 6.11). A user-defined operation registers the same way a
+rules read their parameters through `algorithm`'s internal reader, and
+`object.neighbours` also uses its internal `detail::centroidOf`
+(`algorithm/detail/polygon_centroid.hpp`), which the engine library resolves without a
+link (`06-algorithm.md` 6.11). A user-defined operation registers the same way a
 built-in does (UR-EXT-5).
 
 `writeSupportMatrix` is the build step UR-IMG-12 requires — the published
