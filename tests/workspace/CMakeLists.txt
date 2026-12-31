@@ -28,6 +28,7 @@ add_executable(slideio_processor_workspace_tests
     test_import_stage.cpp
     test_object_stage.cpp
     test_object_score.cpp
+    test_object_neighbours.cpp
     test_polygon_distance.cpp
     test_measure_stage.cpp
     test_workspace.cpp
