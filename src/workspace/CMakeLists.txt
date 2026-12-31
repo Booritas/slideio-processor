@@ -14,6 +14,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/score.cpp
     rules/neighbours.cpp
     rules/detail/polygon_distance.cpp
+    rules/detail/region_index.cpp
     stage_runner.cpp
     workspace.cpp
 )

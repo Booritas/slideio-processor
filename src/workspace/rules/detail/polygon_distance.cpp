@@ -12,33 +12,8 @@ namespace slideio::processor::detail {
 
 namespace {
 
-struct Vertex {
-    double x;
-    double y;
-};
-
-struct Edge {
-    Vertex p;
-    Vertex q;
-};
-
-// The edges of every ring, each ring closed. Every vertex is the start of exactly one edge;
-// a ring of one point would give one edge of zero length.
-std::vector<Edge> edgesOf(const Polygon& polygon) {
-    std::vector<Edge> edges;
-    std::vector<Point64> points;
-    for (int32_t ring = 0; ring < polygon.ringCount(); ++ring) {
-        points.resize(static_cast<size_t>(polygon.ringPointCount(ring)));
-        polygon.ringPoints(ring, points.data(), static_cast<int64_t>(points.size()));
-        for (size_t i = 0; i < points.size(); ++i) {
-            const Point64& p = points[i];
-            const Point64& q = points[(i + 1) % points.size()];
-            edges.push_back({{static_cast<double>(p.x), static_cast<double>(p.y)},
-                             {static_cast<double>(q.x), static_cast<double>(q.y)}});
-        }
-    }
-    return edges;
-}
+using Edge = OutlineEdge;
+using Vertex = OutlineVertex;
 
 // Twice the signed area of (e.p, e.q, v): 0 when v is on the edge's line, and of opposite
 // signs on its two sides.
@@ -106,14 +81,6 @@ bool crossProperly(const Edge& a, const Edge& b) {
            ((bp < 0.0 && bq > 0.0) || (bp > 0.0 && bq < 0.0));
 }
 
-double squaredDistance(const Edge& a, const Edge& b) {
-    if (crossProperly(a, b)) {
-        return 0.0;
-    }
-    return std::min({squaredDistance(a.p, b), squaredDistance(a.q, b), squaredDistance(b.p, a),
-                     squaredDistance(b.q, a)});
-}
-
 // The gap between [a0, a1] and [b0, b1]; 0 when they overlap or touch.
 double gap(int64_t a0, int64_t a1, int64_t b0, int64_t b1) {
     return std::max({0.0, static_cast<double>(b0) - static_cast<double>(a1),
@@ -122,16 +89,40 @@ double gap(int64_t a0, int64_t a1, int64_t b0, int64_t b1) {
 
 } // namespace
 
+std::vector<OutlineEdge> outlineEdges(const Polygon& polygon) {
+    std::vector<Edge> edges;
+    std::vector<Point64> points;
+    for (int32_t ring = 0; ring < polygon.ringCount(); ++ring) {
+        points.resize(static_cast<size_t>(polygon.ringPointCount(ring)));
+        polygon.ringPoints(ring, points.data(), static_cast<int64_t>(points.size()));
+        for (size_t i = 0; i < points.size(); ++i) {
+            const Point64& p = points[i];
+            const Point64& q = points[(i + 1) % points.size()];
+            edges.push_back({{static_cast<double>(p.x), static_cast<double>(p.y)},
+                             {static_cast<double>(q.x), static_cast<double>(q.y)}});
+        }
+    }
+    return edges;
+}
+
+double squaredEdgeDistance(const OutlineEdge& a, const OutlineEdge& b) {
+    if (crossProperly(a, b)) {
+        return 0.0;
+    }
+    return std::min({squaredDistance(a.p, b), squaredDistance(a.q, b), squaredDistance(b.p, a),
+                     squaredDistance(b.q, a)});
+}
+
 double edgeDistance(const Polygon& a, const Polygon& b) {
-    const std::vector<Edge> edgesA = edgesOf(a);
-    const std::vector<Edge> edgesB = edgesOf(b);
+    const std::vector<Edge> edgesA = outlineEdges(a);
+    const std::vector<Edge> edgesB = outlineEdges(b);
     if (anyVertexInsideOrOn(edgesA, edgesB) || anyVertexInsideOrOn(edgesB, edgesA)) {
         return 0.0;
     }
     double smallest = std::numeric_limits<double>::infinity();
     for (const Edge& ea : edgesA) {
         for (const Edge& eb : edgesB) {
-            smallest = std::min(smallest, squaredDistance(ea, eb));
+            smallest = std::min(smallest, squaredEdgeDistance(ea, eb));
             if (smallest == 0.0) {
                 return 0.0;
             }

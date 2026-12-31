@@ -13,10 +13,12 @@ add_executable(slideio_processor_workspace_tests
     # export macro, hidden visibility), so the test compiles its own copy, as the storage
     # tests do; the library's copy stays internal to it and the two never meet.
     ${PROJECT_SOURCE_DIR}/src/storage/detail/half_float.cpp
-    # The geometry helpers of object.neighbours, internal to the engine library and not
-    # exported by it: test_polygon_distance.cpp compiles its own copies too.
+    # The geometry helpers of object.neighbours and object.relate, internal to the engine
+    # library and not exported by it: test_polygon_distance.cpp and test_region_index.cpp
+    # use copies compiled here too.
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/polygon_centroid.cpp
     ${PROJECT_SOURCE_DIR}/src/workspace/rules/detail/polygon_distance.cpp
+    ${PROJECT_SOURCE_DIR}/src/workspace/rules/detail/region_index.cpp
     test_layer_lifecycle.cpp
     test_coarse_to_fine.cpp
     test_stage_definition.cpp
@@ -30,6 +32,7 @@ add_executable(slideio_processor_workspace_tests
     test_object_score.cpp
     test_object_neighbours.cpp
     test_polygon_distance.cpp
+    test_region_index.cpp
     test_measure_stage.cpp
     test_workspace.cpp
     test_workspace_pixel_size.cpp

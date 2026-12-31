@@ -3,7 +3,29 @@
 
 #include <slideio/processor/core/geometry.hpp>
 
+#include <vector>
+
 namespace slideio::processor::detail {
+
+/// A point of the plane, in the polygons' units.
+struct OutlineVertex {
+    double x;
+    double y;
+};
+
+/// The segment from p to q. When the two are equal it stands for the point.
+struct OutlineEdge {
+    OutlineVertex p;
+    OutlineVertex q;
+};
+
+/// The edges of every ring of @p polygon, holes included, each ring closed: every vertex is the
+/// start of exactly one edge. Empty for an empty polygon.
+/// @throws std::bad_alloc When memory is exhausted.
+std::vector<OutlineEdge> outlineEdges(const Polygon& polygon);
+
+/// The square of the smallest distance between two segments; 0 when they touch or cross.
+double squaredEdgeDistance(const OutlineEdge& a, const OutlineEdge& b);
 
 /// The smallest distance between the outlines of @p a and @p b, in the polygons' units;
 /// 0 when they touch, cross or one lies inside the other. Every ring counts, holes
