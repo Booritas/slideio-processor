@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-12, UR-SEG-16, UR-ALG-9
+// Requirements: UR-SEG-12, UR-SEG-16, UR-SEG-17, UR-ALG-9
 #include <slideio/processor/algorithm/segment/segment.hpp>
 
 #include <slideio/processor/core/block_view.hpp>
@@ -46,6 +46,9 @@ struct ExpandCellsValues {
     CellGrowth growth = CellGrowth::Distance;
     std::optional<double> intensityWeight; // absent: 0 with Propagation; refused with Distance
     std::optional<double> intensityCeiling; // absent: none, plus infinity; refused with Distance
+    std::optional<int32_t> membraneWidthPx; // absent: no membrane compartment
+    std::optional<int32_t> membranePlane; // absent: 0; refused without membraneWidthPx
+    std::optional<double> membraneThreshold; // absent: no completeness; refused without membraneWidthPx
     bool containsEdges = true;
     MeasurementSelection measurements = MeasurementSelection::standard();
     std::string targetLayer; // empty: the run's only bound layer
@@ -77,6 +80,10 @@ constexpr const char* const kGrowthSpellings[] = {"Distance", "Propagation"};
 constexpr const char* kBadGrowth = "must be Distance or Propagation";
 constexpr const char* kBadIntensityWeight = "must be finite and not negative";
 constexpr const char* kBadIntensityCeiling = "must be finite";
+constexpr int32_t kMaximumMembraneWidthPx = 32;
+constexpr const char* kBadMembraneWidth = "must be from 1 to 32";
+constexpr const char* kBadMembranePlane = "must be from 0 to 2";
+constexpr const char* kBadMembraneThreshold = "must be finite";
 // The input planes are measured from plane 0, so at most kMaxMeasuredPlanes.
 constexpr int32_t kMaximumPlanes = detail::kMaxMeasuredPlanes;
 // An intensity ceiling no sample is above, which is what an absent one means.
@@ -84,7 +91,7 @@ constexpr double kNoCeiling = std::numeric_limits<double>::infinity();
 
 // What one apply() call allocates beyond the input and output blocks, per
 // pixel of the halo rect (the tile grown by 2 * maximumNucleusSizePx +
-// 2 * radiusPx on every side), cells emitted included (the run's tile filter
+// 2 * radiusPx + membraneWidthPx on every side), cells emitted included (the run's tile filter
 // and finishing sink handle each inside apply()). Every halo pixel can be a
 // nucleus of its own, so a component and a traced region of its own, and
 // every tile pixel a cell. In bytes per pixel:
@@ -182,6 +189,9 @@ public:
           growth_(p.growth),
           weight_(p.intensityWeight.value_or(0.0)),
           ceiling_(p.intensityCeiling.value_or(kNoCeiling)),
+          membraneWidth_(p.membraneWidthPx.value_or(0)),
+          membranePlane_(p.membranePlane.value_or(0)),
+          membraneThreshold_(p.membraneThreshold),
           containsEdges_(p.containsEdges),
           plan_(p.measurements, 0.0, 0.0, true) {
         parameters_.setString("nuclei", p.nuclei.c_str())
@@ -204,6 +214,15 @@ public:
         if (p.intensityCeiling) {
             parameters_.setDouble("intensityCeiling", *p.intensityCeiling);
         }
+        if (p.membraneWidthPx) {
+            parameters_.setInt("membraneWidthPx", *p.membraneWidthPx);
+        }
+        if (p.membranePlane) {
+            parameters_.setInt("membranePlane", *p.membranePlane);
+        }
+        if (membraneThreshold_) {
+            parameters_.setDouble("membraneThreshold", *membraneThreshold_);
+        }
     }
 
     const char* name() const override { return kName; }
@@ -215,13 +234,19 @@ public:
     // within size - 1 + 2 * radius; size + 1 beyond that, a competitor that
     // leaves the halo shows a side longer than size, so every tile judges it
     // oversize alike. The same holds for Propagation growth: a path costs at
-    // least its length, so one within the radius stays within it.
-    Halo halo() const override { return Halo::uniform(2 * size_ + 2 * radius_); }
+    // least its length, so one within the radius stays within it. The membrane
+    // band asks which cell a pixel up to its width beyond the cell belongs to,
+    // so everything that decides it lies that much further out.
+    Halo halo() const override { return Halo::uniform(2 * size_ + 2 * radius_ + membraneWidth_); }
     DataType outputType(DataType) const override { return DataType::Int32; }
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
         if (inputPlaneCount < 1 || inputPlaneCount > kMaximumPlanes) {
             fail("takes one to three planes, each a measured channel; the input has " +
                  std::to_string(inputPlaneCount));
+        }
+        if (membranePlane_ >= inputPlaneCount) {
+            fail("membranePlane " + std::to_string(membranePlane_) + " but the input has " +
+                 std::to_string(inputPlaneCount) + " planes");
         }
         return 1;
     }
@@ -566,6 +591,9 @@ private:
     CellGrowth growth_;
     double weight_; // of Propagation growth
     double ceiling_; // of Propagation growth
+    int32_t membraneWidth_; // 0: no membrane compartment
+    int32_t membranePlane_; // the input plane completeness reads
+    std::optional<double> membraneThreshold_; // absent: no completeness
     bool containsEdges_;
     detail::MeasurementPlan plan_;
     OperationParameters parameters_;
@@ -574,6 +602,13 @@ private:
 bool isIntensityWeight(double weight) { return std::isfinite(weight) && weight >= 0.0; }
 
 bool isIntensityCeiling(double ceiling) { return std::isfinite(ceiling); }
+
+// In int64, so that a value read by name is judged before it is narrowed.
+bool isMembraneWidth(int64_t width) { return width >= 1 && width <= kMaximumMembraneWidthPx; }
+
+bool isMembranePlane(int64_t plane) { return plane >= 0 && plane < kMaximumPlanes; }
+
+bool isMembraneThreshold(double threshold) { return std::isfinite(threshold); }
 
 // Checks the values and creates the operation from them.
 OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
@@ -603,6 +638,21 @@ OperationPtr makeFrom(const detail::ExpandCellsValues& p) {
     }
     if (p.intensityCeiling && !isIntensityCeiling(*p.intensityCeiling)) {
         fail(std::string("parameter 'intensityCeiling' ") + kBadIntensityCeiling);
+    }
+    if (p.membraneWidthPx && !isMembraneWidth(*p.membraneWidthPx)) {
+        fail(std::string("parameter 'membraneWidthPx' ") + kBadMembraneWidth);
+    }
+    if (p.membranePlane && !isMembranePlane(*p.membranePlane)) {
+        fail(std::string("parameter 'membranePlane' ") + kBadMembranePlane);
+    }
+    if (p.membraneThreshold && !isMembraneThreshold(*p.membraneThreshold)) {
+        fail(std::string("parameter 'membraneThreshold' ") + kBadMembraneThreshold);
+    }
+    if (p.membranePlane && !p.membraneWidthPx) {
+        fail("parameter 'membranePlane' applies only with membraneWidthPx");
+    }
+    if (p.membraneThreshold && !p.membraneWidthPx) {
+        fail("parameter 'membraneThreshold' applies only with membraneWidthPx");
     }
     return std::make_shared<ExpandCellsOperation>(p);
 }
@@ -644,6 +694,23 @@ OperationPtr expandCellsFromParameters(const OperationParameters& parameters) {
     }
     if (bag.contains("intensityCeiling")) {
         p.intensityCeiling = bag.getDouble("intensityCeiling", kNoCeiling);
+    }
+    if (bag.contains("membraneWidthPx")) {
+        const int64_t width = bag.getInt("membraneWidthPx", 0);
+        if (!isMembraneWidth(width)) {
+            bag.throwBadValue("membraneWidthPx", kBadMembraneWidth);
+        }
+        p.membraneWidthPx = static_cast<int32_t>(width);
+    }
+    if (bag.contains("membranePlane")) {
+        const int64_t plane = bag.getInt("membranePlane", 0);
+        if (!isMembranePlane(plane)) {
+            bag.throwBadValue("membranePlane", kBadMembranePlane);
+        }
+        p.membranePlane = static_cast<int32_t>(plane);
+    }
+    if (bag.contains("membraneThreshold")) {
+        p.membraneThreshold = bag.getDouble("membraneThreshold", 0.0);
     }
     p.containsEdges = bag.getBool("containsEdges", true);
     const char* measurements = bag.getString("measurements", nullptr);
@@ -770,6 +837,61 @@ double ExpandCellsParameters::intensityCeiling() const {
     return impl_->intensityCeiling.value_or(kNoCeiling);
 }
 
+ExpandCellsParameters& ExpandCellsParameters::membraneWidthPx(int32_t width) {
+    checkNotMovedFrom(impl_.get());
+    if (!isMembraneWidth(width)) {
+        throw InvalidArgumentError(
+            (std::string("ExpandCellsParameters: parameter 'membraneWidthPx' ") + kBadMembraneWidth).c_str());
+    }
+    impl_->membraneWidthPx = width;
+    return *this;
+}
+
+bool ExpandCellsParameters::hasMembraneWidthPx() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->membraneWidthPx.has_value();
+}
+
+int32_t ExpandCellsParameters::membraneWidthPx() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->membraneWidthPx.value_or(0);
+}
+
+ExpandCellsParameters& ExpandCellsParameters::membranePlane(int32_t plane) {
+    checkNotMovedFrom(impl_.get());
+    if (!isMembranePlane(plane)) {
+        throw InvalidArgumentError(
+            (std::string("ExpandCellsParameters: parameter 'membranePlane' ") + kBadMembranePlane).c_str());
+    }
+    impl_->membranePlane = plane;
+    return *this;
+}
+
+int32_t ExpandCellsParameters::membranePlane() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->membranePlane.value_or(0);
+}
+
+ExpandCellsParameters& ExpandCellsParameters::membraneThreshold(double threshold) {
+    checkNotMovedFrom(impl_.get());
+    if (!isMembraneThreshold(threshold)) {
+        throw InvalidArgumentError(
+            (std::string("ExpandCellsParameters: parameter 'membraneThreshold' ") + kBadMembraneThreshold).c_str());
+    }
+    impl_->membraneThreshold = threshold;
+    return *this;
+}
+
+bool ExpandCellsParameters::hasMembraneThreshold() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->membraneThreshold.has_value();
+}
+
+double ExpandCellsParameters::membraneThreshold() const {
+    checkNotMovedFrom(impl_.get());
+    return impl_->membraneThreshold.value_or(std::numeric_limits<double>::quiet_NaN());
+}
+
 ExpandCellsParameters& ExpandCellsParameters::containsEdges(bool enabled) {
     checkNotMovedFrom(impl_.get());
     impl_->containsEdges = enabled;
@@ -845,6 +967,22 @@ OperationFactoryPtr makeExpandCellsFactory() {
                  .description("Propagation only; for the cost, samples above it count as the ceiling, so stain denser "
                               "than the ceiling never charges a step; on a plane where more stain is a higher value, "
                               "set it at the cytoplasm's typical value; absent: no ceiling"),
+             ParameterDescriptor::integer("membraneWidthPx")
+                 .minimum(1)
+                 .maximum(static_cast<double>(kMaximumMembraneWidthPx))
+                 .unit("px")
+                 .description("Width of the membrane band inside the cell's boundary; absent: no membrane "
+                              "compartment, cytoplasm is everything outside the nucleus"),
+             // No declared default: given alone, even 0 is refused.
+             ParameterDescriptor::integer("membranePlane")
+                 .minimum(0)
+                 .maximum(static_cast<double>(kMaximumPlanes - 1))
+                 .description("The input plane membrane.completeness reads; given only with membraneWidthPx; "
+                              "absent: 0"),
+             ParameterDescriptor::real("membraneThreshold")
+                 .description("With membraneWidthPx: a 10-degree sector of the band is stained when its mean of "
+                              "membranePlane is at or above this; membrane.completeness is the stained share of the "
+                              "sectors holding band pixels; absent: no completeness"),
              ParameterDescriptor::boolean("containsEdges")
                  .defaultBool(true)
                  .description("Whether each cell is linked to its nucleus as the parent"),

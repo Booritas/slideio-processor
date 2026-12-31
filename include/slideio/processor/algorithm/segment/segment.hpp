@@ -1683,24 +1683,27 @@ enum class CellGrowth : int32_t {
  * | `growth` | string | `"Distance"` | a CellGrowth spelling; recorded only as `"Propagation"` |
  * | `intensityWeight` | double | absent: 0 with Propagation | finite, 0 or more; recorded only when set; refused with Distance |
  * | `intensityCeiling` | double | absent: no ceiling | finite; recorded only when set; refused with Distance |
+ * | `membraneWidthPx` | int | absent: no membrane compartment | 1 to 32; recorded only when set |
+ * | `membranePlane` | int | absent: 0 | 0 to 2, a plane of the input; recorded only when set; refused without `membraneWidthPx` |
+ * | `membraneThreshold` | double | absent: no completeness | finite; recorded only when set; refused without `membraneWidthPx` |
  * | `containsEdges` | bool | true | |
  * | `measurements` | string | MeasurementSelection::standard() | MeasurementKind spellings separated by commas, without spaces; `IntensityIntegrated` is opt-in |
  * | `targetLayer` | string | absent: the run's only bound layer | the name of a bound layer |
  *
- * Both sizes are in pixels at the run's analysis level.
+ * Both sizes and the membrane width are in pixels at the run's analysis level.
  * A moved-from object may only be assigned to or destroyed.
  * @par Thread-safety
  * ThreadCompatible.
  * @par Requirements
- * UR-SEG-12, UR-SEG-16
+ * UR-SEG-12, UR-SEG-16, UR-SEG-17
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS ExpandCellsParameters {
 public:
     /**
      * @brief Creates the default parameters: no nucleus binding, radius or size
      * (which makeExpandCells() refuses), no limit, Distance growth without an
-     * intensity weight or ceiling, parent edges, the standard measurements, the
-     * run's only bound layer.
+     * intensity weight or ceiling, no membrane, parent edges, the standard
+     * measurements, the run's only bound layer.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -1937,6 +1940,115 @@ public:
      */
     double intensityCeiling() const;
     /**
+     * @brief Sets the width of the membrane, a band of the cell's pixels inside
+     * its outer boundary; unset by default, which is no membrane compartment.
+     *
+     * With a width W the cell is its nucleus, its membrane and its cytoplasm,
+     * which share no pixel. A pixel of the cell outside its nucleus is membrane
+     * when a pixel that is not the cell's, or lies beyond the level, is within
+     * W + 1/2 of it, between pixel centres; the cytoplasm is what is left
+     * between the nucleus and the band. Without a width the cytoplasm is
+     * everything outside the nucleus. Set W at the membrane's thickness: a
+     * wider band takes in cytoplasm and dilutes the stain.
+     * @param width The width in level pixels; 1 to 32.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p width is outside 1 to 32 (these
+     * parameters are then unchanged), or these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    ExpandCellsParameters& membraneWidthPx(int32_t width);
+    /**
+     * @brief Tells whether a membrane width is set.
+     * @return True iff membraneWidthPx(int32_t) set one.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    bool hasMembraneWidthPx() const;
+    /**
+     * @brief Returns the membrane width.
+     * @return The width in level pixels; 0 if !hasMembraneWidthPx().
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    int32_t membraneWidthPx() const;
+    /**
+     * @brief Sets the input plane the membrane's completeness is judged on;
+     * plane 0 by default.
+     * @param plane The plane's index in the operation's input; 0 to 2.
+     * makeExpandCells() refuses one set, 0 included, without a membrane width;
+     * an input without that plane is refused when its plane count is known, by
+     * Operation::outputPlaneCount().
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p plane is outside 0 to 2 (these
+     * parameters are then unchanged), or these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    ExpandCellsParameters& membranePlane(int32_t plane);
+    /**
+     * @brief Returns the input plane the membrane's completeness is judged on.
+     * @return The plane last set, or 0.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    int32_t membranePlane() const;
+    /**
+     * @brief Sets the intensity from which the membrane counts as stained;
+     * unset by default, which measures no completeness.
+     *
+     * The band is split into 36 sectors of 10 degrees around the nucleus's
+     * centroid. A sector is stained when the mean of plane membranePlane()
+     * over its band pixels is at or above the threshold, and the completeness
+     * is the stained share of the sectors that hold a sample. Set it between
+     * the membrane means of cells judged negative and of cells judged
+     * positive: a ring whose sector means lie at the threshold scores about
+     * one half.
+     * @param threshold The threshold, in the units of that plane; finite.
+     * makeExpandCells() refuses one set without a membrane width.
+     * @return These parameters, so calls can be chained.
+     * @throws InvalidArgumentError When @p threshold is not finite (these
+     * parameters are then unchanged), or these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    ExpandCellsParameters& membraneThreshold(double threshold);
+    /**
+     * @brief Tells whether a membrane threshold is set.
+     * @return True iff membraneThreshold(double) set one.
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    bool hasMembraneThreshold() const;
+    /**
+     * @brief Returns the membrane threshold.
+     * @return The threshold; NaN if !hasMembraneThreshold().
+     * @throws InvalidArgumentError When these parameters are moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-12, UR-SEG-17
+     */
+    double membraneThreshold() const;
+    /**
      * @brief Sets whether the run asserts a parent edge from each nucleus to
      * its cell (EmitEdge::Contains); true by default. False emits with
      * EmitEdge::NoEdge, for a cell layer that is not a proper ancestor of the
@@ -2108,16 +2220,23 @@ private:
  * `maximumNucleusSizePx` is outside 1 to 4096 ("parameter
  * 'maximumNucleusSizePx' must be from 1 to 4096"), `limit` equals `nuclei`
  * ("parameter 'limit' must differ from 'nuclei'"), `growth` is not an
- * enumerator ("parameter 'growth' must be Distance or Propagation"), or
+ * enumerator ("parameter 'growth' must be Distance or Propagation"),
  * `intensityWeight` or `intensityCeiling` is set with CellGrowth::Distance
  * ("parameter 'intensityWeight' applies only to Propagation growth", or the
- * same of 'intensityCeiling'); prefixed "segment.expand_cells: ".
+ * same of 'intensityCeiling'), or `membranePlane` or `membraneThreshold` is set
+ * without `membraneWidthPx` ("parameter 'membranePlane' applies only with
+ * membraneWidthPx", or the same of 'membraneThreshold'); prefixed
+ * "segment.expand_cells: ". The operation refuses an input that lacks the
+ * plane once its plane count is known ("membranePlane 2 but the input has 1
+ * planes", with the same prefix). By name, the ranges the setters check are
+ * refused too: "parameter 'membraneWidthPx' must be from 1 to 32", "parameter
+ * 'membranePlane' must be from 0 to 2".
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety
  * Safe to call concurrently. The operation's apply() and finishObject() may
  * run concurrently on different contexts and objects.
  * @par Requirements
- * UR-SEG-12, UR-SEG-16
+ * UR-SEG-12, UR-SEG-16, UR-SEG-17
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeExpandCells(const ExpandCellsParameters& parameters);
 

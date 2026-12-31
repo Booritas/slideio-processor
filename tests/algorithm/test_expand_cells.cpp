@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-5, UR-SEG-12, UR-SEG-16, UR-QA-2
+// Requirements: UR-SEG-5, UR-SEG-12, UR-SEG-16, UR-SEG-17, UR-QA-2
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
@@ -514,6 +514,181 @@ TEST(ExpandCells, IntensityCeilingRejected) {
             << ceiling;
         EXPECT_EQ(parameters.intensityCeiling(), 2.0) << "a refused ceiling changed the parameters";
     }
+}
+
+TEST(ExpandCells, MembraneParametersRecordedOnlyWhenSet) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters required =
+        OperationParameters().setString("nuclei", "nuclei").setInt("radiusPx", 4).setInt("maximumNucleusSizePx", 16);
+    int64_t integer = 0;
+    double real = 0.0;
+
+    const OperationPtr unset = makeExpandCells(cellParameters(4, 16));
+    for (const OperationPtr& op : {unset, catalog.create(kName, required)}) {
+        EXPECT_FALSE(op->parameters().getInt("membraneWidthPx", integer));
+        EXPECT_FALSE(op->parameters().getInt("membranePlane", integer));
+        EXPECT_FALSE(op->parameters().getDouble("membraneThreshold", real));
+    }
+
+    for (const CellGrowth growth : {CellGrowth::Distance, CellGrowth::Propagation}) {
+        const std::string label = growth == CellGrowth::Distance ? "Distance" : "Propagation";
+        const OperationParameters named = OperationParameters(required).setString("growth", label.c_str());
+
+        const OperationPtr width = makeExpandCells(cellParameters(4, 16).growth(growth).membraneWidthPx(3));
+        EXPECT_TRUE(width->parameters().getInt("membraneWidthPx", integer)) << label;
+        EXPECT_EQ(integer, 3) << label;
+        EXPECT_FALSE(width->parameters().getInt("membranePlane", integer)) << label;
+        EXPECT_FALSE(width->parameters().getDouble("membraneThreshold", real)) << label;
+        EXPECT_EQ(jsonOf(catalog.create(kName, OperationParameters(named).setInt("membraneWidthPx", 3))->parameters()),
+                  jsonOf(width->parameters()))
+            << label;
+
+        const OperationPtr all = makeExpandCells(
+            cellParameters(4, 16).growth(growth).membraneWidthPx(3).membranePlane(1).membraneThreshold(0.5));
+        EXPECT_TRUE(all->parameters().getInt("membraneWidthPx", integer)) << label;
+        EXPECT_EQ(integer, 3) << label;
+        EXPECT_TRUE(all->parameters().getInt("membranePlane", integer)) << label;
+        EXPECT_EQ(integer, 1) << label;
+        EXPECT_TRUE(all->parameters().getDouble("membraneThreshold", real)) << label;
+        EXPECT_EQ(real, 0.5) << label;
+        EXPECT_EQ(jsonOf(catalog.create(kName, OperationParameters(named)
+                                                   .setInt("membraneWidthPx", 3)
+                                                   .setInt("membranePlane", 1)
+                                                   .setDouble("membraneThreshold", 0.5))
+                             ->parameters()),
+                  jsonOf(all->parameters()))
+            << label;
+
+        for (const OperationPtr& op : {width, all}) {
+            const OperationPtr again = catalog.create(kName, op->parameters());
+            EXPECT_EQ(jsonOf(again->parameters()), jsonOf(op->parameters())) << label;
+            // The band test looks the width further, over the labels already there.
+            for (const OperationPtr& same : {op, again}) {
+                EXPECT_EQ(same->halo().left, unset->halo().left + 3) << label;
+                EXPECT_EQ(same->halo().top, unset->halo().top + 3) << label;
+                EXPECT_EQ(same->halo().right, unset->halo().right + 3) << label;
+                EXPECT_EQ(same->halo().bottom, unset->halo().bottom + 3) << label;
+                EXPECT_EQ(same->workingSetBytesPerLevelPixel(), unset->workingSetBytesPerLevelPixel()) << label;
+            }
+        }
+    }
+
+    // Plane 0 given is recorded, like any other plane; so are the ends of the ranges.
+    const OperationPtr first = makeExpandCells(cellParameters(4, 16).membraneWidthPx(1).membranePlane(0));
+    EXPECT_TRUE(first->parameters().getInt("membranePlane", integer));
+    EXPECT_EQ(integer, 0);
+    const OperationPtr last = makeExpandCells(cellParameters(4, 16).membraneWidthPx(32).membranePlane(2));
+    EXPECT_TRUE(last->parameters().getInt("membraneWidthPx", integer));
+    EXPECT_EQ(integer, 32);
+    EXPECT_TRUE(last->parameters().getInt("membranePlane", integer));
+    EXPECT_EQ(integer, 2);
+
+    // The getters.
+    ExpandCellsParameters parameters = cellParameters(4, 16);
+    EXPECT_FALSE(parameters.hasMembraneWidthPx());
+    EXPECT_EQ(parameters.membraneWidthPx(), 0);
+    EXPECT_EQ(parameters.membranePlane(), 0);
+    EXPECT_FALSE(parameters.hasMembraneThreshold());
+    EXPECT_TRUE(std::isnan(parameters.membraneThreshold()));
+    parameters.membraneWidthPx(3).membranePlane(1).membraneThreshold(-0.5);
+    EXPECT_TRUE(parameters.hasMembraneWidthPx());
+    EXPECT_EQ(parameters.membraneWidthPx(), 3);
+    EXPECT_EQ(parameters.membranePlane(), 1);
+    EXPECT_TRUE(parameters.hasMembraneThreshold());
+    EXPECT_EQ(parameters.membraneThreshold(), -0.5);
+}
+
+TEST(ExpandCells, MembraneParametersRejected) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const OperationParameters required =
+        OperationParameters().setString("nuclei", "nuclei").setInt("radiusPx", 4).setInt("maximumNucleusSizePx", 16);
+    const OperationParameters banded = OperationParameters(required).setInt("membraneWidthPx", 3);
+    const std::string badWidth = "parameter 'membraneWidthPx' must be from 1 to 32";
+    const std::string badPlane = "parameter 'membranePlane' must be from 0 to 2";
+    const std::string operation = "segment.expand_cells: ";
+    const std::string typed = "ExpandCellsParameters: ";
+
+    // Typed: the setter refuses and changes nothing.
+    ExpandCellsParameters parameters =
+        cellParameters(4, 16).membraneWidthPx(3).membranePlane(1).membraneThreshold(0.5);
+    for (const int32_t width : {0, 33, -1}) {
+        EXPECT_THROW(parameters.membraneWidthPx(width), InvalidArgumentError) << width;
+        EXPECT_EQ(failureOf([&] { parameters.membraneWidthPx(width); }), typed + badWidth) << width;
+    }
+    for (const int32_t plane : {-1, 3}) {
+        EXPECT_THROW(parameters.membranePlane(plane), InvalidArgumentError) << plane;
+        EXPECT_EQ(failureOf([&] { parameters.membranePlane(plane); }), typed + badPlane) << plane;
+    }
+    for (const double threshold : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity(),
+                                   -std::numeric_limits<double>::infinity()}) {
+        EXPECT_THROW(parameters.membraneThreshold(threshold), InvalidArgumentError) << threshold;
+        EXPECT_EQ(failureOf([&] { parameters.membraneThreshold(threshold); }),
+                  typed + "parameter 'membraneThreshold' must be finite")
+            << threshold;
+        // By name such a value cannot arrive: the bag refuses it.
+        EXPECT_THROW(OperationParameters(banded).setDouble("membraneThreshold", threshold), InvalidArgumentError)
+            << threshold;
+    }
+    EXPECT_EQ(parameters.membraneWidthPx(), 3) << "a refused width changed the parameters";
+    EXPECT_EQ(parameters.membranePlane(), 1) << "a refused plane changed the parameters";
+    EXPECT_EQ(parameters.membraneThreshold(), 0.5) << "a refused threshold changed the parameters";
+
+    // By name; the values beyond int32 would be in range if they were narrowed first.
+    for (const int64_t width : {int64_t{0}, int64_t{33}, int64_t{-1}, (int64_t{1} << 32) + 3}) {
+        EXPECT_EQ(failureOf([&] {
+                      catalog.create(kName, OperationParameters(required).setInt("membraneWidthPx", width));
+                  }),
+                  operation + badWidth)
+            << width;
+    }
+    for (const int64_t plane : {int64_t{-1}, int64_t{3}, int64_t{1} << 32}) {
+        EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters(banded).setInt("membranePlane", plane)); }),
+                  operation + badPlane)
+            << plane;
+    }
+
+    // A plane or a threshold says nothing without a width.
+    const std::string planeAlone = operation + "parameter 'membranePlane' applies only with membraneWidthPx";
+    const std::string thresholdAlone = operation + "parameter 'membraneThreshold' applies only with membraneWidthPx";
+    EXPECT_THROW(makeExpandCells(cellParameters(4, 16).membranePlane(0)), InvalidArgumentError);
+    EXPECT_EQ(failureOf([] { makeExpandCells(cellParameters(4, 16).membranePlane(0)); }), planeAlone);
+    EXPECT_EQ(failureOf([] { makeExpandCells(cellParameters(4, 16).membraneThreshold(0.5)); }), thresholdAlone);
+    EXPECT_EQ(failureOf([&] { catalog.create(kName, OperationParameters(required).setInt("membranePlane", 0)); }),
+              planeAlone);
+    EXPECT_EQ(
+        failureOf([&] { catalog.create(kName, OperationParameters(required).setDouble("membraneThreshold", 0.5)); }),
+        thresholdAlone);
+
+    // The wrong type, by name.
+    const std::pair<const char*, OperationParameters> mistyped[] = {
+        {"membraneWidthPx", OperationParameters(required).setString("membraneWidthPx", "3")},
+        {"membranePlane", OperationParameters(banded).setDouble("membranePlane", 0.5)},
+        {"membraneThreshold", OperationParameters(banded).setString("membraneThreshold", "0.5")}};
+    for (const auto& bag : mistyped) {
+        EXPECT_THROW(catalog.create(kName, bag.second), InvalidArgumentError) << bag.first;
+        const std::string message = failureOf([&] { catalog.create(kName, bag.second); });
+        EXPECT_TRUE(contains(message, operation + "parameter '" + bag.first + "'")) << message;
+    }
+}
+
+TEST(ExpandCells, MembranePlaneBeyondTheInputIsRefused) {
+    const Layout layout(64, 48, {disc(30, 24, 6)});
+    ts::AnchorSource raw = layout.raw();
+    const std::string refusal =
+        failureOf([&] { run(layout, cellParameters(4, 16).membraneWidthPx(2).membranePlane(1), {{"nuclei", &raw}}, 16); });
+    EXPECT_TRUE(contains(refusal, "segment.expand_cells: membranePlane 1 but the input has 1 planes")) << refusal;
+    // Plane 0, given or not, is there.
+    EXPECT_EQ(run(layout, cellParameters(4, 16).membraneWidthPx(2).membranePlane(0), {{"nuclei", &raw}}, 16)
+                  .objects.size(),
+              1u);
+    EXPECT_EQ(run(layout, cellParameters(4, 16).membraneWidthPx(2), {{"nuclei", &raw}}, 16).objects.size(), 1u);
+
+    const OperationPtr third = makeExpandCells(cellParameters(4, 16).membraneWidthPx(2).membranePlane(2));
+    EXPECT_EQ(failureOf([&] { third->outputPlaneCount(2); }),
+              "segment.expand_cells: membranePlane 2 but the input has 2 planes");
+    EXPECT_EQ(third->outputPlaneCount(3), 1);
+    // The count itself is judged first.
+    EXPECT_TRUE(contains(failureOf([&] { third->outputPlaneCount(0); }), "one to three planes"));
 }
 
 TEST(ExpandCells, GrowthSpellingRefused) {
@@ -1252,6 +1427,14 @@ TEST(ExpandCells, MovedFromParametersAreRefused) {
         {"intensityCeiling", [&] { parameters.intensityCeiling(1.0); }},
         {"hasIntensityCeiling", [&] { parameters.hasIntensityCeiling(); }},
         {"intensityCeiling getter", [&] { parameters.intensityCeiling(); }},
+        {"membraneWidthPx", [&] { parameters.membraneWidthPx(3); }},
+        {"hasMembraneWidthPx", [&] { parameters.hasMembraneWidthPx(); }},
+        {"membraneWidthPx getter", [&] { parameters.membraneWidthPx(); }},
+        {"membranePlane", [&] { parameters.membranePlane(1); }},
+        {"membranePlane getter", [&] { parameters.membranePlane(); }},
+        {"membraneThreshold", [&] { parameters.membraneThreshold(0.5); }},
+        {"hasMembraneThreshold", [&] { parameters.hasMembraneThreshold(); }},
+        {"membraneThreshold getter", [&] { parameters.membraneThreshold(); }},
         {"containsEdges", [&] { parameters.containsEdges(false); }},
         {"measurements", [&] { parameters.measurements(MeasurementSelection::geometryOnly()); }},
         {"targetLayer", [&] { parameters.targetLayer("cells"); }}};
