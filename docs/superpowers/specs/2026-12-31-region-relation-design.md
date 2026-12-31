@@ -118,11 +118,14 @@ token checked every object):
    ObjectId when several contain it (overlapping regions are a data error, not refused).
 2. `inside` = 1 when a containing region exists, else 0. With `assignParent` and a containing
    region: when the object has no parent yet (`context.parentOf(object.id(), existing)` is
-   false), `edges.assertParent(object.id(), region.id())`; when it has one, from this or any
-   other stage, the edge is left as it is and the object still gets its measurements (my call:
-   `EdgeWriter::assertParent` throws and rolls back the batch on a second parent, so the rule
-   must look first; a parent a restricted segmentation gave is the same containment and
-   stays). The algorithm document says that the first parent wins and how to re-parent (run
+   false, and no stage that is not Complete left it a parent row, which `parentOf` does not
+   see; as built the rule asks the store once per run whether such rows exist and only then
+   looks per object), `edges.assertParent(object.id(), region.id())`; when it has one, from
+   this or any other stage, the edge is left as it is and the object still gets its
+   measurements (my call: `EdgeWriter::assertParent` queues the edge and the batch's commit
+   throws and drops the whole batch on an existing row, so a refusal cannot be caught per
+   object; the rule must look first; a parent a restricted segmentation gave is the same
+   containment and stays). The algorithm document says that the first parent wins and how to re-parent (run
    the earlier stage without the restriction, or a store change, see §10).
 3. The nearest boundary. Inside: the boundary distance is the smallest distance from the
    object's outline to the containing region's rings (outer ring and holes alike), computed by a
@@ -144,7 +147,7 @@ token checked every object):
    box covers the regions layer's bounding box (the store's `ObjectStore::extent(layer)` or,
    absent such a call, the level's extent from the workspace); no candidate then means no
    distance. Inside, the same cap applies: a boundary farther than `maximumDistancePx` is not
-   recorded (my call: one rule for both sides; `inside` still says where the object is).
+   recorded (my call: one rule for both sides; `inside` still says where the object is; the outline distance decides for both figures, as built).
 4. Measurements on the object: `<prefix>.inside` (Dimensionless, always); when a boundary was
    found within reach: `<prefix>.distance` = the boundary distance, positive inside and negative
    outside (0 when the outline touches or crosses the boundary), `<prefix>.centroidDistance` =
