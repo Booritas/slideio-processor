@@ -39,6 +39,8 @@ struct RefineActionValues {
     std::vector<std::pair<std::string, OperationParameters>> operations;
     int64_t minimumPieceAreaPx = 0;
     double maximumNeckRatio = 1.0;
+    int32_t mergeDistancePx = -1; // -1: no merging
+    double minimumBridgeIntensityFraction = 0.0;
 };
 
 // The values RefineObjectsParameters holds.
@@ -195,6 +197,12 @@ struct Action {
     // Read by the absorption of small pieces and the neck test.
     int64_t minimumPieceAreaPx = 0;
     double maximumNeckRatio = 1.0;
+    // The largest gap between merged objects, level pixels; -1 merges nothing.
+    int32_t mergeDistancePx = -1;
+    // The continuity criterion of a merge across a gap; 0 switches it off.
+    double minimumBridgeIntensityFraction = 0.0;
+
+    bool merges() const { return mergeDistancePx >= 0; }
 };
 
 // Builds the chain of a typed action, naming the action in a refusal.
@@ -211,7 +219,8 @@ BlockChain chainOf(size_t index, const detail::RefineActionValues& values) {
 }
 
 // The actions of the `actions` parameter: a JSON array of objects with the keys
-// "select", "operations", "minimumPieceAreaPx" and "maximumNeckRatio".
+// "select", "operations", "minimumPieceAreaPx", "maximumNeckRatio",
+// "mergeDistancePx" and "minimumBridgeIntensityFraction".
 std::vector<Action> parseActions(const char* text) {
     rapidjson::Document doc;
     // Full precision, as BlockChain::fromJson and PipelineSpec::fromJson parse: the
@@ -270,6 +279,19 @@ std::vector<Action> parseActions(const char* text) {
                     failAction(index, "key 'maximumNeckRatio' is not a number");
                 }
                 action.maximumNeckRatio = value.GetDouble();
+            } else if (key == "mergeDistancePx") {
+                if (!value.IsInt64()) {
+                    failAction(index, "key 'mergeDistancePx' is not an integer");
+                }
+                // Clamped, not truncated: a value beyond int32 stays out of
+                // range for checkAction() to refuse.
+                action.mergeDistancePx = static_cast<int32_t>(std::clamp<int64_t>(
+                    value.GetInt64(), std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
+            } else if (key == "minimumBridgeIntensityFraction") {
+                if (!value.IsNumber()) {
+                    failAction(index, "key 'minimumBridgeIntensityFraction' is not a number");
+                }
+                action.minimumBridgeIntensityFraction = value.GetDouble();
             } else {
                 failAction(index, "key '" + key + "' is not an action key");
             }
@@ -283,8 +305,10 @@ std::vector<Action> parseActions(const char* text) {
     return actions;
 }
 
-// The `actions` parameter spelling of @p actions: every key, in a fixed order,
-// each chain as BlockChain::toJson(buffer, capacity) writes it.
+// The `actions` parameter spelling of @p actions: the keys in a fixed order,
+// each chain as BlockChain::toJson(buffer, capacity) writes it. The two merge
+// keys are written only when set, so an action that merges nothing is spelt
+// without them.
 std::string writeActions(const std::vector<Action>& actions) {
     rapidjson::StringBuffer buffer;
     rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
@@ -301,6 +325,14 @@ std::string writeActions(const std::vector<Action>& actions) {
         writer.Int64(action.minimumPieceAreaPx);
         writer.Key("maximumNeckRatio");
         writer.Double(action.maximumNeckRatio);
+        if (action.merges()) {
+            writer.Key("mergeDistancePx");
+            writer.Int(action.mergeDistancePx);
+        }
+        if (action.minimumBridgeIntensityFraction > 0.0) {
+            writer.Key("minimumBridgeIntensityFraction");
+            writer.Double(action.minimumBridgeIntensityFraction);
+        }
         writer.EndObject();
     }
     writer.EndArray();
@@ -313,7 +345,7 @@ std::string writeActions(const std::vector<Action>& actions) {
 // wrong with the chain itself before what is wrong with its input, so that
 // refusal names the chain's own fault when it has one; otherwise it is a
 // refusal of one input among all of them, and the message says so.
-void checkAction(size_t index, const Action& action) {
+void checkAction(size_t index, const Action& action, int32_t maximumObjectSizePx) {
     if (action.select.empty()) {
         failAction(index, "key 'select' must not be empty");
     }
@@ -322,6 +354,17 @@ void checkAction(size_t index, const Action& action) {
     }
     if (!(action.maximumNeckRatio >= 0.0 && action.maximumNeckRatio <= 1.0)) {
         failAction(index, "key 'maximumNeckRatio' must be from 0 to 1");
+    }
+    if (action.mergeDistancePx < -1 || action.mergeDistancePx > maximumObjectSizePx) {
+        failAction(index, "key 'mergeDistancePx' must be from -1 to maximumObjectSizePx (" +
+                              std::to_string(maximumObjectSizePx) + ")");
+    }
+    if (!(action.minimumBridgeIntensityFraction >= 0.0 && action.minimumBridgeIntensityFraction <= 1.0)) {
+        failAction(index, "key 'minimumBridgeIntensityFraction' must be from 0 to 1");
+    }
+    // Touching objects have no gap to test.
+    if (action.minimumBridgeIntensityFraction > 0.0 && action.mergeDistancePx < 1) {
+        failAction(index, "key 'minimumBridgeIntensityFraction' needs 'mergeDistancePx' of at least 1");
     }
     if (action.chain.empty()) {
         return;
@@ -408,16 +451,26 @@ public:
         int64_t chainPixelBytes = 0;
         int64_t chainCallBytes = 0;
         bool anyChain = false;
+        int64_t mergeDistance = -1; // the largest over the merging actions
         for (const Action& action : actions_) {
             anyChain = anyChain || !action.chain.empty();
             chainHalo = std::max<int64_t>(chainHalo, action.chain.halo().left);
             chainPixelBytes = std::max(chainPixelBytes, chainBytesPerPixel(action.chain));
             chainCallBytes = std::max(chainCallBytes, action.chain.workingSetBytesPerCall());
+            if (action.merges()) {
+                mergeDistance = std::max<int64_t>(mergeDistance, action.mergeDistancePx);
+            }
         }
-        if (size_ + chainHalo > std::numeric_limits<int32_t>::max()) {
-            fail("the halo, maximumObjectSizePx plus the largest action chain's halo, does not fit int32");
+        // A merge reaches 2 D + 4 pixels beyond the size, D the merge distance: a
+        // pixel between two members lies within D + 2 of a member, and the
+        // nearest-object test around it looks another D + 2 out.
+        const int64_t mergeReach = mergeDistance < 0 ? 0 : 2 * mergeDistance + 4;
+        const int64_t haloPx = size_ + mergeReach + chainHalo;
+        if (haloPx > std::numeric_limits<int32_t>::max()) {
+            fail("the halo, maximumObjectSizePx and the merge reach plus the largest action chain's halo, "
+                 "does not fit int32");
         }
-        halo_ = static_cast<int32_t>(size_ + chainHalo);
+        halo_ = static_cast<int32_t>(haloPx);
         // One block at a time: the object's box grown by the chain's halo, which
         // the chain grows by its halo again.
         const int64_t blockSide = size_ + 2 * chainHalo;
@@ -449,7 +502,8 @@ public:
     bool requiresUniformTypes() const override { return true; }
     DataTypeSet supportedTypes() const override { return DataTypeSet::all(); }
     // Every pixel of an object within the size lies within size - 1 of a tile
-    // pixel it covers, and its block within the chain's halo more.
+    // pixel it covers, and its block within the chain's halo more. A merging
+    // action adds 2 D + 4, D the largest merge distance.
     Halo halo() const override { return Halo::uniform(halo_); }
     DataType outputType(DataType) const override { return DataType::Int32; }
     int32_t outputPlaneCount(int32_t inputPlaneCount) const override {
@@ -953,7 +1007,7 @@ OperationPtr makeFrom(const detail::RefineObjectsValues& p, std::vector<Action> 
         fail("parameter 'minimumAreaPx' must not be negative");
     }
     for (size_t k = 0; k < actions.size(); ++k) {
-        checkAction(k, actions[k]);
+        checkAction(k, actions[k], p.maximumObjectSizePx);
     }
     return std::make_shared<RefineObjectsOperation>(p, std::move(actions));
 }
@@ -1046,6 +1100,18 @@ RefineAction& RefineAction::maximumNeckRatio(double ratio) {
     return *this;
 }
 
+RefineAction& RefineAction::mergeDistancePx(int32_t distancePx) {
+    checkNotMovedFrom(impl_.get(), kAction);
+    impl_->mergeDistancePx = distancePx;
+    return *this;
+}
+
+RefineAction& RefineAction::minimumBridgeIntensityFraction(double fraction) {
+    checkNotMovedFrom(impl_.get(), kAction);
+    impl_->minimumBridgeIntensityFraction = fraction;
+    return *this;
+}
+
 RefineObjectsParameters::RefineObjectsParameters() : impl_(std::make_unique<Impl>()) {}
 
 RefineObjectsParameters::RefineObjectsParameters(const RefineObjectsParameters& other)
@@ -1132,6 +1198,8 @@ OperationPtr makeRefineObjects(const RefineObjectsParameters& parameters) {
         action.chain = chainOf(k, values);
         action.minimumPieceAreaPx = values.minimumPieceAreaPx;
         action.maximumNeckRatio = values.maximumNeckRatio;
+        action.mergeDistancePx = values.mergeDistancePx;
+        action.minimumBridgeIntensityFraction = values.minimumBridgeIntensityFraction;
         actions.push_back(std::move(action));
     }
     return makeFrom(*p, std::move(actions));

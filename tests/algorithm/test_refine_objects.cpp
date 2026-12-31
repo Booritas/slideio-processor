@@ -641,6 +641,111 @@ TEST(RefineObjects, ValidationRefusals) {
     EXPECT_EQ(run(layout, selectJunk, {{"raw", &raw}, {"junk", &junk}}).objects.size(), 3u);
 }
 
+TEST(RefineObjects, MergeKeysRoundTripByNameAndTyped) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const auto actionsOf = [](const OperationPtr& op) {
+        return std::string(op->parameters().getString("actions", ""));
+    };
+    const auto expectRoundTrip = [&catalog](const OperationPtr& op) {
+        const OperationPtr again = catalog.create(kName, op->parameters());
+        EXPECT_EQ(jsonOf(again->parameters()), jsonOf(op->parameters()));
+        EXPECT_EQ(again->halo().left, op->halo().left);
+    };
+
+    // Both keys, typed: written after the neck ratio, and created again by name.
+    const OperationPtr both = makeRefineObjects(
+        defaults().addAction(RefineAction().select("a").mergeDistancePx(3).minimumBridgeIntensityFraction(0.5)));
+    EXPECT_TRUE(contains(actionsOf(both),
+                         "\"maximumNeckRatio\":1.0,\"mergeDistancePx\":3,\"minimumBridgeIntensityFraction\":0.5}"))
+        << actionsOf(both);
+    expectRoundTrip(both);
+    // S + 2 D + 4, no chain.
+    EXPECT_EQ(both->halo().left, 64 + 2 * 3 + 4);
+    EXPECT_EQ(both->halo().bottom, 64 + 2 * 3 + 4);
+
+    // Without the merge keys, and with the distance that spells none, neither is written.
+    const OperationPtr plain = makeRefineObjects(defaults().addAction(RefineAction().select("a")));
+    const OperationPtr none = makeRefineObjects(
+        defaults().addAction(RefineAction().select("a").mergeDistancePx(-1).minimumBridgeIntensityFraction(0.0)));
+    EXPECT_EQ(actionsOf(plain),
+              "[{\"select\":\"a\",\"operations\":[],\"minimumPieceAreaPx\":0,\"maximumNeckRatio\":1.0}]");
+    EXPECT_EQ(actionsOf(none), actionsOf(plain));
+    EXPECT_EQ(plain->halo().left, 64);
+    EXPECT_EQ(none->halo().left, 64);
+    const auto byName = [&catalog](const char* actions) {
+        return catalog.create(kName,
+                              OperationParameters().setString("auxiliaryName", "raw").setString("actions", actions));
+    };
+    EXPECT_EQ(jsonOf(byName("[{\"select\":\"a\",\"mergeDistancePx\":-1}]")->parameters()), jsonOf(plain->parameters()));
+
+    // Touching objects only: the distance 0 is written, a fraction of 0 is not.
+    const OperationPtr touching = byName("[{\"select\":\"a\",\"mergeDistancePx\":0,\"minimumBridgeIntensityFraction\":0}]");
+    EXPECT_TRUE(contains(actionsOf(touching), "\"mergeDistancePx\":0}")) << actionsOf(touching);
+    EXPECT_FALSE(contains(actionsOf(touching), "minimumBridgeIntensityFraction")) << actionsOf(touching);
+    EXPECT_EQ(touching->halo().left, 64 + 4);
+    expectRoundTrip(touching);
+
+    // The largest distance over the merging actions, and the largest chain halo
+    // (the distance transform's 16 and the watershed's 2 * 32 + 1).
+    const OperationPtr chained = makeRefineObjects(defaults()
+                                                       .addAction(RefineAction().select("a").mergeDistancePx(1))
+                                                       .addAction(splitAction("b"))
+                                                       .addAction(RefineAction().select("c").mergeDistancePx(3)));
+    EXPECT_EQ(chained->halo().left, 64 + 2 * 3 + 4 + 16 + 65);
+    expectRoundTrip(chained);
+}
+
+TEST(RefineObjects, MergeKeyRefusals) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    const auto byName = [&catalog](const std::string& keys) {
+        const std::string actions = "[{\"select\":\"a\"},{\"select\":\"b\"," + keys + "}]";
+        return failureOf([&] {
+            catalog.create(kName, OperationParameters()
+                                      .setString("auxiliaryName", "raw")
+                                      .setString("actions", actions.c_str()));
+        });
+    };
+    const auto typed = [](const RefineAction& action) {
+        return failureOf([&] {
+            makeRefineObjects(defaults().addAction(RefineAction().select("a")).addAction(action));
+        });
+    };
+    const auto expectRefusal = [](const std::string& message, const std::string& problem) {
+        EXPECT_TRUE(contains(message, "parameter 'actions': action 1: " + problem)) << message;
+    };
+    const RefineAction b = RefineAction().select("b");
+
+    const std::string distance = "key 'mergeDistancePx' must be from -1 to maximumObjectSizePx (64)";
+    expectRefusal(byName("\"mergeDistancePx\":-2"), distance);
+    expectRefusal(typed(RefineAction(b).mergeDistancePx(-2)), distance);
+    expectRefusal(byName("\"mergeDistancePx\":65"), distance);
+    expectRefusal(typed(RefineAction(b).mergeDistancePx(65)), distance);
+    // 2^32 + 3, which narrowed to int32 would read as 3.
+    expectRefusal(byName("\"mergeDistancePx\":4294967299"), distance);
+    EXPECT_EQ(byName("\"mergeDistancePx\":64"), "");
+    EXPECT_EQ(typed(RefineAction(b).mergeDistancePx(64)), "");
+
+    const std::string range = "key 'minimumBridgeIntensityFraction' must be from 0 to 1";
+    expectRefusal(byName("\"mergeDistancePx\":3,\"minimumBridgeIntensityFraction\":1.5"), range);
+    expectRefusal(typed(RefineAction(b).mergeDistancePx(3).minimumBridgeIntensityFraction(1.5)), range);
+    expectRefusal(typed(RefineAction(b).mergeDistancePx(3).minimumBridgeIntensityFraction(-0.1)), range);
+    expectRefusal(typed(RefineAction(b).mergeDistancePx(3).minimumBridgeIntensityFraction(
+                      std::numeric_limits<double>::quiet_NaN())),
+                  range);
+
+    const std::string needs = "key 'minimumBridgeIntensityFraction' needs 'mergeDistancePx' of at least 1";
+    expectRefusal(byName("\"minimumBridgeIntensityFraction\":0.5"), needs);
+    expectRefusal(typed(RefineAction(b).minimumBridgeIntensityFraction(0.5)), needs);
+    expectRefusal(byName("\"mergeDistancePx\":0,\"minimumBridgeIntensityFraction\":0.5"), needs);
+    expectRefusal(typed(RefineAction(b).mergeDistancePx(0).minimumBridgeIntensityFraction(0.5)), needs);
+
+    // Wrong JSON types.
+    expectRefusal(byName("\"mergeDistancePx\":1.5"), "key 'mergeDistancePx' is not an integer");
+    expectRefusal(byName("\"mergeDistancePx\":\"3\""), "key 'mergeDistancePx' is not an integer");
+    expectRefusal(byName("\"mergeDistancePx\":3,\"minimumBridgeIntensityFraction\":true"),
+                  "key 'minimumBridgeIntensityFraction' is not a number");
+}
+
 TEST(RefineObjects, ProvenanceTagIsTheRawAnchor) {
     const Layout layout = standardLayout();
     ts::AnchorSource raw = layout.raw();

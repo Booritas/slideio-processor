@@ -1207,18 +1207,24 @@ enum class OversizeObjects : int32_t {
  * | `operations` | array | `[]` | the chain, in a PipelineSpec's spelling; empty removes the object |
  * | `minimumPieceAreaPx` | int | 0 | at least 0, level pixels |
  * | `maximumNeckRatio` | double | 1 | 0 to 1 |
+ * | `mergeDistancePx` | int | absent | -1, which spells absent, to `maximumObjectSizePx`, level pixels |
+ * | `minimumBridgeIntensityFraction` | double | 0 | 0 to 1; above 0 only with `mergeDistancePx` 1 or more |
+ *
+ * The `actions` parameter the operation records holds `mergeDistancePx` only
+ * when it is 0 or more, and `minimumBridgeIntensityFraction` only when it is
+ * above 0.
  *
  * A moved-from object may only be assigned to or destroyed.
  * @par Thread-safety
  * ThreadCompatible.
  * @par Requirements
- * UR-SEG-11
+ * UR-SEG-11, UR-SEG-18
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS RefineAction {
 public:
     /**
      * @brief Creates an action with no selection, an empty chain, no minimum
-     * piece area and a neck ratio of 1.
+     * piece area, a neck ratio of 1 and no merging.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety
      * Safe to call concurrently.
@@ -1334,6 +1340,33 @@ public:
      * UR-SEG-11
      */
     RefineAction& maximumNeckRatio(double ratio);
+    /**
+     * @brief Makes the action merge the objects its selection names that touch
+     * or lie at most @p distancePx apart; -1, the default, merges nothing.
+     * @param distancePx The largest gap, level pixels; 0 merges touching
+     * objects only. Checked by makeRefineObjects(): -1 to
+     * `maximumObjectSizePx`.
+     * @return This action, so calls can be chained.
+     * @throws InvalidArgumentError When this action is moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11, UR-SEG-18
+     */
+    RefineAction& mergeDistancePx(int32_t distancePx);
+    /**
+     * @brief Sets the continuity criterion of a merge across a gap, the least
+     * intensity of the bridge as a fraction; 0, the default, switches it off.
+     * @param fraction The fraction; checked by makeRefineObjects(): 0 to 1,
+     * and above 0 only with a mergeDistancePx() of 1 or more.
+     * @return This action, so calls can be chained.
+     * @throws InvalidArgumentError When this action is moved-from.
+     * @par Thread-safety
+     * ThreadCompatible.
+     * @par Requirements
+     * UR-SEG-11, UR-SEG-18
+     */
+    RefineAction& minimumBridgeIntensityFraction(double fraction);
 
 private:
     friend struct detail::RefineObjectsParametersAccess;
@@ -1551,7 +1584,8 @@ private:
 /**
  * @brief Creates `segment.refine_objects`: Joint over one to three planes of one
  * type, every input type, halo `maximumObjectSizePx` plus the largest action
- * chain's halo on every side, one `Int32` output plane, producing objects.
+ * chain's halo on every side (and 2 D + 4 more when an action merges, D the
+ * largest `mergeDistancePx`), one `Int32` output plane, producing objects.
  *
  * The raw objects are read from the `Int64` anchor raster bound under
  * `auxiliaryName`: a raw object in a tile's context is the set of pixels
@@ -1629,7 +1663,9 @@ private:
  * @throws InvalidArgumentError When @p parameters is moved-from,
  * `auxiliaryName` or an action's selection is empty, `maximumObjectSizePx` is
  * outside 1 to 4096, `oversizeObjects` is not an enumerator, `minimumAreaPx`
- * or a minimum piece area is negative, a neck ratio is outside 0 to 1, an
+ * or a minimum piece area is negative, a neck ratio is outside 0 to 1, a merge
+ * distance is outside -1 to `maximumObjectSizePx`, a bridge intensity fraction
+ * is outside 0 to 1 or above 0 without a merge distance of 1 or more, an
  * action's chain names an operation the catalog refuses, has a halo that is
  * not the same on every side, or is refused by BlockChain::validate() for
  * every input type and one to three planes, or the halo does not fit int32;
