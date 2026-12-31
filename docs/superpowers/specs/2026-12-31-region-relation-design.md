@@ -133,7 +133,7 @@ token checked every object):
    segments, built once per region and kept in a small LRU cache in the rule (my call: a
    million cells against a tumour outline of 100,000 vertices cannot scan every segment per
    cell; the cache holds a few regions, say 8, since cells arrive in store order and so mostly
-   region by region; the grid cell size about the region's perimeter over its vertex count).
+   region by region; the grid cell size starts about the region's perimeter over its vertex count and doubles until the grid has no more cells than segments, as built).
    The query for an object's outline walks only the grid cells its segments' boxes touch,
    widening until the candidate set's lower bound exceeds the best found. Outside: the smallest `outlineDistance` over the regions of the
    class found by a widening search: query the regions layer with the object's box grown by
