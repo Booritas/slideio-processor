@@ -3013,10 +3013,10 @@ that is neither mode, an `intensityWeight` or `intensityCeiling` set with
 `membraneWidthPx` ("parameter 'membranePlane' applies only with membraneWidthPx"),
 each as `InvalidArgumentError` naming the key. A `membraneWidthPx` outside 1 to 32 and
 a `membranePlane` outside 0 to 2 are refused by their setters, and by name at
-creation. A non-finite `membraneThreshold` is refused by its setter, and by name
-already by `OperationParameters::setDouble()`. A negative or
-non-finite `intensityWeight` and a non-finite `intensityCeiling` are refused by
-their setters, and by name at creation. By name, an absent `radiusPx`
+creation. A negative `intensityWeight` is refused by its setter, and by name at
+creation. A non-finite `intensityWeight`, `intensityCeiling` or `membraneThreshold`
+is refused by its setter, and by name already by
+`OperationParameters::setDouble()`. By name, an absent `radiusPx`
 or `maximumNucleusSizePx` is refused as required ("parameter 'radiusPx' is
 required"), not as out of range. The refusals that need the run's bindings
 are made on the first tile of a run, before anything is emitted: that `nuclei` is
