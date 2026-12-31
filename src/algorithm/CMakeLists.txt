@@ -9,6 +9,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/gaussian_kernel.cpp
     detail/histogram_threshold.cpp
     detail/measurement_finish.cpp
+    detail/polygon_centroid.cpp
     detail/region_emit.cpp
     detail/region_trace.cpp
     detail/ring_simplify.cpp

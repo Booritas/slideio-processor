@@ -12,6 +12,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/builtin_rules.cpp
     rules/threshold_classes.cpp
     rules/score.cpp
+    rules/detail/polygon_distance.cpp
     stage_runner.cpp
     workspace.cpp
 )

@@ -74,6 +74,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/histogram_threshold.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/labelled_distance.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/measurement_finish.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/polygon_centroid.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/propagate_labels.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_emit.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/refine_pieces.cpp
