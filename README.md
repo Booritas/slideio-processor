@@ -158,6 +158,10 @@ counts, positivity, H-score and Allred ([docs/algorithms/scoring.md](docs/algori
 `object.neighbours` counts each object's neighbours within a radius, edge to edge ([docs/algorithms/neighbours.md](docs/algorithms/neighbours.md)).
 `object.relate` attaches each object to the region of another layer that holds it
 and measures its signed distance to a region boundary ([docs/algorithms/relate.md](docs/algorithms/relate.md)).
+`object.density` bins the selected objects into a coarse grid
+and writes the count, the count per mm², or the sum or mean of a measurement of each cell
+as a Float64 raster that any later stage can read back
+([docs/algorithms/density.md](docs/algorithms/density.md)).
 
 Stored objects can be summarised in one query: `Workspace::aggregate` gives counts,
 statistics, percentiles, histograms, density and area fraction of a selection, grouped
