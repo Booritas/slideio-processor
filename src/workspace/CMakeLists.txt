@@ -15,6 +15,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/neighbours.cpp
     rules/relate.cpp
     rules/density.cpp
+    rules/overlap.cpp
     rules/detail/polygon_distance.cpp
     rules/detail/region_index.cpp
     rules/detail/pixel_runs.cpp
@@ -38,5 +39,5 @@ target_include_directories(slideio-processor-workspace
     PUBLIC ${PROJECT_SOURCE_DIR}/include
     PRIVATE ${PROJECT_SOURCE_DIR}/src)
 set_source_files_properties(rules/threshold_classes.cpp rules/score.cpp rules/neighbours.cpp rules/relate.cpp
-    rules/density.cpp PROPERTIES
+    rules/density.cpp rules/overlap.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${PROJECT_SOURCE_DIR}/src/algorithm)

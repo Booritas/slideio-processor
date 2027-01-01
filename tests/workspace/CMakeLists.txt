@@ -34,6 +34,7 @@ add_executable(slideio_processor_workspace_tests
     test_object_neighbours.cpp
     test_object_relate.cpp
     test_object_density.cpp
+    test_object_overlap.cpp
     test_polygon_distance.cpp
     test_region_index.cpp
     test_pixel_runs.cpp
