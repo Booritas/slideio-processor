@@ -35,8 +35,9 @@ belongs to the polygon on the right of that edge, not to the one on its left, so
 polygons with a common side never both hold it.
 
 The intersection and both areas are counts of such pixels at level 0. For an outline that
-follows the pixel grid and whose outer rings do not overlap, the count equals
-`Polygon::area()`. Where two outer rings overlap, the even-odd rule makes the common part a
+follows the pixel grid, the count equals `Polygon::area()` if the outer rings do not overlap
+and the holes lie inside their outer ring without overlapping each other.
+`Polygon::area()` subtracts each hole as it is drawn. Where two outer rings overlap, the even-odd rule makes the common part a
 hole. None of its pixels count, while `Polygon::area()` adds that part for both rings.
 
 **Why not the geometric area.** Imported annotations and simplified outlines have diagonal
