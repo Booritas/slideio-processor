@@ -2,7 +2,9 @@
 #include <workspace/rules/builtin_rules.hpp>
 
 #include <workspace/rules/detail/other_layer.hpp>
+#include <workspace/rules/detail/overlap_testing.hpp>
 #include <workspace/rules/detail/pixel_runs.hpp>
+#include <workspace/rules/detail/pixels_cache.hpp>
 
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
@@ -16,7 +18,7 @@
 
 #include <algorithm/detail/bag.hpp>
 
-#include <algorithm>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -31,12 +33,10 @@ namespace {
 constexpr const char* kName = "object.overlap";
 // The classifier's fixed name for the measurement that holds a bin.
 constexpr const char* kClassMeasurement = "class";
-// The candidates whose runs are kept. Objects come in store order, so neighbours mostly meet the
-// same candidates.
-constexpr size_t kKept = 8;
-// What the kept candidates may hold together, in rows and runs: about 100 MB at most. The one
-// asked for last is kept whatever it holds.
-constexpr size_t kRunBudget = size_t(1) << 22;
+// The rows and runs of the candidates that are kept, all together. A row with one run, the usual
+// one, takes some 60 bytes for the two, so about 60 MB. A detailed region of 100,000 rows with ten
+// runs each takes half of it.
+constexpr size_t kRunBudget = size_t(1) << 21;
 
 struct Values {
     std::string layer;
@@ -66,54 +66,9 @@ void checkValues(const Values& values) {
     if (!(values.minimumIoU >= 0.0 && values.minimumIoU <= 1.0)) refuse("minimumIoU", "must be between 0 and 1");
 }
 
-// The pixels of an object over its whole box.
-struct Pixels {
-    RowRuns runs;
-    int64_t area = 0;
-};
-
-Pixels pixelsOf(const Polygon& outline) {
-    Pixels pixels;
-    pixels.runs = membershipRuns(outline, outline.boundingBox());
-    pixels.area = runsArea(pixels.runs);
-    return pixels;
-}
-
-// The pixels of the candidates asked for last, so that many small objects over one large
-// candidate do not scan it once each.
-class PixelsCache {
-public:
-    // The reference is good until the next call.
-    const Pixels& pixelsFor(const ObjectId& id, const Polygon& outline) {
-        const auto at = std::find_if(kept_.begin(), kept_.end(), [&](const Entry& entry) { return entry.id == id; });
-        if (at != kept_.end()) {
-            std::rotate(kept_.begin(), at, at + 1);
-            return kept_.front().pixels;
-        }
-        Entry entry;
-        entry.id = id;
-        entry.pixels = pixelsOf(outline);
-        entry.size = entry.pixels.runs.rows.size();
-        for (const std::vector<PixelRun>& row : entry.pixels.runs.rows) entry.size += row.size();
-        while (!kept_.empty() && (kept_.size() == kKept || size_ + entry.size > kRunBudget)) {
-            size_ -= kept_.back().size;
-            kept_.pop_back();
-        }
-        const size_t size = entry.size;
-        kept_.insert(kept_.begin(), std::move(entry));
-        size_ += size;
-        return kept_.front().pixels;
-    }
-
-private:
-    struct Entry {
-        ObjectId id;
-        Pixels pixels;
-        size_t size = 0;  // its rows and runs
-    };
-    std::vector<Entry> kept_;  // the last asked for first
-    size_t size_ = 0;          // the sum of theirs
-};
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+std::atomic<int64_t> gCandidateScans{0};
+#endif
 
 // The candidate that matches an object best; none while `common` is 0.
 struct Best {
@@ -211,11 +166,11 @@ private:
             context_->cancellation().throwIfCancelled();
             const ObjectRecord& candidate = cursor->current();
             if (!filter_.qualifies(candidate)) continue;
-            const Pixels& other = cache_.pixelsFor(candidate.id(), candidate.geometry());
-            const int64_t shared = intersectionArea(own.runs, other.runs);
+            const PixelsPtr other = cache_.pixelsFor(candidate.id(), candidate.geometry());
+            const int64_t shared = intersectionArea(own.runs, other->runs);
             if (shared == 0) continue;
             ++count;
-            const double iou = share(shared, own.area + other.area - shared);
+            const double iou = share(shared, own.area + other->area - shared);
             if (best.common == 0 || iou > best.iou || (iou == best.iou && candidate.id() < best.id)) {
                 best.id = candidate.id();
                 best.common = shared;
@@ -223,13 +178,16 @@ private:
             }
             // The result has the rows of the first set, so the one with fewer goes first: an
             // object with many small candidates is not walked from top to bottom for each.
-            if (other.runs.rows.size() < own.runs.rows.size()) {
-                intersectInto(other.runs, own.runs, common);
+            if (other->runs.rows.size() < own.runs.rows.size()) {
+                intersectInto(other->runs, own.runs, common);
             } else {
-                intersectInto(own.runs, other.runs, common);
+                intersectInto(own.runs, other->runs, common);
             }
             unionInto(coverage, common);
         }
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+        gCandidateScans.store(cache_.scans());
+#endif
     }
 
     Values values_;
@@ -237,7 +195,7 @@ private:
     RuleContext* context_ = nullptr;  // from prepare(); it outlives the pass
     LayerId layer_;
     ParentEdges parents_;
-    PixelsCache cache_;
+    PixelsCache cache_{kRunBudget};
 };
 
 class OverlapFactory : public ObjectRuleFactory {
@@ -307,6 +265,10 @@ private:
 };
 
 } // namespace
+
+#if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
+int64_t overlapCandidateScansForTesting() noexcept { return gCandidateScans.load(); }
+#endif
 
 ObjectRuleFactoryPtr makeOverlapFactory() { return std::make_shared<OverlapFactory>(); }
 

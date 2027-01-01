@@ -20,6 +20,7 @@ add_executable(slideio_processor_workspace_tests
     ${PROJECT_SOURCE_DIR}/src/workspace/rules/detail/polygon_distance.cpp
     ${PROJECT_SOURCE_DIR}/src/workspace/rules/detail/region_index.cpp
     ${PROJECT_SOURCE_DIR}/src/workspace/rules/detail/pixel_runs.cpp
+    ${PROJECT_SOURCE_DIR}/src/workspace/rules/detail/pixels_cache.cpp
     test_layer_lifecycle.cpp
     test_coarse_to_fine.cpp
     test_stage_definition.cpp

@@ -1,11 +1,13 @@
 // Requirements: UR-SPA-4
 // The geometry of the rule object.overlap: the pixels of a polygon as runs per row, their
-// number, and the intersection and union of two such sets.
+// number, and the intersection and union of two such sets; and the cache of them.
 #include "workspace/support/random_shapes.hpp"
 
 #include <workspace/rules/detail/pixel_runs.hpp>
+#include <workspace/rules/detail/pixels_cache.hpp>
 
 #include <slideio/processor/core/geometry.hpp>
+#include <slideio/processor/core/ids.hpp>
 
 #include <gtest/gtest.h>
 
@@ -235,4 +237,53 @@ TEST(PixelRuns, RunsAtLargeCoordinates) {
     const Polygon triangle = polygonOf({Outline{{start, start}, {start + 10, start}, {start, start + 10}}});
     EXPECT_EQ(runsArea(membershipRuns(triangle, triangle.boundingBox())), 45);
     expectMatchesContains(triangle, grown(triangle.boundingBox(), 2));
+}
+
+namespace {
+
+// Asks the cache for a square of 10 x 10 at (x, 0), so 10 rows and 10 runs, and tells whether it
+// was scanned for that.
+bool scansSquare(detail::PixelsCache& cache, int64_t x, int64_t height = 10) {
+    const Polygon square = polygonOf({rectangle(x, 0, x + 10, height)});
+    const int64_t before = cache.scans();
+    const detail::PixelsPtr pixels = cache.pixelsFor(ObjectId::fromAnchor(LayerId(1), {x, 0}), square);
+    EXPECT_EQ(pixels->area, 10 * height);
+    EXPECT_EQ(pixels->runs.rows.size(), static_cast<size_t>(height));
+    EXPECT_EQ(runsArea(pixels->runs), 10 * height);
+    return cache.scans() != before;
+}
+
+}  // namespace
+
+TEST(PixelsCache, DropsTheOnesNotAskedForTheLongest) {
+    detail::PixelsCache cache(60);  // three squares exactly
+    EXPECT_TRUE(scansSquare(cache, 0));
+    EXPECT_TRUE(scansSquare(cache, 100));
+    EXPECT_TRUE(scansSquare(cache, 200));
+    EXPECT_FALSE(scansSquare(cache, 0));
+    EXPECT_TRUE(scansSquare(cache, 300));  // in place of the one at 100
+    EXPECT_FALSE(scansSquare(cache, 0));
+    EXPECT_FALSE(scansSquare(cache, 200));
+    EXPECT_FALSE(scansSquare(cache, 300));
+    EXPECT_TRUE(scansSquare(cache, 100));  // in place of the one at 0
+    EXPECT_TRUE(scansSquare(cache, 0));
+}
+
+TEST(PixelsCache, OneLargeObjectTakesTheRoomOfSeveral) {
+    detail::PixelsCache cache(60);
+    for (const int64_t x : {0, 100, 200}) EXPECT_TRUE(scansSquare(cache, x));
+    EXPECT_TRUE(scansSquare(cache, 300, 20));
+    EXPECT_FALSE(scansSquare(cache, 200));
+    EXPECT_FALSE(scansSquare(cache, 300, 20));
+    EXPECT_TRUE(scansSquare(cache, 0));
+}
+
+TEST(PixelsCache, AnObjectBeyondTheBudgetIsNotKept) {
+    detail::PixelsCache cache(60);
+    EXPECT_TRUE(scansSquare(cache, 0));
+    EXPECT_TRUE(scansSquare(cache, 100, 31));
+    EXPECT_TRUE(scansSquare(cache, 100, 31));
+    EXPECT_FALSE(scansSquare(cache, 0)) << "it went for one that is not kept";
+    EXPECT_TRUE(scansSquare(cache, 200, 30)) << "one of just the budget";
+    EXPECT_FALSE(scansSquare(cache, 200, 30));
 }

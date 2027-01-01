@@ -20,6 +20,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/detail/polygon_distance.cpp
     rules/detail/region_index.cpp
     rules/detail/pixel_runs.cpp
+    rules/detail/pixels_cache.cpp
     stage_runner.cpp
     workspace.cpp
 )
