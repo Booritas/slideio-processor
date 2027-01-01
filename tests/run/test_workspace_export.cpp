@@ -1,15 +1,21 @@
-// Requirements: UR-API-2, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6
+// Requirements: UR-API-2, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-SPA-3
 #include "run/csv_columns.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 #include <slideio/processor/run/run.hpp>
+#include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/raster_store.hpp>
 #include <slideio/processor/storage/store.hpp>
+#include <slideio/processor/workspace/layer_lifecycle.hpp>
+#include <slideio/processor/workspace/stage_definition.hpp>
+#include <slideio/processor/workspace/stage_registry.hpp>
+#include <slideio/processor/workspace/stage_runner.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
 
 #include <slideio/slideio/scene.hpp>
@@ -29,6 +35,7 @@
 #include <sstream>
 #include <string>
 #include <tuple>
+#include <vector>
 
 using namespace slideio::processor;
 namespace fs = std::filesystem;
@@ -376,4 +383,96 @@ TEST(WorkspaceExportPixelSize, NoOverrideKeepsXResolutionOfAnisotropicSlide) {
         writeExport(*ws, file.exportAt(i + 2), path.u8string().c_str(), nullptr, nullptr, CancellationToken());
         EXPECT_NEAR(micrometresOf(path), xMicrons, 1e-3) << names[i];
     }
+}
+
+namespace {
+
+// Page 0 of a one-plane Float64 TIFF that fits one tile, read through libtiff, row by row.
+struct Page {
+    uint32_t width = 0;
+    uint32_t height = 0;
+    std::vector<double> samples;
+};
+
+Page firstPage(const fs::path& file) {
+    Page page;
+    TIFF* t = TIFFOpen(file.u8string().c_str(), "r");
+    EXPECT_NE(t, nullptr);
+    if (t == nullptr) return page;
+    uint32_t tileWidth = 0;
+    uint32_t tileHeight = 0;
+    uint16_t bits = 0;
+    TIFFGetField(t, TIFFTAG_IMAGEWIDTH, &page.width);
+    TIFFGetField(t, TIFFTAG_IMAGELENGTH, &page.height);
+    TIFFGetField(t, TIFFTAG_TILEWIDTH, &tileWidth);
+    TIFFGetField(t, TIFFTAG_TILELENGTH, &tileHeight);
+    TIFFGetField(t, TIFFTAG_BITSPERSAMPLE, &bits);
+    EXPECT_EQ(bits, 64);
+    EXPECT_LE(page.width, tileWidth);
+    EXPECT_LE(page.height, tileHeight);
+    if (bits == 64 && page.width <= tileWidth && page.height <= tileHeight) {
+        std::vector<double> tile(static_cast<size_t>(TIFFTileSize(t)) / sizeof(double));
+        EXPECT_GT(TIFFReadTile(t, tile.data(), 0, 0, 0, 0), 0);
+        for (uint32_t y = 0; y < page.height; ++y) {
+            const auto row = tile.begin() + static_cast<std::ptrdiff_t>(y) * tileWidth;
+            page.samples.insert(page.samples.end(), row, row + page.width);
+        }
+    }
+    TIFFClose(t);
+    return page;
+}
+
+} // namespace
+
+// A density grid is written at level 0 with one pixel per cell: its export has the grid's size
+// and the cell's pixel size, not the slide's.
+TEST(WorkspaceExport, DensityRasterHasOneSamplePerCell) {
+    ts::TempDirectory dir;
+    fs::create_directories(dir.path());
+    const std::string slide = ts::writeBlobSlide(dir.path() / "slide.tif", 650, 650).u8string();
+    const WorkspacePtr ws = Workspace::create((dir.path() / "ws").u8string().c_str(), slide.c_str(), 0,
+                                              Configuration::defaults(), 0.25);
+    const LayerId cells = ws->layerLifecycle().declareSemantic("cells", ws->layers().pixelLayer());
+
+    // 10 x 10 squares at (5, 5), (15, 15) and (640, 640).
+    const fs::path squares = dir.path() / "cells.geojson";
+    {
+        std::ofstream out(squares, std::ios::binary);
+        out << R"({"type":"FeatureCollection","features":[)";
+        const char* separator = "";
+        for (const int at : {5, 15, 640}) {
+            const int to = at + 10;
+            out << separator << R"({"type":"Feature","properties":{},"geometry":{"type":"Polygon","coordinates":[[)"
+                << "[" << at << "," << at << "],[" << to << "," << at << "],[" << to << "," << to << "],[" << at << ","
+                << to << "],[" << at << "," << at << "]]]}}";
+            separator = ",";
+        }
+        out << "]}";
+    }
+    StageDefinition import("import-cells");
+    import.writesLayer(cells).importsFile(ImportKind::GeoJson, squares.u8string().c_str());
+    StageRunner(*ws, ws->stages().declare(import)).run();
+
+    const RasterId raster = ws->store()->rasters().declare(RasterDeclaration("density", DataType::Float64, 1));
+    StageDefinition density("density");
+    density.selectsObjects(ObjectQuery().layer(cells))
+        .objectRule("object.density", OperationParameters().setInt("cellSizePx", 100))
+        .writesRaster(raster);
+    StageRunner(*ws, ws->stages().declare(density)).run();
+    ASSERT_EQ(ws->store()->rasters().writtenAtLevel(raster), 0);
+    EXPECT_EQ(ws->store()->rasters().writtenScale(raster), 100.0);
+
+    const fs::path path = dir.path() / "density.ome.tif";
+    writeExport(*ws, ExportSpec::rasterTiff("density.ome.tif", "density"), path.u8string().c_str(), nullptr, nullptr,
+                CancellationToken());
+    ws->close();
+
+    const Page page = firstPage(path);
+    EXPECT_EQ(page.width, 7u);
+    EXPECT_EQ(page.height, 7u);
+    std::vector<double> expected(49, 0.0);
+    expected[0] = 2.0;
+    expected[48] = 1.0;  // the last cell, which reaches past the scene
+    EXPECT_EQ(page.samples, expected);
+    EXPECT_NEAR(micrometresOf(path), 25.0, 1e-6);
 }

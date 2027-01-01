@@ -66,8 +66,11 @@ namespace slideio::processor {
  *    CSV with CsvWriter, GeoJSON with GeoJsonExporter, a label mask with rasteriseLabels()
  *    over the scene's whole level-0 rect and MaskWriter, and a raster with
  *    RasterTiffWriter over RasterRegistry::sourceFor(), for the whole scene, at the
- *    scale of the level it was written at. The mask and raster carry the workspace's pixel
- *    size (the override of pixelSizeMicrons(), else the slide's own) when it has one. The
+ *    scale of the level it was written at. A raster coarser than its level, such as the grid
+ *    of `object.density`, is written at its own scale (RasterRegistry::writtenScale()), one
+ *    sample per cell. The mask and raster carry the workspace's pixel
+ *    size (the override of pixelSizeMicrons(), else the slide's own) when it has one, for
+ *    the raster times the scale it is written at. The
  *    CSV and GeoJSON provenance carries slideId(), empty by default, in place of the slide
  *    path; the mask and raster carry no identifier.
  *

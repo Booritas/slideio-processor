@@ -240,12 +240,12 @@ and refuses only null or empty paths and a negative scene index.
    | `csv` | `CsvWriter`, schema `ColumnSchema::standard()` with the listed measurements, or `allMeasurements()` | `ObjectQuery().layer(layer)` |
    | `geojson` | `GeoJsonExporter`, default schema | `ObjectQuery().layer(layer)` |
    | `labelMask` | `rasteriseLabels` over the scene's full level-0 rect, then `MaskWriter` | the layer's objects |
-   | `rasterTiff` | `RasterTiffWriter`, named after the raster | `RasterRegistry::sourceFor(raster)` over the whole scene, at the scale of `writtenAtLevel` in the scene's level table |
+   | `rasterTiff` | `RasterTiffWriter`, named after the raster | `RasterRegistry::sourceFor(raster)` over the whole scene, at the scale of `writtenAtLevel` in the scene's level table, or at `writtenScale` when the two differ by one level-0 pixel or more, as for a density grid: one sample per cell |
 
    The label mask and the raster carry the workspace's pixel size when it has one:
    the override when one is stored, else the slide's x pixel size, which is
    the x resolution alone, so an anisotropic slide keeps its x tag, when the slide
-   reports one; scaled by the level's scale for the raster. A workspace with no
+   reports one; for the raster, times the scale it is exported at. A workspace with no
    override tags exactly as before the override existed.
 
    **Exports do not check staleness** (UR-SEG-6; SDS 04 §4.1, "The pixel size

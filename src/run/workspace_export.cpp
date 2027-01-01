@@ -91,6 +91,15 @@ double levelZeroMicrons(Store& store, const std::string& slidePath, slideio::Sce
     return std::get<0>(metres) > 0.0 ? std::get<0>(metres) * 1e6 : 0.0;
 }
 
+// The scale a raster is exported at, in level-0 pixels per sample. `stored` is the raster's own
+// scale, `ofLevel` that of the level it was written at. A tile stage's stored scale comes from the
+// rounded level-0 edges of one tile, so it is off its level's by less than one level-0 pixel: such a
+// raster is exported at the level's exact scale. One that is further off is a grid coarser than its
+// level (object.density writes cells of 2 pixels or more at level 0), exported one sample per cell.
+double exportScale(double stored, double ofLevel) {
+    return std::fabs(stored - ofLevel) < 1.0 ? ofLevel : stored;
+}
+
 } // namespace
 
 ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const char* path, const char* slideId,
@@ -149,7 +158,7 @@ ExportResult writeExport(Workspace& workspace, const ExportSpec& spec, const cha
                                      "' was written at a level the scene does not have")
                                         .c_str());
             }
-            const double scale = detail::scaleOfLevel(table, level);
+            const double scale = exportScale(rasters.writtenScale(raster), detail::scaleOfLevel(table, level));
             const double micrometres = levelZeroMicrons(store, slidePath, *scene);
             const TileRasterSourcePtr source = rasters.sourceFor(raster);
             RasterTiffWriter writer(path);

@@ -79,11 +79,13 @@ TEST_F(RasterRegistryTest, DeclareAndReadBack) {
     EXPECT_EQ(R.totalBytesOnDisk(), 0);
     EXPECT_THROW(R.writerStage(p), InvalidArgumentError);
     EXPECT_THROW(R.writtenAtLevel(p), InvalidArgumentError);
+    EXPECT_THROW(R.writtenScale(p), InvalidArgumentError);
     EXPECT_THROW(R.name(RasterId(9)), InvalidArgumentError);
     EXPECT_THROW(R.planeType(RasterId(9)), InvalidArgumentError);
     EXPECT_THROW(R.planeCount(RasterId(9)), InvalidArgumentError);
     EXPECT_THROW(R.writerStage(RasterId(9)), InvalidArgumentError);
     EXPECT_THROW(R.writtenAtLevel(RasterId(9)), InvalidArgumentError);
+    EXPECT_THROW(R.writtenScale(RasterId(9)), InvalidArgumentError);
     EXPECT_THROW(R.at(1), InvalidArgumentError);
     EXPECT_THROW(R.at(-1), InvalidArgumentError);
     EXPECT_EQ(R.bytesOnDisk(RasterId(9)), 0);
@@ -241,7 +243,7 @@ TEST_F(RasterRegistryTest, PopulatedIsTheRowAndItsFile) {
 
     const std::string fileName = detail::generateRasterFileStem() + ".tif";
     ASSERT_TRUE(rawExec("BEGIN; UPDATE rasters SET writer_stage_id = " + std::to_string(stage.value()) +
-                        ", level = 2, file_name = '" + fileName +
+                        ", level = 2, scale_x = 4.5, scale_y = 4.5, file_name = '" + fileName +
                         "', bytes = 1234, populated = 1 WHERE id = 1; "
                         "UPDATE meta SET value = value + 1 WHERE key = 'rasters_revision'; COMMIT;"));
     // The row says populated, but the file is missing.
@@ -256,6 +258,7 @@ TEST_F(RasterRegistryTest, PopulatedIsTheRowAndItsFile) {
     EXPECT_FALSE(R.isPopulated(q));
     EXPECT_EQ(R.writerStage(p), stage);
     EXPECT_EQ(R.writtenAtLevel(p), 2);
+    EXPECT_EQ(R.writtenScale(p), 4.5);
     EXPECT_EQ(R.bytesOnDisk(p), 1234);  // the row's size, recorded at publication
     EXPECT_EQ(R.bytesOnDisk(q), 0);
     EXPECT_EQ(R.totalBytesOnDisk(), 1234);

@@ -336,6 +336,20 @@ public:
      */
     int32_t writtenAtLevel(RasterId raster) const;
     /**
+     * @brief Returns the scale a raster was written at: level-0 pixels per raster pixel,
+     * along x.
+     *
+     * For a raster a tile stage wrote it is the scale of writtenAtLevel(), to within one
+     * level-0 pixel, because it is taken from the integer geometry of the tiles. A stage may
+     * also write a raster coarser than its level: the grid of `object.density` is written at
+     * level 0, and its scale is the side of a cell, the same along y.
+     * @param raster A populated raster (isPopulated()).
+     * @return The scale, fixed when the writer was flushed.
+     * @throws InvalidArgumentError When the raster is unknown or not populated.
+     * @throws IoError When the store is closed, or when SQLite fails.
+     */
+    double writtenScale(RasterId raster) const;
+    /**
      * @brief Returns the size of a raster's file.
      * @param raster The raster.
      * @return The file's size in bytes when the raster is populated (isPopulated()); 0

@@ -1315,6 +1315,7 @@ public:
     bool    isPopulated(RasterId) const noexcept;
     StageId writerStage(RasterId) const;
     int32_t writtenAtLevel(RasterId) const;
+    double  writtenScale(RasterId) const;       // level-0 pixels per raster pixel, along x
     int64_t bytesOnDisk(RasterId) const;
 
     /// A writer that attributes the raster to `stage`. One at a time per
@@ -1585,8 +1586,10 @@ TIFF `SamplesPerPixel` limit); or an unknown compression. It inserts the row and
 appends `RasterDeclared`, which carries the raster, in **one transaction**; the
 event belongs to `declare`, not to `writerForStage`. Ids number from 1 and are
 never removed. `name`, `planeType`, `planeCount`, `writerStage`,
-`writtenAtLevel` and `at` throw `InvalidArgumentError` on an unknown id or index;
-`writerStage` and `writtenAtLevel` also when the raster is not populated.
+`writtenAtLevel`, `writtenScale` and `at` throw `InvalidArgumentError` on an unknown id or
+index; `writerStage`, `writtenAtLevel` and `writtenScale` also when the raster is not
+populated. `writtenScale` is the row's `scaleX`, which for a raster coarser than its level,
+such as the grid of `object.density`, is not the level's scale.
 **`isPopulated` is the row's flag AND the file exists** (`std::filesystem::exists`
 with an `error_code`, so it stays `noexcept`): a store file copied without its
 `-rasters` directory yields declared, unpopulated rasters. `bytesOnDisk` is the

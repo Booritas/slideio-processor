@@ -297,6 +297,11 @@ int32_t RasterRegistry::writtenAtLevel(RasterId raster) const {
                                    [](const Impl::Row& row) { return row.level; });
 }
 
+double RasterRegistry::writtenScale(RasterId raster) const {
+    return impl_->withPopulatedRow("RasterRegistry::writtenScale", raster,
+                                   [](const Impl::Row& row) { return row.scaleX; });
+}
+
 int64_t RasterRegistry::bytesOnDisk(RasterId raster) const {
     std::lock_guard<std::mutex> guard(impl_->mutex);
     impl_->refresh("RasterRegistry::bytesOnDisk");
