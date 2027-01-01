@@ -530,8 +530,8 @@ than one plane a `Channel` element gives their `SamplesPerPixel`, as
 Bio-Formats expects. No path or other identifier is written. Compression is
 None, LZW or Deflate: lossless only. Reduced levels follow storage's rules —
 integer types take the top-left sample of each 2×2 block, floating types the
-mean — so a label value is never blended. The OME layout holds Byte, Int8,
-UInt16, Int16, Int32, Float32 and Float64; any other type, an empty region or a
+mean of the samples that are not NaN — so a label value is never blended. The
+OME layout holds Byte, Int8, UInt16, Int16, Int32, Float32 and Float64; any other type, an empty region or a
 scale below 1 is refused before a file is created. The file is written to
 `<path>.partial` and renamed only when complete; progress is per tile, stage
 `"raster export"`, and cancellation leaves no file. Two writes of the same

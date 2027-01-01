@@ -1421,7 +1421,8 @@ floating predictor GDAL does not read reliably.
 built from the one above it by 2×2 blocks to 1; edge blocks have 1 or 2 samples
 present. **Integer types take the top-left sample present** (nearest), so label,
 anchor and class values are never invented, and an `Int64` anchor survives
-exactly. **Float types take the mean of the samples present**, computed in
+exactly. **Float types take the mean of the samples present that are not NaN,
+NaN only when every sample present is NaN** (NaN means no data), computed in
 `double` and rounded once to the sample type: a Float16 sample is read through
 `float`, which holds every half exactly, and its mean is rounded from `double`
 straight to half, ties to even, never through `float`, which could round it

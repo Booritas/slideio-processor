@@ -29,6 +29,7 @@
 #include <random>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -289,6 +290,58 @@ TEST(PyramidTiffWriter, CompressionAndPredictorMapping) {
                 EXPECT_EQ(mismatches, 0u) << "plane " << p << ", tile x " << tx;
             }
         }
+    }
+}
+
+// A 1024x1024 page with three 2x2 blocks in its top row: two NaNs among 1 and 3, all NaN,
+// and all 5. The float mean skips NaN, and is NaN only when nothing else is present.
+TEST(PyramidTiffWriter, FloatsSkipNaNInTheMean) {
+    constexpr int64_t extent = 1024;
+    const auto writeBlocks = [&](const TempRaster& files, DataType type, const auto nan, const auto one,
+                                 const auto three, const auto five) {
+        std::vector<std::remove_const_t<decltype(nan)>> plane(static_cast<size_t>(extent * extent));
+        const decltype(plane) rows = {one, nan, nan, nan, five, five, three, nan, nan, nan, five, five};
+        std::copy(rows.begin(), rows.begin() + 6, plane.begin());
+        std::copy(rows.begin() + 6, rows.end(), plane.begin() + extent);
+        const detail::RasterFormat format{type, 1, RasterCompression::Deflate};
+        detail::TileSpool spool(files.spoolPath, format);
+        appendBlock(spool, 0, 0, extent, extent, std::vector<std::decay_t<decltype(plane)>>{plane});
+        spool.place(1.0, 1.0);
+        const detail::PyramidInfo info = detail::writePyramidTiff(files.tif, spool, format, {"r", "", 0, 1.0, 1.0, 0.0});
+        EXPECT_EQ(info.pages, 2);
+    };
+    const auto expectFloats = [&](DataType type, auto zero) {
+        using T = decltype(zero);
+        TempRaster files;
+        writeBlocks(files, type, std::numeric_limits<T>::quiet_NaN(), T(1), T(3), T(5));
+        detail::TiffHandle handle = detail::TiffHandle::openRead(utf8(files.tif));
+        TIFF* tif = handle.get();
+        ASSERT_NE(tif, nullptr);
+        EXPECT_EQ(sampleAt<T>(tif, 1, 0, 0, 0), T(2));
+        EXPECT_TRUE(std::isnan(sampleAt<T>(tif, 1, 0, 1, 0)));
+        EXPECT_EQ(sampleAt<T>(tif, 1, 0, 2, 0), T(5));
+    };
+
+    {
+        SCOPED_TRACE("Float32");
+        expectFloats(DataType::Float32, 0.0f);
+    }
+    {
+        SCOPED_TRACE("Float64");
+        expectFloats(DataType::Float64, 0.0);
+    }
+    {
+        SCOPED_TRACE("Float16");
+        TempRaster files;
+        // NaN, 1.0, 3.0, 5.0
+        writeBlocks(files, DataType::Float16, uint16_t(0x7E00), uint16_t(0x3C00), uint16_t(0x4200), uint16_t(0x4500));
+        detail::TiffHandle handle = detail::TiffHandle::openRead(utf8(files.tif));
+        TIFF* tif = handle.get();
+        ASSERT_NE(tif, nullptr);
+        EXPECT_EQ(sampleAt<uint16_t>(tif, 1, 0, 0, 0), 0x4000); // 2.0
+        const uint16_t empty = sampleAt<uint16_t>(tif, 1, 0, 1, 0);
+        EXPECT_TRUE((empty & 0x7c00) == 0x7c00 && (empty & 0x3ff) != 0) << empty;
+        EXPECT_EQ(sampleAt<uint16_t>(tif, 1, 0, 2, 0), 0x4500);
     }
 }
 

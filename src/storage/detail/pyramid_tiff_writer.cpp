@@ -13,6 +13,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -335,7 +336,8 @@ struct Float {
 // has no such tile.
 using SourceTiles = std::array<const uint8_t*, 4>;
 
-// The mean of the samples present in each 2x2 block, in double, for a float type.
+// The mean of the samples present in each 2x2 block that are not NaN, in double, for a
+// float type; NaN (no data) only when every sample present is NaN.
 template <typename Codec>
 void reduceMean(const SourceTiles& src, uint8_t* out, uint32_t gx, uint32_t gy, const PageSize& size,
                 const PageSize& above, size_t sampleBytes) {
@@ -348,21 +350,20 @@ void reduceMean(const SourceTiles& src, uint8_t* out, uint32_t gx, uint32_t gy, 
             const uint8_t* tile = src[(2 * y / kTile) * 2 + (2 * x / kTile)];
             const uint32_t sx = (2 * x) % kTile, sy = (2 * y) % kTile; // even, so +1 stays in the tile
             const bool right = 2 * pageX + 1 < above.width, below = 2 * pageY + 1 < above.height;
-            double sum = Codec::load(tile + (static_cast<size_t>(sy) * kTile + sx) * sampleBytes);
-            int count = 1;
-            if (right) {
-                sum += Codec::load(tile + (static_cast<size_t>(sy) * kTile + sx + 1) * sampleBytes);
+            double sum = 0.0;
+            int count = 0;
+            const auto add = [&](uint32_t row, uint32_t column) {
+                const double value = Codec::load(tile + (static_cast<size_t>(row) * kTile + column) * sampleBytes);
+                if (std::isnan(value)) return;
+                sum += value;
                 ++count;
-            }
-            if (below) {
-                sum += Codec::load(tile + (static_cast<size_t>(sy + 1) * kTile + sx) * sampleBytes);
-                ++count;
-            }
-            if (right && below) {
-                sum += Codec::load(tile + (static_cast<size_t>(sy + 1) * kTile + sx + 1) * sampleBytes);
-                ++count;
-            }
-            Codec::store(sum / count, out + (static_cast<size_t>(y) * kTile + x) * sampleBytes);
+            };
+            add(sy, sx);
+            if (right) add(sy, sx + 1);
+            if (below) add(sy + 1, sx);
+            if (right && below) add(sy + 1, sx + 1);
+            const double mean = count > 0 ? sum / count : std::numeric_limits<double>::quiet_NaN();
+            Codec::store(mean, out + (static_cast<size_t>(y) * kTile + x) * sampleBytes);
         }
     }
 }
@@ -381,8 +382,8 @@ void reduceTopLeft(const SourceTiles& src, uint8_t* out, uint32_t gx, uint32_t g
 
 // Fills output tile (gx, gy) of a page of `size` from the page above, of `above`.
 // Integers take the top-left sample of each 2x2 block, which is always present; floats
-// the mean of the samples present (ruling S43). Pixels outside the page are left as they
-// are: the caller zeroes `out`.
+// the mean of the samples present that are not NaN (ruling S43). Pixels outside the page
+// are left as they are: the caller zeroes `out`.
 void reduceTile(DataType type, const SourceTiles& src, uint8_t* out, uint32_t gx, uint32_t gy, const PageSize& size,
                 const PageSize& above, size_t sampleBytes) {
     switch (type) {
