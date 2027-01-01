@@ -156,7 +156,9 @@ public:
      * applies when the file is loaded. Requirements and exports are not taken.
      * @param workspace The workspace; it is only read.
      * @return The file.
-     * @throws InvalidArgumentError When a stage record does not read back as a valid entry.
+     * @throws InvalidArgumentError When a stage record does not read back as a valid entry,
+     * or when two stages of the workspace write the same raster (the message names the raster
+     * and both stages): fromJson() would refuse the file.
      * @throws IoError When the workspace is closed.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety

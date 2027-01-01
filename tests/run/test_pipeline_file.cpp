@@ -620,3 +620,25 @@ TEST(PipelineFile, TwoStagesWritingDifferentRastersRoundTrip) {
     ASSERT_EQ(f.stageCount(), 4);
     EXPECT_TRUE(PipelineFile::fromJson(jsonOf(f).c_str()).equals(f));
 }
+
+TEST(PipelineFile, FromWorkspaceRefusesTwoStagesWritingOneRaster) {
+    TempDirectory dir;
+    std::filesystem::create_directories(dir.path());
+    const std::filesystem::path slide = writeTestSlide(dir.path() / "slide.tif", 300, 200);
+    WorkspacePtr ws = Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0,
+                                        Configuration::defaults());
+    const RasterId prob = ws->store()->rasters().declare(RasterDeclaration("prob", DataType::Float32, 1));
+    // The registry allows both declarations; only one of the two could ever run.
+    StageDefinition first("first");
+    first.writesRaster(prob);
+    ws->stages().declare(first);
+    StageDefinition second("second");
+    second.writesRaster(prob);
+    ws->stages().declare(second);
+
+    const std::string message = refusal([&] { PipelineFile::fromWorkspace(*ws); });
+    EXPECT_NE(message.find("raster 'prob' is written by stages 'first' and 'second'; a raster has one writer"),
+              std::string::npos)
+        << message;
+    ws->close();
+}

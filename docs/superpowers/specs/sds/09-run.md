@@ -85,7 +85,10 @@ rasters (`RasterDeclaration`), stages (name, record JSON) and exports, `equals`,
 and `fromWorkspace(Workspace&)`, which takes every non-pixel layer, every raster
 and every stage record of a development workspace. The raster registry cannot
 report a raster's compression, so `fromWorkspace` omits it and the default
-applies when the file is loaded. `fromJson(toJson(x))` gives an equal file.
+applies when the file is loaded. A workspace in which two stages write the same
+raster is refused with `InvalidArgumentError`, as `fromJson` would refuse the
+file; the message names the raster and both stages. `fromJson(toJson(x))` gives
+an equal file.
 
 `class ExportSpec` (copyable, pimpl): `kind()` (`enum class ExportKind { Csv,
 GeoJson, LabelMask, RasterTiff }`), `file()`, `layer()`, `raster()`, and the

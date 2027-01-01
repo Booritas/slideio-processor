@@ -35,6 +35,7 @@ afterwards; the existing density file still runs.
 (after it, so a bad parameter set is refused first, as today); the helper that reads the
 record's `writesRaster`.
 
-**As built.** The follow-up on two stages writing the same raster is done here:
+**As built.** The follow-up on two stages writing the same raster is done in
+`2027-01-01-pipeline-file-raster-writers-design.md`:
 `PipelineFile::fromJson` refuses a file in which two stages name one raster in
 `writesRaster`, since a raster has one writer.
