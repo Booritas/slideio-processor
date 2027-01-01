@@ -2308,6 +2308,7 @@ classDiagram
     class measureFactories {
         <<free functions>>
         +makeMeasureIntensity(MeasureIntensityParameters) OperationPtr
+        +makeMeasureTexture(MeasureTextureParameters) OperationPtr
     }
 
     class MeasureIntensityParameters {
@@ -2316,6 +2317,18 @@ classDiagram
         +measurements(MeasurementSelection) MeasureIntensityParameters
         +maximumObjectSizePx(int32_t) MeasureIntensityParameters
         +prefix(cstr) MeasureIntensityParameters
+    }
+
+    class MeasureTextureParameters {
+        <<ThreadCompatible>>
+        +objects(cstr bindingName) MeasureTextureParameters
+        +features(cstr list) MeasureTextureParameters
+        +levels(int32_t) MeasureTextureParameters
+        +range(double minimum, double maximum) MeasureTextureParameters
+        +distancesPx(cstr list) MeasureTextureParameters
+        +windowPx(int32_t) MeasureTextureParameters
+        +maximumObjectSizePx(int32_t) MeasureTextureParameters
+        +prefix(cstr) MeasureTextureParameters
     }
 
     class RoundingMode {
@@ -2537,6 +2550,7 @@ classDiagram
     fromAuxiliaryFactory ..> Operation
     measureFactories ..> Operation
     measureFactories ..> MeasureIntensityParameters
+    measureFactories ..> MeasureTextureParameters
     MeasureIntensityParameters ..> MeasurementSelection : the intensity kinds and PlaneMean only
     segmentFactories ..> WatershedParameters
     segmentFactories ..> TissueDetectParameters
@@ -2580,12 +2594,14 @@ typed factory and are created by name. The Otsu, multi-class Otsu and percentile
 `PartitionSource`, `OversizeObjects`, `RefineAction` and the eight parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the eight `segment.*` operations,
-and the catalog closes at thirty-six (`06-algorithm.md` 6.10). The segmenters that
+and the catalog closes at thirty-seven (`06-algorithm.md` 6.10). The segmenters that
 see intensity take a `MeasurementSelection` and measure their own objects as each
 is finished. `measureFactories` with `MeasureIntensityParameters`, in
-`measure/measure_intensity.hpp`, makes the one operation that measures the objects
-of another layer, and `registerMeasurementOperations()` registers it
-(`06-algorithm.md` 6.8).
+`measure/measure_intensity.hpp`, and `MeasureTextureParameters`, in
+`measure/measure_texture.hpp`, makes the two operations that measure the objects
+of another layer, and `registerMeasurementOperations()` registers them
+(`06-algorithm.md` 6.8). The two share the walk over those objects, an internal
+helper (`src/algorithm/measure/detail/owned_objects.hpp`).
 The parameters classes are pimpl'd with the full copy and move set, and a
 moved-from one is refused by every setter and factory. `MeasurementSelection`
 is pimpl'd too, which is why `standard()`, `geometryOnly()` and `addAll()`,

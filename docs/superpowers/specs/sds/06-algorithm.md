@@ -56,8 +56,9 @@ idempotence per name makes a flag unnecessary.
 
 `registerSegmentationOperations()` and `registerMeasurementOperations()` exist
 so a build can ship a subset. The first registers the eight `segment.*`
-operations of 6.7. The second registers `measure.intensity` (6.8), the one
-operation that measures objects it did not produce.
+operations of 6.7. The second registers `measure.intensity` and
+`measure.texture` (6.8), the two operations that measure objects they did not
+produce.
 
 **Build.** The module is the OBJECT library `slideio-processor-algorithm`,
 linked into `slideio-processor-engine` (`05-pipeline.md` 5.11). Its include
@@ -255,6 +256,15 @@ the operation and the parameter.
 | | `measurements` | string | `"IntensityMean,IntensityStdDev,IntensityMin,IntensityMax"` | those four spellings, `"PlaneMean"` and `"IntensityIntegrated"` (`intensity.<p>.integrated`, and `plane.<p>.integrated` with `PlaneMean`), as `segment.connected_components` spells a selection; a geometric kind is refused |
 | | `maximumObjectSizePx` | int | 256 | 1 to 4096: the declared size, analysis-level pixels; the halo is this plus 1 |
 | | `prefix` | string | `""`: none | put before every name, with a dot between unless it ends in one |
+| `measure.texture` | `objects` | string | required | as `measure.intensity` |
+| | `features` | string | `"Haralick,LocalBinaryPatterns,Entropy,LocalStdDev"` | one or more of those four spellings, separated by commas, without spaces or repeats |
+| | `levels` | int | 8 | 2 to 64: the grey levels `Haralick` and `Entropy` quantise to |
+| | `rangeMin` | double | absent: each object's own smallest finite sample | finite; refused without `rangeMax` |
+| | `rangeMax` | double | absent: each object's own largest finite sample | finite, above `rangeMin`; refused without `rangeMin` |
+| | `distancesPx` | string | `"1"` | one to eight increasing integers from 1 to 64, separated by commas, without spaces: the offset distances of `Haralick`, analysis-level pixels |
+| | `windowPx` | int | 5 | odd, 3 to 31: the side of the window of `LocalStdDev`, analysis-level pixels |
+| | `maximumObjectSizePx` | int | 256 | as `measure.intensity` |
+| | `prefix` | string | `""`: none | as `measure.intensity` |
 
 An action of `segment.refine_objects` is one element of the `actions` array:
 
@@ -334,7 +344,8 @@ beside it saying which buffers it counts:
 | `segment.connected_components` | 192: the union-find parents, the traced rings, the region table and the objects emitted inside the call (the tile filter's and the finisher's copies included), one intensity partial per object and measured plane for at most three measured planes; with `PlaneMean` selected, 96 more, one more partial (48) per object and input plane, up to four, at most N / 2 objects | 16384: one object's record and its finished copy with every measurement, and the small arrays of a tile with few objects |
 | `segment.local_maxima` | 14 per pixel of the halo'd tile (`minimumDistancePx` on every side): plane 0 as doubles (8), the first pixel of each row window (4) and one sliding window as long as the longer side (at most 4 / 3), all freed before emission; the maxima are marked in the output plane, so their number and `PlaneMean` add nothing. The meter measures at most 12.5 per halo'd pixel (MSVC) | 16384: one object's record and its finished copy; the meter measures at most 4.3 KiB |
 | `segment.contours` | 264: as connected components, without partials, but regions of different values touch side by side, so the traced arrays and a join key per region can reach one per pixel | 4096, and 4 bytes per character of `valueMeasurement` |
-| `measure.intensity` | 120 per pixel of the halo'd tile (`maximumObjectSizePx` + 1 on every side): the map of the owned objects' statistics, in the worst case of one object per pixel; the planes are measured one after the other in the same map, so their number does not count | 1792 for the empty map and the seven measurement names (512, and ten strings of 128), and 20 per byte of the prefix |
+| `measure.intensity` | 152 per pixel of the halo'd tile (`maximumObjectSizePx` + 1 on every side): the map of the owned objects' statistics and bounding boxes, in the worst case of one object per pixel, a node of 104 and 48 for the buckets while they are rehashed; the planes are measured one after the other in the same map, so their number does not count | 1792 for the empty map and the seven measurement names (512, and ten strings of 128), and 20 per byte of the prefix |
+| `measure.texture` | 114 per pixel of the halo'd tile (`maximumObjectSizePx` + 1 on every side): the map of the owned objects with their bounding boxes, in the worst case of one object per pixel, a node of 64 and 48 for the buckets while they are rehashed, and the grey level of each pixel of the measured object's box, 2 with the vector's growth; the column sums of `LocalStdDev` fit in what the map frees after its last rehash. The planes are measured one after the other in the same map and buffers, so their number does not count. The meter measures at most 108 per halo'd pixel (MSVC) | 512 + (13*D* + 16) · (216 + 2*P*) + 40*L* + 32*L*², for *D* distances, a prefix of *P* bytes with its dot and *L* levels: the empty map, the measurement names of a plane and the list of figures, the marginal, sum and difference vectors and the histogram, and the four co-occurrence matrices; 9144 with the default parameters |
 | `segment.watershed` | 288 per pixel of the halo'd tile: plane 0 as doubles, each pixel's seed and the flood's queue, then the labelling, tracing and emission of contours with three measured planes. With `"Drop"` the halo is 4 · spacing + 1 rather than 2 · spacing + 1, so the declared working set per tile grows with that halo'd area, up to about four times at a large spacing; the per-pixel figure still holds, since only the flood scales with the halo'd area and a pixel is queued at most once at a time (measured peak 234.6 bytes per halo'd pixel in Drop, 248.6 in Fail). With `PlaneMean` selected, 192 more: one more partial (48) per basin and input plane, up to four, every tile pixel its own basin at worst | 16384 |
 | `segment.tissue_detect` | 200 per pixel of the halo'd tile: the closing's two distance maps, then one label per tile pixel and the tracing and emission of the regions; fluorescence adds nothing, the mask being computed straight into the same buffer | 4096; with Triangle, 4096 + 2 · 65536 · 8 + 2 · 64 (the histogram's 65536 bins of 8 bytes and the allocator's overhead on them, counted twice: `accumulate()` keeps no local copy, so the second is a deliberate, conservative margin, which also covers `finalizeAccumulation()`'s reduced copy of a stepped `UInt16` histogram, at most 32768 bins). A Triangle instance's accumulated state, whatever the input type, is 65536 · 8 + 64 bytes of histogram, the instance, and 4096 + 128 · 4 + 64 bytes of bookkeeping; brightfield and Fixed instances declare 0 accumulated state and need no global context |
 | `segment.multiresolution` | 352 per pixel of the halo'd tile, in two phases. Seeding, freed before labelling: with `"InternalWatershed"` the gradient, the bands' integer copies (freed once the gradient is taken), the lattice seeds and their keys, each pixel's seed and best path cost, and the ball's scratch block and heap; with `"AuxiliaryRaster"` each pixel's seed, the keys and the key index. Then, as for `segment.watershed`, the labelling, tracing and emission of the regions, with every band measured, up to four: 336 per tile pixel analytically. The meter measures at most 330 per halo'd pixel at four planes, on one-pixel cells. With `PlaneMean` selected, 192 more, as for `segment.watershed` | 16384: one object being emitted, its record and the finisher's copy, and the small arrays of a tile with few seeds; a whole call on a 6 × 6 tile with four planes measures at most 11983, the graph `accumulate()` builds included |
@@ -3377,9 +3388,9 @@ selection is pimpl'd under C-2 and an empty one holds nothing, so filling one
 allocates and may throw `std::bad_alloc`. `add` refuses a value that is not an
 enumerator with `InvalidArgumentError`. A moved-from selection is empty.
 
-`measure.intensity` (below) does not contradict this. It measures the objects of a
-layer an earlier *stage* completed, which it reads as a raster, not objects its
-own chain produces.
+`measure.intensity` and `measure.texture` (below) do not contradict this. They
+measure the objects of a layer an earlier *stage* completed, which they read as a
+raster, not objects their own chain produces.
 
 **Names and units.** Every geometric measurement is in level-0 pixels,
 whatever the analysis level:
@@ -3555,6 +3566,85 @@ It measures the planes at the analysis level of the run. A chain that starts wit
 `pixel.from_auxiliary` is accepted: the operation measures the chain's planes,
 never `sourceInput()` (`05-pipeline.md` 5.5).
 
+### `measure.texture` — `algorithm/measure/measure_texture.hpp`
+
+```cpp
+/// measure.texture — Joint, uniform types, halo maximumObjectSizePx + 1.
+/// Output: its input, unchanged. Writes no objects; asserts measurements.
+class MeasureTextureParameters {
+public:
+    MeasureTextureParameters();
+    MeasureTextureParameters& objects(const char* bindingName);     // required
+    MeasureTextureParameters& features(const char* list);           // all four
+    MeasureTextureParameters& levels(int32_t);                      // 8
+    MeasureTextureParameters& range(double minimum, double maximum);// each object's own
+    MeasureTextureParameters& distancesPx(const char* list);        // "1"
+    MeasureTextureParameters& windowPx(int32_t);                    // 5
+    MeasureTextureParameters& maximumObjectSizePx(int32_t);         // 256
+    MeasureTextureParameters& prefix(const char*);                  // ""
+};
+OperationPtr makeMeasureTexture(const MeasureTextureParameters&);
+```
+
+**Requirements:** UR-SEG-19, UR-SEG-14.
+
+It measures the texture of the planes of its own chain under the objects of
+another layer, and attaches the results to those objects. The stage declares the
+layer twice, with `readsLayerAsRaster` and `annotatesLayer`, as for
+`measure.intensity`. The formulas and worked values are in
+`docs/algorithms/texture.md`.
+
+**What it stores.** For each plane p of its input, each name after the prefix:
+
+| Feature | Names | Unit |
+|---|---|---|
+| `Haralick` | `texture.<p>.haralick.<d>.<statistic>` for each distance d and the thirteen statistics `angularSecondMoment`, `contrast`, `correlation`, `variance`, `inverseDifferenceMoment`, `sumAverage`, `sumVariance`, `sumEntropy`, `entropy`, `differenceVariance`, `differenceEntropy`, `informationMeasure1`, `informationMeasure2` | `Dimensionless` |
+| `LocalBinaryPatterns` | `texture.<p>.lbp.<bin>`, bin 0 to 9, each the share of the counted pixels | `Dimensionless` |
+| `Entropy` | `texture.<p>.entropy`, in bits | `Dimensionless` |
+| `LocalStdDev` | `texture.<p>.localStdDev` | `Intensity` |
+
+Here p is the index of the chain's plane, as for `measure.intensity`, and d the
+distance as a number, so `"01"` is named `1`. The measurements are assertions of
+the stage, and re-running it replaces its own figures only.
+
+**Only the object's own pixels count.** A pixel pair, an eight-pixel
+neighbourhood or a window counts only when it lies wholly in the object. So the
+halo does not grow with the distances or the window, and no neighbouring object
+enters a figure. A NaN sample counts as outside the object. An object without a
+finite sample in a plane gets nothing for that plane. A family with no pair,
+neighbourhood or window to count records nothing, and a figure that is not finite
+is left out.
+
+**Quantisation.** `Haralick` and `Entropy` work on `levels` grey levels. A sample
+v is in level ⌊(v − lo) / (hi − lo) · `levels`⌋, at most `levels` − 1. Without a
+range, lo and hi are the object's own smallest and largest finite samples in the
+plane, so the figures do not change with the object's brightness or contrast. With
+`rangeMin` and `rangeMax` they are those, the same for every object, and a sample
+outside is clipped to the nearer end. When lo equals hi, every sample is in level
+0. `LocalBinaryPatterns` and `LocalStdDev` use the samples as they are.
+
+**The four directions are averaged per statistic.** At each distance d the
+symmetric co-occurrence matrix is counted over the offsets (d, 0), (d, d), (0, d)
+and (−d, d). Each statistic is the mean over the directions that have a pair and
+where it is defined: `correlation` is undefined where the marginal variance is 0,
+and `informationMeasure1` where the marginal entropy is 0. The other statistics
+keep their own directions. So a thin or uniform object keeps the figures it has.
+
+**The walk is that of `measure.intensity`.** Both operations use
+`src/algorithm/measure/detail/owned_objects.hpp`: the binding check, which tile
+measures an object, the treatment of the level's edge and of a restriction, and
+the object that reaches a side of the halo'd rectangle, which is skipped and
+counted through `countTruncatedObjects()`. The halo is `maximumObjectSizePx` + 1 on every
+side for the same reason.
+
+> **Limit.** That of `measure.intensity`: an object with parts farther apart than
+> the declared size, or whose pixels at the halo's side lie under an object with a
+> smaller id, is measured over the pixels that are visible and is **not** counted
+> truncated. `maximumObjectSizePx` must cover the largest object of the layer.
+
+It measures the planes at the analysis level of the run, and the distances and the
+window are in pixels of that level. Figures of two levels are not comparable.
+
 ## 6.9 Correctness references
 
 UR-ALG-6 requires each algorithm to carry a documented correctness reference
@@ -3623,6 +3713,7 @@ The operations that exist state their reference through
 | `segment.refine_objects` | Synthetic raw objects of known pieces on a level of disjoint objects; the rule of 6.7 applied in one block (the whole-image reference); the absorption and the neck test on hand-built piece grids, the distance by brute force | Objects in no selection unchanged; an empty chain removes; a chain splitting a two-disc clump gives its two pieces; a chain labelling nothing removes and one labelling part replaces; the first matching action wins; each `oversizeObjects` policy; a sliver absorbed into the neighbour sharing the longest boundary and an isolated small piece kept; the neck test accepting two discs joined by a thin neck and refusing a wide cut, and keeping a single disc whole; objects, measurements, join results and derived-from edges identical to the whole-image reference at tile sizes 64, 100 and 257, also with the raw layer segmented at a finer level than the run's and a raw anchor on a neighbour's pixel corner, an oversize object kept leaving as one object at every size, and under a restriction the pieces kept being those anchored inside it; for merging, the gap, path, continuity and bridge cases computed by hand, each `oversizeObjects` policy on a group whose members fit, and merge-only and merge-then-split identical at three tile sizes with groups crossing seams |
 | `segment.expand_cells` | Synthetic nuclei of known discs on a level; the rule of 6.7 applied in one block (the whole-image reference); the labelled distance by brute force over every seed pixel; the propagation by a brute-force relaxation of every pixel until nothing changes | Two distant discs growing a cell of exactly the radius and two close ones sharing the pixels between them along the bisector; the limit stopping growth, a NaN in it blocking like 0, and a nucleus outside it keeping its own pixels as its cell; an oversize nucleus growing no cell, counted once and never grown into, also when cut by the halo's edge; ties going to the smaller column, then row; compartment areas, fraction and plane means equal to hand sums, a plane mean absent where its compartment has no sample that is not NaN; objects, measurements and parent edges identical to the whole-image reference at tile sizes 64, 100 and 257, and a restriction admitting a cell exactly where it admits its nucleus. With `"Propagation"`: the border following a dim line off the bisector at w = R / (2 · contrast); an octagon at weight 0; a nucleus far above a flat plane growing the cell of one at the plane's value, at any weight, and one with a soft edge doing so under a ceiling at that value; a ceiling at the gap's value moving the border to the midline; a cell reaching behind a wall in the limit only around it; a sample that is not finite never claimed outside a nucleus; ties going to the smaller anchor; and objects and measurements identical to one tile at the same three tile sizes on a textured plane. With `membraneWidthPx`: the band equal to the cell's outline at W = 1 and to a brute-force band at W = 3, also along a shared border, a cut by the limit, the level's edge and a hole; the nucleus's and the cell's numbers unchanged to the bit; the completeness equal to a brute-force one, about one half on a half-stained ring, and absent without a threshold, a sample or a nucleus pixel; and all of it identical at the three tile sizes in both growth modes |
 | `measure.intensity` | Analytic: per-object sums in `double` over the pixels the anchor raster assigns | Synthetic discs equal to the reference; the same at tile sizes 16, 37 and 256; an object beyond the declared size skipped and counted; one of exactly that size, and one anchored on the level's right edge, measured; overlaps going to the smaller id; imported mask objects measured in a deconvolved plane within 10⁻⁹ of sums over that plane |
+| `measure.texture` | Haralick, Shanmugam and Dinstein, *IEEE Transactions on Systems, Man, and Cybernetics* SMC-3, 1973:610–621; Ojala, Pietikäinen and Mäenpää, *IEEE Transactions on Pattern Analysis and Machine Intelligence* 24, 2002:971–987; brute force per object in `double`: every pair, neighbourhood and window enumerated over the pixels the anchor raster assigns | Discs and a diagonal stripe in three planes, with NaN samples, equal to the reference within a relative 10⁻⁹ (10⁻¹² absolute near 0), `informationMeasure2` within 10⁻⁷ and the local standard deviation within 10⁻⁷ of the object's sample range; identical at tile sizes 16, 37 and 256; a checkerboard, a uniform object, a T-shaped object and a vertical edge by hand; each of the 256 patterns in its bin; a half-contrast copy scoring the same over its own range and differently over a fixed one; a pair, neighbourhood or window that leaves the object or holds a NaN not counted; an object beyond the declared size skipped and counted; imported mask objects measured in a deconvolved plane |
 | Measurement finishing | Analytic: rectangles and rectangles with holes, finished directly | Exact: calibrated twins at 0.5 µm per pixel and none without a pixel size; centroid unrounded and holes weighing negatively; unselected names removed; area bounds inclusive and applied after holes are dropped; `sceneIsCalibrated` and `scenePixelSizeMicrons` following the run's rule, the mean of two agreeing resolutions within 10⁻¹² |
 
 Exact agreement is asserted wherever the computation is defined in a fixed
@@ -3642,7 +3733,7 @@ open item; until it is done UR-SEG-1 is covered only analytically.
 
 ## 6.10 Scope of v1 — the catalog, closed
 
-**The v1 catalog is thirty-six operations.** This resolves open question 7 in
+**The v1 catalog is thirty-seven operations.** This resolves open question 7 in
 `requirements.md`, which the requirements call the choice that decides the size
 of v1 more than any other. It was closed at twenty-two; the twenty-second,
 `measure.object_measurements`, left it when the segmentation operations took
@@ -3650,9 +3741,9 @@ over measuring (below), which made it twenty-one. Requirements 0.14 then added
 `pixel.distance_transform` (UR-PIX-7), for the watershed's input, and
 `pixel.fill_holes` (UR-PIX-8), for cleaning masks, which makes it twenty-three.
 Requirements 0.16 added `pixel.remove_large_objects` (UR-PIX-9), for removing
-stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty. Requirements 0.26 added UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 and with them `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, which makes it thirty-four. Requirements 0.31 added UR-PIX-13 and UR-SEG-15 and with them `pixel.blob_response` and `segment.local_maxima`, which makes it thirty-six. Requirements 0.36 added UR-SEG-18, answered by a setting of `segment.refine_objects`, so it stays thirty-six.
+stained areas too large to be nuclei, which makes it twenty-four. Requirements 0.19 amended UR-PIX-5 and added `pixel.threshold_multi_otsu` and `pixel.threshold_percentile`, which makes it twenty-six. Requirements 0.21 answered UR-SEG-9 with `segment.multiresolution`, which makes it twenty-seven. Requirements 0.23 added UR-SEG-11 and with it two operations, `pixel.distance_weight`, the surface a watershed inside an object floods, and `segment.refine_objects`, which makes it twenty-nine. Requirements 0.24 added UR-SEG-12 and with it `segment.expand_cells`, which grows each nucleus into a cell, which makes it thirty. Requirements 0.26 added UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 and with them `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, which makes it thirty-four. Requirements 0.31 added UR-PIX-13 and UR-SEG-15 and with them `pixel.blob_response` and `segment.local_maxima`, which makes it thirty-six. Requirements 0.36 added UR-SEG-18, answered by a setting of `segment.refine_objects`, so it stays thirty-six. Requirements 0.39 added UR-SEG-19 and with it `measure.texture`, which makes it thirty-seven.
 
-The object rules (6.11) are not among the thirty-six operations: the catalog keeps
+The object rules (6.11) are not among the thirty-seven operations: the catalog keeps
 them apart, counts them with `ruleCount` and creates them with `createRule`.
 
 | Name | Section | Arity | Halo |
@@ -3693,6 +3784,7 @@ them apart, counts them with `ruleCount` and creates them with `createRule`.
 | `segment.refine_objects` | 6.7 | Joint, uniform types, one to three planes; the raw objects and each selection are auxiliary rasters | `maximumObjectSizePx` + the largest action chain's halo, and 2*D* + 4 more when an action merges |
 | `segment.expand_cells` | 6.7 | Joint, uniform types, one to three planes; the nuclei and the optional limit are auxiliary rasters | 2 · `maximumNucleusSizePx` + 2 · `radiusPx`, in both growth modes |
 | `measure.intensity` | 6.8 | Joint, uniform types; the objects are an auxiliary raster | `maximumObjectSizePx` + 1 |
+| `measure.texture` | 6.8 | Joint, uniform types; the objects are an auxiliary raster | `maximumObjectSizePx` + 1 |
 
 **`measure.object_measurements` left the catalog.** It was to measure, per
 object as it was emitted, the objects an earlier operation produced. A chain
@@ -3704,9 +3796,9 @@ whole or merged, passes once: its producer's finishing step (`05-pipeline.md`
 5.1). So the segmenters that see intensity, `segment.connected_components` and
 `segment.watershed`, take a `MeasurementSelection` and measure their own
 input planes besides the one they segment (6.7), and the requirement it answered now maps to them (6.8).
-`measure.intensity` is not that operation come back. It measures the objects of a
-completed layer, read as a raster and annotated through the stage, so no object
-passes between steps of one chain.
+`measure.intensity` and `measure.texture` are not that operation come back. They
+measure the objects of a completed layer, read as a raster and annotated through
+the stage, so no object passes between steps of one chain.
 
 Ten of those names are assigned here for the first time — the filter and
 morphology entries of 6.4, which the earlier drafts gave typed factories but no
@@ -3754,6 +3846,7 @@ a framework mechanism, and nothing here exists without such a mandate:
 | UR-SEG-15 local maxima as one-pixel objects | `segment.local_maxima` |
 | UR-SEG-16 growth by propagation over an intensity plane | `growth`, `intensityWeight` and `intensityCeiling` of `segment.expand_cells` |
 | UR-SEG-17 membrane compartment and completeness | `membraneWidthPx`, `membranePlane` and `membraneThreshold` of `segment.expand_cells` |
+| UR-SEG-19 texture under another layer's objects | `measure.texture`, over the framework mechanisms of UR-SEG-14 |
 
 That the two columns exhausted each other was the actual answer to question 7.
 The question asked what the catalog contains; the requirements had already

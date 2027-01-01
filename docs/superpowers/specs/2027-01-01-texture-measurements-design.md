@@ -301,3 +301,26 @@ Requirement tags: UR-SEG-19 (new), UR-SEG-14, UR-ALG-6, UR-QA-2.
 - `localStdDev` carries the `Intensity` unit; everything else `Dimensionless`.
 - `windowPx` defaults to 5, odd, 3 to 31.
 - NaN pixels are treated as outside the object for every texture figure.
+
+## As built
+
+Where the build departs from the text above, or settles what it left open:
+
+- The running sums of `localStdDev` take each sample less the mean of the object's finite
+  samples (§5.6). The variance from one pass over the samples themselves cancels
+  catastrophically when they are far larger than their deviation. The reference tests
+  accept an error of 1e-7 times the object's sample range, absolute, on this figure,
+  beside the 1e-9 relative of the others (§6).
+- An object without a finite sample in a plane records nothing for any family in that
+  plane (§5.2). So an object whose samples are all infinite gets no LBP histogram either.
+- `informationMeasure2` takes HXY2 − entropy as 0 when rounding leaves it slightly
+  negative (§5.3). The root turns a rounding error of 1e-16 into 1e-8, so the tests accept
+  1e-7 absolute on it.
+- The names carry the parsed distance, not its spelling (§5.3): the distance `"01"` is
+  named `1`.
+- The T-shaped test object has one pair in each diagonal direction, from the bar to the
+  stem, so its correlation is the mean of three directions (§6).
+- The working set is 114 bytes per pixel of the halo'd tile, and per tile
+  512 + (13 D + 16) · (216 + 2 P) + 40 L + 32 L² for D distances, a prefix of P bytes with
+  its dot and L levels (§5.9). The bounding box in the shared walk raised the per-pixel
+  figure of `measure.intensity` from 120 to 152.

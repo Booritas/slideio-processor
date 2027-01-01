@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16, UR-SEG-17, UR-SEG-18
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16, UR-SEG-17, UR-SEG-18, UR-SEG-19
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
 #include <slideio/processor/algorithm/measure/measure_texture.hpp>

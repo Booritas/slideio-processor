@@ -1418,12 +1418,12 @@ when the original carries one. The stage is left as it was: no status change,
 no discard, no stale marking. The runner keeps no copy of the resolution, so
 the two cannot disagree.
 
-**A measuring stage must annotate a layer.** `measure.intensity`
-(`06-algorithm.md` 6.8) asserts on the objects of the layer its raster was bound
-from, and has no parameter that names a layer. A stage that uses it declares that
-layer with `annotatesLayer` as well as `readsLayerAsRaster`: the declaration is
-what records which stages annotated a layer, and `describeWorkspace` lists asserted
-names by it. A stage that uses the operation and declares no annotated layer is
+**A measuring stage must annotate a layer.** `measure.intensity` and
+`measure.texture` (`06-algorithm.md` 6.8) assert on the objects of the layer their
+raster was bound from, and have no parameter that names a layer. A stage that uses
+one of them declares that layer with `annotatesLayer` as well as
+`readsLayerAsRaster`: the declaration is what records which stages annotated a
+layer, and `describeWorkspace` lists asserted names by it. A stage that uses such an operation and declares no annotated layer is
 refused at the gate, naming the stage and the operation. The gate recognises such an
 operation by its catalog entry: it produces no objects and has a raster binding
 parameter named `objects`. Whether the annotated layer is the measured one is not
