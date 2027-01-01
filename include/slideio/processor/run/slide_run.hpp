@@ -27,10 +27,14 @@ namespace slideio::processor {
  *    order, and then every object rule must be registered in the OperationCatalog; the
  *    first that is not is refused, naming it. Then each operation is built with
  *    OperationCatalog::create() and each rule with OperationCatalog::createRule() from
- *    its parameters, whose errors propagate (UR-STG-14). Nothing has been created or
- *    written yet. Validation precedes declaration so that a stage's record lists its
- *    nondeterministic operations. Then each importPath() must name an import stage of
- *    the file.
+ *    its parameters, whose errors propagate (UR-STG-14). Then each object stage's
+ *    written raster is checked against its rule: a stage that writes a raster its rule
+ *    does not, a rule that writes one its stage does not declare with writesRaster, and
+ *    a declared plane type or plane count other than the rule's are each an
+ *    InvalidArgumentError naming the stage, the rule and, when the stage declares one,
+ *    the raster. Nothing has been created or written yet. Validation precedes
+ *    declaration so that a stage's record lists its nondeterministic operations. Then
+ *    each importPath() must name an import stage of the file.
  * 2. **Open or create the workspace.** A workspace directory holding a store
  *    ("<workspace>/workspace.store", Workspace's layout) is first checked: when the slide
  *    given does not exist, the run fails with IoError ("the slide cannot be found",

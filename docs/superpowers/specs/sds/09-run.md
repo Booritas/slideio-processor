@@ -177,6 +177,13 @@ and refuses only null or empty paths and a negative scene index.
    `OperationCatalog::isRule` and `createRule`. A rule named in a pipeline and an
    operation named as an `objectRule` are refused as being of the other kind, not as
    unregistered.
+   When every rule has been built, each object stage's written raster is checked
+   against `OperationCatalog::ruleWritesRaster`. A stage whose record writes a
+   raster its rule does not, a rule that writes a raster its stage does not
+   declare with `writesRaster`, and a declared plane type or plane count other
+   than the rule's are each an `InvalidArgumentError` naming the stage, the rule
+   and, when the stage declares one, the raster. The runner's gate refuses the
+   same three, but only once the stages before the object stage have run.
    An import stage has no operations to validate. Every `importPath()` must name
    an import stage of the file; another name is a `StageError` naming it.
 2. **Open or create the workspace.** The workspace exists when its directory
