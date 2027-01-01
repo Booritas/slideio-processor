@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14, UR-RES-5
+// Requirements: UR-STG-14, UR-RES-5, UR-SPA-3
 #pragma once
 
 // What StageRunner gives the rule of an object stage: the workspace as an ObjectRule may read
@@ -53,6 +53,13 @@ public:
     EdgeSink& edges() override;  // throws InternalError while no writer is bound
     LayerId parentLayer(LayerId layer) const override;
     bool parentOf(ObjectId child, ObjectId& out) const override;
+    RasterSink* raster() override { return raster_; }
+    Rect64 sceneRect() const override;  // throws InternalError when the workspace has no scene
+    int64_t memoryCeilingBytes() const override;
+
+    // Gives raster() the sink of the stage's raster writer, which the caller owns; null
+    // takes it away.
+    void bindRaster(RasterSink* sink) noexcept { raster_ = sink; }
 
     // Gives edges() the stage's writer; null takes it away.
     void bindEdges(EdgeWriterPtr edges) noexcept { edges_ = std::move(edges); }
@@ -63,6 +70,7 @@ private:
     const CancellationToken& cancel_;
     StoreLabelResolver labels_;
     EdgeWriterPtr edges_;
+    RasterSink* raster_ = nullptr;
     // Copies of the names stageRule() gave out, so that each stays valid for the life of the
     // context whatever becomes of the definition it was read from.
     mutable std::deque<std::string> ruleNames_;
@@ -77,6 +85,7 @@ public:
     bool readsLayerNamed(const char* layer) const override;
     bool dependsOnStage(const char* stage) const override;
     LayerId selectionLayer() const override { return definition_.selection().layerValue(); }
+    bool writesAnyRaster() const override { return definition_.writesAnyRaster(); }
 
 private:
     const StageDefinition& definition_;

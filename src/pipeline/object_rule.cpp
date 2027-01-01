@@ -16,6 +16,12 @@ ObjectRule::~ObjectRule() = default;
 
 ObjectRuleFactory::~ObjectRuleFactory() = default;
 
+void ObjectRule::finish(RuleContext&) {}
+
+bool ObjectRuleFactory::writtenRasterFormat(DataType&, int32_t&) const {
+    return false;
+}
+
 ObjectView::ObjectView(const ObjectRecord& record, const AnnotationStore& annotations)
     : record_(&record), annotations_(&annotations) {}
 

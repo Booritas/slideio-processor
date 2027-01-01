@@ -901,7 +901,7 @@ TEST(OperationCatalog, RuleFactoryRegistersDescribesAndCreates) {
 
     EXPECT_EQ(describe(name),
               R"({"name":"object.test.flag","kind":"objectRule","description":"Flags.",)"
-              R"("correctnessReference":"Analytic","figuresFor":"defaults",)"
+              R"("correctnessReference":"Analytic","writesRaster":null,"figuresFor":"defaults",)"
               R"("parameters":{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object",)"
               R"("properties":{"label":{"type":"string"}},"required":["label"],"additionalProperties":false}})");
     ts::expectDescribedParametersSchema(describe(name));
@@ -913,6 +913,27 @@ TEST(OperationCatalog, RuleFactoryRegistersDescribesAndCreates) {
     const ObjectRulePtr rule = catalog.createRule(name.c_str(), OperationParameters().setString("label", "x"));
     ASSERT_NE(rule, nullptr);
     EXPECT_EQ(rule->name(), name);
+}
+
+TEST(OperationCatalog, DescribeOfARuleWithoutARasterHasNullWritesRaster) {
+    rapidjson::Document doc;
+    doc.Parse(describe(ts::registerTestRule()).c_str());
+    ASSERT_TRUE(doc.IsObject());
+    ASSERT_TRUE(doc.HasMember("writesRaster"));
+    EXPECT_TRUE(doc["writesRaster"].IsNull());
+    const auto writes = doc.FindMember("writesRaster");
+    EXPECT_STREQ((writes - 1)->name.GetString(), "correctnessReference");
+    EXPECT_STREQ((writes + 1)->name.GetString(), "figuresFor");
+}
+
+TEST(OperationCatalog, DescribeOfARuleWritingARasterNamesItsFormat) {
+    rapidjson::Document doc;
+    doc.Parse(describe(ts::registerRasterTestRule()).c_str());
+    ASSERT_TRUE(doc.IsObject());
+    ASSERT_TRUE(doc.HasMember("writesRaster"));
+    ASSERT_TRUE(doc["writesRaster"].IsObject());
+    EXPECT_STREQ(doc["writesRaster"]["type"].GetString(), "Float64");
+    EXPECT_EQ(doc["writesRaster"]["planes"].GetInt(), 1);
 }
 
 TEST(OperationCatalog, CreateRuleRefusesAnOperationAndViceVersa) {

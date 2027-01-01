@@ -78,6 +78,9 @@ public:
         }
     }
     bool parentOf(ObjectId child, ObjectId& out) const override { return store_.edges().parentOf(child, out); }
+    RasterSink* raster() override { return nullptr; }
+    Rect64 sceneRect() const override { return {0, 0, 0, 0}; }
+    int64_t memoryCeilingBytes() const override { return int64_t(2) << 30; }
 
 private:
     Store& store_;
@@ -92,6 +95,7 @@ public:
     bool readsLayerNamed(const char*) const override { return false; }
     bool dependsOnStage(const char*) const override { return false; }
     LayerId selectionLayer() const override { return LayerId(); }
+    bool writesAnyRaster() const override { return false; }
 };
 
 class ObjectRuleTest : public StoreFixture {
@@ -179,4 +183,18 @@ TEST_F(ObjectRuleTest, ACreatedRuleRunsAgainstAContext) {
     complete(score);
     ASSERT_EQ(store().annotations().labelCount(record.id()), 1);
     EXPECT_EQ(store().annotations().labelAt(record.id(), 0), flagged);
+}
+
+TEST_F(ObjectRuleTest, FinishAndWrittenRasterFormatDefaultToNothing) {
+    ts::FlagRule rule("object.test.flag", "flagged");
+    StoreContext context(store(), score);
+    rule.finish(context);
+    EXPECT_FALSE(context.labels().find("flagged").isValid());
+
+    const ts::FlagRuleFactory factory("x");
+    DataType type = DataType::Unknown;
+    int32_t planes = 0;
+    EXPECT_FALSE(factory.writtenRasterFormat(type, planes));
+    EXPECT_EQ(type, DataType::Unknown);
+    EXPECT_EQ(planes, 0);
 }

@@ -611,8 +611,11 @@ public:
      * and null when it refuses both.
      *
      * An object rule's members, in this order: `name`, `kind` (`objectRule`),
-     * `description`, `correctnessReference`, `figuresFor` and `parameters`, with
-     * one property per declaration ObjectRuleFactory::forEachParameter() visits.
+     * `description`, `correctnessReference`, `writesRaster`, `figuresFor` and
+     * `parameters`, with one property per declaration
+     * ObjectRuleFactory::forEachParameter() visits. `writesRaster` is null when
+     * ObjectRuleFactory::writtenRasterFormat() is false, else an object with
+     * `type` (the dataTypeName() of the sample type) and `planes`.
      * @param name The operation or rule name.
      * @param buffer Where to write the UTF-8 text, null-terminated and truncated
      * to fit; may be null.

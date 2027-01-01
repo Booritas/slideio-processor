@@ -1,5 +1,7 @@
 #pragma once
 
+#include <slideio/processor/core/block_view.hpp>
+#include <slideio/processor/core/error.hpp>
 #include <slideio/processor/pipeline/object_rule.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/operation_parameters.hpp>
@@ -56,6 +58,64 @@ private:
     ParameterDescriptor label_;
 };
 
+/// The rule RasterRuleFactory creates: annotates nothing and writes one 2 x 2 Float64
+/// tile of `value` in finish(), or throws there when `failInFinish`.
+class RasterRule : public ObjectRule {
+public:
+    RasterRule(double value, bool failInFinish) : value_(value), failInFinish_(failInFinish) {}
+    const char* name() const noexcept override { return "object.test.raster"; }
+    void validate(const RuleContext&, const StageDeclarationView&) override {}
+    void prepare(RuleContext&, const ObjectQuery&) override {}
+    bool apply(const ObjectView&, AnnotationSink&) override { return true; }
+    void finish(RuleContext& context) override {
+        if (failInFinish_) {
+            throw InvalidArgumentError("object.test.raster: failed in finish");
+        }
+        RasterSink* sink = context.raster();
+        if (sink == nullptr) {
+            throw InternalError("object.test.raster: no raster sink");
+        }
+        double samples[] = {value_, value_, value_, value_};
+        const BlockPlane plane{samples, DataType::Float64, 2 * sizeof(double), 0};
+        sink->writeTile(BlockView(2, 2, Rect64{0, 0, 2, 2}, 0, &plane, 1));
+    }
+
+private:
+    double value_;
+    bool failInFinish_;
+};
+
+/// A factory of RasterRule, with the parameters `value` (7.0) and `failInFinish` (false).
+class RasterRuleFactory : public ObjectRuleFactory {
+public:
+    RasterRuleFactory()
+        : value_(ParameterDescriptor::real("value").defaultReal(7.0)),
+          failInFinish_(ParameterDescriptor::boolean("failInFinish").defaultBool(false)) {}
+    const char* name() const override { return "object.test.raster"; }
+    ObjectRulePtr create(const OperationParameters& parameters) const override {
+        double value = 7.0;
+        bool failInFinish = false;
+        parameters.getDouble("value", value);  // unchanged when absent
+        parameters.getBool("failInFinish", failInFinish);
+        return std::make_unique<RasterRule>(value, failInFinish);
+    }
+    const char* description() const override { return "Writes a raster."; }
+    void forEachParameter(void (*visit)(const ParameterDescriptor&, void*), void* context) const override {
+        visit(value_, context);
+        visit(failInFinish_, context);
+    }
+    const char* correctnessReference() const override { return "Analytic"; }
+    bool writtenRasterFormat(DataType& type, int32_t& planeCount) const override {
+        type = DataType::Float64;
+        planeCount = 1;
+        return true;
+    }
+
+private:
+    ParameterDescriptor value_;
+    ParameterDescriptor failInFinish_;
+};
+
 /// Registers a rule factory unless its name is a rule already: the catalog is a
 /// process singleton and tests may repeat.
 inline void registerRuleOnce(const ObjectRuleFactoryPtr& factory) {
@@ -68,6 +128,12 @@ inline void registerRuleOnce(const ObjectRuleFactoryPtr& factory) {
 inline const char* registerTestRule() {
     registerRuleOnce(std::make_shared<FlagRuleFactory>("object.test.flag"));
     return "object.test.flag";
+}
+
+/// Registers RasterRuleFactory as `object.test.raster` and returns that name.
+inline const char* registerRasterTestRule() {
+    registerRuleOnce(std::make_shared<RasterRuleFactory>());
+    return "object.test.raster";
 }
 
 } // namespace slideio::processor::testing_support

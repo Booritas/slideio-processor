@@ -307,6 +307,9 @@ public:
     EdgeSink& edges() override { return edges_; }
     LayerId parentLayer(LayerId) const override { return LayerId(); }
     bool parentOf(ObjectId, ObjectId&) const override { return false; }
+    RasterSink* raster() override { return nullptr; }
+    Rect64 sceneRect() const override { return {0, 0, 0, 0}; }
+    int64_t memoryCeilingBytes() const override { return int64_t(2) << 30; }
     int64_t viewed() const { return viewed_; }
 
 private:

@@ -148,12 +148,28 @@ void writeDescription(JsonWriter& writer, const std::string& name, const Operati
     writer.EndObject();
 }
 
+void writeWrittenRaster(JsonWriter& writer, const ObjectRuleFactory& factory) {
+    writer.Key("writesRaster");
+    DataType type = DataType::Unknown;
+    int32_t planeCount = 0;
+    if (!factory.writtenRasterFormat(type, planeCount)) {
+        writer.Null();
+        return;
+    }
+    writer.StartObject();
+    writeText(writer, "type", dataTypeName(type));
+    writer.Key("planes");
+    writer.Int(planeCount);
+    writer.EndObject();
+}
+
 void writeRuleDescription(JsonWriter& writer, const std::string& name, const ObjectRuleFactory& factory) {
     writer.StartObject();
     writeText(writer, "name", name.c_str());
     writeText(writer, "kind", "objectRule");
     writeText(writer, "description", factory.description());
     writeText(writer, "correctnessReference", factory.correctnessReference());
+    writeWrittenRaster(writer, factory);
     writeText(writer, "figuresFor", "defaults");
     writeParameters(writer, factory);
     writer.EndObject();

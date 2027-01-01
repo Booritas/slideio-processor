@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14, UR-RES-5
+// Requirements: UR-STG-14, UR-RES-5, UR-SPA-3
 #include <workspace/detail/rule_context.hpp>
 
 #include <storage/detail/vocabulary_import.hpp>
@@ -14,7 +14,10 @@
 #include <slideio/processor/workspace/stage_registry.hpp>
 #include <slideio/processor/workspace/workspace.hpp>
 
+#include <slideio/slideio/scene.hpp>
+
 #include <cstring>
+#include <tuple>
 
 namespace slideio::processor::detail {
 
@@ -81,6 +84,15 @@ LayerId StageRuleContext::parentLayer(LayerId layer) const {
 }
 
 bool StageRuleContext::parentOf(ObjectId child, ObjectId& out) const { return store_.edges().parentOf(child, out); }
+
+Rect64 StageRuleContext::sceneRect() const {
+    const std::shared_ptr<slideio::Scene> scene = workspace_.scene();
+    if (!scene) throw InternalError("RuleContext::sceneRect: the workspace has no scene");
+    const std::tuple<int, int, int, int> rect = scene->getRect();
+    return Rect64{std::get<0>(rect), std::get<1>(rect), std::get<2>(rect), std::get<3>(rect)};
+}
+
+int64_t StageRuleContext::memoryCeilingBytes() const { return workspace_.configuration().memoryCeilingBytes(); }
 
 bool DefinitionView::readsLayerNamed(const char* layer) const {
     LayerId id;

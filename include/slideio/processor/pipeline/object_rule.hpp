@@ -1,4 +1,4 @@
-// Requirements: UR-STG-14, UR-ALG-9, UR-RES-5, UR-STG-3
+// Requirements: UR-STG-14, UR-ALG-9, UR-RES-5, UR-STG-3, UR-SPA-3
 #pragma once
 
 /**
@@ -8,7 +8,9 @@
  */
 
 #include <slideio/processor/core/control.hpp>
+#include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/flow.hpp>
+#include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/core/ids.hpp>
 #include <slideio/processor/core/object_query.hpp>
 #include <slideio/processor/core/object_record.hpp>
@@ -16,6 +18,7 @@
 #include <slideio/processor/pipeline/operation_parameters.hpp>
 #include <slideio/processor/pipeline/parameter_descriptor.hpp>
 
+#include <cstdint>
 #include <memory>
 
 namespace slideio::processor {
@@ -129,6 +132,16 @@ public:
      * UR-STG-14
      */
     virtual LayerId selectionLayer() const = 0;
+    /**
+     * @brief Tells whether the stage declares that it writes a raster.
+     * @return True when declared.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-SPA-3
+     */
+    virtual bool writesAnyRaster() const = 0;
 };
 
 /**
@@ -365,14 +378,49 @@ public:
      * UR-RES-5, UR-STG-3, UR-STG-14
      */
     virtual bool parentOf(ObjectId child, ObjectId& out) const = 0;
+    /**
+     * @brief Returns the sink of the raster the stage writes.
+     *
+     * For ObjectRule::finish(). The run flushes the sink after finish().
+     * @return The sink, valid while the stage runs; null when the stage writes no raster,
+     * and outside the run.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-SPA-3
+     */
+    virtual RasterSink* raster() = 0;
+    /**
+     * @brief Returns the scene's rectangle.
+     * @return The rectangle in level-0 pixels.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-SPA-3
+     */
+    virtual Rect64 sceneRect() const = 0;
+    /**
+     * @brief Returns the memory ceiling of the workspace's configuration, for a rule that
+     * sizes what it holds in memory.
+     * @return The ceiling in bytes.
+     * @throws ProcessorError Implementation-defined.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-SPA-3
+     */
+    virtual int64_t memoryCeilingBytes() const = 0;
 };
 
 /**
  * @brief A computation over stored objects: it annotates the objects a stage
- * selects, and may assert parent edges through RuleContext::edges().
+ * selects, may assert parent edges through RuleContext::edges(), and may write
+ * a raster through RuleContext::raster().
  *
  * The calls come in one order: validate(), then prepare() once, then apply()
- * once per selected object.
+ * once per selected object, then finish() once.
  * @par Thread-safety
  * ThreadConfined: one thread makes every call on an instance.
  * @par Requirements
@@ -434,6 +482,20 @@ public:
      * UR-STG-14
      */
     virtual bool apply(const ObjectView& object, AnnotationSink& sink) = 0;
+    /**
+     * @brief Completes the pass: called once, after the pass over the selection and before
+     * the stage's writers flush.
+     *
+     * A rule that writes a raster hands its tiles to RuleContext::raster() here. The
+     * default does nothing.
+     * @param context What the rule may read and write.
+     * @throws ProcessorError When the rule fails, or what the context's sinks throw.
+     * @par Thread-safety
+     * ThreadConfined.
+     * @par Requirements
+     * UR-STG-14, UR-SPA-3
+     */
+    virtual void finish(RuleContext& context);
 };
 /** @brief Sole ownership of a rule: one instance serves one run. */
 using ObjectRulePtr = std::unique_ptr<ObjectRule>;
@@ -504,6 +566,21 @@ public:
      * UR-ALG-6
      */
     virtual const char* correctnessReference() const = 0;
+    /**
+     * @brief Says whether the rule writes a raster, and of what format.
+     *
+     * True means that every stage running this rule writes one raster of exactly that type
+     * and plane count.
+     * @param type Receives the sample type when the rule writes a raster; otherwise unchanged.
+     * @param planeCount Receives the number of planes when the rule writes a raster;
+     * otherwise unchanged.
+     * @return True when the rule writes a raster. The default returns false.
+     * @par Thread-safety
+     * Must be safe to call concurrently.
+     * @par Requirements
+     * UR-STG-14, UR-ALG-9, UR-SPA-3
+     */
+    virtual bool writtenRasterFormat(DataType& type, int32_t& planeCount) const;
 };
 /** @brief Shared ownership of a rule factory, as the catalog holds it. */
 using ObjectRuleFactoryPtr = std::shared_ptr<const ObjectRuleFactory>;
