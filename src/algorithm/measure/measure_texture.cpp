@@ -317,26 +317,29 @@ private:
     void measureObject(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor, const Rect64& box,
                        const PlaneNames& names, Scratch& scratch) const {
         scratch.figures.clear();
-        const std::optional<double> lowest = quantise(samples, anchors, anchor, box, scratch.levelsOfBox);
-        if (!lowest) {
+        const std::optional<double> mean = quantise(samples, anchors, anchor, box, scratch.levelsOfBox);
+        if (!mean) {
             return;
         }
         if (selected(Feature::Entropy)) {
             entropyOf(names, scratch);
         }
         if (selected(Feature::LocalStdDev)) {
-            localStdDevOf(samples, box, *lowest, names, scratch);
+            localStdDevOf(samples, box, *mean, names, scratch);
         }
     }
 
     // Sets @p levelsOfBox to the grey level of each pixel of @p box, kOutside
-    // where the pixel is not the object's or holds NaN. Returns the object's
-    // smallest finite sample; none, with the levels unset, when it has none.
+    // where the pixel is not the object's or holds NaN. Returns the mean
+    // of the object's finite samples; none, with the levels unset, when it has
+    // none.
     std::optional<double> quantise(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor,
                                    const Rect64& box, std::vector<uint8_t>& levelsOfBox) const {
         levelsOfBox.assign(static_cast<size_t>(box.width * box.height), kOutside);
         double lowest = std::numeric_limits<double>::infinity();
         double highest = -std::numeric_limits<double>::infinity();
+        double sum = 0.0;
+        int64_t finite = 0;
         size_t at = 0;
         for (int64_t y = box.y; y < box.bottom(); ++y) {
             const uint8_t* row = owned::rowOf(anchors, 0, y);
@@ -352,16 +355,20 @@ private:
                 if (std::isfinite(v)) {
                     lowest = std::min(lowest, v);
                     highest = std::max(highest, v);
+                    sum += v;
+                    ++finite;
                 }
             }
         }
-        if (lowest > highest) {
+        if (finite == 0) {
             return std::nullopt;
         }
+        // Clamped, so the mean of a uniform object is its sample exactly.
+        const double mean = std::clamp(sum / static_cast<double>(finite), lowest, highest);
         const double lo = rangeMin_.value_or(lowest);
         const double hi = rangeMax_.value_or(highest);
         if (lo == hi) {
-            return lowest;
+            return mean;
         }
         // Halved when the span of the range is more than a double can hold.
         const double scale = std::isfinite(hi - lo) ? 1.0 : 0.5;
@@ -378,7 +385,7 @@ private:
                 levelsOfBox[at] = static_cast<uint8_t>(std::min(level, levels_ - 1));
             }
         }
-        return lowest;
+        return mean;
     }
 
     // The Shannon entropy of the grey levels, in bits.
@@ -403,8 +410,9 @@ private:
 
     // The mean deviation of the windows that lie wholly in the object, over
     // sums that slide down the box by rows and along it by columns. The samples
-    // are taken from @p lowest, so those of a uniform object sum to exactly 0.
-    void localStdDevOf(const PlaneSamples& samples, const Rect64& box, double lowest, const PlaneNames& names,
+    // are taken from @p centre, the object's mean, which leaves the deviations
+    // as they are and keeps the squares, and so their rounding, small.
+    void localStdDevOf(const PlaneSamples& samples, const Rect64& box, double centre, const PlaneNames& names,
                        Scratch& scratch) const {
         if (box.width < window_ || box.height < window_) {
             return;
@@ -419,7 +427,7 @@ private:
                 }
                 WindowColumn& column = scratch.columns[static_cast<size_t>(x)];
                 column.pixels += sign;
-                const double v = samples.at(box.x + x, box.y + row) - lowest;
+                const double v = samples.at(box.x + x, box.y + row) - centre;
                 // An infinity in the sums could not be taken out again.
                 if (!std::isfinite(v * v)) {
                     column.infinite += sign;

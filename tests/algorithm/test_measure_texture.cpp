@@ -251,6 +251,32 @@ TEST(MeasureTexture, LocalStdDevOfAColumnGradient) {
     EXPECT_TRUE(measure(scene, selecting("LocalStdDev").windowPx(9), object).values.empty());
 }
 
+// The rows of the flat windows follow bright ones through the same running sums,
+// whose rounding must not show as a deviation.
+TEST(MeasureTexture, LocalStdDevOfAFlatWindowAfterBrightRows) {
+    constexpr double kBright = 1e7;
+    const auto valueOfRow = [](int64_t row) { return row < 3 ? kBright : 1.0; };
+    const auto scene = sceneOf([&](int, int64_t, int64_t y) { return valueOfRow(y - 30); });
+    // Each window by two passes; those of one centre row are alike.
+    double sumOfDeviations = 0.0;
+    for (int64_t centre = 1; centre <= 7; ++centre) {
+        double mean = 0.0;
+        for (int64_t row = centre - 1; row <= centre + 1; ++row) {
+            mean += valueOfRow(row) / 3.0;
+        }
+        double variance = 0.0;
+        for (int64_t row = centre - 1; row <= centre + 1; ++row) {
+            variance += (valueOfRow(row) - mean) * (valueOfRow(row) - mean) / 3.0;
+        }
+        sumOfDeviations += std::sqrt(variance);
+    }
+    const Measured got = measure(scene, selecting("LocalStdDev").windowPx(3), rectangle(20, 30, 9, 9));
+    ASSERT_EQ(got.values.size(), 1u);
+    // The bound of the reference tests: 1e-7 * (object max - min) absolute,
+    // beside 1e-9 relative.
+    EXPECT_NEAR(got.values.at({packed(20, 30), "texture.0.localStdDev"}), sumOfDeviations / 7.0, 1e-7 * kBright);
+}
+
 TEST(MeasureTexture, PrefixAndPlaneIndexNameTheFigures) {
     const auto scene =
         sceneOf([](int channel, int64_t x, int64_t y) { return static_cast<double>((x * 3 + y + channel) % 7); }, 2);
