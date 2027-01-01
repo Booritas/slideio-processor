@@ -1045,10 +1045,10 @@ is an `InternalError`.
 
 **The `kind` key.** Every object `describe` writes has `kind` right after `name`:
 `operation` or `objectRule`. A rule's members are `name`, `kind`, `description`,
-`correctnessReference`, `writesRaster`, `figuresFor` (`defaults`) and `parameters`, the JSON Schema an
-operation's has; it has no tile figures. `writesRaster` is `null`, or for a rule that
-writes a raster an object with its sample type's name and its plane count, for example
-`{"type": "Float64", "planes": 1}`. `describeAll` lists the operations in
+`correctnessReference`, `writesRaster`, `figuresFor` (`defaults`) and `parameters`, the
+JSON Schema an operation's has; it has no tile figures. `writesRaster` is `null`, or for
+a rule that writes a raster an object with its sample type's name and its plane count,
+for example `{"type": "Float64", "planes": 1}`. `describeAll` lists the operations in
 `nameAt` order, then the rules in `ruleNameAt` order.
 
 Tests: `tests/pipeline/test_object_rule.cpp`, `tests/pipeline/test_operation_catalog.cpp`

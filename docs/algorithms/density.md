@@ -59,8 +59,9 @@ A mean of nothing is not 0, so a cell without a value holds NaN.
 ## 4. The selection
 
 The objects are those of the stage's selection, from `Complete` stages only. A class
-is selected as everywhere else: by a label, or by a bound on the `class` measurement
-with the classifying stage named by `dependsOn`.
+is selected as everywhere else: by a label, or by a bound on the `class` measurement.
+When another stage asserted that label or measurement, name that stage with
+`dependsOn`. Without it the raster does not go stale when that stage runs again.
 
 ## 5. The raster
 
@@ -98,6 +99,9 @@ PipelineSpec spec;
 spec.operation("pixel.from_auxiliary", OperationParameters()
                                            .setString("auxiliaryName", "density")
                                            .setString("outputType", "Float64"));
+
+const RasterId copy =
+    workspace->store()->rasters().declare(RasterDeclaration("copy", DataType::Float64, 1));
 
 StageDefinition reader("read-density");
 reader.readsRaster("density", density).writesRaster(copy).pipeline(spec);

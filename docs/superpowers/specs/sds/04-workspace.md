@@ -1831,11 +1831,11 @@ factory (`OperationCatalog::ruleWritesRaster`), in this order:
 
 Case 5 above, a raster that another stage populated, applies to an object stage too.
 
-An `InvalidArgumentError` of cases 2 and 4, or of the raster comparison, becomes a `StageError` whose message is
-`stage "<name>" cannot run: ` and the error's own text, for example
-`stage "flag" cannot run: parameter 'source' names stage "x", which the stage does
-not declare with dependsOn`. A refusal changes nothing: the status, the earlier
-annotations and the vocabulary stay as they were.
+An `InvalidArgumentError` of cases 2 and 4, or of the raster comparison, becomes a
+`StageError` whose message is `stage "<name>" cannot run: ` and the error's own text,
+for example `stage "flag" cannot run: parameter 'source' names stage "x", which the
+stage does not declare with dependsOn`. A refusal changes nothing: the status, the
+earlier annotations and the vocabulary stay as they were.
 
 **The run.** After the re-run preparation, which removes the annotations, the parent
 edges and the raster the stage wrote before and leaves the objects:
@@ -1858,9 +1858,9 @@ leaves the raster unpopulated, so its readers see zero. The previous raster was
 discarded before the pass, so a `Failed` stage has none. Only a refusal at the gate
 leaves the previous raster standing.
 
-The edge writer and the raster sink are unbound on every way out of the pass. The context outlives the discard
-of a failed run, and a writer flushes as it is destroyed: one the context still held would
-store its pending edges after the discard.
+The edge writer and the raster sink are unbound on every way out of the pass. The
+context outlives the discard of a failed run, and a writer flushes as it is destroyed:
+one the context still held would store its pending edges after the discard.
 
 Everything runs on the thread that called `run()`. After every
 `batchSizeAnnotations()` objects, and at the end, the runner reports the objects
