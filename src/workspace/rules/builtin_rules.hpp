@@ -1,4 +1,4 @@
-// Requirements: UR-CLS-1, UR-STG-14, UR-SPA-1, UR-SPA-2
+// Requirements: UR-CLS-1, UR-STG-14, UR-SPA-1, UR-SPA-2, UR-SPA-3
 #pragma once
 
 // The built-in object rules and their registration with OperationCatalog. Not installed.
@@ -20,5 +20,7 @@ ObjectRuleFactoryPtr makeScoreFactory();
 ObjectRuleFactoryPtr makeNeighboursFactory();
 // object.relate (relate.cpp).
 ObjectRuleFactoryPtr makeRelateFactory();
+// object.density (density.cpp).
+ObjectRuleFactoryPtr makeDensityFactory();
 
 } // namespace slideio::processor::detail

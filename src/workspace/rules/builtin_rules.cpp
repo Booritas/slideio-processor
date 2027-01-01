@@ -41,6 +41,7 @@ void registerBuiltinRules() {
     registerOne("object.score", &makeScoreFactory);
     registerOne("object.neighbours", &makeNeighboursFactory);
     registerOne("object.relate", &makeRelateFactory);
+    registerOne("object.density", &makeDensityFactory);
 }
 
 } // namespace slideio::processor::detail
