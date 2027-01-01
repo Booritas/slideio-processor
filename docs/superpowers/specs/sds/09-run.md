@@ -87,8 +87,11 @@ and every stage record of a development workspace. The raster registry cannot
 report a raster's compression, so `fromWorkspace` omits it and the default
 applies when the file is loaded. A workspace in which two stages write the same
 raster is refused with `InvalidArgumentError`, as `fromJson` would refuse the
-file; the message names the raster and both stages. `fromJson(toJson(x))` gives
-an equal file.
+file; the message names the raster and both stages. This includes a workspace
+whose abandoned stage still declares the raster another stage completed: the
+remedy is to redeclare one of the two stages under its own name with another
+raster (or none) in a writable workspace, since neither `StageRegistry` nor
+`PipelineFile` removes a stage. `fromJson(toJson(x))` gives an equal file.
 
 `class ExportSpec` (copyable, pimpl): `kind()` (`enum class ExportKind { Csv,
 GeoJson, LabelMask, RasterTiff }`), `file()`, `layer()`, `raster()`, and the

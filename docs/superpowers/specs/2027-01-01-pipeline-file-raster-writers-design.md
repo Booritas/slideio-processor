@@ -31,3 +31,11 @@ with its text; two stages writing different rasters still load and round-trip.
 
 **Left to the builder.** Where the parser keeps each stage's written raster name (a member
 of its StageEntry, or a scan of the records); the test fixture's shape.
+
+## As built
+
+`fromWorkspace` shares the stage path, so it refuses a workspace with two writers of one
+raster as well (ruled during the task review): a file `fromJson` would refuse must not be
+produced, and `fromJson(toJson(x))` must stay an equal file. The cost is that an abandoned
+second declaration blocks the export until one stage is redeclared with another raster, as
+the header and SDS 09 say.
