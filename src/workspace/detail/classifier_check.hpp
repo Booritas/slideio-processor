@@ -1,8 +1,9 @@
-// Requirements: UR-CLS-2, UR-SPA-1, UR-SPA-2
+// Requirements: UR-CLS-2, UR-SPA-1, UR-SPA-2, UR-SPA-4
 #pragma once
 
 // Whether the classes a stage asserts are the ones a caller is about to read: the one check
-// behind the rules object.score, object.neighbours and object.relate and Workspace::scoreSummary.
+// behind the rules object.score, object.neighbours, object.relate and object.overlap and
+// Workspace::scoreSummary.
 // Not installed.
 
 #include <cstddef>

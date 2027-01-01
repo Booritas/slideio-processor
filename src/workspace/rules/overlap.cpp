@@ -1,7 +1,7 @@
 // Requirements: UR-SPA-4, UR-RES-5, UR-STG-14
 #include <workspace/rules/builtin_rules.hpp>
 
-#include <workspace/detail/classifier_check.hpp>
+#include <workspace/rules/detail/other_layer.hpp>
 #include <workspace/rules/detail/pixel_runs.hpp>
 
 #include <slideio/processor/core/error.hpp>
@@ -17,7 +17,6 @@
 #include <algorithm/detail/bag.hpp>
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -126,7 +125,8 @@ struct Best {
 // Takes values checkValues() has passed.
 class OverlapRule : public ObjectRule {
 public:
-    explicit OverlapRule(Values values) : values_(std::move(values)) {}
+    explicit OverlapRule(Values values)
+        : values_(std::move(values)), filter_(values_.label, values_.labelledBy, values_.classMeasurement) {}
 
     const char* name() const noexcept override { return kName; }
 
@@ -139,15 +139,9 @@ public:
         if (!stage.readsLayerNamed(values_.layer.c_str())) {
             refuse("layer", named + "the stage does not declare with readsLayer");
         }
-        if (byClassifier()) {
-            const ClassifierMismatch undeclared = undeclaredClassifier(context, stage, values_.labelledBy);
-            if (undeclared.parameter != nullptr) refuse(undeclared.parameter, undeclared.problem);
-            binOfLabel(context);
-        }
+        refuseMismatch(filter_.check(context, stage));
         if (!values_.assignParent) return;
-        LayerId above = context.parentLayer(selected);
-        while (above.isValid() && above != layer) above = context.parentLayer(above);
-        if (!above.isValid()) {
+        if (!isAncestorLayer(context, layer, selected)) {
             // The context gives no name for a layer id.
             refuse("layer", named + "is no ancestor of the layer the stage selects (id " +
                                 std::to_string(selected.value()) +
@@ -159,17 +153,8 @@ public:
     void prepare(RuleContext& context, const ObjectQuery& selection) override {
         context_ = &context;
         layer_ = context.layerNamed(values_.layer.c_str());
-        if (filtered()) label_ = context.labels().find(values_.label.c_str());
-        if (byClassifier()) {
-            classifier_ = context.stageNamed(values_.labelledBy.c_str());
-            bin_ = static_cast<double>(binOfLabel(context));
-        }
-        if (!values_.assignParent) return;
-        ObjectQuery attached;
-        attached.layer(selection.layerValue()).attachment(AttachmentFilter::AttachedOnly);
-        const int64_t visible = context.objects().count(attached.visibility(StageVisibility::CompletedOnly));
-        const int64_t all = context.objects().count(attached.visibility(StageVisibility::IncludeInFlight));
-        hiddenParents_ = all != visible;
+        refuseMismatch(filter_.prepare(context));
+        if (values_.assignParent) parents_.prepare(context, selection.layerValue());
     }
 
     bool apply(const ObjectView& object, AnnotationSink& sink) override {
@@ -189,7 +174,7 @@ public:
             covered = share(runsArea(coverage), own.area);
         }
         const bool matched = best.common > 0 && best.iou >= values_.minimumIoU;
-        if (matched && values_.assignParent) attach(object.id(), outline, best.id);
+        if (matched && values_.assignParent) parents_.attach(object.id(), outline, best.id);
 
         const auto figure = [&](const char* name, double value) {
             sink.assertMeasurement(object.id(), (values_.prefix + "." + name).c_str(), value,
@@ -203,54 +188,29 @@ public:
     }
 
 private:
-    // Whether only the objects of one class count.
-    bool filtered() const { return !values_.label.empty(); }
-    // Whether the class is one a classifier asserted, not the objects' own label.
-    bool byClassifier() const { return !values_.labelledBy.empty(); }
+    static void refuseMismatch(const ClassifierMismatch& mismatch) {
+        if (mismatch.parameter != nullptr) refuse(mismatch.parameter, mismatch.problem);
+    }
 
     static double share(int64_t part, int64_t whole) {
         return static_cast<double>(part) / static_cast<double>(whole);
-    }
-
-    // The index of `label` among the classes of the stage `labelledBy`, which exists; refuses what
-    // does not fit.
-    size_t binOfLabel(const RuleContext& context) const {
-        size_t bin = 0;
-        const ClassifierMismatch mismatch =
-            findClassBin(context, values_.labelledBy, values_.label, values_.classMeasurement, bin);
-        if (mismatch.parameter != nullptr) refuse(mismatch.parameter, mismatch.problem);
-        return bin;
-    }
-
-    // Whether an object of the layer counts. The query's label does not tell: it matches a label
-    // of that name whichever stage asserted it.
-    bool qualifies(const ObjectRecord& candidate) const {
-        if (candidate.geometry().isEmpty()) return false;
-        if (byClassifier()) {
-            double value = 0.0;
-            // Bin b holds b <= value < b + 1.
-            return context_->view(candidate).assertedMeasurement(values_.classMeasurement.c_str(), classifier_,
-                                                                 value) &&
-                   std::floor(value) == bin_;
-        }
-        return !filtered() || candidate.label() == label_;
     }
 
     // Counts the candidates that share a pixel with the object, whose area is not 0, finds the
     // best of them, the one with the smallest id when several are as good, and sets `coverage` to
     // the pixels of the object that they hold together.
     void compare(const Polygon& outline, const Pixels& own, int64_t& count, Best& best, RowRuns& coverage) {
-        if (filtered() && !label_.isValid()) return;  // it is on no object
+        if (filter_.matchesNothing()) return;
         // Nothing of the stage's selection applies to the candidates.
         ObjectQuery query;
         query.layer(layer_).visibility(StageVisibility::CompletedOnly).intersecting(outline.boundingBox());
-        if (filtered()) query.label(label_);
+        filter_.narrow(query);
         RowRuns common;
         const CursorPtr cursor = context_->objects().query(query);
         while (cursor->next()) {
             context_->cancellation().throwIfCancelled();
             const ObjectRecord& candidate = cursor->current();
-            if (!qualifies(candidate)) continue;
+            if (!filter_.qualifies(candidate)) continue;
             const Pixels& other = cache_.pixelsFor(candidate.id(), candidate.geometry());
             const int64_t shared = intersectionArea(own.runs, other.runs);
             if (shared == 0) continue;
@@ -272,36 +232,11 @@ private:
         }
     }
 
-    // Attaches the object, unless it has a parent already: the first one stays.
-    void attach(const ObjectId& child, const Polygon& outline, const ObjectId& parent) {
-        ObjectId existing;
-        if (context_->parentOf(child, existing) || hasHiddenParent(child, outline)) return;
-        context_->edges().assertParent(child, parent);
-    }
-
-    // Whether a stage that is not Complete left the object a parent edge, which parentOf() does not
-    // see and the store would refuse a second one for; as in object.relate.
-    bool hasHiddenParent(const ObjectId& child, const Polygon& outline) const {
-        if (!hiddenParents_) return false;
-        ObjectQuery query;
-        query.layer(child.layer())
-            .intersecting(outline.boundingBox())
-            .attachment(AttachmentFilter::AttachedOnly)
-            .visibility(StageVisibility::IncludeInFlight);
-        const CursorPtr cursor = context_->objects().query(query);
-        while (cursor->next()) {
-            if (cursor->current().id() == child) return true;
-        }
-        return false;
-    }
-
     Values values_;
+    ClassFilter filter_;
     RuleContext* context_ = nullptr;  // from prepare(); it outlives the pass
     LayerId layer_;
-    LabelId label_;               // of `label`; invalid without one, or when the vocabulary does not hold it
-    StageId classifier_;          // of `labelledBy`; it and bin_ are set when byClassifier()
-    double bin_ = 0.0;            // the index of `label` among its classes
-    bool hiddenParents_ = false;  // whether the selection's layer may have edges parentOf() does not see
+    ParentEdges parents_;
     PixelsCache cache_;
 };
 

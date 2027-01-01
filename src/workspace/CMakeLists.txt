@@ -16,6 +16,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/relate.cpp
     rules/density.cpp
     rules/overlap.cpp
+    rules/detail/other_layer.cpp
     rules/detail/polygon_distance.cpp
     rules/detail/region_index.cpp
     rules/detail/pixel_runs.cpp
