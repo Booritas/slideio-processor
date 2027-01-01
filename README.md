@@ -162,6 +162,9 @@ and measures its signed distance to a region boundary ([docs/algorithms/relate.m
 and writes the count, the count per mm², or the sum or mean of a measurement of each cell
 as a Float64 raster that any later stage can read back
 ([docs/algorithms/density.md](docs/algorithms/density.md)).
+`object.overlap` compares each object with the objects of another layer: its intersection
+over union with the best match, that match's share of it, how many overlap it and how much
+of it they cover ([docs/algorithms/overlap.md](docs/algorithms/overlap.md)).
 
 Stored objects can be summarised in one query: `Workspace::aggregate` gives counts,
 statistics, percentiles, histograms, density and area fraction of a selection, grouped

@@ -1774,7 +1774,8 @@ An `ObjectRule` works on stored objects instead of pixels, so it shares the
 catalog with the operations but not their interface: a name is one or the
 other, and each is refused by name where the other is expected. `workspace`
 implements `RuleContext`, `LabelResolver` and `StageDeclarationView`
-(`05-pipeline.md` 5.3a).
+(`05-pipeline.md` 5.3a). Its rules `object.relate` and `object.overlap` share the internal
+`detail::ClassFilter` and `detail::ParentEdges` (`06-algorithm.md` 6.11).
 
 `OperationFactory` mirrors the operation's declarations so the catalog can
 answer before constructing anything, but only five of them are checked on every

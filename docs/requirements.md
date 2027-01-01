@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.37 (draft) |
+| **Version** | 0.38 (draft) |
 | **Date** | 2027-01-01 |
 | **Status** | For review |
+
+**Changes in 0.38** — **UR-SPA-4 added**, layer overlap: each object is compared with the
+objects of another layer and gets its intersection over union with the best match, the
+best match's share of it, the number that overlap it and the share they cover together.
+It is the object rule `object.overlap` (SDS `06-algorithm.md` §6.11), so the v1 catalog
+stays at thirty-six operations. Design
+`superpowers/specs/2027-01-01-layer-overlap-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.37** — **UR-SPA-3 added**, density rasters: the selected objects are
 binned into a coarse grid, which is written as a raster that a later stage reads
@@ -1556,6 +1564,28 @@ or be able to corrupt what it writes.
   over its footprint and goes stale when the grid is rewritten; a failed run leaves no
   raster; the raster's overviews skip NaN (`tests/workspace/test_object_density.cpp`,
   `tests/workspace/test_object_stage.cpp`, `tests/storage/test_pyramid_tiff_writer.cpp`).
+
+- **UR-SPA-4 (Must)** — The library shall **compare the objects of a layer with those of
+  another**: for each selected object, the number of objects of the other layer that
+  overlap it, the intersection over union with the best match, the share of the object that
+  the best match holds, and the share that all of them cover together, stored on the object
+  as dimensionless measurements, 0 when nothing overlaps it. Intersections and areas are
+  counts of the level-0 pixels whose centre lies inside the outlines. The best match can be
+  required to reach a smallest intersection over union, and can become the object's parent
+  (UR-RES-5) when the caller asks for it and the object has none. The objects that count can
+  be restricted by their own label or to one class that a named classifying stage asserted.
+  The figures and edges go stale with both layers, the classifier and the parameters. It is
+  the object rule `object.overlap`.
+  *Acceptance:* hand-laid objects give the four figures for identical, half-overlapping,
+  nested and several overlapping objects, and zeros for touching objects, an object in a
+  hole and no object at all; a polygon with a diagonal edge has an intersection over union
+  of 1 with its copy, and two that share only the diagonal do not overlap; an intersection
+  over union of exactly the smallest one counts; an existing parent survives; each class
+  filter counts only its objects; the selection's own layer, an undeclared layer or
+  classifier and, with a parent to assign, a layer that is no ancestor are refused before
+  the run; staleness when the other layer is produced again; a large region that many
+  objects meet is scanned once; the pixels of random polygons are those of a point test
+  (`tests/workspace/test_object_overlap.cpp`, `tests/workspace/test_pixel_runs.cpp`).
 
 ## 10. Multi-stage processing and workspaces
 

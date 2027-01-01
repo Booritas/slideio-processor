@@ -4285,3 +4285,109 @@ of the cell means that are not NaN, not the mean over the objects.
 
 **Correctness reference:** analytic, hand-laid objects on a grid
 (`docs/algorithms/density.md`).
+
+### `object.overlap`
+
+Compares each object with the objects of another layer: how many overlap it, the
+intersection over union (IoU) with the best match, and how much of it they cover.
+**Requirements:** UR-SPA-4, UR-RES-5, UR-STG-14.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `layer` | string | required | the layer whose objects the selected ones are compared with |
+| `label` | string | `""` | when set, only objects of this class count; alone it is the objects' own label |
+| `labelledBy` | string | `""` | the `object.threshold_classes` stage that asserted the class; needs `label` |
+| `classMeasurement` | string | `"class"` | the measurement `labelledBy` asserted with the bin index |
+| `prefix` | string | `"overlap"` | the start of the measurement names, `<prefix>.<figure>` |
+| `minimumIoU` | double | 0 | the IoU below which the best match does not count, 0 to 1 |
+| `assignParent` | bool | `false` | give an object without a parent its best match |
+
+**The pixels** of an object are the level-0 pixels whose centre `Polygon::contains` accepts.
+`detail::membershipRuns` (`workspace/rules/detail/pixel_runs.hpp`, internal) finds them with
+a scanline, as sorted, disjoint runs per row. The intersection and both areas are counts of
+these pixels, so every figure lies in [0, 1] and an object that holds a pixel has IoU 1 with
+a copy of itself. `Polygon::area()` and the conservative coverage kernel of `core` differ from
+the count on diagonal edges and are not used.
+
+**The candidates** are the objects of `layer` of complete stages
+(`StageVisibility::CompletedOnly`), and no filter of the stage's selection applies to them.
+The class filter and the parent edge are those of `object.relate`: both rules use
+`detail::ClassFilter` and `detail::ParentEdges` (`workspace/rules/detail/other_layer.hpp`,
+internal).
+
+**Creating the rule** refuses, with an `InvalidArgumentError` that reads
+`object.overlap: parameter '<key>' <problem>`:
+
+| Key | Problem |
+|---|---|
+| `layer` | `is required` |
+| `layer` | `must not be empty` |
+| `labelledBy` | `needs the class of the layer's objects, in label` |
+| `classMeasurement` | `must be "class" with labelledBy` |
+| `prefix` | `must not be empty` |
+| `prefix` | `must not end with a dot` |
+| `minimumIoU` | `must be between 0 and 1` |
+
+**`validate`** refuses, in the same form:
+
+| Key | Problem |
+|---|---|
+| `layer` | `names layer "<layer>", which the workspace does not have` |
+| `layer` | `is the selection's own layer` |
+| `layer` | `names layer "<layer>", which the stage does not declare with readsLayer` |
+| `labelledBy` | `names stage "<stage>", which the workspace does not have` |
+| `labelledBy` | `names stage "<stage>", which the stage does not declare with dependsOn` |
+| `labelledBy` | `names stage "<stage>", which does not run object.threshold_classes` |
+| `label` | `is "<label>" but stage "<stage>" has the classes <classes>` |
+| `layer` | with `assignParent`: `names layer "<layer>", which is no ancestor of the layer the stage selects (id <id>), so its objects cannot be parents; set assignParent to false for the figures alone` |
+
+A `label` without `labelledBy` that no object has, or that the vocabulary does not hold, is not refused.
+
+**`prepare`** resolves the layer, the label and the classifier's bin. It registers no label.
+With `assignParent` it looks for edges that `parentOf` does not see, as `object.relate` does.
+
+**`apply`** checks the cancellation token. An object with an empty geometry is skipped.
+Otherwise:
+
+1. Find the object's pixels over its box. With none, all figures are 0.
+2. Query the candidates whose boxes meet the object's box. For each, checking the token,
+   count the pixels in both. Ignore a candidate that shares none.
+3. Keep the candidate with the largest `I / (area(A) + area(B) − I)`, a tie going to the
+   smaller `ObjectId`, and add the common pixels to a union.
+4. With `assignParent` and a best match of at least `minimumIoU`, assert the parent edge
+   unless the object has a parent, as `object.relate` does.
+
+It asserts on the object, always all four and all `Dimensionless`:
+
+| Measurement | Value |
+|---|---|
+| `<prefix>.count` | the number of candidates that share a pixel with the object |
+| `<prefix>.iou` | the IoU with the best match; 0 without one or below `minimumIoU` |
+| `<prefix>.fraction` | the common pixels with the best match over the object's; 0 as `iou` |
+| `<prefix>.covered` | the pixels of the union over the object's |
+
+**Memory.** `detail::PixelsCache` (`workspace/rules/detail/pixels_cache.hpp`, internal) keeps
+the runs of the candidates asked for last, within a budget of 2²¹ rows and runs together and
+without a limit on their number. A candidate above the whole budget is not kept, so it is
+scanned again for every object that meets it.
+
+A re-run discards the stage's edges and annotations. The stage reads `layer`, so it goes stale
+with that layer's producer (`04-workspace.md` 4.5).
+
+**Verified by** (`tests/workspace/test_object_overlap.cpp`,
+`tests/workspace/test_pixel_runs.cpp`):
+`ObjectOverlap.HalfOverlappingSquares`,
+`ObjectOverlap.TheBestOfUnequalCandidatesAndTheirUnionCount`,
+`ObjectOverlap.AHoleIsNotIntersection`,
+`ObjectOverlap.ADiagonalPolygonMatchesItself`,
+`ObjectOverlap.MinimumIoUGatesTheBestFigures`,
+`ObjectOverlap.AssignParentKeepsAnExistingParent`,
+`ObjectOverlap.OnlyTheLabelledClassCounts`,
+`ObjectOverlap.Refusals`,
+`ObjectOverlap.StaleWithTheOtherLayer`,
+`ObjectOverlap.ALargeCandidateStaysCachedAmongManySmallOnes`,
+`PixelRuns.RandomPolygonsMatchContains` and
+`PixelsCache.AnObjectBeyondTheBudgetIsNotKept`, among others.
+
+**Correctness reference:** analytic, counts of the level-0 pixels whose centre lies inside
+the outlines, under the even-odd rule (`docs/algorithms/overlap.md`).

@@ -79,7 +79,7 @@ regions whose overlap needs a grid the size of their box intersection in memory.
 |---|---|---|---|
 | `layer` | text | required | the other layer; the stage must list it in `readsLayers`; not the selection's own layer |
 | `label` | text | "" | only the objects of this class of `layer` count |
-| `labelledBy` | text | "" | the `object.threshold_classes` stage that asserted `label` (required with `label`; `dependsOn` must list it), as in `object.relate` |
+| `labelledBy` | text | "" | the `object.threshold_classes` stage that asserted `label` (needs `label`; `dependsOn` must list it); without it `label` is the object's own label, as in `object.relate` |
 | `classMeasurement` | text | "class" | with `labelledBy`, must be "class" (the shared helper's rule) |
 | `prefix` | text | "overlap" | measurement prefix |
 | `minimumIoU` | real | 0 | the best match counts (and may become the parent) only when its IoU is at least this; 0 to 1 |
@@ -157,3 +157,24 @@ in the engine, so nothing of the data library needs exporting); the run cache's 
 eviction; whether A's runs are computed once per object over `box(A)` and clipped per
 candidate; the exact refusal texts beyond the shapes above; the fixture's layouts (a sibling
 pair and an ancestor pair).
+
+## As built
+
+Where the build departs from the text above, or settles what it left open:
+
+- `label` without `labelledBy` is accepted and means the object's own label, exactly as
+  `object.relate` takes it. The table of §5 said that `label` requires `labelledBy`; its
+  row is corrected.
+- The figures are asserted with `MeasurementUnit::Dimensionless`; the library has no unit
+  `None` (§5).
+- The run cache is bounded by a budget of rows and runs together, 2²¹ of them, not by a
+  number of entries (§4, §8). An entry above the whole budget is computed and not cached, so
+  such a region is scanned again for every object that meets it. At 100,000 rows that takes
+  about 20 runs per row.
+- The refusal of `assignParent` for a layer that is not a proper ancestor follows the text
+  of `object.relate` and ends "for the figures alone" (§5).
+- An outline that holds no pixel's centre records four zeros. `Polygon` refuses a ring whose
+  points lie on one line, so such an outline is a sliver, not a line (§5).
+- The class filter and the parent edge moved out of `object.relate` into a helper that both
+  rules use, `src/workspace/rules/detail/other_layer.hpp`. The behaviour of `object.relate`
+  is unchanged.

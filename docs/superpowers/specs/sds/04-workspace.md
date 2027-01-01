@@ -575,7 +575,8 @@ through `PipelineSpec::then` from a typed factory. Two internal uses of `algorit
 the built-in object rules (`06-algorithm.md` 6.11) read their parameters through its
 internal `detail::BagReader`, and `object.neighbours` and `object.relate` also use its internal
 `detail::centroidOf` (`algorithm/detail/polygon_centroid.hpp`). The engine library
-resolves both without a link.
+resolves both without a link. What `object.relate` and `object.overlap` share, the class
+filter and the parent edge, is `workspace`'s own (`workspace/rules/detail/other_layer.hpp`).
 
 `writesLayer` is the authority on which layers a stage may write, and
 `writtenLayerCount` / `writtenLayerAt` are what `StageRunner` validates each
