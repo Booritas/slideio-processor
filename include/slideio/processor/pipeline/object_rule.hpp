@@ -393,7 +393,8 @@ public:
     virtual RasterSink* raster() = 0;
     /**
      * @brief Returns the scene's rectangle.
-     * @return The rectangle in level-0 pixels.
+     * @return The scene's level-0 rectangle in the coordinates of objects and raster tiles,
+     * which are relative to the scene: its origin is (0, 0), wherever the scene lies in the slide.
      * @throws ProcessorError Implementation-defined.
      * @par Thread-safety
      * ThreadConfined.

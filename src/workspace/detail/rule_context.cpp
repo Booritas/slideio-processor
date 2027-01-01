@@ -89,7 +89,8 @@ Rect64 StageRuleContext::sceneRect() const {
     const std::shared_ptr<slideio::Scene> scene = workspace_.scene();
     if (!scene) throw InternalError("RuleContext::sceneRect: the workspace has no scene");
     const std::tuple<int, int, int, int> rect = scene->getRect();
-    return Rect64{std::get<0>(rect), std::get<1>(rect), std::get<2>(rect), std::get<3>(rect)};
+    // Not getRect()'s x and y: they place the scene in the slide, and objects are relative to the scene.
+    return Rect64{0, 0, std::get<2>(rect), std::get<3>(rect)};
 }
 
 int64_t StageRuleContext::memoryCeilingBytes() const { return workspace_.configuration().memoryCeilingBytes(); }

@@ -69,9 +69,6 @@ void checkValues(const Values& values) {
 }
 
 // Takes values checkValues() has passed.
-//
-// The grid starts at the origin of object coordinates, which is the scene's own: RuleContext's
-// scene rectangle gives the scene's place in the slide, and only its size bears on the grid.
 class DensityRule : public ObjectRule {
 public:
     explicit DensityRule(Values values) : values_(std::move(values)) {}
@@ -90,12 +87,10 @@ public:
         cell_ = values_.micrometres ? std::max<int64_t>(1, std::llround(std::min(values_.cellSizeUm / pixelSize,
                                                                                  kMaxCellSide)))
                                     : values_.cellSizePx;
-        const Rect64 scene = context.sceneRect();
-        width_ = scene.width;
-        height_ = scene.height;
+        scene_ = context.sceneRect();
         // Not (side + cell - 1) / cell, which a huge cell overflows.
-        columns_ = (width_ - 1) / cell_ + 1;
-        rows_ = (height_ - 1) / cell_ + 1;
+        columns_ = (scene_.width - 1) / cell_ + 1;
+        rows_ = (scene_.height - 1) / cell_ + 1;
         checkMemory(context.memoryCeilingBytes());
         if (values_.statistic == Statistic::Density) {
             const double side = static_cast<double>(cell_) * pixelSize / 1000.0;
@@ -114,8 +109,10 @@ public:
     bool apply(const ObjectView& object, AnnotationSink&) override {
         context_->cancellation().throwIfCancelled();
         const Point64 anchor = object.id().anchorPoint();
-        if (anchor.x < 0 || anchor.x >= width_ || anchor.y < 0 || anchor.y >= height_) return false;
-        const size_t at = static_cast<size_t>(anchor.y / cell_ * columns_ + anchor.x / cell_);
+        const int64_t x = anchor.x - scene_.x;
+        const int64_t y = anchor.y - scene_.y;
+        if (x < 0 || x >= scene_.width || y < 0 || y >= scene_.height) return false;
+        const size_t at = static_cast<size_t>(y / cell_ * columns_ + x / cell_);
         if (!takesMeasurement(values_.statistic)) {
             sums_[at] += 1.0;
             return true;
@@ -146,7 +143,7 @@ public:
                 const BlockPlane plane{samples.data(), DataType::Float64,
                                        width * static_cast<int64_t>(sizeof(double)), 0};
                 // The tile's cells in level-0 pixels; the last ones may reach past the scene.
-                const Rect64 covered{left * cell_, top * cell_, width * cell_, height * cell_};
+                const Rect64 covered{scene_.x + left * cell_, scene_.y + top * cell_, width * cell_, height * cell_};
                 sink->writeTile(BlockView(width, height, covered, 0, &plane, 1));
             }
         }
@@ -200,10 +197,9 @@ private:
     }
 
     Values values_;
-    // From validate(): the cell side in level-0 pixels, the scene's size and the grid's.
+    // From validate(): the cell side in level-0 pixels, the scene's rectangle and the grid's size.
     int64_t cell_ = 0;
-    int64_t width_ = 0;
-    int64_t height_ = 0;
+    Rect64 scene_{0, 0, 0, 0};
     int64_t columns_ = 0;
     int64_t rows_ = 0;
     double squareMillimetres_ = 0.0;  // a cell's area, for Density
