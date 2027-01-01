@@ -160,8 +160,9 @@ public:
      * or when two stages of the workspace write the same raster (the message names the raster
      * and both stages): fromJson() would refuse the file. A workspace whose abandoned stage
      * still declares the raster another stage completed is refused too; redeclare one of the
-     * two stages under its own name with another raster (or none), which needs a writable
-     * workspace, since neither StageRegistry nor PipelineFile removes a stage.
+     * two stages under its own name with another raster (or with none, when its rule or
+     * pipeline writes no raster), which needs a writable workspace, since neither
+     * StageRegistry nor PipelineFile removes a stage.
      * @throws IoError When the workspace is closed.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety

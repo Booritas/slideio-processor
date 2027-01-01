@@ -90,8 +90,8 @@ raster is refused with `InvalidArgumentError`, as `fromJson` would refuse the
 file; the message names the raster and both stages. This includes a workspace
 whose abandoned stage still declares the raster another stage completed: the
 remedy is to redeclare one of the two stages under its own name with another
-raster (or none) in a writable workspace, since neither `StageRegistry` nor
-`PipelineFile` removes a stage. `fromJson(toJson(x))` gives an equal file.
+raster (or with none, when its rule or pipeline writes no raster) in a writable
+workspace, since neither `StageRegistry` nor `PipelineFile` removes a stage. `fromJson(toJson(x))` gives an equal file.
 
 `class ExportSpec` (copyable, pimpl): `kind()` (`enum class ExportKind { Csv,
 GeoJson, LabelMask, RasterTiff }`), `file()`, `layer()`, `raster()`, and the
