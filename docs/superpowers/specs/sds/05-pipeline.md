@@ -57,6 +57,9 @@ struct ObjectFinishContext {               // POD, exempt from pimpl per C-2
     int64_t provenance = -1;               // packed anchor of the object this one derives
                                            // from, as the operation tagged it; -1 untagged
     int64_t joinKey = 0;                   // the key its seam fragments joined under; 0 whole
+    const int64_t* provenanceTags = nullptr; // every anchor it derives from, ascending,
+                                           // no duplicates; null untagged
+    int32_t provenanceTagCount = 0;        // provenance is the first, smallest, of them
 };
 
 class OperationContext {
@@ -161,6 +164,10 @@ public:
     void countRemovedObjects(int64_t count);
     void countKeptWholeObjects(int64_t count);
     void countOversizeObjects(int64_t count);
+    /// Adds to the run's total of raw objects that disappeared into merged ones
+    /// (members less one per group), counted as above; a negative count throws
+    /// InvalidArgumentError. ThreadSafe.
+    void countMergedObjects(int64_t count);
 
     /// Records a fragment touching a tile seam, for cross-tile merging.
     /// Level-0 coordinates, like every emitted polygon.
@@ -188,6 +195,11 @@ public:
     /// the record up, so the run filters, normalises and finishes it in place.
     void emitObject(const ObjectRecord& record, int64_t provenance);
     void emitObject(ObjectRecord&& record, int64_t provenance);
+    /// As above, for a region deriving from several objects: the tags are
+    /// sorted, duplicates and -1 dropped, and travel as one list. The list
+    /// forms of emitSeamFragment take (tags, count) in place of `provenance`.
+    void emitObject(const ObjectRecord& record, const int64_t* tags, int32_t count);
+    void emitObject(ObjectRecord&& record, const int64_t* tags, int32_t count);
 
     /// The layer the raster bound under `name` draws (`Pipeline::auxiliaryRaster`
     /// with a layer, 5.5), or an invalid id when nothing was bound under that
@@ -574,6 +586,20 @@ it travels beside the record through the tile filter and the finishing step
 in the `ObjectFinishContext`. The merger carries it with each fragment; fragments
 of one object must agree, and a disagreement is an `InternalError` naming the
 join key, since the operation that produced them is wrong (5.7).
+
+**A tag is a list (UR-SEG-18).** An object can derive from several, as a merged one
+does. The tag is a sorted, duplicate-free list of packed anchors (one tag allocates
+nothing; -1 or an empty list means none), held by the list forms of `emitObject` and
+`emitSeamFragment`, the sinks, the merger and the finishing step, where
+`ObjectFinishContext::provenanceTags` shows every entry and `provenance` the first.
+The single-tag spellings stay as convenience overloads. The framework hands tagged
+objects to a sink through the list forms of `ObjectSink::emitTagged` and
+`emitTaggedOwned`; their defaults degrade: with one tag they call the single-tag
+form, with none `emitKept` (or `emitOwned`), and with two or more the same, the tags
+unseen. A producer that admits at the tag (below) carries exactly one tag: the tile
+filter and the merger refuse a list of two or more from it with an `InternalError`.
+`Operation`'s vtable does not change for this; `ObjectSink`'s does, and there are no
+published binaries.
 
 The operation names the binding its tags refer to through
 `provenanceBinding()`, null by default (`segment.refine_objects` returns its
@@ -1257,9 +1283,11 @@ public:
     int64_t removedObjectCount() const noexcept;
     int64_t keptWholeObjectCount() const noexcept;
     int64_t oversizeObjectCount() const noexcept;
+    /// The same for countMergedObjects().
+    int64_t mergedObjectCount() const noexcept;
     /// The derived-from edges the last run asserted for tagged objects, one per
-    /// tagged object the object sink kept whose producer's provenanceEdge() is
-    /// DerivedFrom; 0 before the first run, reset by each. Parent edges are not
+    /// tag of each tagged object the object sink kept whose producer's
+    /// provenanceEdge() is DerivedFrom; 0 before the first run, reset by each. Parent edges are not
     /// counted here (the store counts them, `EdgeStore::parentEdgeCount()`).
     int64_t provenanceEdgeCount() const noexcept;
 
@@ -1927,10 +1955,10 @@ in that order, after every worker has stopped, and only on success (5.9). With
 tagged objects (below) the edges they imply are asserted between the object
 flush and the edge flush.
 
-**Derived-from edges.** For every object the run stores whose tag is not -1
+**Derived-from edges.** For every object the run stores that carries a tag
 and whose producer names a provenance binding and does not declare
-`EmitEdge::NoEdge`, the finishing sink records the
-pair (stored id, tag) in a per-run buffer, and `runInto` asserts, for a producer
+`EmitEdge::NoEdge`, the finishing sink records one
+pair (stored id, tag) per tag of its list in a per-run buffer, and `runInto` asserts, for a producer
 of the default `EmitEdge::DerivedFrom` (the others follow below), after the
 object sink's flush and before the edge sink's,
 `edgeSink()->assertDerivedFrom(stored id, ObjectId::fromAnchor(provenance layer,
@@ -1940,7 +1968,7 @@ finisher. The reason for a buffer is that `EdgeWriter` commits batches on its
 own and checks endpoints at commit, while `ObjectWriter` batches
 independently, so an edge asserted from a worker would find its derived object
 still pending and roll the batch back. The buffer holds 16 bytes per stored
-tagged object, outside the memory budget, and a cancelled or failed run discards
+tag, outside the memory budget, and a cancelled or failed run discards
 it. With no edge sink (a `Pipeline` built directly) nothing is recorded.
 `provenanceEdgeCount()` reports how many edges the last run asserted; the
 storage-side validity of an edge (a semantic target layer other than the pixel
@@ -2048,13 +2076,15 @@ the truncated count, and `SlideRunResult::stageDroppedPixels()` (SDS 09) reports
 it per stage.
 
 **Refinement counts.** An operation that refines the objects of a bound layer
-(`segment.refine_objects`, SDS 06 6.10) reports what it did with
+(`segment.refine_objects`, SDS 06 §6.7) reports what it did with
 `OperationContext::countRemovedObjects(count)` (selected objects an action
 removed, by an empty chain or a chain labelling nothing),
 `countKeptWholeObjects(count)` (selected objects left as they were, their
 pieces absorbed into one or their split failing the neck test) and
 `countOversizeObjects(count)` (raw objects wider or higher than the size,
-kept or left out as the policy says). The pass semantics are those of the
+kept or left out as the policy says) and `countMergedObjects(count)` (raw objects
+that disappeared into merged ones, members less one for each group of two or more
+that is not oversize, counted at the merged mask's first pixel). The pass semantics are those of the
 dropped-pixel count: the same run counters, reset per run, the final pass
 only, an accumulation pass validating and dropping, a lazy read counting into
 counters it discards, a negative count failing the run. The unit is an object,
@@ -2066,11 +2096,12 @@ and only where the run would keep an object anchored at that pixel's level-0
 corner (the raw anchor), `OperationContext::admitsAnchor()`, the test the
 filter applies to an emitted object's anchor, so skipped tiles hold nothing to
 count and the totals do not depend on the tile size.
-`Pipeline::removedObjectCount()`, `keptWholeObjectCount()` and
-`oversizeObjectCount()` read them after `runInto` or `run`, 0 before the first
-run; `StageRunner::removedObjects()`, `keptWholeObjects()` and
-`oversizeObjects()` (SDS 04) copy them, and `SlideRunResult::stageRemovedObjects()`,
-`stageKeptWholeObjects()` and `stageOversizeObjects()` (SDS 09) report them per
+`Pipeline::removedObjectCount()`, `keptWholeObjectCount()`,
+`oversizeObjectCount()` and `mergedObjectCount()` read them after `runInto` or
+`run`, 0 before the first run; `StageRunner::removedObjects()`,
+`keptWholeObjects()`, `oversizeObjects()` and `mergedObjects()` (SDS 04) copy them,
+and `SlideRunResult::stageRemovedObjects()`, `stageKeptWholeObjects()`,
+`stageOversizeObjects()` and `stageMergedObjects()` (SDS 09) report them per
 stage.
 
 **The level rect.** `OperationContext::levelRectAtLevel()` is the whole analysis
@@ -2365,6 +2396,12 @@ public:
                      const IntensityPartial* partials, int32_t partialCount,
                      int64_t joinKey = 0, int64_t provenance = -1,
                      bool admitAtTag = false);
+    /// As above, for a fragment deriving from several objects: the tags are
+    /// sorted, duplicates and -1 dropped; `admitAtTag` takes at most one.
+    void addFragment(int64_t tileIndex, const Polygon&, LayerId,
+                     const IntensityPartial* partials, int32_t partialCount,
+                     int64_t joinKey, const int64_t* tags, int32_t tagCount,
+                     bool admitAtTag);
 
     /// Reports that a tile is finished. Components all of whose bordering
     /// tiles have completed are merged and emitted to `sink` immediately,
@@ -2457,12 +2494,12 @@ Joining is union-find; which fragment represents a component never reaches
 the output, because identity comes from the merged object's anchor
 (decision 8).
 
-**Provenance.** A fragment may carry the tag of the object it derives from
-(5.1), and the merged object is emitted with it through
-`ObjectSink::emitTagged()`; an object whose tag is -1 and whose key is 0 is
-emitted untagged, as before. Like the join key, the tag waits with its
+**Provenance.** A fragment may carry the tags of the objects it derives from
+(5.1), a list, and the merged object is emitted with it through
+`ObjectSink::emitTaggedOwned()`; an object with no tags and a key of 0 is
+emitted untagged, as before. Like the join key, the list waits with its
 component and is not part of the spill record. Fragments that join with
-different tags are an `InternalError` naming the join key: the fragment is
+different lists are an `InternalError` naming the join key: the fragment is
 recorded, but the run cannot continue.
 
 ### When an object closes

@@ -4,9 +4,18 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.35 (draft) |
+| **Version** | 0.36 (draft) |
 | **Date** | 2026-12-31 |
 | **Status** | For review |
+
+**Changes in 0.36** — **UR-SEG-18 added**, the merging of stored objects: objects
+selected by query that touch, or lie within a distance, are joined transitively and
+emitted whole or segmented again by a chain, each result linked to every source by
+derived-from. It is a setting of an action of `segment.refine_objects` (SDS
+`06-algorithm.md` §6.7), so the v1 catalog stays at thirty-six operations. The note
+of UR-SEG-11 on merging now points to it. Design
+`superpowers/specs/2026-12-31-object-merging-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.35** — **UR-SPA-2 added**, the relation of objects to the regions of
 another layer: each object is attached by a parent edge to the region that holds its
@@ -960,8 +969,8 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > approximately. This is the same trade UR-SEG-8 makes with its reach bound.
   > The selection is a query on the store because every filter is a stored
   > per-object fact: every tile agrees on who is selected, whatever the tiling.
-  > A merge of two objects into one is not part of this requirement (SDS
-  > `06-algorithm.md` §6.10).
+  > A merge of two objects into one is not part of this requirement; it is
+  > UR-SEG-18's.
 
 - **UR-SEG-12 (Should)** — A stage shall be able to **grow every object of a
   layer into a cell by a radius**, stopped by neighbouring objects and by a
@@ -1096,6 +1105,48 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   > **The band is not a detected membrane.** It lies inside the boundary that growth
   > produced. A cell whose real membrane lies elsewhere is measured where its boundary
   > is.
+
+- **UR-SEG-18 (Should)** — The revisiting of stored objects (UR-SEG-11) shall be able
+  to **merge** the objects a query selects: those that touch, or whose gap is at most a
+  declared distance, shall be joined, transitively, into a group, and the group shall
+  either become **one object** or be **segmented again** by the caller's chain, which
+  sees the whole group instead of its fragments. An object the query does not select
+  shall never join a group. Objects joined across a gap shall be connected by a bridge
+  of background pixels, and nothing else shall be filled. A caller shall be able to
+  refuse a join across pale background by a least intensity along the gap. A group
+  wider or higher than the declared size is treated as an oversize object is. The run
+  shall report how many objects were merged away. The result shall be **identical at
+  three tile sizes**, and every result shall be **linked to every source object** by the
+  derived-from relation (UR-RES-16). Without a merge distance nothing shall change.
+  *Acceptance:* objects sharing a pixel side merge at distance 0; a corner contact and
+  one straight background pixel merge at distance 1 and not at 0; one diagonal
+  background pixel is a gap of 3; an unselected or third object on the path keeps two
+  objects apart; two discs three pixels apart become one connected object with a bridge
+  and no other filling; the intensity criterion keeps a dark gap open and closes a
+  bright one; merging touching discs and splitting them again by a watershed gives the
+  discs, each with one edge to the object it shares pixels with; a merged object carries
+  an edge to every member; each oversize policy applies to a group whose members each
+  fit; the merged count is the members minus the groups; and objects, edges and counts
+  are identical at three tile sizes, also with the raw layer segmented at a finer level
+  (`tests/algorithm/test_refine_merge.cpp`, `test_refine_objects.cpp`:
+  `RefineMerge.GapCountsFourConnectedBackground`, `RefineMerge.PathVerdicts`,
+  `RefineMerge.ContinuityUsesTheShoulders`, `RefineMerge.BridgeIsPathPlusRestrictedLens`,
+  `RefineObjects.MergeTouchingEmitsOneObjectWithEveryEdge`,
+  `RefineObjects.UnifyWithinDistanceBridgesTheGap`, `RefineObjects.CornerContactIsGapOne`,
+  `RefineObjects.UnselectedNeighbourNeverJoins`, `RefineObjects.ContinuityKeepsADarkGapApart`,
+  `RefineObjects.MergeThenSplitRedrawsTheClump`, `RefineObjects.GroupOversizePolicies`,
+  `RefineObjects.MergedCountIsMembersMinusGroups`,
+  `RefineObjects.MergeTilingInvariantAtThreeSizes`,
+  `RefineObjects.MergeAndSplitTilingInvariantAtThreeSizes`,
+  `RefineObjects.MergeTilingInvariantWhenRawLayerIsFiner`).
+
+  > **The gap is counted in background pixels**, along a path of horizontal and
+  > vertical steps. A diagonal gap of one pixel is a gap of 3, not 1.
+
+  > **This requirement states a capability, not an algorithm.** What v1 ships for it is
+  > the `mergeDistancePx` key of an action of `segment.refine_objects` (SDS
+  > `06-algorithm.md` §6.7). Merging per parent region and absorbing objects of a second
+  > selection are not part of it (§6.10).
 
 ## 9. Results, storage and interoperability
 
@@ -2020,7 +2071,7 @@ issued keeps its number here as a gap and appears in the table below — questio
 | Conditions on question 3's closure | The direction holds **only if** three things are done, and the closure should be reopened if any is refused. **(1)** The scene-source plan lands in SlideIO. **Delivered**: merged as SlideIO PR #86 on 2026-10-17. **(2)** `CVScene::initializeSceneBlock` is fixed upstream: it sizes a block from channel **0**'s type regardless of which channels were asked for, so a mixed-type scene silently returns a mis-sized block, and for a source-backed scene that is a buffer overrun rather than a wrong answer. **Partly met in the same PR**: a block is now typed by the first channel requested (`CVScene::blockDataType`), for every driver, so a same-type request on a channel other than 0 is correct. A request mixing types is rejected only by the computed-scene adapter; every other driver still returns a block typed by the first channel. **Open**: filed as SlideIO #90. **(3)** `makeTransformationCopy`'s undiagnosed downcast is fixed: a public abstract class whose misuse is silent undefined behaviour must either reject unknown subclasses or stop being public. **Open**: filed as SlideIO #89. **Amended in 0.12:** the closure stands while (2) and (3) are open, and is reopened only if either fix is refused. Neither gap reaches `slideio-processor`: computed scenes already reject mixed-type requests, and the library never subclasses `Transformation`. |
 | OME-TIFF and mixed channel types (was question 16) | **Not accepted.** One OME-XML `Pixels` element states one type for every channel it holds, so `convertScene` raises `slideio::RuntimeError` for an OME-TIFF channel range of mixed types (SlideIO PR #86; before it, such a file was written and its metadata contradicted its pixels). A computed scene with mixed output types exports to OME-TIFF one same-type channel range per file through `ConverterParameters::setChannelRange`. SVS is stricter: it checks every channel of the scene and ignores the channel range, so a mixed-type scene cannot be exported to SVS at all. UR-IMG-9 is unaffected: it constrains what the library carries, not what one file format can hold. |
 | Mixed channel types are read one channel per call | Not a loss, and worth recording because it looks like one. `cv::Mat` carries one depth for all its channels, so no single `readBlock` can deliver a block spanning `Byte` and `Float32` — a restriction of every SlideIO scene, not of computed ones. Each channel reads back losslessly on its own call, `SceneMetadata::channelDataTypes` declares the mix so a consumer can group its requests, and `core::BlockView` is planar with a `DataType` per plane for exactly this reason (SDS 01 §1.8, SDS 05). |
-| The v1 algorithm catalog (was question 7) | **Amended 2026-12-29 (0.31):** thirty-six operations; UR-PIX-13 is answered by `pixel.blob_response` and UR-SEG-15 by `segment.local_maxima`, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-27 (0.26):** thirty-four operations; UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 are answered by `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, and UR-SEG-13 by two parameters of `segment.contours`, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.24):** thirty operations; UR-SEG-12 is answered by `segment.expand_cells`, which grows each nucleus of a layer into a cell by a radius, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.23):** twenty-nine operations; UR-SEG-11 is answered by `segment.refine_objects`, which revisits query-selected objects and replaces each by what a chain segments inside it, and `pixel.distance_weight`, the surface that chain's watershed floods, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-06 (0.21):** twenty-seven operations; UR-SEG-9 is answered by `segment.multiresolution`, partition-seeded Baatz & Schäpe region merging, so the two columns of SDS `06-algorithm.md` §6.10 exhaust each other again and the closure is a derivation once more, not only a decision. **Amended 2026-12-03 (0.19):** twenty-six operations; UR-PIX-5 now covers multi-class Otsu and percentile thresholding, and `pixel.threshold_multi_otsu` and `pixel.threshold_percentile` were added, histogram thresholds like `pixel.threshold_otsu` that take the cut-off from the slide's own histogram. **Amended 2026-11-26 (0.16):** twenty-four operations; UR-PIX-9 added `pixel.remove_large_objects`, which drops stained areas too large to be nuclei before `segment.watershed`. **Amended 2026-11-25 (0.14):** twenty-three operations; UR-PIX-7 and UR-PIX-8 added `pixel.distance_transform` and `pixel.fill_holes`, which `segment.watershed` and the mask-cleaning pipelines need. The counts and the requirement ranges in the older entries below are as they stood then. **Amended 2026-11-19 (0.13):** twenty-one operations; `measure.object_measurements` was withdrawn because the segmenters measure their own objects, and UR-SEG-5 now maps to their measurement selection; see SDS `06-algorithm.md` §6.10. As first resolved: closed at twenty-two operations, enumerated with arity and halo in SDS `06-algorithm.md` §6.10. The list is UR-PIX-1..6, UR-IMG-13 and UR-SEG-1..7 exhausted rather than a selection from them — every entry answers a Must or Should, and every Must and Should has an entry or a framework mechanism. Ten filter and morphology operations received catalog names for the first time, which is durable contract because a stage records the name and replays it (UR-STG-4). **Amended in 0.11:** UR-SEG-9 was added after this resolution was taken, and v1 ships no operation for it, so the two columns no longer exhaust each other. The catalog remains closed at twenty-two; what changed is that the closure is now a decision rather than a derivation, and SDS 06 §6.10 records it as such. |
+| The v1 algorithm catalog (was question 7) | **Amended 2026-12-31 (0.36):** still thirty-six operations; UR-SEG-18 is answered by a setting of `segment.refine_objects`. **Amended 2026-12-29 (0.31):** thirty-six operations; UR-PIX-13 is answered by `pixel.blob_response` and UR-SEG-15 by `segment.local_maxima`, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-27 (0.26):** thirty-four operations; UR-PIX-10, UR-PIX-11, UR-PIX-12 and UR-SEG-14 are answered by `pixel.math`, `pixel.rescale`, `pixel.from_auxiliary` and `measure.intensity`, and UR-SEG-13 by two parameters of `segment.contours`, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.24):** thirty operations; UR-SEG-12 is answered by `segment.expand_cells`, which grows each nucleus of a layer into a cell by a radius, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-11 (0.23):** twenty-nine operations; UR-SEG-11 is answered by `segment.refine_objects`, which revisits query-selected objects and replaces each by what a chain segments inside it, and `pixel.distance_weight`, the surface that chain's watershed floods, so the two columns of SDS `06-algorithm.md` §6.10 still exhaust each other. **Amended 2026-12-06 (0.21):** twenty-seven operations; UR-SEG-9 is answered by `segment.multiresolution`, partition-seeded Baatz & Schäpe region merging, so the two columns of SDS `06-algorithm.md` §6.10 exhaust each other again and the closure is a derivation once more, not only a decision. **Amended 2026-12-03 (0.19):** twenty-six operations; UR-PIX-5 now covers multi-class Otsu and percentile thresholding, and `pixel.threshold_multi_otsu` and `pixel.threshold_percentile` were added, histogram thresholds like `pixel.threshold_otsu` that take the cut-off from the slide's own histogram. **Amended 2026-11-26 (0.16):** twenty-four operations; UR-PIX-9 added `pixel.remove_large_objects`, which drops stained areas too large to be nuclei before `segment.watershed`. **Amended 2026-11-25 (0.14):** twenty-three operations; UR-PIX-7 and UR-PIX-8 added `pixel.distance_transform` and `pixel.fill_holes`, which `segment.watershed` and the mask-cleaning pipelines need. The counts and the requirement ranges in the older entries below are as they stood then. **Amended 2026-11-19 (0.13):** twenty-one operations; `measure.object_measurements` was withdrawn because the segmenters measure their own objects, and UR-SEG-5 now maps to their measurement selection; see SDS `06-algorithm.md` §6.10. As first resolved: closed at twenty-two operations, enumerated with arity and halo in SDS `06-algorithm.md` §6.10. The list is UR-PIX-1..6, UR-IMG-13 and UR-SEG-1..7 exhausted rather than a selection from them — every entry answers a Must or Should, and every Must and Should has an entry or a framework mechanism. Ten filter and morphology operations received catalog names for the first time, which is durable contract because a stage records the name and replays it (UR-STG-4). **Amended in 0.11:** UR-SEG-9 was added after this resolution was taken, and v1 ships no operation for it, so the two columns no longer exhaust each other. The catalog remains closed at twenty-two; what changed is that the closure is now a decision rather than a derivation, and SDS 06 §6.10 records it as such. |
 | Watershed in v1 (was question 7) | **Marker-controlled watershed is in v1**; unseeded watershed is not. The earlier exclusion rested on basin reach being unbounded, which is true only of the unseeded variant. With markers, a basin grows until it meets a neighbour, so reach is bounded by marker spacing (~28 px for nuclei at 0.25 µm/px) rather than by component size — a clump inside a fifty-tile sheet is still a local decision. `maximumMarkerSpacingPx` derives the halo and is enforced: a pixel further than that from any marker in context throws, which keeps UR-QA-2 exact rather than letting the result depend on tile position. Unseeded watershed stays out, and not as a deferral — it needs a post-merge pass the design does not have. |
 | Multi-resolution coarse-to-fine (arising from question 7) | A supported pattern, not a user-assembled workaround. A coarse stage runs at a level where the whole slide fits (10⁸ px at level 3–4) and writes regions; a fine stage binds those regions as an auxiliary **raster** — pixels, not a go/no-go mask — and segments detail the coarse level could not resolve. New `core::TileRasterSource` and `makeLayerRasterSource`, `Pipeline::auxiliaryRaster`, `OperationContext::auxiliary`, `StageDefinition::readsLayerAsRaster`. Per-tile and lazy, like the restriction mask it sits beside. The two halves are correct for different reasons — the coarse because the slide fits, the fine because marker flooding is local — and neither inherits the other's argument. Topology is fixed by the coarse pass: refinement moves boundaries, never adds or removes them. |
 | Persisted rasters have no parent requirement | Open action. UR-RES-7 requires label and probability maps be *obtainable* as a multi-resolution raster — a lazy scene or a pyramidal TIFF — and the design satisfies it. It does not require them to be **stored as stage products**, with attribution, discard-on-re-run and derived staleness, which is what SDS §3.8 adds. The capability exists because products without a contour — a distance transform, a probability surface, a background estimate — cannot be expressed as objects and so had no way to cross a stage boundary at all. Two consequences need requirement-level decisions rather than design ones: **UR-STG-9's archivable unit changes** from one `.store` file to the workspace directory, and **there is no disk budget anywhere** to bound what rasters may consume, against UR-EXE-2's memory ceiling. |

@@ -415,7 +415,7 @@ and the pipeline tests, synthetic rasters with hand-computed answers:
 - `docs/traceability.md`: rows for UR-SEG-18; `docs/roadmap-mcp.md` row 2.3
   done, and rows 2.1 and 2.2 say the bindings are shipped (they still say
   "bindings follow").
-- README: a line under refinement.
+- README: nothing; it has no refinement section.
 
 ## 10. Follow-ups, named
 
@@ -465,3 +465,36 @@ what gets built, only how it is defined. Listed so the owner can check them:
   and the merger's comparison is by value.
 - Test raster layouts, provided each named case of §8 is covered and the
   three-size comparison includes the seam-crossing bridge.
+
+## 13. As built
+
+What the implementation settled, where the sections above are silent or differ.
+
+- **`ProvenanceTags`** (`src/pipeline/detail/provenance_tags.hpp`) holds one tag in
+  an `int64_t` and two or more in a sorted vector, so one tag allocates nothing;
+  equality is by value.
+- **Sinks and refusals.** The list forms of `ObjectSink` degrade by default: no tag
+  to `emitKept` or `emitOwned`, one to the single-tag form, two or more to
+  `emitKept` or `emitOwned` with the tags dropped. The tile filter and the seam
+  merger refuse an admit-at-tag producer with two or more tags. `emitRegions` has a
+  list overload.
+- **Bridge.** A corner contact fills both corner pixels. The lens is exact for merge
+  distances up to 2046; above that its rim may differ by a pixel, identically at
+  every tiling. No bridge is marked when the two objects' boxes together exceed *S*
+  or a member is on the context's border, the group being oversize anyway.
+- **Continuity.** The test compares against the shoulder means of §4, not the
+  objects' whole means as §2's goal words it.
+- **Counts.** The merged count is taken at the mask's first pixel also when a chain
+  then removes the group.
+- **Halo.** *S* + *h* without merging, *S* + 2*D* + 4 + *h* with it.
+- **Memory.** Per tile, when *D* is above 0, (*S* + 2*D* + 4)² × 49 bytes are added.
+  The per-pixel figure stays 328, with 287, 425 (`PlaneMean`) and 100 (every object
+  removed) measured on non-merging inputs, previously 285, 422 and 95. The per-tile
+  declaration is as little as 1.4 times the measured peak, when every pixel is an
+  object of one group, and 7 to 39 times on merge-and-split inputs, whose slack is the chain's
+  block. SDS 06 §6.2 records the figures.
+- **Known limit, predating merging.** With a raw layer finer than the run's level, a
+  raw object's anchor pixel need not be one of its run-level pixels, and the
+  oversize count of such a member can be missed at a tile size whose seam separates
+  the two. The other three counts are unaffected.
+- **README.** §9's line was dropped: the README has no refinement section.
