@@ -1050,7 +1050,9 @@ enum class Refinement {
     None,      // no action: every object leaves unchanged
     Remove,    // an empty chain: every object is removed
     Threshold, // the pixels above 0.5, one piece per 4-connected part
-    Split      // the clump split: a distance transform of the mask, flooded
+    Split,     // the clump split: a distance transform of the mask, flooded
+    Merge,     // no chain, merging within 4 pixels
+    MergeSplit // merging within 4 pixels, then the clump split
 };
 
 // segment.refine_objects with the raw objects and the one selection both bound
@@ -1065,11 +1067,14 @@ OperationPtr refineObjects(Refinement refinement, int32_t maximumObjectSizePx,
     if (refinement == Refinement::Threshold) {
         action.addOperation("pixel.threshold_fixed", OperationParameters().setDouble("value", 0.5))
             .addOperation("segment.connected_components", OperationParameters());
-    } else if (refinement == Refinement::Split) {
+    } else if (refinement == Refinement::Split || refinement == Refinement::MergeSplit) {
         action.addOperation("pixel.distance_transform", OperationParameters().setInt("maximumDistancePx", 16))
             .addOperation("segment.watershed", OperationParameters().setInt("minimumMarkerDistancePx", 3))
             .minimumPieceAreaPx(30)
             .maximumNeckRatio(0.85);
+    }
+    if (refinement == Refinement::Merge || refinement == Refinement::MergeSplit) {
+        action.mergeDistancePx(4);
     }
     if (refinement != Refinement::None) {
         parameters.addAction(action);
@@ -1175,6 +1180,47 @@ std::vector<RefineInput> clumpInputs() {
              }}};
 }
 
+// The anchor of the disc of radius 8 holding pixel (x, y), its first pixel, or
+// -1: pairs of discs at gap 3, every 60 columns and 24 rows.
+int64_t pairAnchor(int64_t x, int64_t y) {
+    if (x < 0 || y < 0) {
+        return -1;
+    }
+    const int64_t cy = 10 + 24 * (y / 24);
+    for (const int64_t cx : {10 + 60 * (x / 60), 30 + 60 * (x / 60)}) {
+        if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= 64) {
+            return packedPixel(cx, cy - 8);
+        }
+    }
+    return -1;
+}
+
+std::vector<RefineInput> pairInputs(Refinement refinement) {
+    return {{"disc pairs at gap 3", refinement, 64,
+             [](int64_t x, int64_t y) { return pairAnchor(x, y) < 0 ? 0.0 : 1.0; }, pairAnchor}};
+}
+
+// Merging at its most raw objects: one-pixel objects in blocks of 16 x 16
+// pixels, 5 apart, each a group of 256 that fits the size; and at gap 1, a
+// bridge between every two neighbours. Merging alone also gets every pixel its
+// own object in one group no tile holds whole: it never reaches a chain.
+std::vector<RefineInput> adversarialMergeInputs(Refinement refinement) {
+    const auto one = [](int64_t, int64_t) { return 1.0; };
+    std::vector<RefineInput> inputs = {
+        {"blocks of one-pixel objects", refinement, 16, one,
+         [](int64_t x, int64_t y) { return x % 21 < 16 && y % 21 < 16 ? packedPixel(x, y) : int64_t{-1}; }},
+        {"blocks of one-pixel objects at gap 1", refinement, 16, one,
+         [](int64_t x, int64_t y) {
+             const bool object = x % 20 < 15 && y % 20 < 15 && x % 20 % 2 == 0 && y % 20 % 2 == 0;
+             return object ? packedPixel(x, y) : int64_t{-1};
+         }},
+    };
+    if (refinement == Refinement::Merge) {
+        inputs.push_back({"every pixel its own object, one group", refinement, 4, one, packedPixel});
+    }
+    return inputs;
+}
+
 } // namespace
 
 // The clumps of the tiling tests, split by a distance-transform watershed
@@ -1196,6 +1242,24 @@ TEST(WorkingSetSegment, RefineObjectsPlaneMeanBoundedOnAdversarialInputs) {
 
 TEST(WorkingSetSegment, RefineObjectsIntegratedBoundedOnAdversarialInputs) {
     expectRefineObjectsBounded(adversarialRefineInputs(), allKinds());
+}
+
+// Merging within 4 pixels: the object tables and the bridges of many pairs, one
+// bridge at a time within the per-tile figure.
+TEST(WorkingSetSegment, RefineObjectsMergeBoundedOnPairs) {
+    expectRefineObjectsBounded(pairInputs(Refinement::Merge), MeasurementSelection::standard());
+}
+
+// Merging, then splitting the mask: the pairs, and the inputs with the most
+// raw objects, in groups too large to refine and in groups that fit.
+TEST(WorkingSetSegment, RefineObjectsMergeSplitBoundedOnAdversarialInputs) {
+    std::vector<RefineInput> inputs = pairInputs(Refinement::MergeSplit);
+    for (const Refinement refinement : {Refinement::Merge, Refinement::MergeSplit}) {
+        for (RefineInput& input : adversarialMergeInputs(refinement)) {
+            inputs.push_back(std::move(input));
+        }
+    }
+    expectRefineObjectsBounded(inputs, MeasurementSelection::standard());
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {

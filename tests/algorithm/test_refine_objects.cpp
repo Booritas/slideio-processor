@@ -803,9 +803,9 @@ int64_t areaOf(const Layout& layout, int32_t shape) {
     return area;
 }
 
-// The pixels of the bridge between shapes @p x and @p y at merge distance
-// @p d, by the kernel (proven in test_refine_merge.cpp) on the whole level.
-int64_t bridgeArea(const Layout& layout, int32_t x, int32_t y, int64_t d) {
+// The bridge between shapes @p x and @p y at merge distance @p d, by the kernel
+// (proven in test_refine_merge.cpp) on the whole level: 1 per pixel of it, 0 elsewhere.
+std::vector<int32_t> bridgeOf(const Layout& layout, int32_t x, int32_t y, int64_t d) {
     std::vector<int32_t> objects;
     for (int64_t py = 0; py < layout.height(); ++py) {
         for (int64_t px = 0; px < layout.width(); ++px) {
@@ -826,6 +826,12 @@ int64_t bridgeArea(const Layout& layout, int32_t x, int32_t y, int64_t d) {
     std::vector<int32_t> bridge(objects.size(), 0);
     EXPECT_EQ(detail::markBridge(map, x, layout.box(x), y, layout.box(y), nearest, path, d, 1, bridge),
               detail::Reach::Known);
+    return bridge;
+}
+
+// The pixels of that bridge.
+int64_t bridgeArea(const Layout& layout, int32_t x, int32_t y, int64_t d) {
+    const std::vector<int32_t> bridge = bridgeOf(layout, x, y, d);
     return std::count(bridge.begin(), bridge.end(), 1);
 }
 
@@ -1537,6 +1543,157 @@ struct SeamRasters {
 // seam before column or row @p seam.
 bool crosses(int64_t from, int64_t extent, int64_t seam) { return from < seam && from + extent > seam; }
 
+// The size and merge distance the merge tiling tests run with.
+constexpr int32_t kSeamSize = 48;
+constexpr int32_t kSeamDistance = 4;
+
+// A 700 x 700 level of objects to merge within kSeamDistance, over the seams
+// of 64-, 100- and 257-pixel tiles.
+struct MergeScene {
+    std::vector<std::vector<int32_t>> groups;   // selected, each merging into one object within kSeamSize
+    std::vector<std::vector<int32_t>> bridged;  // those of the groups with a gap between their members
+    std::vector<std::vector<int32_t>> oversize; // selected, each merging into one wider than kSeamSize
+    std::vector<int32_t> alone;                 // selected, a group of one
+    std::vector<int32_t> unselected;
+    Layout layout{1, 1, {}};
+
+    std::set<int32_t> selected() const {
+        std::set<int32_t> shapes(alone.begin(), alone.end());
+        for (const auto* list : {&groups, &oversize}) {
+            for (const std::vector<int32_t>& group : *list) {
+                shapes.insert(group.begin(), group.end());
+            }
+        }
+        return shapes;
+    }
+    // What merging the groups counts: the members less the groups.
+    int64_t mergedCount() const {
+        int64_t merged = 0;
+        for (const std::vector<int32_t>& group : groups) {
+            merged += static_cast<int64_t>(group.size()) - 1;
+        }
+        return merged;
+    }
+};
+
+MergeScene mergeSeamScene() {
+    MergeScene scene;
+    std::vector<Shape> shapes;
+    const auto add = [&shapes](Shape shape) {
+        shapes.push_back(std::move(shape));
+        return static_cast<int32_t>(shapes.size()) - 1;
+    };
+    const auto rect = [&add](int64_t x, int64_t y, int64_t width, int64_t height) {
+        Shape shape;
+        shape.rects = {{x, y, width, height}};
+        return add(shape);
+    };
+    // Two discs of radius 10, the second (dx, dy) from the first: in a row or a
+    // column 21 + gap apart, touching at a corner (gap 1) 15 down and aside.
+    const auto pair = [&](int64_t cx, int64_t cy, int64_t dx, int64_t dy) {
+        const int32_t first = add(disc(cx, cy, 10));
+        scene.groups.push_back({first, add(disc(cx + dx, cy + dy, 10))});
+        if (std::abs(dx) + std::abs(dy) > 21) {
+            scene.bridged.push_back(scene.groups.back());
+        }
+    };
+    // The seams each bridge or contact lies over (columns | rows).
+    pair(51, 64, 25, 0);     // gap 4: 64 | 64
+    pair(200, 87, 0, 25);    // gap 4: 200 | 100
+    pair(244, 257, 25, 0);   // gap 4: 256, 257 | 257
+    pair(320, 115, 0, 25);   // gap 4: 320 | 128
+    pair(388, 400, 23, 0);   // gap 2: 400 | 400
+    pair(514, 502, 0, 23);   // gap 2: 514 | 514
+    pair(180, 192, 23, 0);   // gap 2: 192 | 192
+    pair(292, 292, 15, 15);  // gap 1: 300 | 300
+    pair(440, 440, 15, 15);  // gap 1: 448 | 448
+    pair(506, 249, 15, 15);  // gap 1: 514 | 257
+    pair(607, 120, -15, 15); // gap 1: 600 | 128
+    pair(53, 300, 21, 0);    // touching: 64 | -
+    pair(100, 189, 0, 21);   // touching: - | 200
+    pair(246, 514, 21, 0);   // touching: 257 | -
+    // Three touching squares in a row, then in a column.
+    scene.groups.push_back({rect(488, 94, 12, 12), rect(500, 94, 12, 12), rect(512, 94, 12, 12)});    // 500, 512 | 100
+    scene.groups.push_back({rect(634, 628, 12, 12), rect(634, 640, 12, 12), rect(634, 652, 12, 12)}); // 640 | 640
+    // Discs 25 wide at gap 3, 53 together; and bars as wide as the size at gap 4,
+    // whose lens reaches past their ends: oversize through the bridge alone.
+    const int32_t left = add(disc(186, 257, 12));
+    scene.oversize.push_back({left, add(disc(214, 257, 12))});                // 200 | 257
+    scene.oversize.push_back({rect(490, 392, 48, 6), rect(490, 402, 48, 6)}); // 500, 512, 514 | 400
+    for (const auto& centre : {std::make_pair(30, 450), std::make_pair(600, 300), std::make_pair(350, 560),
+                               std::make_pair(450, 620), std::make_pair(170, 640)}) {
+        scene.alone.push_back(add(disc(centre.first, centre.second, 10)));
+    }
+    // An unselected disc 2 from a selected one, and an unselected wall between
+    // two selected discs at gap 4.
+    scene.alone.push_back(add(disc(588, 500, 10)));
+    scene.unselected.push_back(add(disc(611, 500, 10))); // 600 | 500
+    scene.alone.push_back(add(disc(563, 576, 10)));
+    scene.alone.push_back(add(disc(588, 576, 10)));
+    scene.unselected.push_back(rect(575, 566, 2, 21)); // 576 | 576
+    scene.layout = Layout(kSeamSide, kSeamSide, std::move(shapes));
+    return scene;
+}
+
+// The bounding box of the bridge between two shapes that do not touch.
+Rect64 bridgeBox(const Layout& layout, int32_t x, int32_t y, int64_t d) {
+    const std::vector<int32_t> bridge = bridgeOf(layout, x, y, d);
+    int64_t minX = layout.width(), minY = layout.height(), maxX = -1, maxY = -1;
+    for (int64_t i = 0; i < static_cast<int64_t>(bridge.size()); ++i) {
+        if (bridge[static_cast<size_t>(i)] != 0) {
+            minX = std::min(minX, i % layout.width());
+            maxX = std::max(maxX, i % layout.width());
+            minY = std::min(minY, i / layout.width());
+            maxY = std::max(maxY, i / layout.width());
+        }
+    }
+    return Rect64{minX, minY, maxX - minX + 1, maxY - minY + 1};
+}
+
+// How many objects of @p run carry exactly the tags @p anchors.
+int32_t countListed(const Tagged& run, const std::vector<int64_t>& anchors) {
+    return static_cast<int32_t>(std::count(run.provenanceLists.begin(), run.provenanceLists.end(), anchors));
+}
+
+// How many objects of @p run derive from a shape of @p shapes.
+int32_t countDerived(const Tagged& run, const Layout& layout, const std::vector<int32_t>& shapes) {
+    const std::vector<int64_t> anchors = anchorsOf(layout, shapes);
+    return static_cast<int32_t>(
+        std::count_if(run.provenanceLists.begin(), run.provenanceLists.end(), [&](const std::vector<int64_t>& list) {
+            return std::any_of(anchors.begin(), anchors.end(), [&list](int64_t anchor) {
+                return std::find(list.begin(), list.end(), anchor) != list.end();
+            });
+        }));
+}
+
+// Expects the run at some tile size to be the reference's: the same objects
+// (ids, geometries, areas and the rest), tag lists and counts, each object
+// joined across seams under the key its own first pixel gives, or an oversize
+// group's member under its raw anchor with bit 62 set.
+void expectSameRun(const Tagged& reference, const Tagged& tiled, const MergeScene& scene, const std::string& label) {
+    ts::expectSameObjects(reference.objects, tiled.objects, label);
+    EXPECT_EQ(tiled.provenanceLists, reference.provenanceLists) << label;
+    expectCounts(tiled, reference.counts.removed, reference.counts.keptWhole, reference.counts.oversize, label);
+    expectMerged(tiled, reference.counts.merged, label);
+    std::set<int64_t> oversize;
+    for (const std::vector<int32_t>& group : scene.oversize) {
+        for (const int32_t s : group) {
+            oversize.insert(scene.layout.anchor(s));
+        }
+    }
+    int32_t joined = 0;
+    for (size_t i = 0; i < tiled.objects.size(); ++i) {
+        const Point64 first = tiled.objects[i].geometry().anchor();
+        const int64_t anchor = packed(first.x, first.y);
+        const int64_t key = oversize.count(anchor) != 0 ? anchor | (int64_t(1) << 62) : anchor;
+        if (tiled.joinKeys[i] != 0) {
+            ++joined;
+            EXPECT_EQ(tiled.joinKeys[i], key) << label << ": the object at (" << first.x << ", " << first.y << ")";
+        }
+    }
+    EXPECT_GT(joined, 0) << label;
+}
+
 // How many objects carry provenance @p anchor.
 int32_t countTagged(const Tagged& refined, int64_t anchor) {
     return static_cast<int32_t>(std::count(refined.provenance.begin(), refined.provenance.end(), anchor));
@@ -1624,6 +1781,117 @@ TEST(RefineObjects, TilingInvariantAtThreeSizes) {
     // The neck test is what keeps the neck object whole: every split accepted, it is in two.
     const Tagged accepting = run(layout, seamParameters(OversizeObjects::Keep, 1.0), rasters.all(), kWholeLevel);
     EXPECT_EQ(countTagged(accepting, layout.anchor(scene.neck)), 2);
+}
+
+TEST(RefineObjects, MergeTilingInvariantAtThreeSizes) {
+    const MergeScene scene = mergeSeamScene();
+    const Layout& layout = scene.layout;
+    // At every tile size a bridge crosses a column seam and a bridge a row seam.
+    for (const int32_t tile : kTileSizes) {
+        bool column = false;
+        bool row = false;
+        for (const std::vector<int32_t>& group : scene.bridged) {
+            const Rect64 box = bridgeBox(layout, group[0], group[1], kSeamDistance);
+            for (int64_t seam = tile; seam < kSeamSide; seam += tile) {
+                column = column || crosses(box.x, box.width, seam);
+                row = row || crosses(box.y, box.height, seam);
+            }
+        }
+        EXPECT_TRUE(column) << "no bridge crosses a column seam of " << tile;
+        EXPECT_TRUE(row) << "no bridge crosses a row seam of " << tile;
+    }
+    // The bars fit the size, alone and together; their bridge does not.
+    const std::vector<int32_t>& bars = scene.oversize[1];
+    EXPECT_EQ(layout.box(bars[0]).width, kSeamSize);
+    EXPECT_EQ(layout.box(bars[1]).x, layout.box(bars[0]).x);
+    EXPECT_GT(bridgeBox(layout, bars[0], bars[1], kSeamDistance).width, kSeamSize);
+
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource merge = layout.selection(scene.selected());
+    const Rasters rasters{{"raw", &raw}, {"merge", &merge}};
+    const RefineObjectsParameters parameters =
+        defaults().maximumObjectSizePx(kSeamSize).addAction(mergeAction("merge", kSeamDistance));
+    const Tagged reference = run(layout, parameters, rasters, kWholeLevel);
+    // Each group leaves as one object with its members' anchors; every other
+    // object, an oversize group's members included, as it is.
+    std::vector<std::vector<int32_t>> expected = scene.groups;
+    for (const std::vector<int32_t>& group : scene.oversize) {
+        expected.push_back({group[0]});
+        expected.push_back({group[1]});
+    }
+    for (const int32_t s : scene.alone) {
+        expected.push_back({s});
+    }
+    for (const int32_t s : scene.unselected) {
+        expected.push_back({s});
+    }
+    ASSERT_EQ(reference.objects.size(), expected.size());
+    for (const std::vector<int32_t>& shapes : expected) {
+        EXPECT_EQ(countListed(reference, anchorsOf(layout, shapes)), 1) << "shape " << shapes[0];
+    }
+    expectCounts(reference, 0, 0, 4, "reference");
+    expectMerged(reference, scene.mergedCount(), "reference");
+    for (const int32_t tile : kTileSizes) {
+        expectSameRun(reference, run(layout, parameters, rasters, tile), scene, std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+TEST(RefineObjects, MergeAndSplitTilingInvariantAtThreeSizes) {
+    const MergeScene scene = mergeSeamScene();
+    const Layout& layout = scene.layout;
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource merge = layout.selection(scene.selected());
+    const Rasters rasters{{"raw", &raw}, {"merge", &merge}};
+    const RefineObjectsParameters parameters =
+        defaults()
+            .maximumObjectSizePx(kSeamSize)
+            .addAction(splitAction("merge").mergeDistancePx(kSeamDistance).maximumNeckRatio(0.85));
+    const Tagged reference = run(layout, parameters, rasters, kWholeLevel);
+    // The chain sees the groups' masks: every pair of discs is in two again.
+    for (const std::vector<int32_t>& group : scene.groups) {
+        if (group.size() == 2) {
+            EXPECT_EQ(countDerived(reference, layout, group), 2) << "shape " << group[0];
+        }
+    }
+    EXPECT_EQ(reference.counts.oversize, 4);
+    expectMerged(reference, scene.mergedCount(), "reference");
+    for (const int32_t tile : kTileSizes) {
+        expectSameRun(reference, run(layout, parameters, rasters, tile), scene, std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+// A merged object belongs to the run that holds its mask's first pixel, wherever
+// its members' own anchors are.
+TEST(RefineObjects, RestrictionAdmitsAGroupWhereItsFirstPixelIs) {
+    const Layout layout = pairLayout(3);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource pair = layout.selection({0, 1});
+    const Rasters rasters{{"raw", &raw}, {"pair", &pair}};
+    const RefineObjectsParameters parameters = defaults().addAction(mergeAction("pair", 3));
+    const int64_t area = areaOf(layout, 0) + areaOf(layout, 1) + bridgeArea(layout, 0, 1, 3);
+    // The mask's first pixel is the top of the left disc, (40, 32); the right
+    // disc, columns 52 to 68, has its own anchor at (60, 32).
+    ASSERT_EQ(layout.anchor(0), packed(40, 32));
+    ASSERT_EQ(layout.anchor(1), packed(60, 32));
+    ASSERT_EQ(layout.box(1).x, 52);
+    for (const int32_t tile : {256, 32}) {
+        const auto restricted = [&](const Rect64& roi) {
+            PipelineSpec spec = specOf(parameters);
+            spec.restrictTo(roi);
+            Tagged result;
+            result.objects = ts::runWithRasters(layout.scene(), spec, tile, rasters, 4, &result.provenance,
+                                                &result.joinKeys, &result.counts, nullptr, &result.provenanceLists);
+            return result;
+        };
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Tagged holdsFirst = restricted(Rect64{0, 0, 50, 80});
+        ASSERT_EQ(holdsFirst.objects.size(), 1u) << label;
+        expectObjectAt(holdsFirst, layout, 60, 40, area, {0, 1}, label);
+        expectMerged(holdsFirst, 1, label);
+        const Tagged holdsSecond = restricted(Rect64{52, 0, 48, 80});
+        EXPECT_TRUE(holdsSecond.objects.empty()) << label;
+        expectMerged(holdsSecond, 0, label);
+    }
 }
 
 TEST(RefineObjects, OversizeKeptLeavesAsOneObject) {
@@ -1769,6 +2037,39 @@ void addFinerPair(std::vector<Shape>& shapes, FinerPair& pair, Neighbour neighbo
 // The level-1 view of a level-0 layout: pixel (x, y) is level-0 pixel (2x + 1, 2y + 1).
 int64_t finerAnchorAt(const Layout& layout, int64_t x, int64_t y) { return layout.anchorAt(2 * x + 1, 2 * y + 1); }
 
+// A selection raster at level 1 of a level-0 layout.
+ts::AnchorSource finerSelection(const Layout& layout, const std::set<int32_t>& selected) {
+    return ts::AnchorSource([layout, selected](int64_t x, int64_t y) -> int64_t {
+        const int32_t shape = layout.shapeAt(2 * x + 1, 2 * y + 1);
+        return shape >= 0 && selected.count(shape) != 0 ? layout.anchor(shape) : -1;
+    });
+}
+
+// Unchanged neighbours at the 64, 100 and 257 seams; a neighbour selected as
+// junk at the 100 seam (400) and an oversize kept one at the 64 seam (320).
+struct FinerScene {
+    std::vector<FinerPair> pairs = {{64, 150}, {100, 400}, {257, 560}, {400, 250}, {320, 650}};
+    std::vector<Neighbour> kinds = {Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Junk,
+                                    Neighbour::Oversize};
+    std::set<int32_t> clumps; // each pair's A
+    std::set<int32_t> junk;
+    Layout layout{1, 1, {}};
+};
+
+FinerScene finerScene() {
+    FinerScene scene;
+    std::vector<Shape> shapes;
+    for (size_t k = 0; k < scene.pairs.size(); ++k) {
+        addFinerPair(shapes, scene.pairs[k], scene.kinds[k]);
+        scene.clumps.insert(scene.pairs[k].a);
+        if (scene.kinds[k] == Neighbour::Junk) {
+            scene.junk.insert(scene.pairs[k].b);
+        }
+    }
+    scene.layout = Layout(2 * kSeamSide, 2 * kSeamSide, std::move(shapes));
+    return scene;
+}
+
 Tagged runFiner(const Layout& layout, const RefineObjectsParameters& parameters, const Rasters& rasters,
                 int32_t tileSize) {
     const Layout copy = layout;
@@ -1779,31 +2080,18 @@ Tagged runFiner(const Layout& layout, const RefineObjectsParameters& parameters,
     PipelineSpec spec = specOf(parameters);
     spec.analysisLevel(1);
     Tagged result;
-    result.objects = ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance);
+    result.objects = ts::runWithRasters(scene, spec, tileSize, rasters, 4, &result.provenance, &result.joinKeys,
+                                        &result.counts, nullptr, &result.provenanceLists);
     return result;
 }
 
 } // namespace
 
 TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
-    // Unchanged neighbours at the 64, 100 and 257 seams; a neighbour selected
-    // as junk at the 100 seam (400) and an oversize kept one at the 64 seam (320).
-    std::vector<FinerPair> pairs = {{64, 150}, {100, 400}, {257, 560}, {400, 250}, {320, 650}};
-    const Neighbour kinds[] = {Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Junk,
-                               Neighbour::Oversize};
-    std::vector<Shape> shapes;
-    for (size_t k = 0; k < pairs.size(); ++k) {
-        addFinerPair(shapes, pairs[k], kinds[k]);
-    }
-    const Layout layout(2 * kSeamSide, 2 * kSeamSide, std::move(shapes));
-    std::set<int32_t> clumps;
-    std::set<int32_t> junk;
-    for (size_t k = 0; k < pairs.size(); ++k) {
-        clumps.insert(pairs[k].a);
-        if (kinds[k] == Neighbour::Junk) {
-            junk.insert(pairs[k].b);
-        }
-    }
+    const FinerScene scene = finerScene();
+    const std::vector<FinerPair>& pairs = scene.pairs;
+    const std::vector<Neighbour>& kinds = scene.kinds;
+    const Layout& layout = scene.layout;
     // Each B is anchored at the level-0 corner of A's first level-1 pixel,
     // which the level-1 raster gives to A.
     for (const FinerPair& pair : pairs) {
@@ -1812,14 +2100,8 @@ TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
         ASSERT_EQ(finerAnchorAt(layout, pair.cx - 1, pair.cy - 12), layout.anchor(pair.b)) << pair.cx;
     }
     ts::AnchorSource raw([layout](int64_t x, int64_t y) { return finerAnchorAt(layout, x, y); });
-    const auto selection = [&layout](std::set<int32_t> selected) {
-        return ts::AnchorSource([layout, selected](int64_t x, int64_t y) -> int64_t {
-            const int32_t shape = layout.shapeAt(2 * x + 1, 2 * y + 1);
-            return shape >= 0 && selected.count(shape) != 0 ? layout.anchor(shape) : -1;
-        });
-    };
-    ts::AnchorSource junkRaster = selection(junk);
-    ts::AnchorSource clumpsRaster = selection(clumps);
+    ts::AnchorSource junkRaster = finerSelection(layout, scene.junk);
+    ts::AnchorSource clumpsRaster = finerSelection(layout, scene.clumps);
     const Rasters rasters{{"raw", &raw}, {"junk", &junkRaster}, {"clumps", &clumpsRaster}};
     const RefineObjectsParameters parameters = seamParameters(OversizeObjects::Keep);
 
@@ -1850,5 +2132,37 @@ TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
             EXPECT_EQ(countTagged(tiled, layout.anchor(pairs[k].b)), kinds[k] == Neighbour::Junk ? 0 : 1)
                 << label << ", " << pairs[k].cx;
         }
+    }
+}
+
+// The same scene with the clumps and their neighbours, which touch them, merged
+// before the split. A neighbour's anchor pixel is its clump's at this level.
+TEST(RefineObjects, MergeTilingInvariantWhenRawLayerIsFiner) {
+    const FinerScene scene = finerScene();
+    const Layout& layout = scene.layout;
+    std::set<int32_t> selected = scene.clumps;
+    for (const FinerPair& pair : scene.pairs) {
+        selected.insert(pair.b);
+    }
+    ts::AnchorSource raw([layout](int64_t x, int64_t y) { return finerAnchorAt(layout, x, y); });
+    ts::AnchorSource junk = finerSelection(layout, scene.junk);
+    ts::AnchorSource clumps = finerSelection(layout, selected);
+    const Rasters rasters{{"raw", &raw}, {"junk", &junk}, {"clumps", &clumps}};
+    const RefineObjectsParameters parameters =
+        defaults()
+            .addAction(RefineAction().select("junk"))
+            .addAction(splitAction("clumps").mergeDistancePx(0).maximumNeckRatio(0.85).minimumPieceAreaPx(30));
+    const Tagged reference = runFiner(layout, parameters, rasters, kWholeLevel);
+    // The junk neighbour is removed first, the bar and its clump are oversize
+    // together, the other three pairs merge.
+    expectCounts(reference, 1, 0, 2, "reference");
+    expectMerged(reference, 3, "reference");
+    for (const int32_t tile : kTileSizes) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Tagged tiled = runFiner(layout, parameters, rasters, tile);
+        ts::expectSameObjects(reference.objects, tiled.objects, label);
+        EXPECT_EQ(tiled.provenanceLists, reference.provenanceLists) << label;
+        expectCounts(tiled, 1, 0, 2, label);
+        expectMerged(tiled, 3, label);
     }
 }
