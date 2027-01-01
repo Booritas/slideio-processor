@@ -133,7 +133,7 @@ std::string rasterFormat(DataType type, int32_t planeCount) {
            (planeCount == 1 ? " plane" : " planes");
 }
 
-// Step 1, too: an object stage declares a raster exactly when its rule writes one, and of the
+// Part of step 1: an object stage declares a raster exactly when its rule writes one, and of the
 // format the rule writes, which the runner would otherwise refuse only once the stages before
 // it ran. Every rule is registered.
 void checkWrittenRasters(const PipelineFile& file, const std::vector<ObjectStage>& objectStages) {

@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-SEG-18, UR-STG-8, UR-STG-13, UR-STG-14
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-SEG-18, UR-STG-8, UR-STG-13, UR-STG-14, UR-SPA-3
 #include "algorithm/support/disks_operation.hpp"
 #include "run/csv_columns.hpp"
 #include "workspace/support/score_rule.hpp"
@@ -946,11 +946,15 @@ TEST(SlideRun, UnusableRuleValuesFailFirst) {
     EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
 }
 
-// The message of the InvalidArgumentError that running `file` on `f` throws.
-std::string refusalOf(Fixture& f, const PipelineFile& file) {
+// The message of the InvalidArgumentError that running `file` on `f` throws; when `stage` is
+// given, the error also names that stage.
+std::string refusalOf(Fixture& f, const PipelineFile& file, const char* stage = nullptr) {
     try {
         f.run(file);
     } catch (const InvalidArgumentError& e) {
+        if (stage != nullptr) {
+            EXPECT_STREQ(e.stageName(), stage);
+        }
         return e.what();
     }
     ADD_FAILURE() << "expected InvalidArgumentError";
@@ -962,7 +966,8 @@ TEST(SlideRun, AStageWritingARasterItsRuleDoesNotIsRefusedFirst) {
     Fixture f;
     const std::string message = refusalOf(
         f, objectStageFile("none.geojson", R"({"name":"object.test.flag","parameters":{"label":"positive"}})", "flag",
-                           "\"r\"", R"({"name":"r","type":"Float64","planes":1})"));
+                           "\"r\"", R"({"name":"r","type":"Float64","planes":1})"),
+        "flag");
     EXPECT_NE(message.find("stage 'flag' writes the raster 'r', which its object rule 'object.test.flag' does not "
                            "write"),
               std::string::npos)
@@ -974,7 +979,7 @@ TEST(SlideRun, ARuleWritingARasterTheStageDoesNotDeclareIsRefusedFirst) {
     ts::registerRasterTestRule();
     Fixture f;
     const std::string message = refusalOf(
-        f, objectStageFile("none.geojson", R"({"name":"object.test.raster","parameters":{}})", "raster"));
+        f, objectStageFile("none.geojson", R"({"name":"object.test.raster","parameters":{}})", "raster"), "raster");
     EXPECT_NE(message.find("stage 'raster' uses the object rule 'object.test.raster', which writes a raster the "
                            "stage does not declare with writesRaster"),
               std::string::npos)
@@ -987,8 +992,23 @@ TEST(SlideRun, ARasterOfAnotherFormatIsRefusedFirst) {
     Fixture f;
     const std::string message = refusalOf(
         f, objectStageFile("none.geojson", R"({"name":"object.test.raster","parameters":{}})", "raster", "\"r\"",
-                           R"({"name":"r","type":"Int32","planes":1})"));
+                           R"({"name":"r","type":"Int32","planes":1})"),
+        "raster");
     EXPECT_NE(message.find("stage 'raster' writes the raster 'r' of type Int32 with 1 plane; its object rule "
+                           "'object.test.raster' writes Float64 with 1 plane"),
+              std::string::npos)
+        << message;
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+TEST(SlideRun, APlaneCountMismatchIsRefusedFirst) {
+    ts::registerRasterTestRule();
+    Fixture f;
+    const std::string message = refusalOf(
+        f, objectStageFile("none.geojson", R"({"name":"object.test.raster","parameters":{}})", "raster", "\"r\"",
+                           R"({"name":"r","type":"Float64","planes":2})"),
+        "raster");
+    EXPECT_NE(message.find("stage 'raster' writes the raster 'r' of type Float64 with 2 planes; its object rule "
                            "'object.test.raster' writes Float64 with 1 plane"),
               std::string::npos)
         << message;

@@ -1829,6 +1829,8 @@ factory (`OperationCatalog::ruleWritesRaster`), in this order:
 - a declared raster of another sample type or plane count is refused:
   `raster "r" is Int32 with 1 plane; object.density writes Float64 with 1 plane`.
 
+For a pipeline file, `SlideRun` makes the same comparison first, in its step 1 (SDS 09).
+
 Case 5 above, a raster that another stage populated, applies to an object stage too.
 
 An `InvalidArgumentError` of cases 2 and 4, or of the raster comparison, becomes a

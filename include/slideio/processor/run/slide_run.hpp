@@ -212,8 +212,9 @@ public:
      * declares, runs what is not current and writes the exports (see the class).
      * @return Per stage, whether it ran and what it wrote; per export, its file and size.
      * @throws InvalidArgumentError When an operation or an object rule is not registered
-     * (the message names it and its stage) or its factory refuses its parameters, before
-     * anything is created (UR-STG-14 for rules);
+     * (the message names it and its stage) or its factory refuses its parameters, or an object
+     * stage's written raster disagrees with its rule (the message names the stage and the
+     * rule), before anything is created (UR-STG-14 for rules);
      * when the workspace belongs to another slide or scene (the message names the workspace
      * directory and the slide and scene given to the run), leaving the workspace as
      * the class describes (only SQLite's sidecars may change); when a layer or raster of the

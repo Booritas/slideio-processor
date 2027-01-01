@@ -282,7 +282,7 @@ Where the build departs from the text above:
 - `cellSizeUm` and `cellSizePx` declare a default of 0, meaning not given, with an
   inclusive minimum of 0, and `validate`, not `create`, refuses a stage that gives neither.
   The declarations oracle requires the declared defaults to create the rule (§5).
-- The follow-up that moved the static raster check into `SlideRun`'s step 1 is done:
-  a pipeline file whose object stage and rule disagree on the written raster is refused
-  before the workspace is created or opened (`2027-01-01-slide-run-raster-check-design.md`).
-  The runner's gate keeps its own check.
+
+Added later, from the final review: `SlideRun`'s step 1 also checks the written raster of
+each object stage against its rule, so a file is refused before any stage runs
+(`2027-01-01-slide-run-raster-check-design.md`).

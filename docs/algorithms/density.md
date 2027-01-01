@@ -173,7 +173,7 @@ The tests are mainly in `tests/workspace/test_object_density.cpp` (suite
 | grids of several tiles | `ObjectDensity.AGridWiderThanOneTileIsWrittenWhole`, `TilesOfACoarseGridStartAtTheirCellOrigin` |
 | refusals | `ObjectDensity.EveryParameterRefusal`, `DensityWithoutAPixelSizeIsRefused`, `CellSizeUmWithoutAPixelSizeIsRefused`, `AssertedByWithoutDependsOnIsRefused`, `AssertedByNamingAnUnknownStageIsRefused` |
 | memory | `ObjectDensity.AGridAboveTheMemoryCeilingIsRefused`, `SumAndMeanNeedTwiceTheMemory` |
-| the declared raster | `ObjectStage.AStageWritingARasterItsRuleDoesNotIsRefused`, `ARuleWritingARasterTheStageDoesNotDeclareIsRefused`, `ARasterOfAnotherFormatIsRefused` |
+| the declared raster | `ObjectStage.AStageWritingARasterItsRuleDoesNotIsRefused`, `ARuleWritingARasterTheStageDoesNotDeclareIsRefused`, `ARasterOfAnotherFormatIsRefused`; `SlideRun.AStageWritingARasterItsRuleDoesNotIsRefusedFirst`, `ARuleWritingARasterTheStageDoesNotDeclareIsRefusedFirst`, `ARasterOfAnotherFormatIsRefusedFirst`, `APlaneCountMismatchIsRefusedFirst` (`tests/run/test_slide_run.cpp`) |
 | re-run, refusal and failure | `ObjectDensity.ARerunReplacesTheGrid`, `ARefusedRerunKeepsTheEarlierGrid`, `ObjectStage.AFailureInFinishLeavesNoRaster` |
 | read-back and staleness | `ObjectDensity.ALaterStageReadsTheGridBack`, `TheRasterGoesStaleWithTheObjects` |
 | the export | `WorkspaceExport.DensityRasterHasOneSamplePerCell` (`tests/run/test_workspace_export.cpp`) |
