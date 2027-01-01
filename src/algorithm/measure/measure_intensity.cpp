@@ -15,11 +15,11 @@
 #include "detail/common_parameters.hpp"
 #include "detail/measurement_finish.hpp"
 #include "detail/measurement_kinds.hpp"
+#include "detail/owned_objects.hpp"
 #include "detail/sample_codec.hpp"
 
 #include <algorithm>
 #include <cmath>
-#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -79,19 +79,21 @@ MeasureIntensityParametersAccess::values(const MeasureIntensityParameters& param
 
 namespace {
 
+namespace owned = detail::owned;
+
 constexpr const char* kName = "measure.intensity";
 constexpr int64_t kMaximumSizePx = 4096;
 
 // What one apply() call allocates beyond its blocks, per pixel of the halo
 // rect: the map of the objects the tile owns, at most one per pixel. Per
-// object a node of two links, the anchor and its Accumulator (72 under MSVC),
+// object a node of two links, the anchor and its Accumulator (104 under MSVC),
 // and the map's buckets (16 each, up to two per node after growth, 48 while
 // they are rehashed). The planes are measured one after the other in the same
 // map, so their number does not count.
-// The meter measures at most 116 per halo'd pixel (MSVC) in
+// The meter measures at most 147 per halo'd pixel (MSVC) in
 // test_working_set_segment.cpp: every pixel an object of its own, a 257-pixel
 // tile, one plane or three.
-constexpr int64_t kBytesPerPixel = 72 + 48;
+constexpr int64_t kBytesPerPixel = 104 + 48;
 // What does not scale with the tile: the empty map, and the seven measurement
 // names of a plane with the temporaries they are built from, ten strings
 // whose capacity is at most twice the prefix and 32 characters more.
@@ -106,15 +108,10 @@ constexpr int64_t kBytesPerPrefixByte = 10 * 2;
     throw InternalError((std::string(kName) + ": " + problem).c_str());
 }
 
-const uint8_t* rowOf(const BlockView& view, int32_t plane, int64_t y) {
-    return static_cast<const uint8_t*>(view.planeData(plane)) + y * view.planeRowStrideBytes(plane);
-}
-
 // One owned object: whether the halo rect cuts it, and its samples in the
 // plane being measured, accumulated in double in row-major order, which does
 // not depend on the tile.
-struct Accumulator {
-    bool truncated = false;
+struct Accumulator : owned::OwnedBase {
     int64_t samples = 0;
     double sum = 0.0;
     double sumOfSquares = 0.0;
@@ -122,9 +119,9 @@ struct Accumulator {
     double maximum = -std::numeric_limits<double>::infinity();
 
     void clearSamples() {
-        const bool cut = truncated;
+        const owned::OwnedBase walked = *this;
         *this = Accumulator();
-        truncated = cut;
+        static_cast<owned::OwnedBase&>(*this) = walked;
     }
     void add(double v) {
         ++samples;
@@ -184,157 +181,49 @@ public:
             internal("the halo rect does not contain the tile");
         }
         // Everything a run could refuse is checked before anything is asserted.
-        const BlockView& anchors = boundObjects(context);
+        const BlockView& anchors = owned::boundObjects(context, objects_, kName);
         const LayerId layer = context.auxiliaryLayer(objects_.c_str());
         if (!layer.isValid()) {
             fail("parameter 'objects': the raster bound under '" + objects_ + "' is bound without a layer");
         }
-        passThrough(in, context.output(), tile, halo);
+        owned::passThrough(in, context.output(), tile, halo, kName);
 
-        // The halo rect's pixels inside the level, [left, right) x [top, bottom);
-        // an unknown level holds every pixel.
-        const Rect64 level = context.levelRectAtLevel();
-        const bool known = !level.isEmpty();
-        const Rect64 inside = known ? halo.intersected(level) : halo;
-        if (inside.isEmpty()) {
+        const owned::Visible visible = owned::visiblePixels(context, halo);
+        const Rect64 pixels = visible.pixels;
+        if (pixels.isEmpty()) {
             return;
         }
-        const Rect64 pixels{inside.x - halo.x, inside.y - halo.y, inside.width, inside.height};
 
-        OwnedObjects owned;
-        collectOwned(context, anchors, pixels, owned);
-        const bool leftInside = !known || halo.x > level.x;
-        const bool topInside = !known || halo.y > level.y;
-        const bool rightInside = !known || halo.right() < level.right();
-        const bool bottomInside = !known || halo.bottom() < level.bottom();
-        forEachOwned(anchors, pixels, owned, [&](Accumulator& object, int64_t x, int64_t y) {
-            object.truncated = object.truncated || (leftInside && x == 0) || (topInside && y == 0) ||
-                               (rightInside && x == halo.width - 1) || (bottomInside && y == halo.height - 1);
-        });
-        const auto truncated = std::count_if(owned.begin(), owned.end(),
-                                             [](const auto& entry) { return entry.second.truncated; });
+        OwnedObjects objects;
+        owned::collectOwned(context, anchors, pixels, objects);
+        const int64_t truncated = owned::markTruncated(visible, halo, anchors, objects);
         if (truncated > 0) {
-            context.countTruncatedObjects(static_cast<int64_t>(truncated));
+            context.countTruncatedObjects(truncated);
         }
 
         AnnotationSink* sink = context.annotationSink();
-        if (sink == nullptr || owned.empty()) {
+        if (sink == nullptr || objects.empty()) {
             return;
         }
         for (int32_t p = 0; p < in.planeCount(); ++p) {
-            for (auto& entry : owned) {
+            for (auto& entry : objects) {
                 entry.second.clearSamples();
             }
             const DataType type = in.planeType(p);
-            forEachOwned(anchors, pixels, owned, [&](Accumulator& object, int64_t x, int64_t y) {
-                const double v = detail::sampleAsDouble(detail::readSample(rowOf(in, p, y), x, type));
+            owned::forEachOwned(anchors, pixels, objects, [&](Accumulator& object, int64_t x, int64_t y) {
+                const double v = detail::sampleAsDouble(detail::readSample(owned::rowOf(in, p, y), x, type));
                 if (!object.truncated && !std::isnan(v)) {
                     object.add(v);
                 }
             });
-            assertPlane(*sink, layer, p, owned, context.levelScale());
+            assertPlane(*sink, layer, p, objects, context.levelScale());
         }
     }
 
 private:
-    // The raster bound under `objects`, checked to be one Int64 plane over the
-    // halo rect.
-    const BlockView& boundObjects(const OperationContext& context) const {
-        const BlockView* raster = context.auxiliary(objects_.c_str());
-        if (raster == nullptr) {
-            fail("parameter 'objects': no raster is bound under '" + objects_ + "'");
-        }
-        if (raster->planeCount() != 1 || raster->planeType(0) != DataType::Int64) {
-            fail("parameter 'objects': the raster bound under '" + objects_ + "' is not one Int64 plane");
-        }
-        const Rect64 halo = context.haloRectAtLevel();
-        if (raster->width() != halo.width || raster->height() != halo.height) {
-            internal("the raster bound under '" + objects_ + "' does not cover the halo rect");
-        }
-        return *raster;
-    }
-
-    static void passThrough(const BlockView& in, BlockView& out, const Rect64& tile, const Rect64& halo) {
-        if (out.planeCount() != in.planeCount() || out.width() != tile.width || out.height() != tile.height) {
-            internal("the output does not match the input's planes over the tile");
-        }
-        for (int32_t p = 0; p < in.planeCount(); ++p) {
-            if (out.planeType(p) != in.planeType(p)) {
-                internal("output plane " + std::to_string(p) + " is not of the input's type");
-            }
-            const int64_t size = dataTypeSizeBytes(in.planeType(p));
-            auto* to = static_cast<uint8_t*>(out.planeData(p));
-            for (int64_t y = 0; y < tile.height; ++y) {
-                std::memcpy(to + y * out.planeRowStrideBytes(p),
-                            rowOf(in, p, y + tile.y - halo.y) + (tile.x - halo.x) * size,
-                            static_cast<size_t>(tile.width * size));
-            }
-        }
-    }
-
-    static int64_t anchorAt(const uint8_t* row, int64_t x) {
-        int64_t anchor = 0;
-        std::memcpy(&anchor, row + x * static_cast<int64_t>(sizeof anchor), sizeof anchor);
-        return anchor;
-    }
-
-    // Enters into @p owned every object with a pixel in @p pixels whose anchor
-    // this tile holds and the run's restriction admits. An anchor on or beyond
-    // the level's right or bottom edge, which no tile holds, is judged at the
-    // level's last pixel; an unknown level moves none.
-    static void collectOwned(const OperationContext& context, const BlockView& anchors, const Rect64& pixels,
-                             OwnedObjects& owned) {
-        const Rect64 level = context.levelRectAtLevel();
-        constexpr int64_t kUnbounded = std::numeric_limits<int64_t>::max();
-        Point64 end{kUnbounded, kUnbounded};
-        if (!level.isEmpty()) {
-            end = context.toLevel0(Point64{level.right(), level.bottom()});
-        }
-        int64_t last = -1;
-        for (int64_t y = pixels.y; y < pixels.bottom(); ++y) {
-            const uint8_t* row = rowOf(anchors, 0, y);
-            for (int64_t x = pixels.x; x < pixels.right(); ++x) {
-                const int64_t anchor = anchorAt(row, x);
-                if (anchor == last) {
-                    continue;
-                }
-                last = anchor;
-                // -1 is no object; the packing is ObjectId::anchorPacked()'s.
-                if (anchor >= 0 &&
-                    context.admitsAnchor(Point64{std::min(anchor & ((int64_t(1) << 31) - 1), end.x - 1),
-                                                 std::min(anchor >> 31, end.y - 1)})) {
-                    owned.try_emplace(anchor);
-                }
-            }
-        }
-    }
-
-    // Calls visit(accumulator, x, y) for each pixel of @p pixels an owned
-    // object holds, in row-major order.
-    template <typename Visit>
-    static void forEachOwned(const BlockView& anchors, const Rect64& pixels, OwnedObjects& owned,
-                             const Visit& visit) {
-        int64_t last = -1;
-        Accumulator* object = nullptr;
-        for (int64_t y = pixels.y; y < pixels.bottom(); ++y) {
-            const uint8_t* row = rowOf(anchors, 0, y);
-            for (int64_t x = pixels.x; x < pixels.right(); ++x) {
-                const int64_t anchor = anchorAt(row, x);
-                if (anchor != last) {
-                    last = anchor;
-                    const auto found = owned.find(anchor);
-                    object = found == owned.end() ? nullptr : &found->second;
-                }
-                if (object != nullptr) {
-                    visit(*object, x, y);
-                }
-            }
-        }
-    }
-
     // Asserts the selected figures of plane @p p on every object with a sample.
     // @p levelScale turns a sum of level samples into the integrated intensity.
-    void assertPlane(AnnotationSink& sink, LayerId layer, int32_t p, const OwnedObjects& owned,
+    void assertPlane(AnnotationSink& sink, LayerId layer, int32_t p, const OwnedObjects& objects,
                      double levelScale) const {
         const std::string index = std::to_string(p);
         const std::string intensity = namePrefix_ + "intensity." + index;
@@ -345,13 +234,12 @@ private:
         const std::string planeMeanName = namePrefix_ + "plane." + index + ".mean";
         const std::string integratedName = intensity + ".integrated";
         const std::string planeIntegratedName = namePrefix_ + "plane." + index + ".integrated";
-        for (const auto& entry : owned) {
+        for (const auto& entry : objects) {
             const Accumulator& object = entry.second;
             if (object.samples == 0) {
                 continue;
             }
-            const ObjectId id = ObjectId::fromAnchor(
-                layer, Point64{entry.first & ((int64_t(1) << 31) - 1), entry.first >> 31});
+            const ObjectId id = owned::objectOf(layer, entry.first);
             // A store refuses a value that is not finite, which infinite
             // samples give.
             const auto put = [&sink, id](bool selected, const std::string& name, double value) {
