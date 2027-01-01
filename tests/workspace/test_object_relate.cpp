@@ -6,6 +6,7 @@
 #include "core/fake_object_source.hpp"
 #include "pipeline/test_support/test_rules.hpp"
 #include "workspace/support/null_edge_sink.hpp"
+#include "workspace/support/random_shapes.hpp"
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/rules/detail/polygon_distance.hpp>
@@ -47,13 +48,15 @@
 #include <filesystem>
 #include <limits>
 #include <map>
-#include <random>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
 using namespace slideio::processor;
+using testing_support::Outline;
+using testing_support::RandomShapes;
+using testing_support::rectangle;
+using testing_support::Shape;
 using testing_support::TempDirectory;
 
 namespace fs = std::filesystem;
@@ -61,11 +64,6 @@ namespace fs = std::filesystem;
 namespace {
 
 constexpr const char* kRelate = "object.relate";
-
-using Outline = std::vector<Point64>;
-using Shape = std::vector<Outline>;  // the outer ring, then the holes
-
-Outline rectangle(int64_t x0, int64_t y0, int64_t x1, int64_t y1) { return {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}}; }
 
 // The hand scene. The regions:
 //   R1 (0,0)-(100,100) with the hole (40,40)-(60,60), R2 (200,0)-(300,100)
@@ -167,64 +165,6 @@ void expectFigures(const Figures& actual, const Figures& expected, const char* o
     }
     for (const auto& figure : actual) EXPECT_EQ(expected.count(figure.first), 1u) << figure.first << " was asserted";
 }
-
-// The regions of the all-pairs test: stars of twelve vertices, one in each twelfth of the turn, 40
-// to 200 from their centre, so concave and simple, on a 2000 x 2000 field, where some overlap. Every
-// third has a square hole about its centre. No two of a set have one anchor, nor have the cells.
-// The generator's own numbers are used: the standard fixes them for a seed, and not those of its
-// distributions.
-class RandomShapes {
-public:
-    std::vector<Shape> regions(size_t count) {
-        return distinct(count, [this](size_t i) {
-            const Point64 centre = centreOnField();
-            Outline star;
-            for (int k = 0; k < 12; ++k) {
-                const double angle = 3.14159265358979 * (2.0 * k + static_cast<double>(below(100)) / 100.0) / 12.0;
-                const double radius = 40.0 + static_cast<double>(below(161));
-                star.push_back({centre.x + std::llround(radius * std::cos(angle)),
-                                centre.y + std::llround(radius * std::sin(angle))});
-            }
-            Shape shape{star};
-            if (i % 3 == 0) shape.push_back(rectangle(centre.x - 15, centre.y - 15, centre.x + 15, centre.y + 15));
-            return shape;
-        });
-    }
-    std::vector<Shape> cells(size_t count) {
-        return distinct(count, [this](size_t) {
-            const Point64 centre = centreOnField();
-            const int64_t w = 3 + below(15);
-            const int64_t h = 3 + below(15);
-            // A quadrilateral with a vertex on each side of the centre.
-            return Shape{{{centre.x - w, centre.y + below(3)},
-                          {centre.x + below(3), centre.y - h},
-                          {centre.x + w, centre.y - below(3)},
-                          {centre.x - below(3), centre.y + h}}};
-        });
-    }
-
-private:
-    int64_t below(uint32_t n) { return static_cast<int64_t>(random_() % n); }
-    Point64 centreOnField() {
-        const int64_t x = 200 + below(1600);
-        const int64_t y = 200 + below(1600);
-        return {x, y};
-    }
-    template <typename Make>
-    static std::vector<Shape> distinct(size_t count, Make make) {
-        std::set<std::pair<int64_t, int64_t>> anchors;
-        std::vector<Shape> out;
-        while (out.size() < count) {
-            Shape shape = make(out.size());
-            Polygon outer;
-            outer.addRing(shape.front().data(), static_cast<int64_t>(shape.front().size()), false);
-            if (anchors.insert({outer.anchor().x, outer.anchor().y}).second) out.push_back(std::move(shape));
-        }
-        return out;
-    }
-
-    std::mt19937 random_{20261231u};
-};
 
 // The smallest distance between any two edges of the two sets, every pair looked at.
 double allPairs(const std::vector<detail::OutlineEdge>& a, const std::vector<detail::OutlineEdge>& b) {

@@ -17,6 +17,7 @@ add_library(slideio-processor-workspace OBJECT
     rules/density.cpp
     rules/detail/polygon_distance.cpp
     rules/detail/region_index.cpp
+    rules/detail/pixel_runs.cpp
     stage_runner.cpp
     workspace.cpp
 )
