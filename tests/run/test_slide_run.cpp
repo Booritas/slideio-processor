@@ -856,6 +856,49 @@ TEST(SlideRun, ObjectStageCountersAppearOnTheResult) {
     EXPECT_EQ(second.stageObjectsAnnotated(1), 0);
 }
 
+TEST(SlideRun, DensityStageWritesItsRaster) {
+    Fixture f;
+    const fs::path geojson = f.dir.path() / "cells.geojson";
+    std::ofstream(geojson, std::ios::binary)
+        << R"({"type":"FeatureCollection","features":[)"
+           R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[10,10],[20,10],[20,20],[10,20],[10,10]]]},"properties":{}},)"
+           R"({"type":"Feature","geometry":{"type":"Polygon","coordinates":[[[50,10],[60,10],[60,20],[50,20],[50,10]]]},"properties":{}}]})";
+    const std::string import =
+        "{\"stageRecordVersion\":2,\"stage\":\"import\",\"readsLayers\":[],\"writesLayers\":[\"cells\"],"
+        "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
+        "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,\"import\":{\"kind\":\"GeoJson\",\"path\":" +
+        jsonText(geojson.u8string()) + ",\"policy\":\"Strict\",\"labelValues\":{}}}";
+    const std::string density =
+        "{\"stageRecordVersion\":3,\"stage\":\"density\",\"readsLayers\":[],\"writesLayers\":[],"
+        "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":\"density\","
+        "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,\"selectsObjects\":{\"layer\":\"cells\"},"
+        "\"objectRule\":{\"name\":\"object.density\",\"parameters\":{\"cellSizePx\":100}}}";
+    const PipelineFile file = PipelineFile::fromJson(
+        ("{\"formatVersion\":1,\"requires\":[],\"layers\":[{\"name\":\"cells\"}],"
+         "\"rasters\":[{\"name\":\"density\",\"type\":\"Float64\",\"planes\":1}],\"stages\":[" +
+         import + "," + density + "],\"exports\":[]}")
+            .c_str());
+
+    const SlideRunResult result = f.run(file);
+    ASSERT_EQ(result.stageCount(), 2);
+    EXPECT_TRUE(ran(result, "density"));
+    EXPECT_EQ(result.stageObjectsAnnotated(1), 2);
+
+    WorkspacePtr ws = Workspace::openReadOnly(f.workspace.c_str(), Configuration::defaults());
+    RasterId stored;
+    ASSERT_TRUE(ws->store()->rasters().find("density", stored));
+    EXPECT_TRUE(ws->store()->rasters().isPopulated(stored));
+    // The 600 x 600 slide in cells of 100 pixels: both squares are in cell (0, 0).
+    std::vector<double> samples(36, -1.0);
+    const BlockPlane plane{samples.data(), DataType::Float64, 6 * static_cast<int64_t>(sizeof(double)), 0};
+    BlockView view(6, 6, Rect64{0, 0, 600, 600}, 0, &plane, 1);
+    ws->store()->rasters().sourceFor(stored)->fillTile(view);
+    std::vector<double> expected(36, 0.0);
+    expected[0] = 2.0;
+    EXPECT_EQ(samples, expected);
+    ws->close();
+}
+
 // Checked before the workspace is created, as an operation is.
 TEST(SlideRun, UnusableObjectRuleFailsFirst) {
     ts::registerScoreFlagRule();

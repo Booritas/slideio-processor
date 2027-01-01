@@ -244,6 +244,33 @@ TEST(PipelineFile, ObjectStageRoundTrips) {
     ws->close();
 }
 
+TEST(PipelineFile, ObjectStageThatWritesARasterRoundTrips) {
+    TempDirectory dir;
+    std::filesystem::create_directories(dir.path());
+    const std::filesystem::path slide = writeTestSlide(dir.path() / "slide.tif", 300, 200);
+    WorkspacePtr ws = Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0,
+                                        Configuration::defaults());
+    const LayerId cells = ws->layerLifecycle().declareSemantic("cells", ws->layers().pixelLayer());
+    const RasterId raster =
+        ws->store()->rasters().declare(RasterDeclaration("density", DataType::Float64, 1));
+    StageDefinition density("density");
+    density.selectsObjects(ObjectQuery().layer(cells))
+        .objectRule("object.density", OperationParameters().setInt("cellSizePx", 100))
+        .writesRaster(raster);
+    ws->stages().declare(density);
+
+    const std::string text = jsonOf(PipelineFile::fromWorkspace(*ws));
+    EXPECT_NE(text.find("\"writesRaster\":\"density\""), std::string::npos) << text;
+    const PipelineFile again = PipelineFile::fromJson(text.c_str());
+    EXPECT_TRUE(again.equals(PipelineFile::fromWorkspace(*ws)));
+    ASSERT_EQ(again.stageCount(), 1);
+    const StageDefinition read = detail::stageFromRecord(again.stageRecord(0), *ws->store());
+    EXPECT_TRUE(read.writesAnyRaster());
+    ASSERT_TRUE(read.hasObjectRule());
+    EXPECT_STREQ(read.objectRuleName(), "object.density");
+    ws->close();
+}
+
 TEST(PipelineFile, ObjectStageWithAPipelineIsRefused) {
     std::string stage = objectRecord(kSelection, kRule);
     stage.replace(stage.find("\"pipeline\":null"), 15, "\"pipeline\":{}");
