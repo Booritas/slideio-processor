@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 using namespace slideio::processor;
@@ -90,6 +91,17 @@ void expectPixels(const RowRuns& runs, const Rect64& window, Inside inside) {
         << "pixels differ";
     // Equal counts as well: no run reaches outside the window.
     EXPECT_EQ(runsArea(runs), countPixels(window, inside));
+}
+
+// The runs of each row as pairs (x0, x1), which EXPECT_EQ compares and prints.
+using Rows = std::vector<std::vector<std::pair<int64_t, int64_t>>>;
+Rows rowsOf(const RowRuns& runs) {
+    Rows out;
+    for (const std::vector<PixelRun>& row : runs.rows) {
+        out.emplace_back();
+        for (const PixelRun& run : row) out.back().emplace_back(run.x0, run.x1);
+    }
+    return out;
 }
 
 void expectMatchesContains(const Polygon& polygon, const Rect64& window) {
@@ -200,6 +212,28 @@ TEST(PixelRuns, UnionMergesRuns) {
     ASSERT_EQ(touching.rows[0].size(), 1u);
     EXPECT_EQ(touching.rows[0][0].x0, 0);
     EXPECT_EQ(touching.rows[0][0].x1, 9);
+}
+
+TEST(PixelRuns, UnionBridgesTwoRuns) {
+    RowRuns runs{4, {{{0, 3}, {6, 9}}}};
+    unionInto(runs, RowRuns{4, {{{2, 7}}}});
+    EXPECT_EQ(runs.y0, 4);
+    EXPECT_EQ(rowsOf(runs), (Rows{{{0, 9}}}));
+}
+
+TEST(PixelRuns, UnionKeepsTheEmptyRowsBetween) {
+    // Rows 2 and 3, and row 6: rows 4 and 5 hold nothing, whichever set comes first.
+    const RowRuns upper{2, {{{0, 3}}, {{1, 4}, {6, 8}}}};
+    const RowRuns lower{6, {{{2, 5}}}};
+    const Rows expected{{{0, 3}}, {{1, 4}, {6, 8}}, {}, {}, {{2, 5}}};
+    RowRuns down = upper;
+    unionInto(down, lower);
+    EXPECT_EQ(down.y0, 2);
+    EXPECT_EQ(rowsOf(down), expected);
+    RowRuns up = lower;
+    unionInto(up, upper);
+    EXPECT_EQ(up.y0, 2);
+    EXPECT_EQ(rowsOf(up), expected);
 }
 
 TEST(PixelRuns, AWindowClipsTheRows) {

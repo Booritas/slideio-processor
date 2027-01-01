@@ -7,7 +7,7 @@ region's boundary.
 | | |
 |---|---|
 | Rule name | `object.relate` |
-| Implementation | [src/workspace/rules/relate.cpp](../../src/workspace/rules/relate.cpp) (rule), [src/workspace/rules/detail/region_index.cpp](../../src/workspace/rules/detail/region_index.cpp) (distances) |
+| Implementation | [src/workspace/rules/relate.cpp](../../src/workspace/rules/relate.cpp) (rule), [src/workspace/rules/detail/region_index.cpp](../../src/workspace/rules/detail/region_index.cpp) (distances), [src/workspace/rules/detail/other_layer.cpp](../../src/workspace/rules/detail/other_layer.cpp) (class filter, parent edge) |
 | Public API | `StageDefinition::objectRule` |
 | Requirements | UR-SPA-2 |
 

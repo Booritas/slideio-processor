@@ -7,7 +7,7 @@ of the object they cover.
 | | |
 |---|---|
 | Rule name | `object.overlap` |
-| Implementation | [src/workspace/rules/overlap.cpp](../../src/workspace/rules/overlap.cpp) (rule), [src/workspace/rules/detail/pixel_runs.cpp](../../src/workspace/rules/detail/pixel_runs.cpp) (pixels), [src/workspace/rules/detail/pixels_cache.cpp](../../src/workspace/rules/detail/pixels_cache.cpp) (cache) |
+| Implementation | [src/workspace/rules/overlap.cpp](../../src/workspace/rules/overlap.cpp) (rule), [src/workspace/rules/detail/pixel_runs.cpp](../../src/workspace/rules/detail/pixel_runs.cpp) (pixels), [src/workspace/rules/detail/pixels_cache.cpp](../../src/workspace/rules/detail/pixels_cache.cpp) (cache), [src/workspace/rules/detail/other_layer.cpp](../../src/workspace/rules/detail/other_layer.cpp) (class filter, parent edge) |
 | Public API | `StageDefinition::objectRule` |
 | Requirements | UR-SPA-4 |
 
@@ -35,7 +35,9 @@ belongs to the polygon on the right of that edge, not to the one on its left, so
 polygons with a common side never both hold it.
 
 The intersection and both areas are counts of such pixels at level 0. For an outline that
-follows the pixel grid, the count equals `Polygon::area()`.
+follows the pixel grid and whose outer rings do not overlap, the count equals
+`Polygon::area()`. Where two outer rings overlap, the even-odd rule makes the common part a
+hole. None of its pixels count, while `Polygon::area()` adds that part for both rings.
 
 **Why not the geometric area.** Imported annotations and simplified outlines have diagonal
 edges, and there the ways to measure an area differ. Take a right triangle with legs of 10
@@ -50,8 +52,8 @@ pixels:
 An intersection from the coverage kernel over geometric areas would give the triangle an IoU
 with itself of 55 / (50 + 50 − 55) = 1.22. Two triangles that share only their diagonal
 would overlap. With one count for the intersection and the areas alike, the triangle has IoU
-45 / (45 + 45 − 45) = 1 with itself, the two triangles share no pixel, and every figure stays
-between 0 and 1.
+45 / (45 + 45 − 45) = 1 with itself, the two triangles share no pixel, and the three ratios
+`iou`, `fraction` and `covered` stay between 0 and 1.
 
 **An outline without a pixel.** A sliver thinner than a pixel may hold no pixel's centre. Its
 area is 0, nothing overlaps it, and it records four zeros.
@@ -97,7 +99,8 @@ share count once.
 match, so `fraction` is 1, and `iou` is low because the match is much larger.
 
 The figures are not symmetric. To find the annotations that no segmented object matches,
-run a second stage that selects the annotations and reads the segmentation.
+run a second stage that selects the annotations and reads the segmentation. That stage costs
+more when an annotation is a wide region with very many small objects in it (section 7).
 
 ### 3.2 The smallest IoU that counts
 
@@ -197,6 +200,12 @@ Limits of the cost:
   tissue mask with many holes could reach that.
 - The store decodes a candidate's whole polygon for every object whose query returns it. The
   cache saves only the scan.
+- **The union is merged once per candidate.** For `covered`, the pixels a candidate shares
+  with the object are merged row by row into those of the candidates before it, and each
+  merge copies the runs the row already holds. Runs that touch become one, so candidates
+  that fill the object cost little. For one very wide object that meets very many small,
+  separate candidates, the work in a row grows with the square of their number there. A
+  stage that selects large annotated regions and reads a segmentation is that case.
 - The selected objects are not cached. Each is scanned once.
 
 The rule runs on one thread, like every object stage. The cancellation token is checked for
@@ -232,9 +241,10 @@ The tests are in `tests/workspace/test_object_overlap.cpp` (suite `ObjectOverlap
 | staleness, re-run | `ObjectOverlap.StaleWithTheOtherLayer` |
 | cancellation | `ObjectOverlap.ACancelledTokenStopsTheRun`, `CancellationAmongTheCandidatesStopsTheObject` |
 | one scan of a large candidate | `ObjectOverlap.ManyCellsAgainstOneDetailedRegion`, `ALargeCandidateStaysCachedAmongManySmallOnes` |
+| two large regions, no grid | `ObjectOverlap.ALargeRegionPairNeedsNoDenseGrid` |
 | the cache: order, budget, oversize | `PixelsCache.DropsTheOnesNotAskedForTheLongest`, `OneLargeObjectTakesTheRoomOfSeveral`, `AnObjectBeyondTheBudgetIsNotKept` |
 | the pixels are those of `Polygon::contains` | `PixelRuns.ARectangleByHand`, `ARightTriangleMatchesContains`, `RandomPolygonsMatchContains`, `OverlappingOuterRingsCountOnce`, `AWindowClipsTheRows`, `RunsAtLargeCoordinates` |
-| intersection and union of runs | `PixelRuns.IntersectionOfTwoRunSetsMatchesBruteForce`, `UnionMergesRuns` |
+| intersection and union of runs | `PixelRuns.IntersectionOfTwoRunSetsMatchesBruteForce`, `UnionMergesRuns`, `UnionBridgesTwoRuns`, `UnionKeepsTheEmptyRowsBetween` |
 | the catalog entry | `ObjectOverlap.TheCatalogDescribesTheRule` |
 
 ## References

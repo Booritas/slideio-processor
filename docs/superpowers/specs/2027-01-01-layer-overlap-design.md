@@ -119,9 +119,10 @@ Refusal texts follow `object.relate`'s shapes (`<rule>: parameter '<key>' <probl
 selection's layer; the parent edge follows the rules of `object.relate` (an edge of an
 unfinished stage stays; a parent of a complete stage is not replaced).
 
-**Cost**: one box query per object; per candidate the coverage kernel over the window,
-which is bounded by the smaller box; the runs are held per row. Cancellation is checked
-between candidates.
+**Cost**: one box query per object; the membership scanline once over the object's box and
+once over the box of each candidate that the run cache does not hold; per candidate the two
+run sets are intersected over their common rows and the result is merged into the union. The
+runs are held per row. Cancellation is checked between candidates.
 
 ## 6. Tests (`tests/workspace/test_object_overlap.cpp`, fixture like `ObjectRelate`'s)
 

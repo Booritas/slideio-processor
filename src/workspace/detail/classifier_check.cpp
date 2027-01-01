@@ -1,4 +1,4 @@
-// Requirements: UR-CLS-2, UR-SPA-1, UR-SPA-2
+// Requirements: UR-CLS-2, UR-SPA-1, UR-SPA-2, UR-SPA-4
 #include <workspace/detail/classifier_check.hpp>
 
 #include <slideio/processor/core/ids.hpp>

@@ -1,4 +1,4 @@
-// Requirements: UR-SPA-4, UR-STG-14
+// Requirements: UR-SPA-4, UR-RES-5, UR-STG-14
 // The built-in rule object.overlap run by StageRunner: each selected object is compared with the
 // objects of another layer, and how many overlap it, the intersection over union with the best of
 // them, that one's share of the object and the share of the object that all of them cover are
@@ -10,6 +10,7 @@
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/rules/detail/overlap_testing.hpp>
+#include <workspace/rules/detail/pixel_runs.hpp>
 
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
@@ -627,6 +628,33 @@ TEST_F(ObjectOverlap, ManyCellsAgainstOneDetailedRegion) {
         EXPECT_EQ(found.at("overlap.fraction").value, 1.0);
         EXPECT_EQ(found.at("overlap.covered").value, 1.0);
     }
+}
+
+TEST_F(ObjectOverlap, ALargeRegionPairNeedsNoDenseGrid) {
+    // 25,000,000 pixels against 16,000,000, all of them in both.
+    const Shape region{rectangle(0, 0, 5000, 5000)};
+    open({region}, {{rectangle(1000, 1000, 5000, 5000)}});
+    const Figures found = figures(run(overlapping()));
+    ASSERT_EQ(found.size(), 4u);
+    EXPECT_EQ(found.at("overlap.count").value, 1.0);
+    EXPECT_EQ(found.at("overlap.iou").value, 0.64);
+    EXPECT_EQ(found.at("overlap.fraction").value, 0.64);
+    EXPECT_EQ(found.at("overlap.covered").value, 0.64);
+
+    // What the rule holds of the region: one run for each row, whatever the row's width.
+    Polygon outline;
+    outline.addRing(region.front().data(), static_cast<int64_t>(region.front().size()), false);
+    const detail::RowRuns runs = detail::membershipRuns(outline, outline.boundingBox());
+    EXPECT_EQ(runs.rows.size(), 5000u);
+    size_t count = 0;
+    size_t rowsOfOneRun = 0;
+    for (const std::vector<detail::PixelRun>& row : runs.rows) {
+        count += row.size();
+        rowsOfOneRun += row.size() == 1 ? 1 : 0;
+    }
+    EXPECT_EQ(count, 5000u);
+    EXPECT_EQ(rowsOfOneRun, 5000u);
+    EXPECT_EQ(detail::runsArea(runs), 25000000);
 }
 
 TEST_F(ObjectOverlap, ALargeCandidateStaysCachedAmongManySmallOnes) {

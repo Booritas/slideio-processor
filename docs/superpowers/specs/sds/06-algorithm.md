@@ -4305,9 +4305,10 @@ intersection over union (IoU) with the best match, and how much of it they cover
 **The pixels** of an object are the level-0 pixels whose centre `Polygon::contains` accepts.
 `detail::membershipRuns` (`workspace/rules/detail/pixel_runs.hpp`, internal) finds them with
 a scanline, as sorted, disjoint runs per row. The intersection and both areas are counts of
-these pixels, so every figure lies in [0, 1] and an object that holds a pixel has IoU 1 with
-a copy of itself. `Polygon::area()` and the conservative coverage kernel of `core` differ from
-the count on diagonal edges and are not used.
+these pixels, so the three ratios, `iou`, `fraction` and `covered`, lie in [0, 1] and an
+object that holds a pixel has IoU 1 with a copy of itself. `Polygon::area()` and the
+conservative coverage kernel of `core` differ from the count on diagonal edges and are not
+used.
 
 **The candidates** are the objects of `layer` of complete stages
 (`StageVisibility::CompletedOnly`), and no filter of the stage's selection applies to them.
