@@ -268,8 +268,22 @@ private:
  *   whose `windowPx` x `windowPx` window lies wholly in the object, of the
  *   population deviation of the window's samples, MeasurementUnit::Intensity;
  *   nothing when no window fits.
- * - **`Haralick`** and **`LocalBinaryPatterns`** are accepted and record
- *   nothing yet.
+ * - **`Haralick`**: `texture.<p>.haralick.<d>.<statistic>` for each distance d
+ *   of `distancesPx`, MeasurementUnit::Dimensionless, from the symmetric
+ *   co-occurrence matrix of the grey levels, those of `Entropy`, over the pixel
+ *   pairs that lie both in the object: `angularSecondMoment`, `contrast`,
+ *   `correlation`, `variance`, `inverseDifferenceMoment`, `sumAverage`,
+ *   `sumVariance`, `sumEntropy`, `entropy`, `differenceVariance`,
+ *   `differenceEntropy`, `informationMeasure1` and `informationMeasure2`,
+ *   entropies in bits. Each is the mean over the offsets (d, 0), (d, d), (0, d)
+ *   and (-d, d) that have a pair and where it is defined; nothing when there is
+ *   none.
+ * - **`LocalBinaryPatterns`**: `texture.<p>.lbp.<bin>`, bin 0 to 9, the share
+ *   of each pattern among the pixels whose eight neighbours all lie in the
+ *   object, MeasurementUnit::Dimensionless. A neighbour's bit is set when its
+ *   sample is not below the pixel's; a pattern with at most two changes around
+ *   the circle is in the bin of its number of set bits, every other one in
+ *   bin 9. Nothing when no pixel has its eight neighbours.
  *
  * A NaN sample counts as outside the object. A plane without a finite sample
  * yields nothing, and a figure that is not finite is left out.

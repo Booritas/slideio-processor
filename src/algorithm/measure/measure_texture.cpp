@@ -97,12 +97,41 @@ constexpr std::array<const char*, 13> kStatisticNames = {
     "differenceEntropy",   "informationMeasure1", "informationMeasure2"};
 using Statistics = std::array<double, kStatisticNames.size()>;
 
-// The directions of the pixel pairs, each scaled by the offset distance.
 struct Direction {
     int32_t x;
     int32_t y;
 };
+// The directions of the pixel pairs, each scaled by the offset distance.
 constexpr std::array<Direction, 4> kDirections = {{{1, 0}, {1, 1}, {0, 1}, {-1, 1}}};
+// The neighbours of a pixel by their bit in its local binary pattern:
+// counter-clockwise from the right one, y pointing down.
+constexpr std::array<Direction, 8> kNeighbours = {
+    {{1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}, {0, 1}, {1, 1}}};
+
+// The bins of the local binary patterns: the uniform ones by their number of
+// set bits, 0 to 8, and one for every other pattern.
+constexpr size_t kPatternBins = 10;
+constexpr uint8_t kNonUniformBin = 9;
+
+// The bin of each pattern, the rotation-invariant uniform mapping of Ojala et
+// al.: uniform with at most two changes between neighbouring bits, around the
+// circle.
+constexpr std::array<uint8_t, 256> binsOfPatterns() {
+    std::array<uint8_t, 256> bins{};
+    for (uint32_t pattern = 0; pattern < 256; ++pattern) {
+        uint8_t setBits = 0;
+        int32_t changes = 0;
+        for (uint32_t bit = 0; bit < 8; ++bit) {
+            const uint32_t here = (pattern >> bit) & 1u;
+            const uint32_t next = (pattern >> ((bit + 1) % 8)) & 1u;
+            setBits = static_cast<uint8_t>(setBits + here);
+            changes += here != next ? 1 : 0;
+        }
+        bins[pattern] = changes <= 2 ? setBits : kNonUniformBin;
+    }
+    return bins;
+}
+constexpr std::array<uint8_t, 256> kBinOfPattern = binsOfPatterns();
 
 // Provisional, not yet set from the meter. What one apply() call allocates
 // beyond its blocks, per pixel of the halo rect: the map of the objects the
@@ -203,6 +232,7 @@ using StatisticFigureNames = std::array<FigureName, kStatisticNames.size()>;
 // The names of one plane's figures.
 struct PlaneNames {
     std::vector<StatisticFigureNames> haralick; // by distance
+    std::array<FigureName, kPatternBins> lbp;
     FigureName entropy;
     FigureName localStdDev;
 };
@@ -414,6 +444,7 @@ public:
             const PlaneSamples samples{in, p, in.planeType(p)};
             const std::string texture = namePrefix_ + "texture." + std::to_string(p);
             const PlaneNames names{haralickNames(texture),
+                                   lbpNames(texture),
                                    {texture + ".entropy", MeasurementUnit::Dimensionless},
                                    {texture + ".localStdDev", MeasurementUnit::Intensity}};
             for (const auto& entry : objects) {
@@ -445,6 +476,14 @@ private:
         return names;
     }
 
+    static std::array<FigureName, kPatternBins> lbpNames(const std::string& texture) {
+        std::array<FigureName, kPatternBins> names;
+        for (size_t bin = 0; bin < names.size(); ++bin) {
+            names[bin] = FigureName{texture + ".lbp." + std::to_string(bin), MeasurementUnit::Dimensionless};
+        }
+        return names;
+    }
+
     // Fills scratch.figures with the selected figures of the object @p anchor,
     // whose pixels lie in @p box, in one plane.
     void measureObject(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor, const Rect64& box,
@@ -458,6 +497,9 @@ private:
             for (size_t d = 0; d < distances_.size(); ++d) {
                 haralickOf(box, distances_[d], names.haralick[d], scratch);
             }
+        }
+        if (selected(Feature::LocalBinaryPatterns)) {
+            lbpOf(samples, box, names, scratch);
         }
         if (selected(Feature::Entropy)) {
             entropyOf(names, scratch);
@@ -580,6 +622,42 @@ private:
             if (directions[s] > 0) {
                 scratch.figures.emplace_back(&names[s], totals[s] / directions[s]);
             }
+        }
+    }
+
+    // The shares of the pattern bins among the pixels whose eight neighbours
+    // all lie in the object, from the samples as they are.
+    void lbpOf(const PlaneSamples& samples, const Rect64& box, const PlaneNames& names, Scratch& scratch) const {
+        const uint8_t* levelsOfBox = scratch.levelsOfBox.data();
+        const auto inObject = [&](int64_t x, int64_t y) { return levelsOfBox[y * box.width + x] != kOutside; };
+        std::array<int64_t, kPatternBins> counts{};
+        int64_t pixels = 0;
+        // A pixel on the box's border has a neighbour outside the object.
+        for (int64_t y = 1; y < box.height - 1; ++y) {
+            for (int64_t x = 1; x < box.width - 1; ++x) {
+                if (!inObject(x, y) || !std::all_of(kNeighbours.begin(), kNeighbours.end(), [&](const Direction& to) {
+                        return inObject(x + to.x, y + to.y);
+                    })) {
+                    continue;
+                }
+                const double centre = samples.at(box.x + x, box.y + y);
+                uint32_t pattern = 0;
+                for (size_t bit = 0; bit < kNeighbours.size(); ++bit) {
+                    const Direction& to = kNeighbours[bit];
+                    if (samples.at(box.x + x + to.x, box.y + y + to.y) >= centre) {
+                        pattern |= 1u << bit;
+                    }
+                }
+                ++counts[kBinOfPattern[pattern]];
+                ++pixels;
+            }
+        }
+        if (pixels == 0) {
+            return;
+        }
+        for (size_t bin = 0; bin < counts.size(); ++bin) {
+            scratch.figures.emplace_back(&names.lbp[bin],
+                                         static_cast<double>(counts[bin]) / static_cast<double>(pixels));
         }
     }
 
