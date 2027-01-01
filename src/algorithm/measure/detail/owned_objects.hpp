@@ -55,6 +55,10 @@ struct OwnedBase {
 // The object of @p layer with the anchor @p packedAnchor.
 ObjectId objectOf(LayerId layer, int64_t packedAnchor);
 
+// What goes before a measurement name: nothing for an empty prefix, otherwise
+// the prefix and one dot, which the prefix may already end in.
+std::string namePrefix(std::string prefix);
+
 // Enters into @p owned every object with a pixel in @p pixels whose anchor
 // this tile holds and the run's restriction admits, and widens its box over
 // its pixels there. An anchor on or beyond the level's right or bottom edge,

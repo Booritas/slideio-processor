@@ -84,4 +84,11 @@ ObjectId objectOf(LayerId layer, int64_t packedAnchor) {
     return ObjectId::fromAnchor(layer, Point64{packedAnchor & ((int64_t(1) << 31) - 1), packedAnchor >> 31});
 }
 
+std::string namePrefix(std::string prefix) {
+    if (!prefix.empty() && prefix.back() == '.') {
+        prefix.pop_back();
+    }
+    return prefix.empty() ? prefix : prefix + ".";
+}
+
 } // namespace slideio::processor::detail::owned

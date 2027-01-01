@@ -71,10 +71,10 @@ private:
     mutable std::mutex mutex_;
 };
 
-std::shared_ptr<slideio::Scene> sceneOf(const Sample& sample, int channels = 1) {
-    return ts::makeSyntheticScene(
-        {{kWidth, kHeight, 0, 0}},
-        std::vector<slideio::DataType>(static_cast<size_t>(channels), slideio::DataType::DT_Float32), sample);
+std::shared_ptr<slideio::Scene> sceneOf(const Sample& sample, int channels = 1,
+                                        slideio::DataType type = slideio::DataType::DT_Float32) {
+    return ts::makeSyntheticScene({{kWidth, kHeight, 0, 0}},
+                                  std::vector<slideio::DataType>(static_cast<size_t>(channels), type), sample);
 }
 
 // One object, the width x height rectangle with its top-left pixel at (left, top).
@@ -220,7 +220,7 @@ TEST(MeasureTexture, TheCatalogDescribesTheOperation) {
 
 TEST(MeasureTexture, AUniformObjectHasZeroEntropyAndZeroLocalStdDev) {
     const int64_t anchor = packed(10, 12);
-    // 0.1 has no exact sums, 3.5 has.
+    // 3.5 is exact in binary, 0.1 is rounded.
     for (const double value : {3.5, 0.1}) {
         const Measured got = measure(sceneOf([value](int, int64_t, int64_t) { return value; }),
                                      selecting(kTwoFeatures), rectangle(10, 12, 9, 9));
@@ -251,8 +251,9 @@ TEST(MeasureTexture, LocalStdDevOfAColumnGradient) {
     EXPECT_TRUE(measure(scene, selecting("LocalStdDev").windowPx(9), object).values.empty());
 }
 
-// The rows of the flat windows follow bright ones through the same running sums,
-// whose rounding must not show as a deviation.
+// The bright rows leave the running sums again before the flat windows are
+// reached. Every sum here is exact in a double, so this checks the sliding, not
+// its rounding: LocalStdDevOfASmallGradientOnALargeOffset does that.
 TEST(MeasureTexture, LocalStdDevOfAFlatWindowAfterBrightRows) {
     constexpr double kBright = 1e7;
     const auto valueOfRow = [](int64_t row) { return row < 3 ? kBright : 1.0; };
@@ -275,6 +276,32 @@ TEST(MeasureTexture, LocalStdDevOfAFlatWindowAfterBrightRows) {
     // The bound of the reference tests: 1e-7 * (object max - min) absolute,
     // beside 1e-9 relative.
     EXPECT_NEAR(got.values.at({packed(20, 30), "texture.0.localStdDev"}), sumOfDeviations / 7.0, 1e-7 * kBright);
+}
+
+// The squares of the samples as they are, near 1e18, would round away the
+// deviation; those of their distances from the object's mean do not.
+TEST(MeasureTexture, LocalStdDevOfASmallGradientOnALargeOffset) {
+    const auto scene = sceneOf([](int, int64_t x, int64_t) { return 1e9 + 0.1 * static_cast<double>(x - 20); }, 1,
+                               slideio::DataType::DT_Float64);
+    const Measured got = measure(scene, selecting("LocalStdDev").windowPx(3), rectangle(20, 30, 9, 9));
+    ASSERT_EQ(got.values.size(), 1u);
+    EXPECT_NEAR(got.values.at({packed(20, 30), "texture.0.localStdDev"}), 0.1 * std::sqrt(2.0 / 3.0), 1e-7 * 0.8);
+}
+
+// Three samples, each of a finite square, whose squares overflow the sum of the
+// first column, which no window that fits holds. Sliding that column out leaves
+// NaN for the windows right of it, which is no deviation of 0: the figure is
+// left out.
+TEST(MeasureTexture, AnOverflownColumnSumLeavesTheFigureOut) {
+    const Value tabbed = [](int64_t x, int64_t y) {
+        const bool tab = x == 20 && y >= 30 && y < 33;
+        return tab || rectangle(21, 33, 8, 9)(x, y) != -1 ? packed(20, 30) : int64_t{-1};
+    };
+    const auto scene = sceneOf([](int, int64_t x, int64_t y) { return y < 33 ? 1e154 : static_cast<double>(x); }, 1,
+                               slideio::DataType::DT_Float64);
+    const Measured got = measure(scene, selecting(kTwoFeatures).windowPx(3), tabbed);
+    EXPECT_EQ(got.values.size(), 1u);
+    EXPECT_EQ(got.values.count({packed(20, 30), "texture.0.entropy"}), 1u);
 }
 
 TEST(MeasureTexture, PrefixAndPlaneIndexNameTheFigures) {

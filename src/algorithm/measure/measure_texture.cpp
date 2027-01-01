@@ -116,15 +116,6 @@ constexpr int64_t kBytesPerSquaredLevel = 4 * static_cast<int64_t>(sizeof(double
     throw InternalError((std::string(kName) + ": " + problem).c_str());
 }
 
-// What goes before a measurement name: nothing for an empty prefix, otherwise
-// the prefix and one dot, which the prefix may already end in.
-std::string namePrefix(std::string prefix) {
-    if (!prefix.empty() && prefix.back() == '.') {
-        prefix.pop_back();
-    }
-    return prefix.empty() ? prefix : prefix + ".";
-}
-
 // The items of a comma-separated list; an empty text is one empty item.
 std::vector<std::string> splitList(const std::string& text) {
     std::vector<std::string> items;
@@ -230,7 +221,7 @@ public:
           rangeMax_(p.rangeMax),
           window_(p.windowPx),
           size_(p.maximumObjectSizePx),
-          namePrefix_(namePrefix(p.prefix)) {
+          namePrefix_(owned::namePrefix(p.prefix)) {
         parameters_.setString("objects", p.objects.c_str())
             .setString("features", p.features.c_str())
             .setInt("levels", p.levels)
@@ -468,7 +459,13 @@ private:
                     return; // no finite deviation, so no finite mean
                 }
                 const double mean = window.sum / windowPixels;
-                sumOfDeviations += std::sqrt(std::max(0.0, window.sumOfSquares / windowPixels - mean * mean));
+                const double variance = window.sumOfSquares / windowPixels - mean * mean;
+                // Tested before the clamp, which would turn the NaN that an
+                // overflown sum leaves into 0.
+                if (!std::isfinite(variance)) {
+                    return;
+                }
+                sumOfDeviations += std::sqrt(std::max(0.0, variance));
                 ++windows;
             }
         }

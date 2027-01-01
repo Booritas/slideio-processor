@@ -30,15 +30,6 @@ namespace slideio::processor {
 
 namespace {
 
-// What goes before a measurement name: nothing for an empty prefix, otherwise
-// the prefix and one dot, which the prefix may already end in.
-std::string namePrefix(std::string prefix) {
-    if (!prefix.empty() && prefix.back() == '.') {
-        prefix.pop_back();
-    }
-    return prefix.empty() ? prefix : prefix + ".";
-}
-
 MeasurementSelection defaultSelection() {
     return MeasurementSelection()
         .add(MeasurementKind::IntensityMean)
@@ -139,7 +130,7 @@ public:
     explicit MeasureIntensityOperation(const detail::MeasureIntensityValues& p)
         : objects_(p.objects),
           size_(p.maximumObjectSizePx),
-          namePrefix_(namePrefix(p.prefix)),
+          namePrefix_(owned::namePrefix(p.prefix)),
           mean_(p.measurements.contains(MeasurementKind::IntensityMean)),
           stddev_(p.measurements.contains(MeasurementKind::IntensityStdDev)),
           minimum_(p.measurements.contains(MeasurementKind::IntensityMin)),
