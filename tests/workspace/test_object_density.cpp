@@ -458,6 +458,28 @@ TEST_F(ObjectDensity, ARerunReplacesTheGrid) {
     EXPECT_EQ(grid(2, 2, 325), (std::vector<double>{5.0, 0.0, 0.0, 1.0}));
 }
 
+// The gate refuses before the re-run discards anything, so the earlier grid stands.
+TEST_F(ObjectDensity, ARefusedRerunKeepsTheEarlierGrid) {
+    open();
+    const StageId density = run(cellPx(100), "import-cells");
+    const std::vector<double> before = grid(7, 7, 100);
+    ASSERT_EQ(before[0], 2.0);
+
+    ASSERT_EQ(workspace->stages().declare(definition(cellPx(325), "import-cells")), density);
+    workspace->stages().markStale(importStage);
+    try {
+        StageRunner(*workspace, density).run();
+        ADD_FAILURE() << "no StageError";
+    } catch (const StageError& e) {
+        EXPECT_STREQ(e.stageName(), "density");
+        EXPECT_NE(std::string(e.what()).find("its dependency \"import-cells\" is stale"), std::string::npos)
+            << e.what();
+    }
+    EXPECT_EQ(workspace->stages().status(density), StageStatus::Complete);
+    EXPECT_TRUE(workspace->store()->rasters().isPopulated(raster));
+    EXPECT_EQ(grid(7, 7, 100), before);
+}
+
 // A slide of 2100 pixels in cells of 2 is a grid of 1050 x 1050 cells, two tiles each way; the
 // second tile starts at level-0 pixel 2048.
 TEST_F(ObjectDensity, TilesOfACoarseGridStartAtTheirCellOrigin) {

@@ -1139,6 +1139,8 @@ TEST(ObjectStage, AFailureInFinishLeavesNoRaster) {
     const StageId id = f.declare(f.writingRule, OperationParameters(), f.r);
     StageRunner(*f.workspace, id).run();
     ASSERT_TRUE(f.rasters().isPopulated(f.r));
+    const fs::path directory = fs::u8path(f.rasters().directory());
+    ASSERT_FALSE(fs::is_empty(directory));
 
     f.declare(f.writingRule, OperationParameters().setBool("failInFinish", true), f.r);
     StageRunner failing(*f.workspace, id);
@@ -1146,4 +1148,6 @@ TEST(ObjectStage, AFailureInFinishLeavesNoRaster) {
     EXPECT_EQ(f.status(id), StageStatus::Failed);
     EXPECT_FALSE(f.rasters().isPopulated(f.r));
     EXPECT_EQ(f.sampleOfR(), 0.0);
+    // Neither the good run's file nor the spool of the tile the failed run wrote is left.
+    EXPECT_TRUE(fs::is_empty(directory));
 }

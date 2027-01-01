@@ -4267,7 +4267,8 @@ every object and for every tile.
 **Overviews.** The raster's pyramid takes the mean of the samples of each 2 × 2 block that
 are not NaN (`03-storage.md`, S43), so a sparse `Mean` map keeps its values in the
 overviews. An overview sample of a `Count`, `Density` or `Sum` grid is therefore a
-per-cell average, not a total.
+per-cell average, not a total. An overview sample of a `Mean` grid is the unweighted mean
+of the cell means that are not NaN, not the mean over the objects.
 
 **Verified by** (`tests/workspace/test_object_density.cpp`,
 `tests/workspace/test_object_stage.cpp`):

@@ -59,7 +59,7 @@ private:
 };
 
 /// The rule RasterRuleFactory creates: annotates nothing and writes one 2 x 2 Float64
-/// tile of `value` in finish(), or throws there when `failInFinish`.
+/// tile of `value` in finish(), and then throws there when `failInFinish`.
 class RasterRule : public ObjectRule {
 public:
     RasterRule(double value, bool failInFinish) : value_(value), failInFinish_(failInFinish) {}
@@ -68,9 +68,6 @@ public:
     void prepare(RuleContext&, const ObjectQuery&) override {}
     bool apply(const ObjectView&, AnnotationSink&) override { return true; }
     void finish(RuleContext& context) override {
-        if (failInFinish_) {
-            throw InvalidArgumentError("object.test.raster: failed in finish");
-        }
         RasterSink* sink = context.raster();
         if (sink == nullptr) {
             throw InternalError("object.test.raster: no raster sink");
@@ -78,6 +75,9 @@ public:
         double samples[] = {value_, value_, value_, value_};
         const BlockPlane plane{samples, DataType::Float64, 2 * sizeof(double), 0};
         sink->writeTile(BlockView(2, 2, Rect64{0, 0, 2, 2}, 0, &plane, 1));
+        if (failInFinish_) {
+            throw InvalidArgumentError("object.test.raster: failed in finish");
+        }
     }
 
 private:

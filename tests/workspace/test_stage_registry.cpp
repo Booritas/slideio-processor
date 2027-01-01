@@ -1586,7 +1586,8 @@ TEST(StageRegistry, ImportAndRuleAreRefusedTogether) {
 
 TEST(StageRegistry, ObjectStageWithAWrittenLayerIsRefused) {
     Fixture f;
-    expectObjectStageRefused(f, [&](StageDefinition& d) { d.writesLayer(f.x); }, "writes a layer");
+    expectObjectStageRefused(f, [&](StageDefinition& d) { d.writesLayer(f.x); },
+                             "writes a layer; an object stage writes no layer");
 }
 
 TEST(StageRegistry, ObjectStageWithAWrittenRasterIsAccepted) {

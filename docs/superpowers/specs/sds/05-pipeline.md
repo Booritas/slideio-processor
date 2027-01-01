@@ -1003,6 +1003,11 @@ that is not a rule's. The rule hands its tiles to `raster()` in `finish`; the ru
 the sink afterwards. `sceneRect` is in the coordinates of objects and raster tiles, so its
 origin is (0, 0) wherever the scene lies in the slide. `memoryCeilingBytes` lets `validate`
 refuse a rule whose state would not fit.
+`StageDeclarationView::writesAnyRaster` and `RuleContext`'s `raster`, `sceneRect` and
+`memoryCeilingBytes` are pure virtuals added in requirements 0.37, and `finish` and
+`writtenRasterFormat` are new virtuals, so a subclass outside the library must be extended
+and rebuilt; the library is pre-release, and the Python bindings subclass none of these
+interfaces and need a rebuild only.
 
 **Parent edges.** `edges` is the sink for the parent edges of the run, for `prepare` and
 `apply` and not for `validate`, which must not write. The edges it accepts belong to the

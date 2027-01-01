@@ -164,8 +164,8 @@ allocate the count only, 8 bytes). `validate` refuses a grid whose bytes exceed
 `RuleContext::memoryCeilingBytes()`: `object.density: parameter 'cellSizeUm' 1 gives a
 grid of 80000 x 60000 cells, 38400000000 bytes, above the memory ceiling of 2147483648
 bytes`. At 100 µm a 20 × 20 mm section is 40,000 cells; at 1 µm it is 400 million
-cells, 3.2 GB even for `Count`, which the default 2 GiB ceiling refuses for every
-statistic; at 2 µm `Count` fits and `Sum` and `Mean` do not.
+cells, 3.2 GB for `Count` and 6.4 GB for `Sum`, both above the default 2 GiB ceiling; at
+2 µm it is 100 million cells, at most 1.6 GB, and every statistic fits.
 
 ## 7. Documentation
 
@@ -270,7 +270,15 @@ Where the build departs from the text above:
   gate's raster refusals are tested there too, with test rules (§8).
 - The test that the registry accepts a written raster on an object stage is in
   `tests/workspace/test_stage_registry.cpp`, not in `test_object_stage.cpp` (§8).
-- No test shows that a gate refusal after a good run leaves the previous raster (§8).
+- The `rasterTiff` export took its scale from the level a raster was written at, which
+  would have expanded a density grid to the size of the slide. `RasterRegistry` gained
+  `writtenScale(raster)`, and the export uses it for a raster coarser than its level, so a
+  density grid is exported one sample per cell (§2, §11).
+- The new pure virtuals (`StageDeclarationView::writesAnyRaster` and `RuleContext`'s
+  `raster`, `sceneRect` and `memoryCeilingBytes`) break a subclass outside the library, and
+  the new virtuals on `ObjectRule` and `ObjectRuleFactory` change their vtables; the library
+  is pre-release, and the Python bindings subclass none of them, so they need a rebuild
+  only (§4).
 - `cellSizeUm` and `cellSizePx` declare a default of 0, meaning not given, with an
   inclusive minimum of 0, and `validate`, not `create`, refuses a stage that gives neither.
   The declarations oracle requires the declared defaults to create the rule (§5).

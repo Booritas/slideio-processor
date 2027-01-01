@@ -114,7 +114,14 @@ view of two or more cells per pixel reads an overview page, where the raster has
 
 An overview sample is the mean of the samples below it that are not NaN, and NaN only
 when all of them are. In a `Count`, `Density` or `Sum` map it is a per-cell average,
-not a total.
+not a total. In a `Mean` map it is the unweighted mean of the cell means that are not
+NaN, not the mean over the objects.
+
+### 5.4 Export
+
+A `rasterTiff` export of the raster gives one sample per cell. Its page 0 has the size of
+the grid, and its pixel size is that of a cell, `c` times the pixel size of the slide,
+when the workspace has one.
 
 ## 6. Parameters
 
@@ -167,8 +174,9 @@ The tests are mainly in `tests/workspace/test_object_density.cpp` (suite
 | refusals | `ObjectDensity.EveryParameterRefusal`, `DensityWithoutAPixelSizeIsRefused`, `CellSizeUmWithoutAPixelSizeIsRefused`, `AssertedByWithoutDependsOnIsRefused`, `AssertedByNamingAnUnknownStageIsRefused` |
 | memory | `ObjectDensity.AGridAboveTheMemoryCeilingIsRefused`, `SumAndMeanNeedTwiceTheMemory` |
 | the declared raster | `ObjectStage.AStageWritingARasterItsRuleDoesNotIsRefused`, `ARuleWritingARasterTheStageDoesNotDeclareIsRefused`, `ARasterOfAnotherFormatIsRefused` |
-| re-run and failure | `ObjectDensity.ARerunReplacesTheGrid`, `ObjectStage.AFailureInFinishLeavesNoRaster` |
+| re-run, refusal and failure | `ObjectDensity.ARerunReplacesTheGrid`, `ARefusedRerunKeepsTheEarlierGrid`, `ObjectStage.AFailureInFinishLeavesNoRaster` |
 | read-back and staleness | `ObjectDensity.ALaterStageReadsTheGridBack`, `TheRasterGoesStaleWithTheObjects` |
+| the export | `WorkspaceExport.DensityRasterHasOneSamplePerCell` (`tests/run/test_workspace_export.cpp`) |
 | overviews skip NaN | `PyramidTiffWriter.FloatsSkipNaNInTheMean` (`tests/storage/test_pyramid_tiff_writer.cpp`) |
 | the catalog entry | `ObjectDensity.TheDescriptorNamesTheRaster` |
 

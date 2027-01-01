@@ -295,7 +295,7 @@ public:
         };
         if (!def.pipeline().equals(PipelineSpec())) refuse("has a pipeline; an object stage has none");
         if (def.hasImport()) refuse("imports a file; an object stage has no import");
-        if (def.writtenLayerCount() != 0) refuse("writes a layer; an object stage only annotates");
+        if (def.writtenLayerCount() != 0) refuse("writes a layer; an object stage writes no layer");
         if (def.readRasterCount() != 0 || def.rasterLayerCount() != 0) {
             refuse("binds a raster input; an object stage reads no raster");
         }
