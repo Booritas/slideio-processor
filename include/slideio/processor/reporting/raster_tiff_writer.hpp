@@ -28,7 +28,7 @@ namespace slideio::processor {
  * resolution() was set, the pixel size in micrometres. No path or other identifier is
  * written. Compression is lossless (None, LZW or Deflate). Reduced levels keep storage's
  * rules: integer types take the top-left sample of each 2 x 2 block, so a label value is
- * never blended; floating types take the mean.
+ * never blended; floating types the mean of the samples that are not NaN.
  *
  * The data type is the source's planeType() and the planes its planeCount(). The OME-TIFF
  * layout holds Byte, Int8, UInt16, Int16, Int32, Float32 and Float64; any other type is
