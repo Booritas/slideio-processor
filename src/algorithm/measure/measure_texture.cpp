@@ -90,6 +90,20 @@ constexpr std::array<const char*, 4> kFeatureSpellings = {"Haralick", "LocalBina
                                                           "LocalStdDev"};
 using FeatureSet = std::array<bool, kFeatureSpellings.size()>;
 
+// The co-occurrence statistics of Haralick et al., in the order of Statistics.
+constexpr std::array<const char*, 13> kStatisticNames = {
+    "angularSecondMoment", "contrast",            "correlation",        "variance",   "inverseDifferenceMoment",
+    "sumAverage",          "sumVariance",         "sumEntropy",         "entropy",    "differenceVariance",
+    "differenceEntropy",   "informationMeasure1", "informationMeasure2"};
+using Statistics = std::array<double, kStatisticNames.size()>;
+
+// The directions of the pixel pairs, each scaled by the offset distance.
+struct Direction {
+    int32_t x;
+    int32_t y;
+};
+constexpr std::array<Direction, 4> kDirections = {{{1, 0}, {1, 1}, {0, 1}, {-1, 1}}};
+
 // Provisional, not yet set from the meter. What one apply() call allocates
 // beyond its blocks, per pixel of the halo rect: the map of the objects the
 // tile owns, as measure.intensity declares it, and a grey level per pixel of
@@ -184,8 +198,11 @@ struct FigureName {
     MeasurementUnit unit;
 };
 
+using StatisticFigureNames = std::array<FigureName, kStatisticNames.size()>;
+
 // The names of one plane's figures.
 struct PlaneNames {
+    std::vector<StatisticFigureNames> haralick; // by distance
     FigureName entropy;
     FigureName localStdDev;
 };
@@ -207,18 +224,126 @@ struct WindowColumn {
 struct Scratch {
     std::vector<uint8_t> levelsOfBox; // row-major over the box
     std::vector<int64_t> histogram;
+    std::vector<double> matrices; // levels x levels for each of kDirections
+    std::vector<double> marginal;
+    std::vector<double> sums;        // by i + j
+    std::vector<double> differences; // by |i - j|
     std::vector<WindowColumn> columns;
     Figures figures;
 };
 
+// One term of a Shannon entropy in bits; 0 for a probability of 0.
+double entropyTerm(double probability) {
+    return probability > 0.0 ? -probability * std::log2(probability) : 0.0;
+}
+
+// The statistics of the symmetric co-occurrence matrix @p p, levels x levels
+// and of sum 1. One that is undefined is not finite.
+Statistics statisticsOf(const double* p, int32_t levels, Scratch& scratch) {
+    const auto count = static_cast<size_t>(levels);
+    std::vector<double>& marginal = scratch.marginal;
+    std::vector<double>& sums = scratch.sums;
+    std::vector<double>& differences = scratch.differences;
+    marginal.assign(count, 0.0);
+    sums.assign(2 * count - 1, 0.0);
+    differences.assign(count, 0.0);
+
+    double angularSecondMoment = 0.0;
+    double contrast = 0.0;
+    double inverseDifferenceMoment = 0.0;
+    double meanProduct = 0.0;
+    double entropy = 0.0;
+    for (size_t i = 0; i < count; ++i) {
+        for (size_t j = 0; j < count; ++j) {
+            const double pij = p[i * count + j];
+            if (pij == 0.0) {
+                continue;
+            }
+            const size_t difference = i > j ? i - j : j - i;
+            const auto squaredDifference = static_cast<double>(difference * difference);
+            angularSecondMoment += pij * pij;
+            contrast += squaredDifference * pij;
+            inverseDifferenceMoment += pij / (1.0 + squaredDifference);
+            meanProduct += static_cast<double>(i * j) * pij;
+            entropy += entropyTerm(pij);
+            marginal[i] += pij;
+            sums[i + j] += pij;
+            differences[difference] += pij;
+        }
+    }
+
+    double mean = 0.0;
+    double marginalEntropy = 0.0;
+    for (size_t i = 0; i < count; ++i) {
+        mean += static_cast<double>(i) * marginal[i];
+        marginalEntropy += entropyTerm(marginal[i]);
+    }
+    double variance = 0.0;
+    double crossEntropy1 = 0.0; // of the matrix against the product of its margins
+    double crossEntropy2 = 0.0; // of that product
+    for (size_t i = 0; i < count; ++i) {
+        if (marginal[i] == 0.0) {
+            continue;
+        }
+        const double deviation = static_cast<double>(i) - mean;
+        variance += deviation * deviation * marginal[i];
+        for (size_t j = 0; j < count; ++j) {
+            const double product = marginal[i] * marginal[j];
+            if (product > 0.0) {
+                const double bits = -std::log2(product);
+                crossEntropy1 += p[i * count + j] * bits;
+                crossEntropy2 += product * bits;
+            }
+        }
+    }
+
+    double sumAverage = 0.0;
+    double sumEntropy = 0.0;
+    for (size_t k = 0; k < sums.size(); ++k) {
+        sumAverage += static_cast<double>(k) * sums[k];
+        sumEntropy += entropyTerm(sums[k]);
+    }
+    double sumVariance = 0.0;
+    for (size_t k = 0; k < sums.size(); ++k) {
+        const double deviation = static_cast<double>(k) - sumAverage;
+        sumVariance += deviation * deviation * sums[k];
+    }
+
+    double differenceAverage = 0.0;
+    double differenceEntropy = 0.0;
+    for (size_t k = 0; k < count; ++k) {
+        differenceAverage += static_cast<double>(k) * differences[k];
+        differenceEntropy += entropyTerm(differences[k]);
+    }
+    double differenceVariance = 0.0;
+    for (size_t k = 0; k < count; ++k) {
+        const double deviation = static_cast<double>(k) - differenceAverage;
+        differenceVariance += deviation * deviation * differences[k];
+    }
+
+    // Of one level only, the variance and the marginal entropy are exactly 0.
+    constexpr double kUndefined = std::numeric_limits<double>::quiet_NaN();
+    const double correlation = variance > 0.0 ? (meanProduct - mean * mean) / variance : kUndefined;
+    const double informationMeasure1 =
+        marginalEntropy > 0.0 ? (entropy - crossEntropy1) / marginalEntropy : kUndefined;
+    // Not negative but for rounding.
+    const double information = std::max(0.0, crossEntropy2 - entropy);
+    const double informationMeasure2 = std::sqrt(1.0 - std::exp(-2.0 * information));
+    return {angularSecondMoment, contrast,            correlation,        variance, inverseDifferenceMoment,
+            sumAverage,          sumVariance,         sumEntropy,         entropy,  differenceVariance,
+            differenceEntropy,   informationMeasure1, informationMeasure2};
+}
+
 class MeasureTextureOperation : public Operation {
 public:
-    MeasureTextureOperation(const detail::MeasureTextureValues& p, const FeatureSet& features)
+    MeasureTextureOperation(const detail::MeasureTextureValues& p, const FeatureSet& features,
+                            std::vector<int32_t> distances)
         : objects_(p.objects),
           features_(features),
           levels_(p.levels),
           rangeMin_(p.rangeMin),
           rangeMax_(p.rangeMax),
+          distances_(std::move(distances)),
           window_(p.windowPx),
           size_(p.maximumObjectSizePx),
           namePrefix_(owned::namePrefix(p.prefix)) {
@@ -288,7 +413,8 @@ public:
         for (int32_t p = 0; p < in.planeCount(); ++p) {
             const PlaneSamples samples{in, p, in.planeType(p)};
             const std::string texture = namePrefix_ + "texture." + std::to_string(p);
-            const PlaneNames names{{texture + ".entropy", MeasurementUnit::Dimensionless},
+            const PlaneNames names{haralickNames(texture),
+                                   {texture + ".entropy", MeasurementUnit::Dimensionless},
                                    {texture + ".localStdDev", MeasurementUnit::Intensity}};
             for (const auto& entry : objects) {
                 if (entry.second.truncated) {
@@ -303,6 +429,22 @@ public:
 private:
     bool selected(Feature feature) const { return features_[static_cast<size_t>(feature)]; }
 
+    // The names of the Haralick figures at each distance; none when not selected.
+    std::vector<StatisticFigureNames> haralickNames(const std::string& texture) const {
+        std::vector<StatisticFigureNames> names;
+        if (!selected(Feature::Haralick)) {
+            return names;
+        }
+        names.resize(distances_.size());
+        for (size_t d = 0; d < distances_.size(); ++d) {
+            const std::string stem = texture + ".haralick." + std::to_string(distances_[d]) + ".";
+            for (size_t s = 0; s < kStatisticNames.size(); ++s) {
+                names[d][s] = FigureName{stem + kStatisticNames[s], MeasurementUnit::Dimensionless};
+            }
+        }
+        return names;
+    }
+
     // Fills scratch.figures with the selected figures of the object @p anchor,
     // whose pixels lie in @p box, in one plane.
     void measureObject(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor, const Rect64& box,
@@ -311,6 +453,11 @@ private:
         const std::optional<double> mean = quantise(samples, anchors, anchor, box, scratch.levelsOfBox);
         if (!mean) {
             return;
+        }
+        if (selected(Feature::Haralick)) {
+            for (size_t d = 0; d < distances_.size(); ++d) {
+                haralickOf(box, distances_[d], names.haralick[d], scratch);
+            }
         }
         if (selected(Feature::Entropy)) {
             entropyOf(names, scratch);
@@ -377,6 +524,63 @@ private:
             }
         }
         return mean;
+    }
+
+    // The co-occurrence statistics of the pixel pairs @p distance apart, both
+    // in the object: of each, the mean over the directions where it is finite.
+    void haralickOf(const Rect64& box, int32_t distance, const StatisticFigureNames& names,
+                    Scratch& scratch) const {
+        const auto levels = static_cast<size_t>(levels_);
+        const size_t cells = levels * levels;
+        scratch.matrices.assign(kDirections.size() * cells, 0.0);
+        std::array<int64_t, kDirections.size()> pairs{};
+        const uint8_t* levelsOfBox = scratch.levelsOfBox.data();
+        for (int64_t y = 0; y < box.height; ++y) {
+            for (int64_t x = 0; x < box.width; ++x) {
+                const uint8_t a = levelsOfBox[y * box.width + x];
+                if (a == kOutside) {
+                    continue;
+                }
+                for (size_t d = 0; d < kDirections.size(); ++d) {
+                    const int64_t otherX = x + int64_t{distance} * kDirections[d].x;
+                    const int64_t otherY = y + int64_t{distance} * kDirections[d].y;
+                    if (otherX < 0 || otherX >= box.width || otherY >= box.height) {
+                        continue;
+                    }
+                    const uint8_t b = levelsOfBox[otherY * box.width + otherX];
+                    if (b == kOutside) {
+                        continue;
+                    }
+                    double* matrix = scratch.matrices.data() + d * cells;
+                    matrix[a * levels + b] += 1.0;
+                    matrix[b * levels + a] += 1.0;
+                    ++pairs[d];
+                }
+            }
+        }
+
+        Statistics totals{};
+        std::array<int32_t, kStatisticNames.size()> directions{};
+        for (size_t d = 0; d < kDirections.size(); ++d) {
+            if (pairs[d] == 0) {
+                continue;
+            }
+            double* matrix = scratch.matrices.data() + d * cells;
+            const double entries = 2.0 * static_cast<double>(pairs[d]);
+            std::for_each(matrix, matrix + cells, [entries](double& cell) { cell /= entries; });
+            const Statistics statistics = statisticsOf(matrix, levels_, scratch);
+            for (size_t s = 0; s < statistics.size(); ++s) {
+                if (std::isfinite(statistics[s])) {
+                    totals[s] += statistics[s];
+                    ++directions[s];
+                }
+            }
+        }
+        for (size_t s = 0; s < totals.size(); ++s) {
+            if (directions[s] > 0) {
+                scratch.figures.emplace_back(&names[s], totals[s] / directions[s]);
+            }
+        }
     }
 
     // The Shannon entropy of the grey levels, in bits.
@@ -488,6 +692,7 @@ private:
     int32_t levels_;
     std::optional<double> rangeMin_;
     std::optional<double> rangeMax_;
+    std::vector<int32_t> distances_;
     int32_t window_;
     int32_t size_;
     std::string namePrefix_; // empty, or the prefix and its dot
@@ -522,14 +727,14 @@ OperationPtr makeFrom(const detail::MeasureTextureValues& p) {
         failParameter("levels", "must be between 2 and 64");
     }
     checkRange(p.rangeMin, p.rangeMax);
-    parseDistances(p.distancesPx); // for its refusals: no recorded figure uses the distances
+    std::vector<int32_t> distances = parseDistances(p.distancesPx);
     if (p.windowPx < kMinimumWindowPx || p.windowPx > kMaximumWindowPx || p.windowPx % 2 == 0) {
         failParameter("windowPx", "must be odd and between 3 and 31");
     }
     if (p.maximumObjectSizePx < 1 || p.maximumObjectSizePx > kMaximumSizePx) {
         failParameter("maximumObjectSizePx", "must be between 1 and 4096");
     }
-    return std::make_shared<MeasureTextureOperation>(p, features);
+    return std::make_shared<MeasureTextureOperation>(p, features, std::move(distances));
 }
 
 // An integer key narrowed to 32 bits; one beyond them becomes their nearest

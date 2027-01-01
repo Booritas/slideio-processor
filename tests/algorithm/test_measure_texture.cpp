@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -21,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -109,6 +111,41 @@ Measured measure(const std::shared_ptr<slideio::Scene>& scene, const MeasureText
     pipeline.run(nullptr, CancellationToken());
     return Measured{std::move(sink.values), std::move(sink.units), pipeline.truncatedObjectCount()};
 }
+
+constexpr const char* kHaralickStatistics[] = {
+    "angularSecondMoment", "contrast",            "correlation",        "variance",   "inverseDifferenceMoment",
+    "sumAverage",          "sumVariance",         "sumEntropy",         "entropy",    "differenceVariance",
+    "differenceEntropy",   "informationMeasure1", "informationMeasure2"};
+
+std::string haralickName(const std::string& statistic, int distance = 1, int plane = 0) {
+    return "texture." + std::to_string(plane) + ".haralick." + std::to_string(distance) + "." + statistic;
+}
+
+// The figures asserted on the object @p anchor, by name.
+std::map<std::string, double> figuresOf(const Measured& measured, int64_t anchor) {
+    std::map<std::string, double> figures;
+    for (const auto& entry : measured.values) {
+        if (entry.first.first == anchor) {
+            figures.emplace(entry.first.second, entry.second);
+        }
+    }
+    return figures;
+}
+
+// The same names, and values within 1e-12.
+void expectSameFigures(const std::map<std::string, double>& got, const std::map<std::string, double>& want) {
+    EXPECT_EQ(got.size(), want.size());
+    for (const auto& figure : want) {
+        const auto found = got.find(figure.first);
+        if (found == got.end()) {
+            ADD_FAILURE() << figure.first << " is missing";
+            continue;
+        }
+        EXPECT_NEAR(found->second, figure.second, 1e-12) << figure.first;
+    }
+}
+
+double checkerboard(int, int64_t x, int64_t y) { return static_cast<double>((x + y) % 2); }
 
 // The message of the InvalidArgumentError @p call throws; empty for none.
 std::string refusal(const std::function<void()>& call) {
@@ -381,4 +418,145 @@ TEST(MeasureTexture, AnInfiniteSampleSpoilsOnlyItsWindows) {
     const Measured inside = measure(sceneWithInfinityAt(24, 34), selecting(kTwoFeatures).windowPx(3), tabbed);
     EXPECT_EQ(inside.values.size(), 1u);
     EXPECT_EQ(inside.values.count(deviation), 0u);
+}
+
+TEST(MeasureTexture, ACheckerboardAveragesTheFourDirections) {
+    const Measured got = measure(sceneOf(checkerboard), selecting("Haralick").levels(8).distancesPx("1"),
+                                 rectangle(20, 30, 16, 15));
+    std::map<std::string, MeasurementUnit> units;
+    for (const char* statistic : kHaralickStatistics) {
+        units.emplace(haralickName(statistic), MeasurementUnit::Dimensionless);
+    }
+    EXPECT_EQ(got.units, units);
+    const std::map<std::string, double> figures = figuresOf(got, packed(20, 30));
+    ASSERT_EQ(figures.size(), 13u);
+    // Every axial pair is of the levels 0 and 7, every diagonal pair of one level.
+    EXPECT_NEAR(figures.at(haralickName("contrast")), 24.5, 1e-12);
+    EXPECT_NEAR(figures.at(haralickName("correlation")), 0.0, 1e-12);
+    EXPECT_NEAR(figures.at(haralickName("angularSecondMoment")), 0.5, 1e-12);
+    EXPECT_NEAR(figures.at(haralickName("entropy")), 1.0, 1e-12);
+    EXPECT_NEAR(figures.at(haralickName("inverseDifferenceMoment")), (1.0 / 50.0 + 1.0 / 50.0 + 1.0 + 1.0) / 4.0,
+                1e-12);
+    EXPECT_NEAR(figures.at(haralickName("sumAverage")), 7.0, 1e-12);
+}
+
+TEST(MeasureTexture, AUniformObjectLeavesTheUndefinedStatisticsOut) {
+    const Measured got =
+        measure(sceneOf([](int, int64_t, int64_t) { return 2.0; }), selecting("Haralick"), rectangle(10, 12, 9, 9));
+    const std::map<std::string, double> figures = figuresOf(got, packed(10, 12));
+    ASSERT_EQ(figures.size(), 11u);
+    EXPECT_EQ(figures.count(haralickName("correlation")), 0u);
+    EXPECT_EQ(figures.count(haralickName("informationMeasure1")), 0u);
+    EXPECT_EQ(figures.at(haralickName("angularSecondMoment")), 1.0);
+    EXPECT_EQ(figures.at(haralickName("contrast")), 0.0);
+    EXPECT_EQ(figures.at(haralickName("inverseDifferenceMoment")), 1.0);
+    EXPECT_EQ(figures.at(haralickName("entropy")), 0.0);
+    EXPECT_EQ(figures.at(haralickName("informationMeasure2")), 0.0);
+}
+
+// A T: a bar of level 0 over a stem of level 7. The horizontal pairs are all of
+// level 0, where the correlation is undefined; the vertical ones are one (0, 7)
+// and five (7, 7); each diagonal has one pair, (0, 7).
+TEST(MeasureTexture, EachStatisticAveragesTheDirectionsWhereItIsFinite) {
+    const Value tee = [](int64_t x, int64_t y) {
+        const bool bar = y == 20 && x >= 20 && x <= 28;
+        const bool stem = x == 24 && y >= 21 && y <= 26;
+        return bar || stem ? packed(20, 20) : int64_t{-1};
+    };
+    const auto scene = sceneOf([](int, int64_t, int64_t y) { return y == 20 ? 0.0 : 1.0; });
+    const std::map<std::string, double> figures =
+        figuresOf(measure(scene, selecting("Haralick").levels(8), tee), packed(20, 20));
+    ASSERT_EQ(figures.size(), 13u);
+    EXPECT_NEAR(figures.at(haralickName("contrast")), 637.0 / 24.0, 1e-12);
+    EXPECT_NEAR(figures.at(haralickName("correlation")), -23.0 / 33.0, 1e-12);
+}
+
+TEST(MeasureTexture, TwoDistancesRecordTwoNameSets) {
+    // Discs of radius 6 on a grid of 20; the anchor is the one pixel of the top row.
+    const Value discs = [](int64_t x, int64_t y) {
+        const int64_t centreX = x / 20 * 20 + 10;
+        const int64_t centreY = y / 20 * 20 + 10;
+        const int64_t dx = x - centreX;
+        const int64_t dy = y - centreY;
+        const bool inside = centreX < 80 && dx * dx + dy * dy <= 36;
+        return inside ? packed(centreX, centreY - 6) : int64_t{-1};
+    };
+    const auto scene = sceneOf(
+        [](int channel, int64_t x, int64_t y) { return static_cast<double>((x * 37 + y * 101 + channel * 13) % 251); },
+        2);
+    std::set<std::string> want;
+    for (const int plane : {0, 1}) {
+        for (const int distance : {1, 3}) {
+            for (const char* statistic : kHaralickStatistics) {
+                want.insert(haralickName(statistic, distance, plane));
+            }
+        }
+    }
+    const Measured got = measure(scene, selecting("Haralick").distancesPx("1,3"), discs);
+    std::map<int64_t, std::set<std::string>> names;
+    for (const auto& entry : got.values) {
+        names[entry.first.first].insert(entry.first.second);
+    }
+    EXPECT_EQ(names.size(), 16u);
+    for (const auto& object : names) {
+        EXPECT_EQ(object.second, want) << object.first;
+    }
+}
+
+// Two pixels wide, so at distance 2 only the vertical direction has pairs.
+TEST(MeasureTexture, APairThatLeavesTheObjectIsNotCounted) {
+    const auto scene = sceneOf([](int, int64_t, int64_t y) { return static_cast<double>(y); });
+    const Value object = rectangle(20, 30, 2, 10);
+    const auto levelOfRow = [](int64_t row) { return std::min<int64_t>(row * 8 / 9, 7); };
+    double contrast = 0.0;
+    double inverseDifferenceMoment = 0.0;
+    int pairs = 0;
+    for (int64_t x = 0; x < 2; ++x) {
+        for (int64_t row = 0; row + 2 < 10; ++row) {
+            const auto difference = static_cast<double>(levelOfRow(row + 2) - levelOfRow(row));
+            contrast += difference * difference;
+            inverseDifferenceMoment += 1.0 / (1.0 + difference * difference);
+            ++pairs;
+        }
+    }
+    ASSERT_EQ(pairs, 16);
+    const std::map<std::string, double> figures =
+        figuresOf(measure(scene, selecting("Haralick").levels(8).distancesPx("2"), object), packed(20, 30));
+    ASSERT_EQ(figures.size(), 13u);
+    EXPECT_NEAR(figures.at(haralickName("contrast", 2)), contrast / pairs, 1e-12);
+    EXPECT_NEAR(figures.at(haralickName("inverseDifferenceMoment", 2)), inverseDifferenceMoment / pairs, 1e-12);
+
+    // Farther than the object is tall.
+    EXPECT_TRUE(measure(scene, selecting("Haralick").distancesPx("12"), object).values.empty());
+}
+
+TEST(MeasureTexture, PerObjectQuantisationIsContrastInvariant) {
+    // B, right of A, holds half of A's samples.
+    const Value objects = [](int64_t x, int64_t y) {
+        return std::max(rectangle(10, 30, 9, 9)(x, y), rectangle(40, 30, 9, 9)(x, y));
+    };
+    const auto scene = sceneOf([](int, int64_t x, int64_t y) {
+        const bool inB = x >= 40;
+        const int64_t column = x - (inB ? 40 : 10);
+        const auto sample = static_cast<double>((column * 37 + (y - 30) * 101) % 251);
+        return inB ? sample / 2.0 : sample;
+    });
+    const Measured own = measure(scene, selecting("Haralick"), objects);
+    const std::map<std::string, double> ofA = figuresOf(own, packed(10, 30));
+    ASSERT_EQ(ofA.size(), 13u);
+    expectSameFigures(figuresOf(own, packed(40, 30)), ofA);
+
+    const Measured fixed = measure(scene, selecting("Haralick").range(0.0, 255.0), objects);
+    const std::string contrast = haralickName("contrast");
+    ASSERT_EQ(fixed.values.size(), 26u);
+    EXPECT_GT(std::abs(fixed.values.at({packed(10, 30), contrast}) - fixed.values.at({packed(40, 30), contrast})), 0.1);
+}
+
+TEST(MeasureTexture, TheRangeClipsSamplesOutsideIt) {
+    const auto scene = sceneOf(checkerboard);
+    const Value object = rectangle(20, 30, 16, 15);
+    const std::map<std::string, double> own =
+        figuresOf(measure(scene, selecting("Haralick"), object), packed(20, 30));
+    ASSERT_EQ(own.size(), 13u);
+    expectSameFigures(figuresOf(measure(scene, selecting("Haralick").range(0.25, 0.75), object), packed(20, 30)), own);
 }
