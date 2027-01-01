@@ -803,20 +803,27 @@ TEST(SlideRun, ImportStageRunsFromAFile) {
     EXPECT_EQ(third.stageLabelsRegistered(1), 0);
 }
 
-// A file of two stages: "import", reading `path` into the layer "cells", and "flag", an object
-// stage running `rule` over that layer.
-PipelineFile objectStageFile(const std::string& path, const std::string& rule) {
-    const std::string common = "\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":null,"
-                               "\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,";
+// A file of two stages: "import", reading `path` into the layer "cells", and `stage`, an object
+// stage running `rule` over that layer. `written` is the object stage's writesRaster, a JSON
+// value, and `rasters` the file's raster declarations, JSON array contents.
+PipelineFile objectStageFile(const std::string& path, const std::string& rule, const std::string& stage = "flag",
+                             const std::string& written = "null", const std::string& rasters = "") {
+    const auto common = [](const std::string& raster) {
+        return "\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":" + raster +
+               ",\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,";
+    };
     const std::string import =
         "{\"stageRecordVersion\":2,\"stage\":\"import\",\"readsLayers\":[],\"writesLayers\":[\"cells\"],"
-        "\"annotatesLayers\":[]," + common + "\"import\":{\"kind\":\"GeoJson\",\"path\":" + jsonText(path) +
+        "\"annotatesLayers\":[]," + common("null") + "\"import\":{\"kind\":\"GeoJson\",\"path\":" + jsonText(path) +
         ",\"policy\":\"Strict\",\"labelValues\":{}}}";
-    const std::string flag =
-        "{\"stageRecordVersion\":3,\"stage\":\"flag\",\"readsLayers\":[],\"writesLayers\":[],"
-        "\"annotatesLayers\":[]," + common + "\"selectsObjects\":{\"layer\":\"cells\"},\"objectRule\":" + rule + "}";
+    const std::string object =
+        "{\"stageRecordVersion\":3,\"stage\":\"" + stage + "\",\"readsLayers\":[],\"writesLayers\":[],"
+        "\"annotatesLayers\":[]," + common(written) +
+        "\"selectsObjects\":{\"layer\":\"cells\"},\"objectRule\":" + rule +
+        "}";
     return PipelineFile::fromJson(("{\"formatVersion\":1,\"requires\":[],\"layers\":[{\"name\":\"cells\"}],"
-                                   "\"rasters\":[],\"stages\":[" + import + "," + flag + "],\"exports\":[]}")
+                                   "\"rasters\":[" + rasters + "],\"stages\":[" + import + "," + object +
+                                   "],\"exports\":[]}")
                                       .c_str());
 }
 
@@ -936,6 +943,66 @@ TEST(SlideRun, UnusableRuleValuesFailFirst) {
                   std::string::npos)
             << e.what();
     }
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+// The message of the InvalidArgumentError that running `file` on `f` throws.
+std::string refusalOf(Fixture& f, const PipelineFile& file) {
+    try {
+        f.run(file);
+    } catch (const InvalidArgumentError& e) {
+        return e.what();
+    }
+    ADD_FAILURE() << "expected InvalidArgumentError";
+    return std::string();
+}
+
+TEST(SlideRun, AStageWritingARasterItsRuleDoesNotIsRefusedFirst) {
+    ts::registerScoreFlagRule();
+    Fixture f;
+    const std::string message = refusalOf(
+        f, objectStageFile("none.geojson", R"({"name":"object.test.flag","parameters":{"label":"positive"}})", "flag",
+                           "\"r\"", R"({"name":"r","type":"Float64","planes":1})"));
+    EXPECT_NE(message.find("stage 'flag' writes the raster 'r', which its object rule 'object.test.flag' does not "
+                           "write"),
+              std::string::npos)
+        << message;
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+TEST(SlideRun, ARuleWritingARasterTheStageDoesNotDeclareIsRefusedFirst) {
+    ts::registerRasterTestRule();
+    Fixture f;
+    const std::string message = refusalOf(
+        f, objectStageFile("none.geojson", R"({"name":"object.test.raster","parameters":{}})", "raster"));
+    EXPECT_NE(message.find("stage 'raster' uses the object rule 'object.test.raster', which writes a raster the "
+                           "stage does not declare with writesRaster"),
+              std::string::npos)
+        << message;
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+TEST(SlideRun, ARasterOfAnotherFormatIsRefusedFirst) {
+    ts::registerRasterTestRule();
+    Fixture f;
+    const std::string message = refusalOf(
+        f, objectStageFile("none.geojson", R"({"name":"object.test.raster","parameters":{}})", "raster", "\"r\"",
+                           R"({"name":"r","type":"Int32","planes":1})"));
+    EXPECT_NE(message.find("stage 'raster' writes the raster 'r' of type Int32 with 1 plane; its object rule "
+                           "'object.test.raster' writes Float64 with 1 plane"),
+              std::string::npos)
+        << message;
+    EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
+}
+
+// A rule that cannot be built is reported before its raster is looked at.
+TEST(SlideRun, ABadRuleParameterIsRefusedBeforeTheRasterCheck) {
+    ts::registerScoreFlagRule();
+    Fixture f;
+    const std::string message = refusalOf(
+        f, objectStageFile("none.geojson", R"({"name":"object.test.flag","parameters":{}})", "flag", "\"r\"",
+                           R"({"name":"r","type":"Float64","planes":1})"));
+    EXPECT_NE(message.find("the parameter 'label' is missing"), std::string::npos) << message;
     EXPECT_FALSE(fs::exists(fs::u8path(f.workspace)));
 }
 

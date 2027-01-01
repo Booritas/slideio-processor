@@ -5,6 +5,7 @@
 
 #include <workspace/detail/stage_record.hpp>
 
+#include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/provenance.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -98,15 +99,26 @@ PipelineSpec pipelineOf(const char* stageName, const char* record) {
     return PipelineSpec::fromJson(textOf(doc["pipeline"]).c_str());
 }
 
-// The file's object stages, each with its name and rule alone.
-std::vector<StageDefinition> objectStagesOf(const PipelineFile& file) {
-    std::vector<StageDefinition> stages;
+// An object stage as step 1 reads it: its name and rule, and the raster its record writes,
+// empty when none.
+struct ObjectStage {
+    StageDefinition definition;
+    std::string writtenRaster;
+};
+
+// The file's object stages.
+std::vector<ObjectStage> objectStagesOf(const PipelineFile& file) {
+    std::vector<ObjectStage> stages;
     for (int32_t i = 0; i < file.stageCount(); ++i) {
         rapidjson::Document doc;
         doc.Parse<rapidjson::kParseFullPrecisionFlag>(file.stageRecord(i));
         if (!isObjectStage(doc)) continue;
-        stages.emplace_back(file.stageName(i));
-        detail::objectRuleFromJson(textOf(doc["objectRule"]).c_str(), stages.back());
+        stages.push_back(ObjectStage{StageDefinition(file.stageName(i)), std::string()});
+        detail::objectRuleFromJson(textOf(doc["objectRule"]).c_str(), stages.back().definition);
+        const auto written = doc.FindMember("writesRaster");
+        if (written != doc.MemberEnd() && written->value.IsString()) {
+            stages.back().writtenRaster = written->value.GetString();
+        }
     }
     return stages;
 }
@@ -116,7 +128,54 @@ const char* const kIsRule = "is an object rule, not an operation";
 const char* const kIsOperation = "is an operation, not an object rule";
 const char* const kIsUnknown = "is not registered";
 
-// Step 1: every operation and object rule is registered, then each builds from its parameters.
+std::string rasterFormat(DataType type, int32_t planeCount) {
+    return std::string(dataTypeName(type)) + " with " + std::to_string(planeCount) +
+           (planeCount == 1 ? " plane" : " planes");
+}
+
+// Step 1, too: an object stage declares a raster exactly when its rule writes one, and of the
+// format the rule writes, which the runner would otherwise refuse only once the stages before
+// it ran. Every rule is registered.
+void checkWrittenRasters(const PipelineFile& file, const std::vector<ObjectStage>& objectStages) {
+    for (const ObjectStage& stage : objectStages) {
+        const std::string name = stage.definition.name();
+        const std::string rule = stage.definition.objectRuleName();
+        DataType type = DataType::Unknown;
+        int32_t planeCount = 0;
+        const bool writes = OperationCatalog::instance().ruleWritesRaster(rule.c_str(), type, planeCount);
+        ErrorContext context;
+        context.stageName = name.c_str();
+        const auto fail = [&context](const std::string& message) {
+            throw InvalidArgumentError(("SlideRun: " + message).c_str(), context);
+        };
+        if (stage.writtenRaster.empty()) {
+            if (writes) {
+                fail("stage '" + name + "' uses the object rule '" + rule +
+                     "', which writes a raster the stage does not declare with writesRaster");
+            }
+            continue;
+        }
+        const std::string written = "stage '" + name + "' writes the raster '" + stage.writtenRaster + "'";
+        if (!writes) {
+            fail(written + ", which its object rule '" + rule + "' does not write");
+        }
+        // PipelineFile::fromJson refuses a writesRaster naming a raster the file does not declare.
+        const RasterDeclaration* declared = nullptr;
+        for (int32_t i = 0; i < file.rasterCount() && declared == nullptr; ++i) {
+            if (stage.writtenRaster == file.rasterAt(i).name()) declared = &file.rasterAt(i);
+        }
+        if (declared == nullptr) {
+            throw InternalError(("SlideRun: " + written + ", which the file does not declare").c_str(), context);
+        }
+        if (declared->planeType() != type || declared->planeCount() != planeCount) {
+            fail(written + " of type " + rasterFormat(declared->planeType(), declared->planeCount()) +
+                 "; its object rule '" + rule + "' writes " + rasterFormat(type, planeCount));
+        }
+    }
+}
+
+// Step 1: every operation and object rule is registered, then each builds from its parameters,
+// then each object stage's raster is the one its rule writes.
 void validateOperations(const PipelineFile& file) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     std::vector<PipelineSpec> pipelines;
@@ -137,8 +196,9 @@ void validateOperations(const PipelineFile& file) {
             }
         }
     }
-    const std::vector<StageDefinition> objectStages = objectStagesOf(file);
-    for (const StageDefinition& stage : objectStages) {
+    const std::vector<ObjectStage> objectStages = objectStagesOf(file);
+    for (const ObjectStage& objectStage : objectStages) {
+        const StageDefinition& stage = objectStage.definition;
         if (!catalog.isRule(stage.objectRuleName())) {
             ErrorContext context;
             context.stageName = stage.name();
@@ -154,9 +214,10 @@ void validateOperations(const PipelineFile& file) {
             catalog.create(spec.operationName(j), spec.operationParameters(j));
         }
     }
-    for (const StageDefinition& stage : objectStages) {
-        catalog.createRule(stage.objectRuleName(), stage.objectRuleParameters());
+    for (const ObjectStage& stage : objectStages) {
+        catalog.createRule(stage.definition.objectRuleName(), stage.definition.objectRuleParameters());
     }
+    checkWrittenRasters(file, objectStages);
 }
 
 // Step 1, too: every importPath() names an import stage of the file.
