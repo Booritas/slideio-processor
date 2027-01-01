@@ -1140,7 +1140,10 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   `RefineObjects.MergedCountIsMembersMinusGroups`,
   `RefineObjects.MergeTilingInvariantAtThreeSizes`,
   `RefineObjects.MergeAndSplitTilingInvariantAtThreeSizes`,
-  `RefineObjects.MergeTilingInvariantWhenRawLayerIsFiner`).
+  `RefineObjects.MergeWithContinuityTilingInvariantAtThreeSizes`,
+  `RefineObjects.MergeTilingInvariantWhenRawLayerIsFiner`; `tests/workspace/test_refine_stage.cpp`:
+  `WorkspaceRefine.MergingStageLinksEveryMemberAndStoresTheCount`; `tests/run/test_slide_run.cpp`:
+  `SlideRun.ReportsMergedObjectsPerStage`).
 
   > **The gap is counted in background pixels**, along a path of horizontal and
   > vertical steps. A diagonal gap of one pixel is a gap of 3, not 1.

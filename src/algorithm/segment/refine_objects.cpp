@@ -1324,7 +1324,7 @@ OperationFactoryPtr makeRefineObjectsFactory() {
     // declarations are those of the defaults with one named.
     return std::make_shared<BuiltinFactory>(
         BuiltinDescription{
-            "Splits, reshapes or removes the selected objects of a layer and passes the others on.",
+            "Merges, splits, reshapes or removes the selected objects of a layer and passes the others on.",
             {ParameterDescriptor::rasterBinding("auxiliaryName")
                  .required()
                  .description("The anchor raster of the objects to refine; not empty"),
@@ -1362,10 +1362,15 @@ OperationFactoryPtr makeRefineObjectsFactory() {
         "Analytic: an object in no selection leaves as the 4-connected component of the anchor mask, keyed by its "
         "anchor; a selected two-disc clump split by a distance-transform watershed chain gives two objects whose "
         "areas are within 5% of each disc's share; a chain labelling nothing removes the object; a chain labelling "
-        "part replaces it; the first matching action applies; oversize objects are kept, dropped or fail the run",
-        "O(n) in the pixels of the halo'd tile for labelling and grouping, plus per selected object its chain's "
-        "cost on a block of at most (maximumObjectSizePx + 2h)^2 pixels, plus O(v) in the vertices of the traced "
-        "rings");
+        "part replaces it; the first matching action applies; oversize objects are kept, dropped or fail the run; "
+        "selected objects touching or within mergeDistancePx leave as one object holding their pixels and the "
+        "bridges between them, linked to each",
+        "O(n) in the pixels of the halo'd tile for labelling and grouping, plus for a merging action the pair search, "
+        "O(m log m + m q) for the m objects it owns, q the most of them within mergeDistancePx of one object's rows, "
+        "and for each pair whose boxes are that near the pixels of the rectangle holding both, grown by "
+        "mergeDistancePx + 2, and O(mergeDistancePx^3) for its path, plus per selected object or merged group its "
+        "chain's cost on a block of at most (maximumObjectSizePx + 2h)^2 pixels, plus O(v) in the vertices of the "
+        "traced rings");
 }
 
 } // namespace detail

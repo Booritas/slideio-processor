@@ -484,6 +484,8 @@ What the implementation settled, where the sections above are silent or differ.
   or a member is on the context's border, the group being oversize anyway.
 - **Continuity.** The test compares against the shoulder means of §4, not the
   objects' whole means as §2's goal words it.
+- **Members in parts.** A member with several 4-connected parts at the run's level keeps
+  them (§5.3), so its group can leave as several objects carrying the same tag list.
 - **Counts.** The merged count is taken at the mask's first pixel also when a chain
   then removes the group.
 - **Halo.** *S* + *h* without merging, *S* + 2*D* + 4 + *h* with it.

@@ -1676,7 +1676,12 @@ private:
  * bridges included (an oversize one, member by member, by the tile holding the
  * level pixel of the raw anchor) and only where the run's restriction
  * (OperationContext::mask()) admits that pixel, so the counts do not depend
- * on the tile size; the run reports them as Pipeline::removedObjectCount(),
+ * on the tile size. One known limit: when the raw layer was segmented at a
+ * finer level than the run's, a raw object's anchor pixel need not be one of
+ * its run-level pixels, and the oversize count of such a member can then be
+ * missed at a tile size whose seam separates the anchor pixel from the object;
+ * the other three counts are unaffected. The run reports them as
+ * Pipeline::removedObjectCount(),
  * keptWholeObjectCount(), oversizeObjectCount() and mergedObjectCount(),
  * StageRunner::removedObjects(), keptWholeObjects(), oversizeObjects() and
  * mergedObjects(), and SlideRunResult::stageRemovedObjects(),

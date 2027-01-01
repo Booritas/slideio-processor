@@ -2609,7 +2609,10 @@ one tile's halo'd context.
   both corner pixels. A touching pair has no bridge. Since a background pixel has one
   nearest object, bridges of different groups are disjoint.
 - *Mask and owner.* A group's mask is its members' pixels and its bridges, and
-  everything the refinement does to "the object" is done to the mask. The first
+  everything the refinement does to "the object" is done to the mask. It is one
+  4-connected region unless a member has several 4-connected parts at the run's level
+  (**Join keys and provenance** below): such a member keeps them, so its group can
+  leave as several objects with the same tag list. The first
   action whose selection names an object owns it, and groups form only among the
   objects an action owns, so a later merging action cannot take an earlier one's
   object and an unselected neighbour never joins.
@@ -2772,7 +2775,9 @@ by the border or a test that reads beyond it. Either way every tile calls the gr
 oversize, and under `"Keep"` the members leave under their raw-anchor keys, which the
 merger assembles as any oversize object. A merged mask is 4-connected, each related
 pair's path being in the bridge and every other bridge pixel 4-connected to the path
-or a member, so the tracer emits it as one region.
+or a member, so the tracer emits it as one region; the exception is a member rasterised
+into several 4-connected parts, which it emits part by part under the mask's one
+first-pixel key, as it does such an object unmerged.
 
 The pieces are then regions with
 tile-independent join keys, and the seam merger assembles them as it assembles
@@ -2875,9 +2880,14 @@ outcomes (`MergeTouchingEmitsOneObjectWithEveryEdge`,
 `UnselectedNeighbourNeverJoins`, `ContinuityKeepsADarkGapApart`,
 `GroupOversizePolicies`, `MergedCountIsMembersMinusGroups`) and the tiling
 (`MergeTilingInvariantAtThreeSizes`, `MergeAndSplitTilingInvariantAtThreeSizes`,
+`MergeWithContinuityTilingInvariantAtThreeSizes`,
 `RestrictionAdmitsAGroupWhereItsFirstPixelIs`, `MergeTilingInvariantWhenRawLayerIsFiner`);
-and for the declared working set by `WorkingSetSegment.RefineObjectsMergeBoundedOnPairs`
-and `WorkingSetSegment.RefineObjectsMergeSplitBoundedOnAdversarialInputs`.
+for the declared working set by `WorkingSetSegment.RefineObjectsMergeBoundedOnPairs`,
+`RefineObjectsMergeBoundedOnAdversarialInputs`, `RefineObjectsMergeSplitBoundedOnPairs`,
+`RefineObjectsMergeSplitBoundedOnTouchingBlocks` and
+`RefineObjectsMergeSplitBoundedOnSpacedBlocks`; and for the merged count and the
+edges of a stored run by `WorkspaceRefine.MergingStageLinksEveryMemberAndStoresTheCount`
+and `SlideRun.ReportsMergedObjectsPerStage`.
 
 **The stage, as a caller declares it.** Two layers and two stages: a primitive
 layer `nuclei_raw`, written by a stage whose `segment.watershed` selects

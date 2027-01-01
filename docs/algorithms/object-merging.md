@@ -67,7 +67,10 @@ objects that touch need no bridge. Where two objects meet at a corner, both pixe
 the corner are filled. Bridges of different groups never share a pixel.
 
 The group's pixels and bridges together are its mask. Every later step works on the mask
-as it would on a single object. The result is one connected region.
+as it would on a single object. The mask is one connected region, with one exception. A
+raw layer segmented at a finer level than the run's can hold an object that falls into
+several 4-connected parts at the run's level. Such a member keeps its parts, so its group
+can leave as several objects, each linked to the same source objects.
 
 For merge distances up to 2046 the bridge is exact. Above that its rim may differ by a
 pixel, identically at every tile size.
@@ -146,8 +149,10 @@ objects themselves and the other counts do not change with the tile size.
 ## 9. Tests
 
 The tests are in `tests/algorithm/test_refine_merge.cpp` (suite `RefineMerge`),
-`tests/algorithm/test_refine_objects.cpp` (suite `RefineObjects`) and
-`tests/algorithm/test_working_set_segment.cpp` (suite `WorkingSetSegment`).
+`tests/algorithm/test_refine_objects.cpp` (suite `RefineObjects`),
+`tests/algorithm/test_working_set_segment.cpp` (suite `WorkingSetSegment`),
+`tests/workspace/test_refine_stage.cpp` (suite `WorkspaceRefine`) and
+`tests/run/test_slide_run.cpp` (suite `SlideRun`).
 
 | Statement | Tests |
 |---|---|
@@ -156,8 +161,9 @@ The tests are in `tests/algorithm/test_refine_merge.cpp` (suite `RefineMerge`),
 | the bridge and the groups | `RefineMerge.BridgeIsPathPlusRestrictedLens`, `GroupsAreTransitiveOverCandidates`, `RefineObjects.UnifyWithinDistanceBridgesTheGap`, `CornerContactIsGapOne` |
 | the outcomes and edges | `RefineObjects.MergeTouchingEmitsOneObjectWithEveryEdge`, `GroupOfOneInAMergingActionPassesThrough`, `MergeThenSplitRedrawsTheClump`, `PieceInABridgeTakesTheWholeGroup`, `FirstOwningActionWins` |
 | the size limit and the count | `RefineObjects.GroupOversizePolicies`, `MergedCountIsMembersMinusGroups` |
-| the same result at three tile sizes | `RefineObjects.MergeTilingInvariantAtThreeSizes`, `MergeAndSplitTilingInvariantAtThreeSizes`, `RestrictionAdmitsAGroupWhereItsFirstPixelIs`, `MergeTilingInvariantWhenRawLayerIsFiner` |
-| the working set | `WorkingSetSegment.RefineObjectsMergeBoundedOnPairs`, `RefineObjectsMergeSplitBoundedOnAdversarialInputs` |
+| the same result at three tile sizes | `RefineObjects.MergeTilingInvariantAtThreeSizes`, `MergeAndSplitTilingInvariantAtThreeSizes`, `MergeWithContinuityTilingInvariantAtThreeSizes`, `RestrictionAdmitsAGroupWhereItsFirstPixelIs`, `MergeTilingInvariantWhenRawLayerIsFiner` |
+| the count and the links in a stored run | `WorkspaceRefine.MergingStageLinksEveryMemberAndStoresTheCount`, `SlideRun.ReportsMergedObjectsPerStage` |
+| the working set | `WorkingSetSegment.RefineObjectsMergeBoundedOnPairs`, `RefineObjectsMergeBoundedOnAdversarialInputs`, `RefineObjectsMergeSplitBoundedOnPairs`, `RefineObjectsMergeSplitBoundedOnTouchingBlocks`, `RefineObjectsMergeSplitBoundedOnSpacedBlocks` |
 
 ## References
 
