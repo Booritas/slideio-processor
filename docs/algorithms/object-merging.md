@@ -52,8 +52,8 @@ Two objects that an action owns are related when all of these hold:
 - **The path is not dark**, when `minimumBridgeIntensityFraction` is above 0. The lowest
   sample of the first input plane along the path must be at least that fraction of the
   mean sample of each object within 2 pixels of the path; the smaller of the two means
-  decides. A value of 0 switches the test off, and it needs a `mergeDistancePx` of 1 or
-  more.
+  decides. A value above 0 needs a `mergeDistancePx` of 1 or more; 0 switches the test
+  off.
 
 Groups are transitive. If A is related to B and B to C, all three form one group.
 

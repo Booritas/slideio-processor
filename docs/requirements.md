@@ -1126,8 +1126,10 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   bright one; merging touching discs and splitting them again by a watershed gives the
   discs, each with one edge to the object it shares pixels with; a merged object carries
   an edge to every member; each oversize policy applies to a group whose members each
-  fit; the merged count is the members minus the groups; and objects, edges and counts
-  are identical at three tile sizes, also with the raw layer segmented at a finer level
+  fit; the merged count is the members minus the groups; and objects, edges and the
+  removed, kept-whole and merged counts are identical at three tile sizes, also with the
+  raw layer segmented at a finer level, and so is the oversize count except for the
+  limit with a finer raw layer that SDS `06-algorithm.md` §6.7 names
   (`tests/algorithm/test_refine_merge.cpp`, `test_refine_objects.cpp`:
   `RefineMerge.GapCountsFourConnectedBackground`, `RefineMerge.PathVerdicts`,
   `RefineMerge.ContinuityUsesTheShoulders`, `RefineMerge.BridgeIsPathPlusRestrictedLens`,

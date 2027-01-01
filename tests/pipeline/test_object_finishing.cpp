@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-EXT-4, UR-SEG-11
+// Requirements: UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-EXT-4, UR-SEG-11, UR-SEG-18
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>

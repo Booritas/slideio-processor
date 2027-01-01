@@ -2095,7 +2095,8 @@ holds whole, by the tile whose rect holds the level pixel of its raw anchor),
 and only where the run would keep an object anchored at that pixel's level-0
 corner (the raw anchor), `OperationContext::admitsAnchor()`, the test the
 filter applies to an emitted object's anchor, so skipped tiles hold nothing to
-count and the totals do not depend on the tile size.
+count and the totals do not depend on the tile size, but for one limit of the
+oversize count with a raw layer finer than the run's level (SDS 06 §6.7).
 `Pipeline::removedObjectCount()`, `keptWholeObjectCount()`,
 `oversizeObjectCount()` and `mergedObjectCount()` read them after `runInto` or
 `run`, 0 before the first run; `StageRunner::removedObjects()`,
