@@ -1527,7 +1527,7 @@ chain is therefore refused when a later operation that produces objects selects
 `IntensityMean`, `IntensityStdDev`, `IntensityMin`, `IntensityMax` or
 `IntensityIntegrated` in its `measurements` parameter; the message names both operations. `PlaneMean` is
 accepted, because it measures the chain's planes. So is an operation that produces
-no objects: `measure.intensity` measures the chain's planes too
+no objects: `measure.intensity` and `measure.texture` measure the chain's planes too
 (`06-algorithm.md` 6.8). The default selection of the segmenters includes the
 intensity kinds, so a segmenter after `pixel.from_auxiliary` must be given another
 one.

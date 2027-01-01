@@ -3549,7 +3549,7 @@ every tile size.
 **An object larger than the declared size.** When the pixels of an owned object
 reach a side of the halo'd rectangle that lies inside the level, the object may
 continue beyond it. It is not measured, and it is counted through
-`reportTruncated`, so the stage's `truncatedObjects` shows it.
+`countTruncatedObjects()`, so the stage's `truncatedObjects` shows it.
 
 > **Limit.** The operation sees the raster, not the geometry, so it cannot
 > recognise every oversize object. An object with parts farther apart than the

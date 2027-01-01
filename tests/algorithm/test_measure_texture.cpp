@@ -384,6 +384,30 @@ TEST(MeasureTexture, TheRangeOverrideChangesTheLevels) {
                 4.0 / 9.0 * std::log2(9.0 / 4.0) + 5.0 / 9.0 * std::log2(9.0 / 5.0), 1e-12);
 }
 
+// The sample of column x is x, so its level is floor(x * levels / span), which
+// integers give exactly. At span 22 each column but the last two has a level of
+// its own, and dividing before multiplying puts column 15 into level 14.
+TEST(MeasureTexture, ABoundarySampleFallsInItsLevel) {
+    constexpr int kLevels = 22;
+    const auto scene = sceneOf([](int, int64_t x, int64_t) { return static_cast<double>(x - 20); });
+    for (const int span : {8, 22}) {
+        SCOPED_TRACE("span " + std::to_string(span));
+        const int columns = span + 1;
+        std::vector<int> columnsOfLevel(static_cast<size_t>(kLevels), 0);
+        for (int x = 0; x < columns; ++x) {
+            ++columnsOfLevel[static_cast<size_t>(std::min(x * kLevels / span, kLevels - 1))];
+        }
+        double want = 0.0;
+        for (const int count : columnsOfLevel) {
+            const double share = static_cast<double>(count) / columns;
+            want -= count > 0 ? share * std::log2(share) : 0.0;
+        }
+        const Measured got =
+            measure(scene, selecting("Entropy").levels(kLevels), rectangle(20, 30, columns, 9));
+        EXPECT_NEAR(got.values.at({packed(20, 30), "texture.0.entropy"}), want, 1e-12);
+    }
+}
+
 // A right triangle whose anchor row is one pixel wide, each later row reaching
 // one pixel further left: its box is wider than what its first rows show.
 TEST(MeasureTexture, TheBoxWidensBelowTheAnchorRow) {
@@ -684,7 +708,7 @@ std::map<std::pair<int64_t, int64_t>, size_t> referenceLevels(const Pixels& pixe
     }
     std::map<std::pair<int64_t, int64_t>, size_t> out;
     for (const auto& pixel : pixels) {
-        const double level = hi == lo ? 0.0 : std::floor((pixel.second - lo) / (hi - lo) * levels);
+        const double level = hi == lo ? 0.0 : std::floor((pixel.second - lo) * levels / (hi - lo));
         out[pixel.first] = static_cast<size_t>(std::min(level, levels - 1.0));
     }
     return out;
@@ -862,7 +886,7 @@ ExpectedFigures reference(const Value& raster, const Sample& sample, int channel
         std::map<int64_t, Pixels> objects;
         for (int64_t y = 0; y < kHeight; ++y) {
             for (int64_t x = 0; x < kWidth; ++x) {
-                // As a Float32 scene holds it; a UInt8 one holds integers, which this keeps.
+                // As a Float32 scene holds it; a UInt8 or UInt16 one holds integers, which this keeps.
                 const auto v = static_cast<double>(static_cast<float>(sample(c, x, y)));
                 if (raster(x, y) != -1 && !std::isnan(v)) {
                     objects[raster(x, y)][{x, y}] = v;
@@ -1067,6 +1091,20 @@ TEST(MeasureTexture, MatchesAPerObjectBruteForceReference) {
         }
     }
     EXPECT_EQ(namesByObject(got.values), want);
+}
+
+TEST(MeasureTexture, MatchesTheReferenceAtSixtyFourLevelsOnUInt16) {
+    // Multipliers large enough to wrap within a window, so no object is a plain ramp.
+    const Sample sample = [](int channel, int64_t x, int64_t y) {
+        return static_cast<double>((x * 9473 + y * 25867 + channel * 13577) % 65536);
+    };
+    const MeasureTextureParameters parameters =
+        selecting(kAllFeatures).levels(64).distancesPx("1,2,3,5,8").windowPx(5).maximumObjectSizePx(32);
+    const Measured got = measure(sceneOf(sample, 2, slideio::DataType::DT_UInt16), parameters, discsAndStripe());
+    EXPECT_EQ(got.truncated, 0);
+    // No 5 x 5 window fits in the stripe, so it has no localStdDev in either plane.
+    EXPECT_EQ(got.values.size(), (discs().size() + 1) * 2 * (5 * 13 + 10 + 2) - 2);
+    expectMatches(got.values, reference(discsAndStripe(), sample, 2, 64, {1, 2, 3, 5, 8}, 5));
 }
 
 TEST(MeasureTexture, InvariantAtThreeTileSizes) {

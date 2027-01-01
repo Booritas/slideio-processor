@@ -2598,7 +2598,7 @@ and the catalog closes at thirty-seven (`06-algorithm.md` 6.10). The segmenters 
 see intensity take a `MeasurementSelection` and measure their own objects as each
 is finished. `measureFactories` with `MeasureIntensityParameters`, in
 `measure/measure_intensity.hpp`, and `MeasureTextureParameters`, in
-`measure/measure_texture.hpp`, makes the two operations that measure the objects
+`measure/measure_texture.hpp`, make the two operations that measure the objects
 of another layer, and `registerMeasurementOperations()` registers them
 (`06-algorithm.md` 6.8). The two share the walk over those objects, an internal
 helper (`src/algorithm/measure/detail/owned_objects.hpp`).

@@ -457,7 +457,7 @@ public:
         }
 
         AnnotationSink* sink = context.annotationSink();
-        if (sink == nullptr) {
+        if (sink == nullptr || objects.empty()) {
             return;
         }
         Scratch scratch;
@@ -581,8 +581,13 @@ private:
                     continue;
                 }
                 const double v = std::clamp(samples.at(x, y), lo, hi);
+                const double above = v * scale - lo * scale;
+                // Multiplied first, so a sample on a level's lower boundary is not rounded
+                // below it; divided first where the product is more than a double can hold.
+                const double product = above * levels_;
+                const double position = std::isfinite(product) ? product / span : above / span * levels_;
                 // Not negative, so the conversion rounds down.
-                const auto level = static_cast<int32_t>((v * scale - lo * scale) / span * levels_);
+                const auto level = static_cast<int32_t>(position);
                 levelsOfBox[at] = static_cast<uint8_t>(std::min(level, levels_ - 1));
             }
         }
@@ -1019,7 +1024,8 @@ OperationFactoryPtr makeMeasureTextureFactory() {
         &measureTextureFromParameters, makeMeasureTexture(MeasureTextureParameters().objects("objects")),
         "Analytic: per-object double reference over the pixels the anchor raster assigns; Haralick et al. 1973, "
         "Ojala et al. 2002",
-        "O(n * (offsets + window)) in the halo pixels plus O(k * levels^2) in the objects owned");
+        "O(n * offsets) in the halo pixels for the pairs, O(n) for the windows and patterns, plus "
+        "O(k * distances * levels^2) in the objects owned");
 }
 
 } // namespace detail

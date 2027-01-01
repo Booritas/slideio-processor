@@ -70,7 +70,7 @@ tile size. A NaN sample counts as a pixel outside the object, for every family.
 `Haralick` and `Entropy` count grey levels, so the samples v are first put into L = `levels`
 of them:
 
-    level(v) = min(floor((v - lo) / (hi - lo) * L), L - 1)
+    level(v) = min(floor((v - lo) * L / (hi - lo)), L - 1)
 
 **Per object, by default.** lo and hi are the smallest and the largest finite sample of the
 object in the plane. An object and a copy of it with half the contrast get the same
@@ -242,7 +242,9 @@ further distance adds 13.
 
 **Cost.** The work goes with the pixels times the number of distances, plus the square of
 `levels` for each object, plane and distance. The matrices are small: 128 KiB at 64 levels.
-Most of the declared memory is the border of `maximumObjectSizePx` around each tile.
+Most of the declared memory is the border of `maximumObjectSizePx` around each tile. At 4096
+with a tile of 256 pixels the operation alone declares about 8.1 GB per tile, before the
+planes. Measure large objects at a coarser analysis level, where they span fewer pixels.
 
 ## 10. Tests
 
@@ -251,11 +253,11 @@ more in the files the table names.
 
 | Statement | Tests |
 |---|---|
-| every figure equals a brute-force reference | `MeasureTexture.MatchesAPerObjectBruteForceReference`, `IntegerPlanesStretchPerObject` |
+| every figure equals a brute-force reference | `MeasureTexture.MatchesAPerObjectBruteForceReference`, `MatchesTheReferenceAtSixtyFourLevelsOnUInt16`, `IntegerPlanesStretchPerObject` |
 | the same at every tile size | `MeasureTexture.InvariantAtThreeTileSizes` |
 | Haralick by hand | `MeasureTexture.ACheckerboardAveragesTheFourDirections`, `AUniformObjectLeavesTheUndefinedStatisticsOut`, `EachStatisticAveragesTheDirectionsWhereItIsFinite` |
 | pairs inside the object only, distances | `MeasureTexture.APairThatLeavesTheObjectIsNotCounted`, `TwoDistancesRecordTwoNameSets` |
-| quantisation and the range | `MeasureTexture.PerObjectQuantisationIsContrastInvariant`, `TheRangeOverrideChangesTheLevels`, `TheRangeClipsSamplesOutsideIt` |
+| quantisation and the range | `MeasureTexture.PerObjectQuantisationIsContrastInvariant`, `ABoundarySampleFallsInItsLevel`, `TheRangeOverrideChangesTheLevels`, `TheRangeClipsSamplesOutsideIt` |
 | local binary patterns | `MeasureTexture.EveryPatternFallsInItsBin`, `AVerticalEdgeHasAKnownPatternHistogram`, `AUniformObjectIsAllBinEight` |
 | entropy | `MeasureTexture.ACheckerboardHasOneBitOfEntropy`, `AUniformObjectHasZeroEntropyAndZeroLocalStdDev` |
 | local standard deviation | `MeasureTexture.LocalStdDevOfAColumnGradient`, `LocalStdDevOfAFlatWindowAfterBrightRows`, `LocalStdDevOfASmallGradientOnALargeOffset`, `AnOverflownColumnSumLeavesTheFigureOut` |

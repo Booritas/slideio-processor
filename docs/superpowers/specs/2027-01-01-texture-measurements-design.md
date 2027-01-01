@@ -324,3 +324,15 @@ Where the build departs from the text above, or settles what it left open:
   512 + (13 D + 16) · (216 + 2 P) + 40 L + 32 L² for D distances, a prefix of P bytes with
   its dot and L levels (§5.9). The bounding box in the shared walk raised the per-pixel
   figure of `measure.intensity` from 120 to 152.
+- That is 27% more for `measure.intensity`, which does not use the box. A run near the
+  memory ceiling, at `maximumObjectSizePx` 4096 for example, can be refused where it fitted
+  before. Keeping the box as four `int32_t` would shrink it, and is a follow-up.
+- The complexity wording of §5.10 was corrected to match §5.6: the running sums make the cost
+  of `localStdDev` independent of the window's side, and the `levels²` term is per distance.
+  The catalog says "O(n · offsets) in the halo pixels for the pairs, O(n) for the windows and
+  patterns, plus O(k · distances · levels²) in the objects owned", with offsets = 4 ·
+  distances.
+- The level of a sample is computed as `floor((v - lo) * levels / (hi - lo))` (§5.2).
+  Dividing first rounds twice and puts a sample on a level's boundary one level low for some
+  `levels` that are not powers of two. Where the product is more than a double can hold, the
+  division comes first.

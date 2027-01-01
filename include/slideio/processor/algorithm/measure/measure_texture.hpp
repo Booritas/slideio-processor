@@ -260,7 +260,7 @@ private:
  * each name after `<prefix>.` when a prefix is set:
  * - **`Entropy`**: `texture.<p>.entropy`, the Shannon entropy in bits of the
  *   object's grey-level histogram, MeasurementUnit::Dimensionless. A sample v
- *   is in level `floor((v - lo) / (hi - lo) * levels)`, at most `levels - 1`,
+ *   is in level `floor((v - lo) * levels / (hi - lo))`, at most `levels - 1`,
  *   where lo and hi are the object's smallest and largest finite samples in the
  *   plane, or `rangeMin` and `rangeMax`, to which samples outside are clipped;
  *   when lo equals hi every sample is in level 0.
