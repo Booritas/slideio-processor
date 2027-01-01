@@ -1012,6 +1012,8 @@ public:
         }
         report(visited);
         rule.finish(context);
+        // A cancellation the rule finished too late to see still cancels the stage.
+        cancel.throwIfCancelled();
         notes->flush();
         edgeWriter->flush();
         if (rasterWriter) rasterWriter->flush();  // the raster is published last
