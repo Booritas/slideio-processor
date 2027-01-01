@@ -106,7 +106,9 @@ is malformed; an export `file` that is empty, `.` or
 (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, any case, with or without an
 extension); any string holding a NUL (`\u0000`), which read as a C string would
 end early; a stage record naming a layer or raster the file
-does not declare (the message names the stage and the member); and an export
+does not declare (the message names the stage and the member); two stages naming
+the same raster in `writesRaster`, since a raster has one writer (the message
+names the raster and both stages); and an export
 naming a layer or raster the file does not declare. Messages name stages,
 layers, rasters, export kinds and members at fault; project decision 2026-11-23 lets messages carry
 paths and argument values, but these validation messages need neither.

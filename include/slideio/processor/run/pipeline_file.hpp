@@ -124,7 +124,8 @@ public:
      * pipeline or lacks a selectsObjects naming a layer or a well-formed objectRule; when a
      * stage's record names, in readsLayers, writesLayers, annotatesLayers, restrictToLayer,
      * readsLayersAsRaster, selectsObjects, writesRaster or readsRasters, a layer or raster the
-     * file does not declare (the pixel layer needs no declaration); or when an
+     * file does not declare (the pixel layer needs no declaration); when two stages name the
+     * same raster in writesRaster (a raster has one writer); or when an
      * export names a layer or raster the file does not declare.
      * @throws std::bad_alloc When allocation fails.
      * @par Thread-safety

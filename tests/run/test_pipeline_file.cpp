@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-STG-14, UR-RES-11
+// Requirements: UR-API-2, UR-STG-4, UR-STG-13, UR-STG-14, UR-RES-11, UR-SPA-3
 #include "workspace/support/test_slide.hpp"
 
 #include <workspace/detail/stage_record.hpp>
@@ -583,4 +583,40 @@ TEST(PipelineFile, RefusesUndeclaredStageReferences) {
                  InvalidArgumentError);
     EXPECT_THROW(PipelineFile::fromJson(file(tissue, prob, stageNaming("writesLayers", "prob"), "").c_str()),
                  InvalidArgumentError);
+}
+
+// An object stage's record (stageRecordVersion 3) over the layer "tissue" that writes the raster given.
+static std::string rasterObjectRecord(const std::string& name, const std::string& raster) {
+    return "{\"stageRecordVersion\":3,\"stage\":\"" + name + "\",\"readsLayers\":[],\"writesLayers\":[],"
+           "\"annotatesLayers\":[],\"restrictToLayer\":null,\"readsLayersAsRaster\":[],\"writesRaster\":" + raster +
+           ",\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":null,\"selectsObjects\":{\"layer\":\"tissue\"},"
+           "\"objectRule\":{\"name\":\"object.test.flag\",\"parameters\":{}}}";
+}
+
+TEST(PipelineFile, RefusesTwoStagesWritingOneRaster) {
+    const std::string tissue = "{\"name\":\"tissue\"}";
+    const std::string prob = "{\"name\":\"prob\",\"type\":\"Float32\",\"planes\":1}";
+    const std::string two =
+        record("first", "", "", "\"prob\"") + "," + rasterObjectRecord("second", "\"prob\"");
+    const char* const expected = "raster 'prob' is written by stages 'first' and 'second'; a raster has one writer";
+
+    const std::string message = refusal([&] { PipelineFile::fromJson(file(tissue, prob, two, "").c_str()); });
+    EXPECT_NE(message.find(expected), std::string::npos) << message;
+
+    // The second writer is refused as it is read, so a third changes nothing.
+    const std::string three = two + "," + rasterObjectRecord("third", "\"prob\"");
+    const std::string again = refusal([&] { PipelineFile::fromJson(file(tissue, prob, three, "").c_str()); });
+    EXPECT_NE(again.find(expected), std::string::npos) << again;
+}
+
+TEST(PipelineFile, TwoStagesWritingDifferentRastersRoundTrip) {
+    const std::string tissue = "{\"name\":\"tissue\"}";
+    const std::string rasters =
+        "{\"name\":\"prob\",\"type\":\"Float32\",\"planes\":1},{\"name\":\"heat\",\"type\":\"Float64\",\"planes\":1}";
+    // Stages without a raster share "no name", which is not a raster with two writers.
+    const std::string stages = record("first", "", "", "\"prob\"") + "," + rasterObjectRecord("second", "\"heat\"") +
+                               "," + rasterObjectRecord("third", "null") + "," + record("fourth", "", "");
+    const PipelineFile f = PipelineFile::fromJson(file(tissue, rasters, stages, "").c_str());
+    ASSERT_EQ(f.stageCount(), 4);
+    EXPECT_TRUE(PipelineFile::fromJson(jsonOf(f).c_str()).equals(f));
 }

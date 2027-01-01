@@ -34,3 +34,7 @@ afterwards; the existing density file still runs.
 **Left to the builder.** Where in step 1 the check sits relative to the `createRule` loop
 (after it, so a bad parameter set is refused first, as today); the helper that reads the
 record's `writesRaster`.
+
+**As built.** The follow-up on two stages writing the same raster is done here:
+`PipelineFile::fromJson` refuses a file in which two stages name one raster in
+`writesRaster`, since a raster has one writer.

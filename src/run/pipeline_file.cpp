@@ -50,6 +50,7 @@ struct LayerEntry {
 struct StageEntry {
     std::string name;
     std::string record;
+    std::string writtenRaster;  // empty: the stage writes none
 };
 
 [[noreturn]] void fail(const std::string& what) {
@@ -359,7 +360,17 @@ public:
             requireLayer(member(selection, "layer", named + "'s 'selectsObjects'"), "selectsObjects");
         }
         if (const rapidjson::Value* raster = optionalMember(object, "writesRaster")) {
-            if (!raster->IsNull()) requireRaster(*raster, "writesRaster");
+            if (!raster->IsNull()) {
+                requireRaster(*raster, "writesRaster");
+                stage.writtenRaster.assign(raster->GetString(), raster->GetStringLength());
+                // A raster has one live writer, so the second stage could never run.
+                for (const StageEntry& s : stages) {
+                    if (s.writtenRaster == stage.writtenRaster) {
+                        fail("raster '" + stage.writtenRaster + "' is written by stages '" + s.name + "' and '" +
+                             stage.name + "'; a raster has one writer");
+                    }
+                }
+            }
         }
         if (const rapidjson::Value* list = arrayOf("readsRasters")) {
             for (const rapidjson::Value& v : list->GetArray()) {
