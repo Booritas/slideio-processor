@@ -228,6 +228,8 @@ TEST(RefineMerge, GapCountsFourConnectedBackground) {
 
     EXPECT_EQ(Scene({"12"}).pair(0, 1).gap, 0);
     EXPECT_EQ(Scene({"1000", "0000", "0002"}).pair(0, 1).gap, 4);
+    // One diagonal background pixel between them, centres offset by (2, 2): gap 3.
+    EXPECT_EQ(Scene({"100", "000", "002"}).pair(0, 1).gap, 3);
 
     // Every row holds a pair at gap 1: the row-major first a, then b.
     const std::vector<std::string> columns = {"102", "102", "102"};

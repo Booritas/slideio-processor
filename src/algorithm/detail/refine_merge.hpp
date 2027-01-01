@@ -43,8 +43,11 @@ struct NearestPair {
 /// distance, ties to the row-major first a, then the row-major first b. a lies
 /// in the member with the smaller anchor, whichever argument names it.
 /// @p boxX and @p boxY hold all pixels of the two objects and lie inside the
-/// map; each object has at least one pixel. Takes time and 4 bytes per pixel
-/// of the smallest rectangle holding both boxes.
+/// map; each object has at least one pixel. A caller asking only about gaps up
+/// to some d may clip each box to within d + 1 pixels of the other: a pair at
+/// such a gap is found as it is without clipping, and a wider gap still comes
+/// out wider than d. Takes time and 4 bytes per pixel of the smallest rectangle
+/// holding both boxes.
 NearestPair nearestPair(const ObjectMap& map, int32_t x, const Rect64& boxX, int32_t y, const Rect64& boxY);
 
 /// The 4-connected digital segment from @p a to @p b without its two ends:
@@ -95,7 +98,9 @@ bool pathContinuous(const ObjectMap& map, const std::vector<Point64>& path, int3
 /// pixels 4-connected to it or to x or y through lens or path pixels. The lens
 /// is the background pixels whose nearest object is x or y and whose
 /// Euclidean distances to x and to y add up to at most g + 1, g being the
-/// distance between @p nearest's a and b. A pixel marked already stays as it is.
+/// distance between @p nearest's a and b; it is exact for merge distances up to
+/// 2046, and beyond that its rim may differ by a pixel, identically at every
+/// tiling. A pixel marked already stays as it is.
 /// @p nearest is the pair's nearestPair(), at a gap from 1 to @p d, and
 /// @p path the fourConnectedPath() between its ends, found Open. Returns
 /// Beyond, marking nothing, when a pixel that may be in the lens lies outside

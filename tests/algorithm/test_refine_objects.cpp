@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-11, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-QA-2
+// Requirements: UR-SEG-11, UR-SEG-18, UR-SEG-3, UR-SEG-5, UR-SEG-7, UR-QA-2
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
@@ -13,6 +13,7 @@
 
 #include <algorithm/support/harness.hpp>
 #include <algorithm/support/layout.hpp>
+#include <detail/refine_merge.hpp>
 #include <detail/refine_pieces.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 #include <pipeline/test_support/test_operations.hpp>
@@ -123,6 +124,7 @@ struct Tagged {
     std::vector<int64_t> provenance;
     std::vector<int64_t> joinKeys; // 0 for an object that left whole
     ts::RefinementCounts counts;   // what the run counted
+    std::vector<std::vector<int64_t>> provenanceLists; // every tag of each object, ascending
 };
 
 // Expects @p run's counts to be @p removed, @p keptWhole and @p oversize.
@@ -142,7 +144,7 @@ Tagged run(const Layout& layout, const RefineObjectsParameters& parameters, cons
            int32_t tileSize = 256) {
     Tagged result;
     result.objects = ts::runWithRasters(layout.scene(), specOf(parameters), tileSize, rasters, 4, &result.provenance,
-                                        &result.joinKeys, &result.counts);
+                                        &result.joinKeys, &result.counts, nullptr, &result.provenanceLists);
     return result;
 }
 
@@ -744,6 +746,395 @@ TEST(RefineObjects, MergeKeyRefusals) {
     expectRefusal(byName("\"mergeDistancePx\":\"3\""), "key 'mergeDistancePx' is not an integer");
     expectRefusal(byName("\"mergeDistancePx\":3,\"minimumBridgeIntensityFraction\":true"),
                   "key 'minimumBridgeIntensityFraction' is not a number");
+}
+
+namespace {
+
+// Discs of radius 8 at (40, 40) and (57 + gap, 40), so that gap background
+// pixels lie between them on row 40, and a third, far disc.
+Layout pairLayout(int64_t gap) {
+    std::vector<Shape> shapes(3);
+    shapes[0].discs = {{40, 40, 8}};
+    shapes[1].discs = {{57 + gap, 40, 8}};
+    shapes[2].discs = {{120, 40, 8}};
+    return Layout(160, 80, std::move(shapes));
+}
+
+// Two 6 x 6 squares meeting at one corner.
+Layout cornerLayout() {
+    std::vector<Shape> shapes(2);
+    shapes[0].rects = {{20, 20, 6, 6}};
+    shapes[1].rects = {{26, 26, 6, 6}};
+    return Layout(60, 60, std::move(shapes));
+}
+
+// The clump of standardLayout() as two touching raw objects: object 0 the left
+// disc whole, object 1 what it leaves of the right one, spelt as one rectangle
+// a row so that the two shapes do not overlap.
+Layout clumpLayout() {
+    const Disc left{80, 40, 12};
+    const Disc right{98, 40, 12};
+    std::vector<Shape> shapes(2);
+    shapes[0].discs = {left};
+    for (int64_t y = right.cy - right.r; y <= right.cy + right.r; ++y) {
+        int64_t first = right.cx - right.r;
+        while (!right.contains(first, y) || left.contains(first, y)) {
+            ++first;
+        }
+        int64_t last = right.cx + right.r;
+        while (!right.contains(last, y)) {
+            --last;
+        }
+        shapes[1].rects.push_back(Rect64{first, y, last - first + 1, 1});
+    }
+    return Layout(160, 80, std::move(shapes));
+}
+
+// The pixels of a layout's shape.
+int64_t areaOf(const Layout& layout, int32_t shape) {
+    int64_t area = 0;
+    for (int64_t y = 0; y < layout.height(); ++y) {
+        for (int64_t x = 0; x < layout.width(); ++x) {
+            area += layout.shapeAt(x, y) == shape ? 1 : 0;
+        }
+    }
+    return area;
+}
+
+// The pixels of the bridge between shapes @p x and @p y at merge distance
+// @p d, by the kernel (proven in test_refine_merge.cpp) on the whole level.
+int64_t bridgeArea(const Layout& layout, int32_t x, int32_t y, int64_t d) {
+    std::vector<int32_t> objects;
+    for (int64_t py = 0; py < layout.height(); ++py) {
+        for (int64_t px = 0; px < layout.width(); ++px) {
+            objects.push_back(layout.shapeAt(px, py));
+        }
+    }
+    std::vector<int64_t> anchors;
+    for (int32_t s = 0; s < layout.shapeCount(); ++s) {
+        anchors.push_back(layout.anchor(s));
+    }
+    const int64_t width = layout.width();
+    const int64_t height = layout.height();
+    const detail::ObjectMap map{objects.data(), width, height, anchors.data(), [width, height](int64_t px, int64_t py) {
+                                    return px >= 0 && py >= 0 && px < width && py < height;
+                                }};
+    const detail::NearestPair nearest = detail::nearestPair(map, x, layout.box(x), y, layout.box(y));
+    const std::vector<Point64> path = detail::fourConnectedPath(nearest.a, nearest.b);
+    std::vector<int32_t> bridge(objects.size(), 0);
+    EXPECT_EQ(detail::markBridge(map, x, layout.box(x), y, layout.box(y), nearest, path, d, 1, bridge),
+              detail::Reach::Known);
+    return std::count(bridge.begin(), bridge.end(), 1);
+}
+
+// The anchors of @p shapes, ascending.
+std::vector<int64_t> anchorsOf(const Layout& layout, const std::vector<int32_t>& shapes) {
+    std::vector<int64_t> anchors;
+    for (const int32_t s : shapes) {
+        anchors.push_back(layout.anchor(s));
+    }
+    std::sort(anchors.begin(), anchors.end());
+    return anchors;
+}
+
+// The index of the one object holding pixel (x, y), or -1.
+int32_t objectHolding(const Tagged& run, int64_t x, int64_t y) {
+    int32_t found = -1;
+    for (size_t i = 0; i < run.objects.size(); ++i) {
+        if (run.objects[i].geometry().contains(Point64{x, y})) {
+            EXPECT_EQ(found, -1) << "two objects hold (" << x << ", " << y << ")";
+            found = static_cast<int32_t>(i);
+        }
+    }
+    return found;
+}
+
+int32_t outerRings(const ObjectRecord& object) {
+    int32_t outer = 0;
+    for (int32_t r = 0; r < object.geometry().ringCount(); ++r) {
+        outer += object.geometry().ringIsHole(r) ? 0 : 1;
+    }
+    return outer;
+}
+
+// Expects the object holding pixel (x, y) to be one connected region of @p area
+// pixels tagged with the anchors of @p shapes.
+void expectObjectAt(const Tagged& run, const Layout& layout, int64_t x, int64_t y, int64_t area,
+                    const std::vector<int32_t>& shapes, const std::string& label = "") {
+    const int32_t i = objectHolding(run, x, y);
+    ASSERT_GE(i, 0) << label << ": nothing at (" << x << ", " << y << ")";
+    const auto at = static_cast<size_t>(i);
+    EXPECT_EQ(measurement(run.objects[at], "area"), static_cast<double>(area)) << label;
+    EXPECT_EQ(outerRings(run.objects[at]), 1) << label;
+    EXPECT_EQ(run.provenanceLists[at], anchorsOf(layout, shapes)) << label;
+}
+
+RefineAction mergeAction(const char* binding, int32_t distancePx) {
+    return RefineAction().select(binding).mergeDistancePx(distancePx);
+}
+
+} // namespace
+
+TEST(RefineObjects, MergeTouchingEmitsOneObjectWithEveryEdge) {
+    const Layout layout = clumpLayout();
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource both = layout.selection({0, 1});
+    const Tagged merged = run(layout, defaults().addAction(mergeAction("both", 0)), {{"raw", &raw}, {"both", &both}});
+    ASSERT_EQ(merged.objects.size(), 1u);
+    expectObjectAt(merged, layout, 80, 40, areaOf(layout, 0) + areaOf(layout, 1), {0, 1});
+    expectCounts(merged, 0, 0, 0);
+    expectMerged(merged, 1);
+}
+
+TEST(RefineObjects, UnifyWithinDistanceBridgesTheGap) {
+    const Layout layout = pairLayout(3);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource all = layout.selection({0, 1, 2});
+    const Rasters rasters{{"raw", &raw}, {"all", &all}};
+    const int64_t disc = areaOf(layout, 0);
+
+    const Tagged within = run(layout, defaults().addAction(mergeAction("all", 3)), rasters);
+    ASSERT_EQ(within.objects.size(), 2u);
+    const int64_t bridge = bridgeArea(layout, 0, 1, 3);
+    EXPECT_GT(bridge, 3);
+    expectObjectAt(within, layout, 40, 40, disc + areaOf(layout, 1) + bridge, {0, 1}, "distance 3");
+    EXPECT_EQ(objectHolding(within, 40, 40), objectHolding(within, 60, 40));
+    EXPECT_EQ(objectHolding(within, 40, 40), objectHolding(within, 50, 40)) << "the gap is filled";
+    expectObjectAt(within, layout, 120, 40, disc, {2}, "distance 3, the far disc");
+    expectCounts(within, 0, 0, 0, "distance 3");
+    expectMerged(within, 1, "distance 3");
+
+    const Tagged below = run(layout, defaults().addAction(mergeAction("all", 2)), rasters);
+    ASSERT_EQ(below.objects.size(), 3u);
+    expectObjectAt(below, layout, 40, 40, disc, {0}, "distance 2");
+    expectObjectAt(below, layout, 60, 40, disc, {1}, "distance 2");
+    expectObjectAt(below, layout, 120, 40, disc, {2}, "distance 2, the far disc");
+    expectCounts(below, 0, 0, 0, "distance 2");
+    expectMerged(below, 0, "distance 2");
+}
+
+TEST(RefineObjects, CornerContactIsGapOne) {
+    const Layout layout = cornerLayout();
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource both = layout.selection({0, 1});
+    const Rasters rasters{{"raw", &raw}, {"both", &both}};
+
+    const Tagged touching = run(layout, defaults().addAction(mergeAction("both", 0)), rasters);
+    ASSERT_EQ(touching.objects.size(), 2u);
+    expectObjectAt(touching, layout, 20, 20, 36, {0}, "distance 0");
+    expectObjectAt(touching, layout, 31, 31, 36, {1}, "distance 0");
+    expectMerged(touching, 0, "distance 0");
+
+    // The corner is filled, which makes the two squares one 4-connected object.
+    const Tagged filled = run(layout, defaults().addAction(mergeAction("both", 1)), rasters);
+    ASSERT_EQ(filled.objects.size(), 1u);
+    expectObjectAt(filled, layout, 20, 20, 72 + bridgeArea(layout, 0, 1, 1), {0, 1}, "distance 1");
+    expectMerged(filled, 1, "distance 1");
+}
+
+TEST(RefineObjects, GroupOfOneInAMergingActionPassesThrough) {
+    const Layout layout = pairLayout(10);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource all = layout.selection({0, 1, 2});
+    const Rasters rasters{{"raw", &raw}, {"all", &all}};
+    const Tagged passed = run(layout, defaults().addAction(mergeAction("all", 3)), rasters);
+    ASSERT_EQ(passed.objects.size(), 3u);
+    ts::expectSameObjects(run(layout, defaults(), rasters).objects, passed.objects, "unchanged");
+    expectCounts(passed, 0, 0, 0, "merging");
+    expectMerged(passed, 0, "merging");
+    // The same empty chain in an action that merges nothing removes.
+    const Tagged removed = run(layout, defaults().addAction(RefineAction().select("all")), rasters);
+    EXPECT_TRUE(removed.objects.empty());
+    expectCounts(removed, 3, 0, 0, "not merging");
+    expectMerged(removed, 0, "not merging");
+}
+
+TEST(RefineObjects, MergeThenSplitRedrawsTheClump) {
+    const Layout layout = clumpLayout();
+    // The raw cut is off-centre.
+    ASSERT_GT(static_cast<double>(areaOf(layout, 0)), 1.1 * static_cast<double>(areaOf(layout, 1)));
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource both = layout.selection({0, 1});
+    const Tagged redrawn =
+        run(layout, defaults().addAction(splitAction("both").mergeDistancePx(0).maximumNeckRatio(0.85)),
+            {{"raw", &raw}, {"both", &both}});
+    ASSERT_EQ(redrawn.objects.size(), 2u);
+    const double a = measurement(redrawn.objects[0], "area");
+    const double b = measurement(redrawn.objects[1], "area");
+    EXPECT_LT(std::abs(a - b), 0.1 * std::min(a, b)) << a << " and " << b;
+    EXPECT_EQ(a + b, static_cast<double>(areaOf(layout, 0) + areaOf(layout, 1)));
+    std::set<int64_t> covered;
+    for (size_t i = 0; i < redrawn.objects.size(); ++i) {
+        std::set<int64_t> shared;
+        for (int64_t y = 0; y < layout.height(); ++y) {
+            for (int64_t x = 0; x < layout.width(); ++x) {
+                if (layout.shapeAt(x, y) >= 0 && redrawn.objects[i].geometry().contains(Point64{x, y})) {
+                    shared.insert(layout.anchorAt(x, y));
+                }
+            }
+        }
+        EXPECT_EQ(redrawn.provenanceLists[i], std::vector<int64_t>(shared.begin(), shared.end())) << i;
+        covered.insert(shared.begin(), shared.end());
+    }
+    EXPECT_EQ(covered, (std::set<int64_t>{layout.anchor(0), layout.anchor(1)}));
+    expectCounts(redrawn, 0, 0, 0);
+    expectMerged(redrawn, 1);
+}
+
+// A piece with no member's pixel, lying in a bridge, derives from the whole group.
+TEST(RefineObjects, PieceInABridgeTakesTheWholeGroup) {
+    const Layout layout = pairLayout(3);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource pair = layout.selection({0, 1});
+    // The background is brighter than every disc, so the threshold keeps the bridge alone.
+    const Layout copy = layout;
+    const auto scene = ts::makeSyntheticScene({{layout.width(), layout.height(), 0, 0}},
+                                              {slideio::DataType::DT_Float32}, [copy](int, int64_t x, int64_t y) {
+                                                  return copy.shapeAt(x, y) >= 0 ? copy.pixel(x, y) : 300.0;
+                                              });
+    Tagged bridge;
+    bridge.objects = ts::runWithRasters(
+        scene, specOf(defaults().addAction(thresholdAction("pair", 250.0).mergeDistancePx(3))), 256,
+        {{"raw", &raw}, {"pair", &pair}}, 4, &bridge.provenance, &bridge.joinKeys, &bridge.counts, nullptr,
+        &bridge.provenanceLists);
+    ASSERT_EQ(bridge.objects.size(), 2u);
+    expectObjectAt(bridge, layout, 50, 40, bridgeArea(layout, 0, 1, 3), {0, 1});
+    EXPECT_EQ(objectHolding(bridge, 40, 40), -1);
+    expectObjectAt(bridge, layout, 120, 40, areaOf(layout, 2), {2}, "in no selection");
+    expectCounts(bridge, 0, 0, 0);
+    expectMerged(bridge, 1);
+}
+
+TEST(RefineObjects, FirstOwningActionWins) {
+    const Layout layout = pairLayout(1);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource first = layout.selection({0});
+    ts::AnchorSource both = layout.selection({0, 1});
+    const Tagged owned =
+        run(layout, defaults().addAction(RefineAction().select("first")).addAction(mergeAction("both", 2)),
+            {{"raw", &raw}, {"first", &first}, {"both", &both}});
+    ASSERT_EQ(owned.objects.size(), 2u);
+    EXPECT_EQ(objectHolding(owned, 40, 40), -1) << "removed by the first action";
+    expectObjectAt(owned, layout, 58, 40, areaOf(layout, 1), {1}, "a group of one");
+    expectObjectAt(owned, layout, 120, 40, areaOf(layout, 2), {2}, "in no selection");
+    expectCounts(owned, 1, 0, 0);
+    expectMerged(owned, 0);
+}
+
+TEST(RefineObjects, UnselectedNeighbourNeverJoins) {
+    const Layout layout = pairLayout(1);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource ends = layout.selection({0, 2});
+    const Rasters rasters{{"raw", &raw}, {"ends", &ends}};
+    const Tagged untouched = run(layout, defaults(), rasters);
+    const Tagged near = run(layout, defaults().addAction(mergeAction("ends", 5)), rasters);
+    ASSERT_EQ(near.objects.size(), 3u);
+    ts::expectSameObjects(untouched.objects, near.objects, "distance 5");
+    expectObjectAt(near, layout, 58, 40, areaOf(layout, 1), {1}, "the unselected disc");
+    expectMerged(near, 0, "distance 5");
+    // Within the distance of each other (63 pixels), but the unselected disc
+    // lies on the way: still apart, and no bridge covers it.
+    const Tagged obstructed =
+        run(layout, defaults().maximumObjectSizePx(128).addAction(mergeAction("ends", 64)), rasters);
+    ts::expectSameObjects(untouched.objects, obstructed.objects, "distance 64");
+    expectMerged(obstructed, 0, "distance 64");
+}
+
+TEST(RefineObjects, ContinuityKeepsADarkGapApart) {
+    const Layout layout = pairLayout(2);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource pair = layout.selection({0, 1});
+    // Plane 0 is 1 in the discs and @p background outside them.
+    const auto merged = [&](double background, double fraction) {
+        const Layout copy = layout;
+        const auto scene = ts::makeSyntheticScene({{layout.width(), layout.height(), 0, 0}},
+                                                  {slideio::DataType::DT_Float32},
+                                                  [copy, background](int, int64_t x, int64_t y) {
+                                                      return copy.shapeAt(x, y) >= 0 ? 1.0 : background;
+                                                  });
+        Tagged result;
+        result.objects = ts::runWithRasters(
+            scene, specOf(defaults().addAction(mergeAction("pair", 2).minimumBridgeIntensityFraction(fraction))), 256,
+            {{"raw", &raw}, {"pair", &pair}}, 4, &result.provenance, &result.joinKeys, &result.counts);
+        EXPECT_EQ(result.objects.size(), 3u - static_cast<size_t>(result.counts.merged));
+        return result.counts.merged;
+    };
+    EXPECT_EQ(merged(0.1, 0.5), 0) << "a dark gap";
+    EXPECT_EQ(merged(0.1, 0.0), 1) << "the criterion off";
+    EXPECT_EQ(merged(0.8, 0.5), 1) << "a bright gap";
+}
+
+TEST(RefineObjects, GroupOversizePolicies) {
+    const Layout layout = pairLayout(3);
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource pair = layout.selection({0, 1});
+    const Rasters rasters{{"raw", &raw}, {"pair", &pair}};
+    // Each disc is 17 wide and fits 20; their group is 37 wide.
+    const RefineObjectsParameters parameters = defaults().maximumObjectSizePx(20).addAction(mergeAction("pair", 3));
+    const auto with = [&](OversizeObjects policy) {
+        return RefineObjectsParameters(parameters).oversizeObjects(policy);
+    };
+
+    const std::vector<ObjectRecord> untouched = run(layout, defaults(), rasters).objects;
+    for (const int32_t tile : {32, 256}) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Tagged kept = run(layout, with(OversizeObjects::Keep), rasters, tile);
+        ts::expectSameObjects(untouched, kept.objects, "Keep, " + label);
+        expectObjectAt(kept, layout, 40, 40, areaOf(layout, 0), {0}, "Keep, " + label);
+        expectObjectAt(kept, layout, 60, 40, areaOf(layout, 1), {1}, "Keep, " + label);
+        expectCounts(kept, 0, 0, 2, "Keep, " + label);
+        expectMerged(kept, 0, "Keep, " + label);
+        if (tile == 32) {
+            // Both discs cross the seam at 64 or 32: merged under the raw
+            // anchor's key with bit 62 set.
+            for (const int32_t shape : {0, 1}) {
+                const int32_t i = objectAnchoredAt(kept.objects, layout.anchor(shape));
+                ASSERT_GE(i, 0) << shape;
+                EXPECT_EQ(kept.joinKeys[static_cast<size_t>(i)], layout.anchor(shape) | (int64_t(1) << 62)) << shape;
+            }
+        }
+
+        const Tagged dropped = run(layout, with(OversizeObjects::Drop), rasters, tile);
+        ASSERT_EQ(dropped.objects.size(), 1u) << label;
+        EXPECT_EQ(objectAnchoredAt(dropped.objects, layout.anchor(2)), 0) << label;
+        expectCounts(dropped, 0, 0, 2, "Drop, " + label);
+        expectMerged(dropped, 0, "Drop, " + label);
+    }
+
+    const std::string message = failureOf([&] { run(layout, with(OversizeObjects::Fail), rasters); });
+    EXPECT_TRUE(contains(message, kName)) << message;
+    EXPECT_TRUE(contains(message, "(40, 32)")) << message;
+    EXPECT_TRUE(contains(message, "37 x 17")) << message;
+    EXPECT_TRUE(contains(message, "maximumObjectSizePx (20)")) << message;
+}
+
+TEST(RefineObjects, MergedCountIsMembersMinusGroups) {
+    // A chain of four touching squares over the 64-pixel seam, and a pair.
+    std::vector<Shape> shapes(6);
+    for (int64_t k = 0; k < 4; ++k) {
+        shapes[static_cast<size_t>(k)].rects = {{50 + 8 * k, 60, 8, 8}};
+    }
+    shapes[4].rects = {{120, 20, 8, 8}};
+    shapes[5].rects = {{120, 28, 8, 8}};
+    const Layout layout(300, 140, std::move(shapes));
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource all = layout.selection({0, 1, 2, 3, 4, 5});
+    Tagged reference;
+    for (const int32_t tile : {257, 64}) {
+        const std::string label = std::to_string(tile) + "-pixel tiles";
+        const Tagged merged =
+            run(layout, defaults().addAction(mergeAction("all", 0)), {{"raw", &raw}, {"all", &all}}, tile);
+        ASSERT_EQ(merged.objects.size(), 2u) << label;
+        expectObjectAt(merged, layout, 50, 60, 4 * 64, {0, 1, 2, 3}, label);
+        expectObjectAt(merged, layout, 120, 20, 2 * 64, {4, 5}, label);
+        expectCounts(merged, 0, 0, 0, label);
+        expectMerged(merged, (4 - 1) + (2 - 1), label);
+        if (tile == 257) {
+            reference = merged;
+        } else {
+            ts::expectSameObjects(reference.objects, merged.objects, label);
+        }
+    }
 }
 
 TEST(RefineObjects, ProvenanceTagIsTheRawAnchor) {
