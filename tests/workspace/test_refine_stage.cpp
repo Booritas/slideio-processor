@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-11, UR-STG-8, UR-STG-11, UR-STG-12
+// Requirements: UR-SEG-11, UR-SEG-18, UR-STG-8, UR-STG-11, UR-STG-12
 // The two-stage layout of the object-refinement design (§7) through the workspace: a raw
 // primitive layer segmented by one stage, refined by a second into a semantic layer with
 // derived-from edges.
@@ -16,6 +16,7 @@
 #include <slideio/processor/storage/edge_store.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
+#include <slideio/processor/storage/stage_state_reader.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/workspace/layer_lifecycle.hpp>
 #include <slideio/processor/workspace/stage_definition.hpp>
@@ -24,6 +25,8 @@
 #include <slideio/processor/workspace/workspace.hpp>
 
 #include <gtest/gtest.h>
+
+#include <rapidjson/document.h>
 
 #include <algorithm>
 #include <cstdint>
@@ -90,6 +93,26 @@ StageDefinition refinedStage(LayerId raw, LayerId target, const ObjectQuery& jun
         .writesLayer(target)
         .pipeline(refineChain());
     return def;
+}
+
+// A raw stage that over-segments: the slide's distance transform flooded, each clump in two
+// touching objects.
+PipelineSpec halvesChain() {
+    PipelineSpec spec;
+    spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    spec.operation("pixel.threshold_fixed", OperationParameters().setDouble("value", 50.0));
+    spec.operation("pixel.distance_transform", OperationParameters().setInt("maximumDistancePx", 16));
+    spec.operation("segment.watershed", OperationParameters().setInt("minimumMarkerDistancePx", 3));
+    return spec;
+}
+
+// Merges the touching objects of the layer bound as "all".
+PipelineSpec mergeChain() {
+    PipelineSpec spec;
+    spec.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    spec.then(makeRefineObjects(
+        RefineObjectsParameters().auxiliaryName("all").addAction(RefineAction().select("all").mergeDistancePx(0))));
+    return spec;
 }
 
 // The clump slide in a workspace with a primitive layer "nuclei_raw" written by stage "raw"
@@ -206,6 +229,56 @@ TEST(WorkspaceRefine, TwoStageLayoutRefinesAndLinks) {
     // The raw layer is untouched and its objects derive from nothing.
     EXPECT_EQ(f.objectsOf(f.raw), kRawObjects);
     for (const ObjectRecord& object : raw) EXPECT_TRUE(f.originsOf(object.id()).empty());
+}
+
+// Each clump's two halves, separate objects in the stored raw layer, merge into one object that
+// is linked to both; the merged count reaches the runner and the stored stage state.
+TEST(WorkspaceRefine, MergingStageLinksEveryMemberAndStoresTheCount) {
+    Fixture f;
+    LayerLifecycle& life = f.workspace->layerLifecycle();
+    const LayerId halves = life.declarePrimitive("halves");
+    const LayerId whole = life.declareSemantic("whole", f.workspace->layers().pixelLayer());
+    StageDefinition halvesDef("halves");
+    halvesDef.writesLayer(halves).pipeline(halvesChain());
+    StageRunner(*f.workspace, f.stages().declare(halvesDef)).run();
+    const std::vector<ObjectRecord> raw = f.objects(ObjectQuery().layer(halves));
+    ASSERT_EQ(static_cast<int64_t>(raw.size()), kRawObjects + kClumps) << "each clump in two";
+
+    StageDefinition mergeDef("merge");
+    mergeDef.readsLayerAsRaster("all", halves, LayerRasterContent::ObjectAnchor).writesLayer(whole).pipeline(mergeChain());
+    const StageId merge = f.stages().declare(mergeDef);
+    StageRunner runner(*f.workspace, merge);
+    runner.run();
+    EXPECT_EQ(f.stages().status(merge), StageStatus::Complete);
+    EXPECT_EQ(runner.mergedObjects(), kClumps);
+    EXPECT_EQ(runner.removedObjects(), 0);
+    EXPECT_EQ(runner.keptWholeObjects(), 0);
+    EXPECT_EQ(runner.oversizeObjects(), 0);
+
+    rapidjson::Document counters;
+    counters.Parse(f.store().stageStates().counters(merge));
+    ASSERT_TRUE(counters.IsObject());
+    ASSERT_TRUE(counters.HasMember("mergedObjects"));
+    EXPECT_EQ(counters["mergedObjects"].GetInt64(), runner.mergedObjects());
+
+    // One edge per member: two for a merged clump, one for every other object.
+    const std::vector<ObjectRecord> merged = f.objects(ObjectQuery().layer(whole));
+    EXPECT_EQ(static_cast<int64_t>(merged.size()), kRawObjects);
+    EXPECT_EQ(runner.derivedEdges(), static_cast<int64_t>(raw.size()));
+    EXPECT_EQ(f.store().edges().derivedFromEdgeCount(), static_cast<int64_t>(raw.size()));
+    int64_t linkedToTwo = 0;
+    for (const ObjectRecord& object : merged) {
+        const std::vector<ObjectId> origins = f.originsOf(object.id());
+        for (const ObjectId origin : origins) EXPECT_TRUE(containsId(raw, origin));
+        if (origins.size() == 2) {
+            EXPECT_FALSE(sameId(origins[0], origins[1]));
+            ++linkedToTwo;
+        } else {
+            EXPECT_EQ(origins.size(), 1u) << "object at " << object.id().anchorPacked();
+        }
+    }
+    EXPECT_EQ(linkedToTwo, kClumps);
+    for (const ObjectRecord& object : raw) EXPECT_EQ(f.derivedCount(object.id()), 1);
 }
 
 TEST(WorkspaceRefine, DroppingTheRawLayerKeepsRefinedObjectsAndEdges) {

@@ -1201,24 +1201,26 @@ std::vector<RefineInput> pairInputs(Refinement refinement) {
 }
 
 // Merging at its most raw objects: one-pixel objects in blocks of 16 x 16
-// pixels, 5 apart, each a group of 256 that fits the size; and at gap 1, a
-// bridge between every two neighbours. Merging alone also gets every pixel its
-// own object in one group no tile holds whole: it never reaches a chain.
-std::vector<RefineInput> adversarialMergeInputs(Refinement refinement) {
-    const auto one = [](int64_t, int64_t) { return 1.0; };
-    std::vector<RefineInput> inputs = {
-        {"blocks of one-pixel objects", refinement, 16, one,
-         [](int64_t x, int64_t y) { return x % 21 < 16 && y % 21 < 16 ? packedPixel(x, y) : int64_t{-1}; }},
-        {"blocks of one-pixel objects at gap 1", refinement, 16, one,
-         [](int64_t x, int64_t y) {
-             const bool object = x % 20 < 15 && y % 20 < 15 && x % 20 % 2 == 0 && y % 20 % 2 == 0;
-             return object ? packedPixel(x, y) : int64_t{-1};
-         }},
-    };
-    if (refinement == Refinement::Merge) {
-        inputs.push_back({"every pixel its own object, one group", refinement, 4, one, packedPixel});
-    }
-    return inputs;
+// pixels, 5 apart, each a group of 256 that fits the size.
+RefineInput touchingBlocksInput(Refinement refinement) {
+    return {"blocks of one-pixel objects", refinement, 16, [](int64_t, int64_t) { return 1.0; },
+            [](int64_t x, int64_t y) { return x % 21 < 16 && y % 21 < 16 ? packedPixel(x, y) : int64_t{-1}; }};
+}
+
+// The same at gap 1, a bridge between every two neighbours.
+RefineInput spacedBlocksInput(Refinement refinement) {
+    return {"blocks of one-pixel objects at gap 1", refinement, 16, [](int64_t, int64_t) { return 1.0; },
+            [](int64_t x, int64_t y) {
+                const bool object = x % 20 < 15 && y % 20 < 15 && x % 20 % 2 == 0 && y % 20 % 2 == 0;
+                return object ? packedPixel(x, y) : int64_t{-1};
+            }};
+}
+
+// Every pixel its own object in one group no tile holds whole, for merging
+// alone: the group is oversize and never reaches a chain.
+RefineInput oneGroupInput() {
+    return {"every pixel its own object, one group", Refinement::Merge, 4, [](int64_t, int64_t) { return 1.0; },
+            packedPixel};
 }
 
 } // namespace
@@ -1250,16 +1252,26 @@ TEST(WorkingSetSegment, RefineObjectsMergeBoundedOnPairs) {
     expectRefineObjectsBounded(pairInputs(Refinement::Merge), MeasurementSelection::standard());
 }
 
-// Merging, then splitting the mask: the pairs, and the inputs with the most
-// raw objects, in groups too large to refine and in groups that fit.
-TEST(WorkingSetSegment, RefineObjectsMergeSplitBoundedOnAdversarialInputs) {
-    std::vector<RefineInput> inputs = pairInputs(Refinement::MergeSplit);
-    for (const Refinement refinement : {Refinement::Merge, Refinement::MergeSplit}) {
-        for (RefineInput& input : adversarialMergeInputs(refinement)) {
-            inputs.push_back(std::move(input));
-        }
-    }
-    expectRefineObjectsBounded(inputs, MeasurementSelection::standard());
+// Merging alone on the inputs with the most raw objects, in groups too large to
+// refine and in groups that fit.
+TEST(WorkingSetSegment, RefineObjectsMergeBoundedOnAdversarialInputs) {
+    expectRefineObjectsBounded(
+        {touchingBlocksInput(Refinement::Merge), spacedBlocksInput(Refinement::Merge), oneGroupInput()},
+        MeasurementSelection::standard());
+}
+
+// Merging, then splitting the mask: the pairs, and the inputs with the most raw
+// objects in groups that fit, one test each to stay well within the timeout.
+TEST(WorkingSetSegment, RefineObjectsMergeSplitBoundedOnPairs) {
+    expectRefineObjectsBounded(pairInputs(Refinement::MergeSplit), MeasurementSelection::standard());
+}
+
+TEST(WorkingSetSegment, RefineObjectsMergeSplitBoundedOnTouchingBlocks) {
+    expectRefineObjectsBounded({touchingBlocksInput(Refinement::MergeSplit)}, MeasurementSelection::standard());
+}
+
+TEST(WorkingSetSegment, RefineObjectsMergeSplitBoundedOnSpacedBlocks) {
+    expectRefineObjectsBounded({spacedBlocksInput(Refinement::MergeSplit)}, MeasurementSelection::standard());
 }
 
 TEST(WorkingSetSegment, CatalogMirrorsRefineObjects) {

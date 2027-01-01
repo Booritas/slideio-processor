@@ -1555,6 +1555,8 @@ struct MergeScene {
     std::vector<std::vector<int32_t>> oversize; // selected, each merging into one wider than kSeamSize
     std::vector<int32_t> alone;                 // selected, a group of one
     std::vector<int32_t> unselected;
+    std::vector<int32_t> bright; // the one of the groups that the continuity test checks merges
+    std::vector<int32_t> dark;   // the one of the groups whose gap continuityPixel() darkens
     Layout layout{1, 1, {}};
 
     std::set<int32_t> selected() const {
@@ -1612,6 +1614,10 @@ MergeScene mergeSeamScene() {
     pair(53, 300, 21, 0);    // touching: 64 | -
     pair(100, 189, 0, 21);   // touching: - | 200
     pair(246, 514, 21, 0);   // touching: 257 | -
+    pair(400, 245, 0, 23);   // gap 2, bright in continuityPixel(): 400 | 256, 257
+    scene.bright = scene.groups.back();
+    pair(245, 400, 23, 0);   // gap 2, dark in continuityPixel(): 256, 257 | 400
+    scene.dark = scene.groups.back();
     // Three touching squares in a row, then in a column.
     scene.groups.push_back({rect(488, 94, 12, 12), rect(500, 94, 12, 12), rect(512, 94, 12, 12)});    // 500, 512 | 100
     scene.groups.push_back({rect(634, 628, 12, 12), rect(634, 640, 12, 12), rect(634, 652, 12, 12)}); // 640 | 640
@@ -1633,6 +1639,23 @@ MergeScene mergeSeamScene() {
     scene.unselected.push_back(rect(575, 566, 2, 21)); // 576 | 576
     scene.layout = Layout(kSeamSide, kSeamSide, std::move(shapes));
     return scene;
+}
+
+// The fraction the continuity tiling test runs with.
+constexpr double kSeamFraction = 0.5;
+// The one column of the dark pair's two-pixel gap that continuityPixel() darkens:
+// the first column after the seam at 257, the second after the one at 256.
+constexpr int64_t kDarkColumn = 257;
+
+// Plane 0 for the continuity criterion: the scene's samples on the objects (at
+// least 56, on the rim of the radius-12 discs), 90 between them, which every gap
+// passes at kSeamFraction, and 10 in the dark pair's gap at kDarkColumn.
+// @p dark is the box of the dark pair's first disc, whose rows the gap has.
+double continuityPixel(const Layout& layout, const Rect64& dark, int64_t x, int64_t y) {
+    if (layout.shapeAt(x, y) >= 0) {
+        return layout.pixel(x, y);
+    }
+    return x == kDarkColumn && y >= dark.y && y < dark.y + dark.height ? 10.0 : 90.0;
 }
 
 // The bounding box of the bridge between two shapes that do not touch.
@@ -1664,6 +1687,37 @@ int32_t countDerived(const Tagged& run, const Layout& layout, const std::vector<
                 return std::find(list.begin(), list.end(), anchor) != list.end();
             });
         }));
+}
+
+// Expects what merging the scene gives: each group but @p apart as one object
+// with its members' anchors, and every other object, those of @p apart and an
+// oversize group's members included, as it is.
+void expectMergedScene(const Tagged& run, const MergeScene& scene, const std::vector<int32_t>& apart) {
+    std::vector<std::vector<int32_t>> expected;
+    int64_t merged = scene.mergedCount();
+    for (const std::vector<int32_t>& group : scene.groups) {
+        if (group != apart) {
+            expected.push_back(group);
+        }
+    }
+    if (!apart.empty()) {
+        merged -= static_cast<int64_t>(apart.size()) - 1;
+    }
+    std::vector<int32_t> single = apart;
+    for (const std::vector<int32_t>& group : scene.oversize) {
+        single.insert(single.end(), group.begin(), group.end());
+    }
+    single.insert(single.end(), scene.alone.begin(), scene.alone.end());
+    single.insert(single.end(), scene.unselected.begin(), scene.unselected.end());
+    for (const int32_t s : single) {
+        expected.push_back({s});
+    }
+    ASSERT_EQ(run.objects.size(), expected.size());
+    for (const std::vector<int32_t>& shapes : expected) {
+        EXPECT_EQ(countListed(run, anchorsOf(scene.layout, shapes)), 1) << "shape " << shapes[0];
+    }
+    expectCounts(run, 0, 0, 4, "reference");
+    expectMerged(run, merged, "reference");
 }
 
 // Expects the run at some tile size to be the reference's: the same objects
@@ -1812,27 +1866,49 @@ TEST(RefineObjects, MergeTilingInvariantAtThreeSizes) {
     const RefineObjectsParameters parameters =
         defaults().maximumObjectSizePx(kSeamSize).addAction(mergeAction("merge", kSeamDistance));
     const Tagged reference = run(layout, parameters, rasters, kWholeLevel);
-    // Each group leaves as one object with its members' anchors; every other
-    // object, an oversize group's members included, as it is.
-    std::vector<std::vector<int32_t>> expected = scene.groups;
-    for (const std::vector<int32_t>& group : scene.oversize) {
-        expected.push_back({group[0]});
-        expected.push_back({group[1]});
-    }
-    for (const int32_t s : scene.alone) {
-        expected.push_back({s});
-    }
-    for (const int32_t s : scene.unselected) {
-        expected.push_back({s});
-    }
-    ASSERT_EQ(reference.objects.size(), expected.size());
-    for (const std::vector<int32_t>& shapes : expected) {
-        EXPECT_EQ(countListed(reference, anchorsOf(layout, shapes)), 1) << "shape " << shapes[0];
-    }
-    expectCounts(reference, 0, 0, 4, "reference");
-    expectMerged(reference, scene.mergedCount(), "reference");
+    expectMergedScene(reference, scene, {});
     for (const int32_t tile : kTileSizes) {
         expectSameRun(reference, run(layout, parameters, rasters, tile), scene, std::to_string(tile) + "-pixel tiles");
+    }
+}
+
+// The same with the continuity criterion on and bright gaps, but for the one
+// dark column between the dark pair, which stays apart at every tile size.
+TEST(RefineObjects, MergeWithContinuityTilingInvariantAtThreeSizes) {
+    const MergeScene scene = mergeSeamScene();
+    const Layout& layout = scene.layout;
+    // Both gap-2 pairs lie over seams: the dark one's gap is columns 256 and 257,
+    // the bright one's rows 256 and 257.
+    const std::vector<int32_t>& bright = scene.bright;
+    EXPECT_EQ(layout.box(scene.dark[0]).x + layout.box(scene.dark[0]).width, 256);
+    EXPECT_EQ(layout.box(scene.dark[1]).x, 258);
+    EXPECT_EQ(layout.box(bright[0]).y + layout.box(bright[0]).height, 256);
+    EXPECT_EQ(layout.box(bright[1]).y, 258);
+
+    const Rect64 dark = layout.box(scene.dark[0]);
+    const auto source = ts::makeSyntheticScene(
+        {{layout.width(), layout.height(), 0, 0}}, {slideio::DataType::DT_Float32},
+        [layout, dark](int, int64_t x, int64_t y) { return continuityPixel(layout, dark, x, y); });
+    ts::AnchorSource raw = layout.raw();
+    ts::AnchorSource merge = layout.selection(scene.selected());
+    const Rasters rasters{{"raw", &raw}, {"merge", &merge}};
+    const auto with = [&](double fraction, int32_t tile) {
+        const PipelineSpec spec =
+            specOf(defaults()
+                       .maximumObjectSizePx(kSeamSize)
+                       .addAction(mergeAction("merge", kSeamDistance).minimumBridgeIntensityFraction(fraction)));
+        Tagged result;
+        result.objects = ts::runWithRasters(source, spec, tile, rasters, 4, &result.provenance, &result.joinKeys,
+                                            &result.counts, nullptr, &result.provenanceLists);
+        return result;
+    };
+    const Tagged reference = with(kSeamFraction, kWholeLevel);
+    expectMergedScene(reference, scene, scene.dark);
+    EXPECT_EQ(countListed(reference, anchorsOf(layout, bright)), 1) << "the bright pair merges";
+    // The criterion is what keeps the dark pair apart.
+    expectMergedScene(with(0.0, kWholeLevel), scene, {});
+    for (const int32_t tile : kTileSizes) {
+        expectSameRun(reference, with(kSeamFraction, tile), scene, std::to_string(tile) + "-pixel tiles");
     }
 }
 
@@ -2034,6 +2110,34 @@ void addFinerPair(std::vector<Shape>& shapes, FinerPair& pair, Neighbour neighbo
     shapes.push_back(b);
 }
 
+// A raw object in two 4-connected parts at level 1, and a neighbour touching the
+// first of them. At level 0 the object is two discs joined by a spur one pixel
+// high on an even row, which the level-1 raster does not sample. Each object's
+// anchor pixel is its own at level 1, so that its oversize count would be exact.
+struct PartedPair {
+    // The centre of the object's first disc at level 1; the gap between its
+    // parts is columns cx + 11 to cx + 13.
+    int64_t cx;
+    int64_t cy;
+    // The shapes' indices in the level-0 layout.
+    int32_t parted = -1;
+    int32_t neighbour = -1;
+};
+
+// The level-0 shapes of a parted pair: at level 1 discs of radius 10 centred
+// (cx, cy) and (cx + 24, cy), and the neighbour's centred (cx, cy + 21).
+void addPartedPair(std::vector<Shape>& shapes, PartedPair& pair) {
+    const int64_t x = 2 * pair.cx + 1;
+    const int64_t y = 2 * pair.cy + 1;
+    Shape parted;
+    parted.discs = {{x, y, 20}, {x + 48, y, 20}};
+    parted.rects = {{x, y - 1, 48, 1}};
+    pair.parted = static_cast<int32_t>(shapes.size());
+    shapes.push_back(parted);
+    pair.neighbour = static_cast<int32_t>(shapes.size());
+    shapes.push_back(disc(x, y + 42, 20));
+}
+
 // The level-1 view of a level-0 layout: pixel (x, y) is level-0 pixel (2x + 1, 2y + 1).
 int64_t finerAnchorAt(const Layout& layout, int64_t x, int64_t y) { return layout.anchorAt(2 * x + 1, 2 * y + 1); }
 
@@ -2046,11 +2150,13 @@ ts::AnchorSource finerSelection(const Layout& layout, const std::set<int32_t>& s
 }
 
 // Unchanged neighbours at the 64, 100 and 257 seams; a neighbour selected as
-// junk at the 100 seam (400) and an oversize kept one at the 64 seam (320).
+// junk at the 100 seam (400) and an oversize kept one at the 64 seam (320). The
+// gap of each parted object lies over a seam of 64 (192), 100 (300) and 257.
 struct FinerScene {
     std::vector<FinerPair> pairs = {{64, 150}, {100, 400}, {257, 560}, {400, 250}, {320, 650}};
     std::vector<Neighbour> kinds = {Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Unchanged, Neighbour::Junk,
                                     Neighbour::Oversize};
+    std::vector<PartedPair> partedPairs = {{180, 64}, {288, 100}, {245, 250}};
     std::set<int32_t> clumps; // each pair's A
     std::set<int32_t> junk;
     Layout layout{1, 1, {}};
@@ -2065,6 +2171,9 @@ FinerScene finerScene() {
         if (scene.kinds[k] == Neighbour::Junk) {
             scene.junk.insert(scene.pairs[k].b);
         }
+    }
+    for (PartedPair& pair : scene.partedPairs) {
+        addPartedPair(shapes, pair);
     }
     scene.layout = Layout(2 * kSeamSide, 2 * kSeamSide, std::move(shapes));
     return scene;
@@ -2085,6 +2194,43 @@ Tagged runFiner(const Layout& layout, const RefineObjectsParameters& parameters,
     return result;
 }
 
+// Expects every object of @p run joined across a seam to carry the key the
+// contract gives it: a member of @p oversize its raw anchor with bit 62 set; the
+// parts of an object or mask left whole, whose tags are in @p inParts, the first
+// pixel of them all; any other object its own first pixel.
+void expectFinerKeys(const Tagged& run, const Layout& layout, const std::vector<int32_t>& oversize,
+                     const std::set<std::vector<int64_t>>& inParts, const std::string& label) {
+    const std::vector<int64_t> oversizeAnchors = anchorsOf(layout, oversize);
+    const auto firstPixel = [&run](size_t i) {
+        const Point64 first = run.objects[i].geometry().anchor();
+        return packed(first.x, first.y);
+    };
+    int32_t joined = 0;
+    int32_t joinedParts = 0;
+    for (size_t i = 0; i < run.objects.size(); ++i) {
+        if (run.joinKeys[i] == 0) {
+            continue;
+        }
+        ++joined;
+        const std::vector<int64_t>& tags = run.provenanceLists[i];
+        int64_t key = firstPixel(i);
+        if (tags.size() == 1 &&
+            std::find(oversizeAnchors.begin(), oversizeAnchors.end(), tags[0]) != oversizeAnchors.end()) {
+            key = tags[0] | (int64_t(1) << 62);
+        } else if (inParts.count(tags) != 0) {
+            for (size_t j = 0; j < run.objects.size(); ++j) {
+                key = run.provenanceLists[j] == tags ? std::min(key, firstPixel(j)) : key;
+            }
+            joinedParts += key != firstPixel(i) ? 1 : 0;
+        }
+        EXPECT_EQ(run.joinKeys[i], key) << label << ": the object first at " << firstPixel(i);
+    }
+    EXPECT_GT(joined, 0) << label;
+    if (!inParts.empty()) {
+        EXPECT_GT(joinedParts, 0) << label << ": no later part crosses a seam";
+    }
+}
+
 } // namespace
 
 TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
@@ -2098,6 +2244,25 @@ TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
         ASSERT_EQ(layout.anchor(pair.b), packed(2 * pair.cx, 2 * pair.cy - 24)) << pair.cx;
         ASSERT_EQ(finerAnchorAt(layout, pair.cx, pair.cy - 12), layout.anchor(pair.a)) << pair.cx;
         ASSERT_EQ(finerAnchorAt(layout, pair.cx - 1, pair.cy - 12), layout.anchor(pair.b)) << pair.cx;
+    }
+    // Each parted object is one at level 0 and two discs at level 1, the anchor
+    // pixels of it and its neighbour their own there.
+    std::vector<int32_t> parted;
+    std::set<std::vector<int64_t>> inParts;
+    for (const PartedPair& pair : scene.partedPairs) {
+        parted.push_back(pair.parted);
+        inParts.insert({layout.anchor(pair.parted)});
+        ASSERT_EQ(layout.shapeAt(2 * pair.cx + 24, 2 * pair.cy), pair.parted) << "the spur, " << pair.cx;
+        for (int64_t y = pair.cy - 10; y <= pair.cy + 10; ++y) {
+            for (int64_t x = pair.cx + 11; x <= pair.cx + 13; ++x) {
+                ASSERT_EQ(finerAnchorAt(layout, x, y), -1) << x << ", " << y;
+            }
+        }
+        for (const int32_t s : {pair.parted, pair.neighbour}) {
+            const int64_t anchor = layout.anchor(s);
+            const int64_t x = (anchor & ((int64_t(1) << 31) - 1)) / 2;
+            ASSERT_EQ(finerAnchorAt(layout, x, (anchor >> 31) / 2), anchor) << pair.cx;
+        }
     }
     ts::AnchorSource raw([layout](int64_t x, int64_t y) { return finerAnchorAt(layout, x, y); });
     ts::AnchorSource junkRaster = finerSelection(layout, scene.junk);
@@ -2115,7 +2280,11 @@ TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
         EXPECT_EQ(countTagged(reference, layout.anchor(pairs[k].b)), kinds[k] == Neighbour::Junk ? 0 : 1)
             << pairs[k].cx;
     }
-    EXPECT_EQ(reference.objects.size(), 2 * pairs.size() + pairs.size() - 1);
+    // Each parted object, in no selection, leaves as its two parts.
+    for (const int32_t s : parted) {
+        EXPECT_EQ(countTagged(reference, layout.anchor(s)), 2) << "parted " << s;
+    }
+    EXPECT_EQ(reference.objects.size(), 2 * pairs.size() + pairs.size() - 1 + 3 * parted.size());
     for (const int32_t tile : kTileSizes) {
         const std::string label = std::to_string(tile) + "-pixel tiles";
         Tagged tiled;
@@ -2127,6 +2296,7 @@ TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
         ts::expectSameObjects(reference.objects, tiled.objects, label);
         // The tags are the level-0 raw anchors.
         EXPECT_EQ(tiled.provenance, reference.provenance) << label;
+        expectFinerKeys(tiled, layout, {pairs.back().b}, inParts, label);
         for (size_t k = 0; k < pairs.size(); ++k) {
             EXPECT_EQ(countTagged(tiled, layout.anchor(pairs[k].a)), 2) << label << ", " << pairs[k].cx;
             EXPECT_EQ(countTagged(tiled, layout.anchor(pairs[k].b)), kinds[k] == Neighbour::Junk ? 0 : 1)
@@ -2135,8 +2305,9 @@ TEST(RefineObjects, TilingInvariantWhenRawLayerIsFiner) {
     }
 }
 
-// The same scene with the clumps and their neighbours, which touch them, merged
-// before the split. A neighbour's anchor pixel is its clump's at this level.
+// The same scene with the clumps and their neighbours, which touch them, merged,
+// and the parted objects with theirs; alone and before the split. A clump's
+// neighbour is anchored at a pixel that is the clump's at this level.
 TEST(RefineObjects, MergeTilingInvariantWhenRawLayerIsFiner) {
     const FinerScene scene = finerScene();
     const Layout& layout = scene.layout;
@@ -2144,25 +2315,54 @@ TEST(RefineObjects, MergeTilingInvariantWhenRawLayerIsFiner) {
     for (const FinerPair& pair : scene.pairs) {
         selected.insert(pair.b);
     }
+    for (const PartedPair& pair : scene.partedPairs) {
+        selected.insert({pair.parted, pair.neighbour});
+    }
     ts::AnchorSource raw([layout](int64_t x, int64_t y) { return finerAnchorAt(layout, x, y); });
     ts::AnchorSource junk = finerSelection(layout, scene.junk);
     ts::AnchorSource clumps = finerSelection(layout, selected);
     const Rasters rasters{{"raw", &raw}, {"junk", &junk}, {"clumps", &clumps}};
-    const RefineObjectsParameters parameters =
-        defaults()
-            .addAction(RefineAction().select("junk"))
-            .addAction(splitAction("clumps").mergeDistancePx(0).maximumNeckRatio(0.85).minimumPieceAreaPx(30));
-    const Tagged reference = runFiner(layout, parameters, rasters, kWholeLevel);
-    // The junk neighbour is removed first, the bar and its clump are oversize
-    // together, the other three pairs merge.
-    expectCounts(reference, 1, 0, 2, "reference");
-    expectMerged(reference, 3, "reference");
-    for (const int32_t tile : kTileSizes) {
-        const std::string label = std::to_string(tile) + "-pixel tiles";
-        const Tagged tiled = runFiner(layout, parameters, rasters, tile);
-        ts::expectSameObjects(reference.objects, tiled.objects, label);
-        EXPECT_EQ(tiled.provenanceLists, reference.provenanceLists) << label;
-        expectCounts(tiled, 1, 0, 2, label);
-        expectMerged(tiled, 3, label);
+    for (const bool split : {false, true}) {
+        const std::string variant = split ? "merge and split" : "merge";
+        const RefineAction action =
+            split ? splitAction("clumps").mergeDistancePx(0).maximumNeckRatio(0.85).minimumPieceAreaPx(30)
+                  : mergeAction("clumps", 0);
+        const RefineObjectsParameters parameters =
+            defaults().addAction(RefineAction().select("junk")).addAction(action);
+        const Tagged reference = runFiner(layout, parameters, rasters, kWholeLevel);
+        // The junk neighbour is removed first, the bar and its clump are oversize
+        // together, the other three pairs and the three parted ones merge.
+        expectCounts(reference, 1, 0, 2, variant);
+        expectMerged(reference, 3 + 3, variant);
+        std::set<std::vector<int64_t>> inParts;
+        for (const PartedPair& pair : scene.partedPairs) {
+            const std::vector<int64_t> both = anchorsOf(layout, {pair.parted, pair.neighbour});
+            const std::string label = variant + ", parted " + std::to_string(pair.cx);
+            if (split) {
+                // Both parts reached the chain: each is a piece, as the neighbour is.
+                EXPECT_EQ(countListed(reference, {layout.anchor(pair.parted)}), 2) << label;
+                EXPECT_EQ(countListed(reference, {layout.anchor(pair.neighbour)}), 1) << label;
+            } else {
+                // The mask in its two parts, the far one with the whole group's tags.
+                inParts.insert(both);
+                EXPECT_EQ(countListed(reference, both), 2) << label;
+                const int32_t first = objectHolding(reference, 2 * pair.cx, 2 * pair.cy);
+                const int32_t second = objectHolding(reference, 2 * pair.cx + 48, 2 * pair.cy);
+                ASSERT_GE(first, 0) << label;
+                ASSERT_GE(second, 0) << label;
+                EXPECT_NE(first, second) << label;
+                EXPECT_EQ(objectHolding(reference, 2 * pair.cx, 2 * pair.cy + 42), first) << label;
+            }
+        }
+        const std::vector<int32_t> oversize{scene.pairs.back().a, scene.pairs.back().b};
+        for (const int32_t tile : kTileSizes) {
+            const std::string label = variant + ", " + std::to_string(tile) + "-pixel tiles";
+            const Tagged tiled = runFiner(layout, parameters, rasters, tile);
+            ts::expectSameObjects(reference.objects, tiled.objects, label);
+            EXPECT_EQ(tiled.provenanceLists, reference.provenanceLists) << label;
+            expectCounts(tiled, 1, 0, 2, label);
+            expectMerged(tiled, 3 + 3, label);
+            expectFinerKeys(tiled, layout, oversize, inParts, label);
+        }
     }
 }

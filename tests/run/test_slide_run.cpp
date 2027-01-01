@@ -1,4 +1,4 @@
-// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-STG-8, UR-STG-13, UR-STG-14
+// Requirements: UR-API-2, UR-STG-1, UR-STG-4, UR-EXE-4, UR-EXE-10, UR-QA-3, UR-RES-7, UR-RES-8, UR-RES-9, UR-RES-11, UR-SEG-6, UR-SEG-18, UR-STG-8, UR-STG-13, UR-STG-14
 #include "algorithm/support/disks_operation.hpp"
 #include "run/csv_columns.hpp"
 #include "workspace/support/score_rule.hpp"
@@ -63,10 +63,10 @@ std::string pipelineJson(const PipelineSpec& spec) {
 // A stage record (stageRecordVersion 1); the lists are JSON array contents, the
 // restriction and raster JSON values.
 std::string record(const std::string& name, const std::string& writes, const std::string& restriction,
-                   const std::string& raster, const PipelineSpec& pipeline) {
+                   const std::string& raster, const PipelineSpec& pipeline, const std::string& layerRasters = "") {
     return "{\"stageRecordVersion\":1,\"stage\":\"" + name + "\",\"readsLayers\":[],\"writesLayers\":[" + writes +
            "],\"annotatesLayers\":[],\"restrictToLayer\":" + restriction +
-           ",\"readsLayersAsRaster\":[],\"writesRaster\":" + raster +
+           ",\"readsLayersAsRaster\":[" + layerRasters + "],\"writesRaster\":" + raster +
            ",\"readsRasters\":[],\"dependsOn\":[],\"pipeline\":" + pipelineJson(pipeline) + "}";
 }
 
@@ -528,6 +528,39 @@ TEST(SlideRun, ReportsDroppedPixelsPerStage) {
     const SlideRunResult failing = run(WatershedUnreached::Fail, 200);
     ASSERT_EQ(failing.stageCount(), 1);
     EXPECT_EQ(failing.stageDroppedPixels(0), 0);
+}
+
+// The clump slide over-segmented, each of its three clumps in two touching objects, then the
+// touching objects merged: the second stage alone counts merged objects.
+TEST(SlideRun, ReportsMergedObjectsPerStage) {
+    Fixture f;
+    f.slide = ts::writeClumpSlide(f.dir.path() / "clumps.tif", 400, 400).u8string();
+    const OperationParameters grey = OperationParameters().setString("from", "Rgb").setString("to", "Grey");
+    PipelineSpec halves;
+    halves.operation("pixel.colour_convert", grey);
+    halves.operation("pixel.threshold_fixed", OperationParameters().setDouble("value", 50.0));
+    halves.operation("pixel.distance_transform", OperationParameters().setInt("maximumDistancePx", 16));
+    halves.operation("segment.watershed", OperationParameters().setInt("minimumMarkerDistancePx", 3));
+    PipelineSpec merge;
+    merge.operation("pixel.colour_convert", grey);
+    merge.then(makeRefineObjects(
+        RefineObjectsParameters().auxiliaryName("all").addAction(RefineAction().select("all").mergeDistancePx(0))));
+    const std::string json =
+        "{\"formatVersion\":1,\"requires\":[],"
+        "\"layers\":[{\"name\":\"halves\",\"kind\":\"primitive\"},{\"name\":\"whole\"}],"
+        "\"rasters\":[],\"stages\":[" +
+        record("halves", "\"halves\"", "null", "null", halves) + "," +
+        record("merge", "\"whole\"", "null", "null", merge,
+               "{\"binding\":\"all\",\"layer\":\"halves\",\"content\":\"ObjectAnchor\"}") +
+        "],\"exports\":[]}";
+    const SlideRunResult result = f.run(PipelineFile::fromJson(json.c_str()));
+    ASSERT_EQ(result.stageCount(), 2);
+    EXPECT_EQ(result.stageMergedObjects(stageIndex(result, "halves")), 0);
+    const int32_t merging = stageIndex(result, "merge");
+    EXPECT_EQ(result.stageMergedObjects(merging), 3);
+    EXPECT_EQ(result.stageRemovedObjects(merging), 0);
+    EXPECT_EQ(result.stageKeptWholeObjects(merging), 0);
+    EXPECT_EQ(result.stageOversizeObjects(merging), 0);
 }
 
 TEST(SlideRun, ReportsTruncatedObjects) {
