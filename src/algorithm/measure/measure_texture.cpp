@@ -1,0 +1,718 @@
+// Requirements: UR-SEG-19, UR-SEG-14, UR-ALG-6, UR-ALG-8, UR-ALG-9
+#include <slideio/processor/algorithm/measure/measure_texture.hpp>
+
+#include <slideio/processor/core/block_view.hpp>
+#include <slideio/processor/core/data_type.hpp>
+#include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
+#include <slideio/processor/core/geometry.hpp>
+#include <slideio/processor/core/ids.hpp>
+#include <slideio/processor/core/measurement.hpp>
+
+#include "detail/bag.hpp"
+#include "detail/builtin_factory.hpp"
+#include "detail/builtin_operations.hpp"
+#include "detail/owned_objects.hpp"
+#include "detail/sample_codec.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <string>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace slideio::processor {
+
+namespace {
+
+constexpr const char* kDefaultFeatures = "Haralick,LocalBinaryPatterns,Entropy,LocalStdDev";
+constexpr const char* kDefaultDistances = "1";
+
+} // namespace
+
+namespace detail {
+
+// The values MeasureTextureParameters holds.
+struct MeasureTextureValues {
+    std::string objects;
+    std::string features = kDefaultFeatures;
+    int32_t levels = 8;
+    std::optional<double> rangeMin; // both or neither
+    std::optional<double> rangeMax;
+    std::string distancesPx = kDefaultDistances;
+    int32_t windowPx = 5;
+    int32_t maximumObjectSizePx = 256;
+    std::string prefix;
+};
+
+struct MeasureTextureParametersAccess {
+    // Null for moved-from parameters.
+    static const MeasureTextureValues* values(const MeasureTextureParameters& parameters) noexcept;
+};
+
+} // namespace detail
+
+class MeasureTextureParameters::Impl : public detail::MeasureTextureValues {};
+
+namespace detail {
+
+const MeasureTextureValues*
+MeasureTextureParametersAccess::values(const MeasureTextureParameters& parameters) noexcept {
+    return parameters.impl_.get();
+}
+
+} // namespace detail
+
+namespace {
+
+namespace owned = detail::owned;
+
+constexpr const char* kName = "measure.texture";
+constexpr int32_t kMinimumLevels = 2;
+constexpr int32_t kMaximumLevels = 64;
+constexpr int32_t kMinimumWindowPx = 3;
+constexpr int32_t kMaximumWindowPx = 31;
+constexpr int32_t kMaximumDistancePx = 64;
+constexpr size_t kMaximumDistances = 8;
+constexpr int32_t kMaximumSizePx = 4096;
+
+enum class Feature : int32_t { Haralick, LocalBinaryPatterns, Entropy, LocalStdDev };
+// By value of Feature.
+constexpr std::array<const char*, 4> kFeatureSpellings = {"Haralick", "LocalBinaryPatterns", "Entropy",
+                                                          "LocalStdDev"};
+using FeatureSet = std::array<bool, kFeatureSpellings.size()>;
+
+// Provisional, not yet set from the meter. What one apply() call allocates
+// beyond its blocks, per pixel of the halo rect: the map of the objects the
+// tile owns, as measure.intensity declares it, and a grey level per pixel of
+// the measured object's box.
+constexpr int64_t kBytesPerPixel = 152 + 1;
+// Provisional likewise. What does not scale with the tile: the empty map, four
+// matrices of levels x levels doubles, and the measurement names of a plane, at
+// most 13 per distance, ten bins and two more, each of a capacity of at most
+// twice the prefix and 32 characters more.
+constexpr int64_t kNamesPerPlane = 13 * static_cast<int64_t>(kMaximumDistances) + 10 + 2;
+constexpr int64_t kBytesPerTile = 512 + kNamesPerPlane * (2 * 32 + 64);
+constexpr int64_t kBytesPerPrefixByte = kNamesPerPlane * 2;
+constexpr int64_t kBytesPerSquaredLevel = 4 * static_cast<int64_t>(sizeof(double));
+
+[[noreturn]] void fail(const std::string& problem) {
+    throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
+}
+
+[[noreturn]] void failParameter(const char* key, const std::string& problem) {
+    fail(std::string("parameter '") + key + "' " + problem);
+}
+
+[[noreturn]] void internal(const std::string& problem) {
+    throw InternalError((std::string(kName) + ": " + problem).c_str());
+}
+
+// What goes before a measurement name: nothing for an empty prefix, otherwise
+// the prefix and one dot, which the prefix may already end in.
+std::string namePrefix(std::string prefix) {
+    if (!prefix.empty() && prefix.back() == '.') {
+        prefix.pop_back();
+    }
+    return prefix.empty() ? prefix : prefix + ".";
+}
+
+// The items of a comma-separated list; an empty text is one empty item.
+std::vector<std::string> splitList(const std::string& text) {
+    std::vector<std::string> items;
+    size_t begin = 0;
+    for (size_t end = text.find(','); end != std::string::npos; end = text.find(',', begin)) {
+        items.push_back(text.substr(begin, end - begin));
+        begin = end + 1;
+    }
+    items.push_back(text.substr(begin));
+    return items;
+}
+
+FeatureSet parseFeatures(const std::string& list) {
+    if (list.empty()) {
+        failParameter("features", "must not be empty");
+    }
+    FeatureSet selected{};
+    for (const std::string& item : splitList(list)) {
+        const auto found = std::find(kFeatureSpellings.begin(), kFeatureSpellings.end(), item);
+        if (found == kFeatureSpellings.end()) {
+            failParameter("features", "names an unknown feature '" + item + "'");
+        }
+        bool& feature = selected[static_cast<size_t>(found - kFeatureSpellings.begin())];
+        if (feature) {
+            failParameter("features", "repeats '" + item + "'");
+        }
+        feature = true;
+    }
+    return selected;
+}
+
+std::vector<int32_t> parseDistances(const std::string& list) {
+    std::vector<int32_t> distances;
+    for (const std::string& item : splitList(list)) {
+        int32_t distance = 0;
+        const char* end = item.data() + item.size();
+        const std::from_chars_result parsed = std::from_chars(item.data(), end, distance);
+        const int32_t previous = distances.empty() ? 0 : distances.back();
+        if (parsed.ec != std::errc() || parsed.ptr != end || distance <= previous || distance > kMaximumDistancePx ||
+            distances.size() == kMaximumDistances) {
+            failParameter("distancesPx", "must list one to eight increasing integers between 1 and 64");
+        }
+        distances.push_back(distance);
+    }
+    return distances;
+}
+
+// The samples of one plane as doubles, by halo-local position.
+struct PlaneSamples {
+    const BlockView& view;
+    int32_t plane;
+    DataType type;
+
+    double at(int64_t x, int64_t y) const {
+        return detail::sampleAsDouble(detail::readSample(owned::rowOf(view, plane, y), x, type));
+    }
+};
+
+// What the walk keeps of one owned object.
+struct Owned : owned::OwnedBase {};
+
+using OwnedObjects = std::unordered_map<int64_t, Owned>;
+
+struct FigureName {
+    std::string text;
+    MeasurementUnit unit;
+};
+
+// The names of one plane's figures.
+struct PlaneNames {
+    FigureName entropy;
+    FigureName localStdDev;
+};
+
+using Figures = std::vector<std::pair<const FigureName*, double>>;
+
+// The level of a box pixel that is not the object's or holds NaN.
+constexpr uint8_t kOutside = 255;
+
+// One column of the window rows that LocalStdDev slides down an object's box.
+struct WindowColumn {
+    double sum = 0.0;
+    double sumOfSquares = 0.0;
+    int32_t pixels = 0;   // of the object
+    int32_t infinite = 0; // of them, left out of the sums
+};
+
+// The buffers reused from object to object.
+struct Scratch {
+    std::vector<uint8_t> levelsOfBox; // row-major over the box
+    std::vector<int64_t> histogram;
+    std::vector<WindowColumn> columns;
+    Figures figures;
+};
+
+class MeasureTextureOperation : public Operation {
+public:
+    MeasureTextureOperation(const detail::MeasureTextureValues& p, const FeatureSet& features)
+        : objects_(p.objects),
+          features_(features),
+          levels_(p.levels),
+          rangeMin_(p.rangeMin),
+          rangeMax_(p.rangeMax),
+          window_(p.windowPx),
+          size_(p.maximumObjectSizePx),
+          namePrefix_(namePrefix(p.prefix)) {
+        parameters_.setString("objects", p.objects.c_str())
+            .setString("features", p.features.c_str())
+            .setInt("levels", p.levels)
+            .setString("distancesPx", p.distancesPx.c_str())
+            .setInt("windowPx", p.windowPx)
+            .setInt("maximumObjectSizePx", p.maximumObjectSizePx)
+            .setString("prefix", p.prefix.c_str());
+        if (p.rangeMin && p.rangeMax) {
+            parameters_.setDouble("rangeMin", *p.rangeMin).setDouble("rangeMax", *p.rangeMax);
+        }
+    }
+
+    const char* name() const override { return kName; }
+    ChannelArity arity() const override { return ChannelArity::Joint; }
+    // The output planes share one type, so only planes of one type pass through.
+    bool requiresUniformTypes() const override { return true; }
+    DataTypeSet supportedTypes() const override { return DataTypeSet::all(); }
+    // One more than the declared size, as measure.intensity's: an anchor can lie
+    // one pixel right of every pixel of its object.
+    Halo halo() const override { return Halo::uniform(size_ + 1); }
+    DataType outputType(DataType inputType) const override { return inputType; }
+    const OperationParameters& parameters() const override { return parameters_; }
+    bool producesObjects() const override { return false; }
+    int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
+    int64_t workingSetBytesPerTile() const override {
+        return kBytesPerTile + kBytesPerPrefixByte * static_cast<int64_t>(namePrefix_.size()) +
+               kBytesPerSquaredLevel * levels_ * levels_;
+    }
+
+    void apply(OperationContext& context) override {
+        const BlockView& in = context.input();
+        const Rect64 tile = context.tileRectAtLevel();
+        const Rect64 halo = context.haloRectAtLevel();
+        if (in.width() != halo.width || in.height() != halo.height) {
+            internal("the input does not cover the halo rect");
+        }
+        if (!(halo.intersected(tile) == tile)) {
+            internal("the halo rect does not contain the tile");
+        }
+        // Everything a run could refuse is checked before anything is asserted.
+        const BlockView& anchors = owned::boundObjects(context, objects_, kName);
+        const LayerId layer = context.auxiliaryLayer(objects_.c_str());
+        if (!layer.isValid()) {
+            fail("parameter 'objects': the raster bound under '" + objects_ + "' is bound without a layer");
+        }
+        owned::passThrough(in, context.output(), tile, halo, kName);
+
+        const owned::Visible visible = owned::visiblePixels(context, halo);
+        if (visible.pixels.isEmpty()) {
+            return;
+        }
+        OwnedObjects objects;
+        owned::collectOwned(context, anchors, visible.pixels, objects);
+        const int64_t truncated = owned::markTruncated(visible, halo, anchors, objects);
+        if (truncated > 0) {
+            context.countTruncatedObjects(truncated);
+        }
+
+        AnnotationSink* sink = context.annotationSink();
+        if (sink == nullptr) {
+            return;
+        }
+        Scratch scratch;
+        for (int32_t p = 0; p < in.planeCount(); ++p) {
+            const PlaneSamples samples{in, p, in.planeType(p)};
+            const std::string texture = namePrefix_ + "texture." + std::to_string(p);
+            const PlaneNames names{{texture + ".entropy", MeasurementUnit::Dimensionless},
+                                   {texture + ".localStdDev", MeasurementUnit::Intensity}};
+            for (const auto& entry : objects) {
+                if (entry.second.truncated) {
+                    continue;
+                }
+                measureObject(samples, anchors, entry.first, entry.second.box, names, scratch);
+                put(*sink, owned::objectOf(layer, entry.first), scratch.figures);
+            }
+        }
+    }
+
+private:
+    bool selected(Feature feature) const { return features_[static_cast<size_t>(feature)]; }
+
+    // Fills scratch.figures with the selected figures of the object @p anchor,
+    // whose pixels lie in @p box, in one plane.
+    void measureObject(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor, const Rect64& box,
+                       const PlaneNames& names, Scratch& scratch) const {
+        scratch.figures.clear();
+        const std::optional<double> lowest = quantise(samples, anchors, anchor, box, scratch.levelsOfBox);
+        if (!lowest) {
+            return;
+        }
+        if (selected(Feature::Entropy)) {
+            entropyOf(names, scratch);
+        }
+        if (selected(Feature::LocalStdDev)) {
+            localStdDevOf(samples, box, *lowest, names, scratch);
+        }
+    }
+
+    // Sets @p levelsOfBox to the grey level of each pixel of @p box, kOutside
+    // where the pixel is not the object's or holds NaN. Returns the object's
+    // smallest finite sample; none, with the levels unset, when it has none.
+    std::optional<double> quantise(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor,
+                                   const Rect64& box, std::vector<uint8_t>& levelsOfBox) const {
+        levelsOfBox.assign(static_cast<size_t>(box.width * box.height), kOutside);
+        double lowest = std::numeric_limits<double>::infinity();
+        double highest = -std::numeric_limits<double>::infinity();
+        size_t at = 0;
+        for (int64_t y = box.y; y < box.bottom(); ++y) {
+            const uint8_t* row = owned::rowOf(anchors, 0, y);
+            for (int64_t x = box.x; x < box.right(); ++x, ++at) {
+                if (owned::anchorAt(row, x) != anchor) {
+                    continue;
+                }
+                const double v = samples.at(x, y);
+                if (std::isnan(v)) {
+                    continue;
+                }
+                levelsOfBox[at] = 0;
+                if (std::isfinite(v)) {
+                    lowest = std::min(lowest, v);
+                    highest = std::max(highest, v);
+                }
+            }
+        }
+        if (lowest > highest) {
+            return std::nullopt;
+        }
+        const double lo = rangeMin_.value_or(lowest);
+        const double hi = rangeMax_.value_or(highest);
+        if (lo == hi) {
+            return lowest;
+        }
+        // Halved when the span of the range is more than a double can hold.
+        const double scale = std::isfinite(hi - lo) ? 1.0 : 0.5;
+        const double span = hi * scale - lo * scale;
+        at = 0;
+        for (int64_t y = box.y; y < box.bottom(); ++y) {
+            for (int64_t x = box.x; x < box.right(); ++x, ++at) {
+                if (levelsOfBox[at] == kOutside) {
+                    continue;
+                }
+                const double v = std::clamp(samples.at(x, y), lo, hi);
+                // Not negative, so the conversion rounds down.
+                const auto level = static_cast<int32_t>((v * scale - lo * scale) / span * levels_);
+                levelsOfBox[at] = static_cast<uint8_t>(std::min(level, levels_ - 1));
+            }
+        }
+        return lowest;
+    }
+
+    // The Shannon entropy of the grey levels, in bits.
+    void entropyOf(const PlaneNames& names, Scratch& scratch) const {
+        scratch.histogram.assign(static_cast<size_t>(levels_), 0);
+        int64_t pixels = 0;
+        for (const uint8_t level : scratch.levelsOfBox) {
+            if (level != kOutside) {
+                ++scratch.histogram[level];
+                ++pixels;
+            }
+        }
+        double entropy = 0.0;
+        for (const int64_t count : scratch.histogram) {
+            if (count > 0) {
+                const double share = static_cast<double>(count) / static_cast<double>(pixels);
+                entropy -= share * std::log2(share);
+            }
+        }
+        scratch.figures.emplace_back(&names.entropy, entropy);
+    }
+
+    // The mean deviation of the windows that lie wholly in the object, over
+    // sums that slide down the box by rows and along it by columns. The samples
+    // are taken from @p lowest, so those of a uniform object sum to exactly 0.
+    void localStdDevOf(const PlaneSamples& samples, const Rect64& box, double lowest, const PlaneNames& names,
+                       Scratch& scratch) const {
+        if (box.width < window_ || box.height < window_) {
+            return;
+        }
+        scratch.columns.assign(static_cast<size_t>(box.width), WindowColumn());
+        // Adds the box's row @p row to the columns, or takes it out (-1).
+        const auto slideRow = [&](int64_t row, int32_t sign) {
+            const uint8_t* levels = scratch.levelsOfBox.data() + row * box.width;
+            for (int64_t x = 0; x < box.width; ++x) {
+                if (levels[x] == kOutside) {
+                    continue;
+                }
+                WindowColumn& column = scratch.columns[static_cast<size_t>(x)];
+                column.pixels += sign;
+                const double v = samples.at(box.x + x, box.y + row) - lowest;
+                // An infinity in the sums could not be taken out again.
+                if (!std::isfinite(v * v)) {
+                    column.infinite += sign;
+                    continue;
+                }
+                column.sum += sign * v;
+                column.sumOfSquares += sign * (v * v);
+            }
+        };
+        const int32_t windowPixels = window_ * window_;
+        double sumOfDeviations = 0.0;
+        int64_t windows = 0;
+        for (int64_t row = 0; row < box.height; ++row) {
+            slideRow(row, 1);
+            if (row >= window_) {
+                slideRow(row - window_, -1);
+            }
+            if (row < window_ - 1) {
+                continue;
+            }
+            WindowColumn window;
+            const auto slideColumn = [&](int64_t x, int32_t sign) {
+                const WindowColumn& column = scratch.columns[static_cast<size_t>(x)];
+                window.sum += sign * column.sum;
+                window.sumOfSquares += sign * column.sumOfSquares;
+                window.pixels += sign * column.pixels;
+                window.infinite += sign * column.infinite;
+            };
+            for (int64_t x = 0; x < box.width; ++x) {
+                slideColumn(x, 1);
+                if (x >= window_) {
+                    slideColumn(x - window_, -1);
+                }
+                if (window.pixels != windowPixels) {
+                    continue;
+                }
+                if (window.infinite > 0) {
+                    return; // no finite deviation, so no finite mean
+                }
+                const double mean = window.sum / windowPixels;
+                sumOfDeviations += std::sqrt(std::max(0.0, window.sumOfSquares / windowPixels - mean * mean));
+                ++windows;
+            }
+        }
+        if (windows > 0) {
+            scratch.figures.emplace_back(&names.localStdDev, sumOfDeviations / static_cast<double>(windows));
+        }
+    }
+
+    // Asserts @p figures on @p id. A store refuses a value that is not finite.
+    static void put(AnnotationSink& sink, ObjectId id, const Figures& figures) {
+        for (const auto& figure : figures) {
+            if (std::isfinite(figure.second)) {
+                sink.assertMeasurement(id, figure.first->text.c_str(), figure.second, figure.first->unit);
+            }
+        }
+    }
+
+    std::string objects_;
+    FeatureSet features_;
+    int32_t levels_;
+    std::optional<double> rangeMin_;
+    std::optional<double> rangeMax_;
+    int32_t window_;
+    int32_t size_;
+    std::string namePrefix_; // empty, or the prefix and its dot
+    OperationParameters parameters_;
+};
+
+void checkRange(const std::optional<double>& minimum, const std::optional<double>& maximum) {
+    if (!minimum && !maximum) {
+        return;
+    }
+    if (!minimum || !maximum) {
+        failParameter(minimum ? "rangeMin" : "rangeMax", "is set alone; rangeMin and rangeMax are set together");
+    }
+    if (!std::isfinite(*minimum)) {
+        failParameter("rangeMin", "must be finite");
+    }
+    if (!std::isfinite(*maximum)) {
+        failParameter("rangeMax", "must be finite");
+    }
+    if (*maximum <= *minimum) {
+        failParameter("rangeMax", "must be above rangeMin");
+    }
+}
+
+// Checks the values and creates the operation from them.
+OperationPtr makeFrom(const detail::MeasureTextureValues& p) {
+    if (p.objects.empty()) {
+        failParameter("objects", "must not be empty");
+    }
+    const FeatureSet features = parseFeatures(p.features);
+    if (p.levels < kMinimumLevels || p.levels > kMaximumLevels) {
+        failParameter("levels", "must be between 2 and 64");
+    }
+    checkRange(p.rangeMin, p.rangeMax);
+    parseDistances(p.distancesPx); // for its refusals: no recorded figure uses the distances
+    if (p.windowPx < kMinimumWindowPx || p.windowPx > kMaximumWindowPx || p.windowPx % 2 == 0) {
+        failParameter("windowPx", "must be odd and between 3 and 31");
+    }
+    if (p.maximumObjectSizePx < 1 || p.maximumObjectSizePx > kMaximumSizePx) {
+        failParameter("maximumObjectSizePx", "must be between 1 and 4096");
+    }
+    return std::make_shared<MeasureTextureOperation>(p, features);
+}
+
+// An integer key narrowed to 32 bits; one beyond them becomes their nearest
+// end, which every range makeFrom() checks leaves out.
+int32_t readInt32(detail::BagReader& bag, const char* key, int32_t fallback) {
+    constexpr int64_t kLowest = std::numeric_limits<int32_t>::min();
+    constexpr int64_t kHighest = std::numeric_limits<int32_t>::max();
+    return static_cast<int32_t>(std::clamp(bag.getInt(key, fallback), kLowest, kHighest));
+}
+
+std::optional<double> readOptional(detail::BagReader& bag, const char* key) {
+    if (!bag.contains(key)) {
+        return std::nullopt;
+    }
+    return bag.getDouble(key, 0.0);
+}
+
+OperationPtr measureTextureFromParameters(const OperationParameters& parameters) {
+    detail::BagReader bag(kName, parameters);
+    detail::MeasureTextureValues p;
+    p.objects = bag.getString("objects", "");
+    p.features = bag.getString("features", kDefaultFeatures);
+    p.levels = readInt32(bag, "levels", p.levels);
+    p.rangeMin = readOptional(bag, "rangeMin");
+    p.rangeMax = readOptional(bag, "rangeMax");
+    p.distancesPx = bag.getString("distancesPx", kDefaultDistances);
+    p.windowPx = readInt32(bag, "windowPx", p.windowPx);
+    p.maximumObjectSizePx = readInt32(bag, "maximumObjectSizePx", p.maximumObjectSizePx);
+    p.prefix = bag.getString("prefix", "");
+    bag.finish();
+    return makeFrom(p);
+}
+
+void checkNotMovedFrom(const void* impl) {
+    if (impl == nullptr) {
+        throw InvalidArgumentError("MeasureTextureParameters: the parameters were moved from");
+    }
+}
+
+void checkNotNull(const char* value, const char* key) {
+    if (value == nullptr) {
+        throw InvalidArgumentError(
+            (std::string("MeasureTextureParameters: parameter '") + key + "' must not be null").c_str());
+    }
+}
+
+} // namespace
+
+MeasureTextureParameters::MeasureTextureParameters() : impl_(std::make_unique<Impl>()) {}
+
+MeasureTextureParameters::MeasureTextureParameters(const MeasureTextureParameters& other)
+    : impl_(other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr) {}
+
+MeasureTextureParameters::MeasureTextureParameters(MeasureTextureParameters&& other) noexcept = default;
+
+MeasureTextureParameters& MeasureTextureParameters::operator=(const MeasureTextureParameters& other) {
+    if (this != &other) {
+        std::unique_ptr<Impl> copy = other.impl_ ? std::make_unique<Impl>(*other.impl_) : nullptr;
+        impl_ = std::move(copy);
+    }
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::operator=(MeasureTextureParameters&& other) noexcept = default;
+
+MeasureTextureParameters::~MeasureTextureParameters() = default;
+
+MeasureTextureParameters& MeasureTextureParameters::objects(const char* bindingName) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(bindingName, "objects");
+    impl_->objects = bindingName;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::features(const char* list) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(list, "features");
+    impl_->features = list;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::levels(int32_t levels) {
+    checkNotMovedFrom(impl_.get());
+    impl_->levels = levels;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::range(double minimum, double maximum) {
+    checkNotMovedFrom(impl_.get());
+    impl_->rangeMin = minimum;
+    impl_->rangeMax = maximum;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::distancesPx(const char* list) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(list, "distancesPx");
+    impl_->distancesPx = list;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::windowPx(int32_t side) {
+    checkNotMovedFrom(impl_.get());
+    impl_->windowPx = side;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::maximumObjectSizePx(int32_t size) {
+    checkNotMovedFrom(impl_.get());
+    impl_->maximumObjectSizePx = size;
+    return *this;
+}
+
+MeasureTextureParameters& MeasureTextureParameters::prefix(const char* text) {
+    checkNotMovedFrom(impl_.get());
+    checkNotNull(text, "prefix");
+    impl_->prefix = text;
+    return *this;
+}
+
+OperationPtr makeMeasureTexture(const MeasureTextureParameters& parameters) {
+    const detail::MeasureTextureValues* p = detail::MeasureTextureParametersAccess::values(parameters);
+    if (p == nullptr) {
+        failParameter("parameters", "was moved from");
+    }
+    return makeFrom(*p);
+}
+
+namespace detail {
+
+OperationFactoryPtr makeMeasureTextureFactory() {
+    // The default bag names no object binding, which the operation refuses; the
+    // declarations are those of the defaults with it filled in.
+    return std::make_shared<BuiltinFactory>(
+        BuiltinDescription{
+            "Measures the texture of the chain's planes under each object of another layer and asserts the results on "
+            "it: the Haralick co-occurrence statistics at each offset distance, averaged over the four directions; the "
+            "local binary pattern histogram; the grey-level entropy; and the mean local standard deviation. Only "
+            "pixels inside the object count. The grey levels span each object's own sample range unless rangeMin and "
+            "rangeMax fix it. An object with parts farther apart than maximumObjectSizePx, or whose halo-side pixels "
+            "lie under a smaller id, is measured over the visible pixels within the halo and not counted truncated.",
+            {ParameterDescriptor::rasterBinding("objects")
+                 .required()
+                 .description("The measured layer, bound as the raster of its objects' anchors; not empty"),
+             ParameterDescriptor::text("features")
+                 .defaultText(kDefaultFeatures)
+                 .description("The figures asserted on each object: one or more of Haralick, LocalBinaryPatterns, "
+                              "Entropy and LocalStdDev, separated by commas, without spaces or repeats"),
+             ParameterDescriptor::integer("levels")
+                 .defaultInt(8)
+                 .minimum(kMinimumLevels)
+                 .maximum(kMaximumLevels)
+                 .description("The number of grey levels the samples are quantised to for Haralick and Entropy"),
+             ParameterDescriptor::real("rangeMin")
+                 .description("The sample at the low end of the grey levels, a smaller one counting as it; given "
+                              "together with rangeMax; absent: each object's smallest sample"),
+             ParameterDescriptor::real("rangeMax")
+                 .description("The sample at the high end of the grey levels, a larger one counting as it, above "
+                              "rangeMin; given together with rangeMin; absent: each object's largest sample"),
+             ParameterDescriptor::text("distancesPx")
+                 .defaultText(kDefaultDistances)
+                 .unit("px")
+                 .description("The offset distances of Haralick: one to eight increasing integers from 1 to 64, "
+                              "separated by commas, without spaces"),
+             ParameterDescriptor::integer("windowPx")
+                 .defaultInt(5)
+                 .minimum(kMinimumWindowPx)
+                 .maximum(kMaximumWindowPx)
+                 .unit("px")
+                 .description("The side of the square window of LocalStdDev, odd; only windows wholly inside the "
+                              "object count"),
+             ParameterDescriptor::integer("maximumObjectSizePx")
+                 .defaultInt(256)
+                 .minimum(1)
+                 .maximum(kMaximumSizePx)
+                 .unit("px")
+                 .description("Choose it at least the largest object's extent. A larger object seen to reach its "
+                              "tile's halo side is skipped and counted truncated; an object with parts farther apart "
+                              "than it, or whose halo-side pixels lie under a smaller id, is measured over the "
+                              "visible pixels within the halo and not counted truncated"),
+             ParameterDescriptor::text("prefix").defaultText("").description(
+                 "Put before every measurement name, followed by a dot unless it ends in one; empty: none")}},
+        &measureTextureFromParameters, makeMeasureTexture(MeasureTextureParameters().objects("objects")),
+        "Analytic: per-object double reference over the pixels the anchor raster assigns; Haralick et al. 1973, "
+        "Ojala et al. 2002",
+        "O(n * (offsets + window)) in the halo pixels plus O(k * levels^2) in the objects owned");
+}
+
+} // namespace detail
+
+} // namespace slideio::processor

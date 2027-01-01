@@ -24,6 +24,7 @@ add_library(slideio-processor-algorithm OBJECT
     measure/measure.cpp
     measure/detail/owned_objects.cpp
     measure/measure_intensity.cpp
+    measure/measure_texture.cpp
     pixel/bilateral_filter.cpp
     pixel/blob_response.cpp
     pixel/canny.cpp

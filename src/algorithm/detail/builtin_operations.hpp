@@ -116,4 +116,7 @@ OperationFactoryPtr makeTissueDetectFactory();
 /// measure.intensity
 OperationFactoryPtr makeMeasureIntensityFactory();
 
+/// measure.texture
+OperationFactoryPtr makeMeasureTextureFactory();
+
 } // namespace slideio::processor::detail
