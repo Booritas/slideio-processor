@@ -1,9 +1,10 @@
-// Requirements: UR-SEG-14, UR-RES-21
-// measure.intensity through the workspace: a stage measures the objects an import stage
+// Requirements: UR-SEG-14, UR-SEG-19, UR-RES-21
+// measure.intensity and measure.texture through the workspace: a stage measures the objects an import stage
 // wrote over a stain-separated chain and asserts the figures on them.
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
+#include <slideio/processor/algorithm/measure/measure_texture.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/control.hpp>
@@ -86,6 +87,30 @@ private:
     std::mutex mutex_;
     int64_t tiles_ = 0;
 };
+
+// The mean over the 3x3 windows wholly inside @p box of the standard deviation of their
+// samples in @p plane, each window summed afresh around its own mean.
+double meanWindowDeviation(const std::vector<double>& plane, const Rect64& box) {
+    double sumOfDeviations = 0.0;
+    int64_t windows = 0;
+    for (int64_t y = box.y + 1; y < box.bottom() - 1; ++y) {
+        for (int64_t x = box.x + 1; x < box.right() - 1; ++x) {
+            std::vector<double> samples;
+            for (int64_t wy = y - 1; wy <= y + 1; ++wy) {
+                for (int64_t wx = x - 1; wx <= x + 1; ++wx) {
+                    samples.push_back(plane[static_cast<size_t>(wy * kWidth + wx)]);
+                }
+            }
+            double mean = 0.0;
+            for (const double v : samples) mean += v / 9.0;
+            double variance = 0.0;
+            for (const double v : samples) variance += (v - mean) * (v - mean) / 9.0;
+            sumOfDeviations += std::sqrt(variance);
+            ++windows;
+        }
+    }
+    return sumOfDeviations / static_cast<double>(windows);
+}
 
 } // namespace
 
@@ -179,6 +204,96 @@ TEST(MeasureStage, ImportedObjectsMeasuredInADeconvolvedPlane) {
                 const Measurement again = notes.assertedMeasurementAt(object.id(), 8 + p * 4 + i);
                 EXPECT_EQ(again.name(), "then" + want[i].first.substr(5));
                 EXPECT_EQ(again.value(), got.value());
+            }
+        }
+    }
+    EXPECT_EQ(objects, 3);
+    workspace->close();
+}
+
+TEST(MeasureStage, ImportedObjectsGetTextureInADeconvolvedPlane) {
+    TempDirectory dir;
+    fs::create_directories(dir.path());
+    const fs::path slide = testing_support::writeTestSlide(dir.path() / "slide.tif", kWidth, kHeight);
+    const std::string mask = (dir.path() / "mask.tif").u8string();
+    testing_support::writeTestMask(fs::u8path(mask), kWidth, kHeight, DataType::UInt16, [](int64_t x, int64_t y) {
+        for (size_t i = 0; i < regions().size(); ++i) {
+            if (regions()[i].contains(Point64{x, y})) return static_cast<int64_t>(i) + 1;
+        }
+        return int64_t{0};
+    });
+    const Configuration config =
+        ConfigurationBuilder(Configuration::defaults()).tileSize(64, 64).tileSizeFromSlide(false).build();
+    const WorkspacePtr workspace =
+        Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
+    const LayerId cells = workspace->layerLifecycle().declareSemantic("cells", workspace->layers().pixelLayer());
+
+    StageDefinition importing("import");
+    importing.writesLayer(cells).importsFile(ImportKind::LabelMask, mask.c_str());
+    StageRunner(*workspace, workspace->stages().declare(importing)).run();
+
+    PipelineSpec stains;
+    stains.operation("pixel.stain_deconvolution", OperationParameters());
+    PipelineSpec chain = stains;
+    chain.operation("measure.texture", makeMeasureTexture(MeasureTextureParameters()
+                                                              .objects("objects")
+                                                              .maximumObjectSizePx(100)
+                                                              .features("Entropy,LocalStdDev")
+                                                              .windowPx(3)
+                                                              .prefix("stain"))
+                                           ->parameters());
+    StageDefinition measure("measure");
+    measure.readsLayerAsRaster("objects", cells, LayerRasterContent::ObjectAnchor).annotatesLayer(cells).pipeline(chain);
+    const StageId stage = workspace->stages().declare(measure);
+    StageRunner runner(*workspace, stage);
+    runner.run();
+    EXPECT_EQ(workspace->stages().status(stage), StageStatus::Complete);
+    EXPECT_EQ(runner.objectsWritten(), 0);
+
+    // The stain planes themselves, from a run of the first operation alone.
+    PlaneSink reference;
+    Pipeline pipeline(workspace->scene(), config, stains);
+    pipeline.rasterSink(&reference);
+    pipeline.run(nullptr, CancellationToken());
+    ASSERT_EQ(reference.planes.size(), 2u);
+
+    const AnnotationStore& notes = workspace->store()->annotations();
+    int32_t objects = 0;
+    const CursorPtr cursor = workspace->store()->objects().query(ObjectQuery().layer(cells));
+    while (cursor->next()) {
+        const ObjectRecord& object = cursor->current();
+        const Rect64 box = object.boundingBox();
+        ASSERT_NE(std::find(regions().begin(), regions().end(), box), regions().end());
+        ++objects;
+        ASSERT_EQ(notes.assertedMeasurementCount(object.id()), 4);
+        for (int32_t p = 0; p < 2; ++p) {
+            const std::vector<double>& plane = reference.planes[static_cast<size_t>(p)];
+            double minimum = std::numeric_limits<double>::infinity();
+            double maximum = -minimum;
+            for (int64_t y = box.y; y < box.bottom(); ++y) {
+                for (int64_t x = box.x; x < box.right(); ++x) {
+                    const double v = plane[static_cast<size_t>(y * kWidth + x)];
+                    minimum = std::min(minimum, v);
+                    maximum = std::max(maximum, v);
+                }
+            }
+            ASSERT_LT(minimum, maximum);
+            // In name order: entropy, localStdDev.
+            const std::string name = "stain.texture." + std::to_string(p);
+            const Measurement entropy = notes.assertedMeasurementAt(object.id(), p * 2);
+            EXPECT_EQ(entropy.name(), name + ".entropy");
+            EXPECT_EQ(entropy.unit(), MeasurementUnit::Dimensionless);
+            EXPECT_GE(entropy.value(), 0.0);
+            EXPECT_LE(entropy.value(), 3.0); // of 8 levels
+            const Measurement deviation = notes.assertedMeasurementAt(object.id(), p * 2 + 1);
+            EXPECT_EQ(deviation.name(), name + ".localStdDev");
+            EXPECT_EQ(deviation.unit(), MeasurementUnit::Intensity);
+            // The sliding sums round by the object's range, so the tolerance has a share of it.
+            EXPECT_NEAR(deviation.value(), meanWindowDeviation(plane, box), 1e-9 + 1e-7 * (maximum - minimum))
+                << name;
+            EXPECT_GT(deviation.value(), 0.0);
+            for (int32_t i = 0; i < 2; ++i) {
+                EXPECT_EQ(notes.measurementAssertedBy(object.id(), p * 2 + i), stage);
             }
         }
     }

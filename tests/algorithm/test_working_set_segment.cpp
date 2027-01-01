@@ -1,6 +1,7 @@
 // Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16, UR-SEG-17, UR-SEG-18
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
+#include <slideio/processor/algorithm/measure/measure_texture.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
@@ -1509,4 +1510,75 @@ TEST(MeasureIntensity, WorkingSetIsDeclared) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("measure.intensity"), op->workingSetBytesPerLevelPixel());
     EXPECT_EQ(catalog.workingSetBytesPerTile("measure.intensity"), op->workingSetBytesPerTile());
+}
+
+// measure.texture with every feature and the most names and matrices: on the
+// most objects a tile can own, where the map weighs most, and on one object
+// over the whole halo'd tile, where the buffers over its box do. The halo'd
+// tile is the whole level, so an object that reaches its sides is not cut.
+TEST(MeasureTexture, WorkingSetIsDeclared) {
+    struct Input {
+        const char* name;
+        bool wholeTile; // one object of the tile's size; otherwise of one pixel
+        std::function<int64_t(int64_t x, int64_t y, int64_t side)> anchor;
+    };
+    const std::vector<Input> inputs = {
+        {"every pixel its own object", false, [](int64_t x, int64_t y, int64_t) { return packedPixel(x, y); }},
+        {"one-pixel objects on a checkerboard", false,
+         [](int64_t x, int64_t y, int64_t) { return (x + y) % 2 == 0 ? packedPixel(x, y) : int64_t{-1}; }},
+        {"no object", false, [](int64_t, int64_t, int64_t) { return int64_t{-1}; }},
+        // A full map and the buffers over the largest box at once.
+        {"every pixel its own object but two opposite corners of one", false,
+         [](int64_t x, int64_t y, int64_t side) {
+             const bool corner = (x == 0 && y == 0) || (x == side - 1 && y == side - 1);
+             return corner ? packedPixel(side / 2, side / 2) : packedPixel(x, y);
+         }},
+        {"one object over the halo'd tile", true,
+         [](int64_t, int64_t, int64_t side) { return packedPixel(side / 2, side / 2); }}};
+    for (const std::string& prefix : {std::string(), std::string(1000, 'p')}) {
+        for (const int64_t tile : {int64_t{1}, ts::kWorkingSetTileSizes[0], ts::kWorkingSetTileSizes[1]}) {
+            for (const Input& input : inputs) {
+                if (&input == &inputs[3] && tile == ts::kWorkingSetTileSizes[1]) {
+                    continue; // slow, and the peak is the map's alone, as of the first input
+                }
+                for (const int32_t levels : {8, 64}) {
+                    const OperationPtr op =
+                        makeMeasureTexture(MeasureTextureParameters()
+                                               .objects("anchors")
+                                               .levels(levels)
+                                               .distancesPx("1,2,4,8,16,32,48,64")
+                                               .windowPx(31)
+                                               .maximumObjectSizePx(input.wholeTile ? static_cast<int32_t>(tile) : 1)
+                                               .prefix(prefix.c_str()));
+                    const int64_t side = tile + op->halo().left + op->halo().right;
+                    ts::WorkingSetAuxiliary anchors = anchorsOf(
+                        [&](int64_t x, int64_t y) { return input.anchor(x, y, side); }, side, side);
+                    anchors.layer = LayerId(2);
+                    for (const int32_t extraPlanes : {0, 2}) {
+                        const std::vector<DataType> types(1 + static_cast<size_t>(extraPlanes), DataType::Float64);
+                        const std::vector<std::vector<uint8_t>> planes = valuePlanesOf(
+                            [](int64_t x, int64_t y) { return static_cast<double>((x * 3 + y) % 17); }, side, side,
+                            extraPlanes, 0);
+                        const int64_t peak =
+                            ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile, ts::WorkingSetCall::Apply,
+                                                        &anchors, ts::WorkingSetPlacement::Interior);
+                        const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                        EXPECT_LE(peak, declared)
+                            << input.name << ", tile " << tile << ", " << levels << " levels, " << types.size()
+                            << " planes, prefix of " << prefix.size() << ": measured " << peak << " ("
+                            << static_cast<double>(peak) / static_cast<double>(side * side) << " per halo'd pixel)";
+                        if (input.wholeTile && tile > 1) {
+                            // The meter saw the buffers: a level per pixel of the box and the four matrices.
+                            EXPECT_GE(peak, side * side + int64_t{4} * levels * levels * 8)
+                                << "tile " << tile << ", " << levels << " levels";
+                        }
+                    }
+                }
+            }
+        }
+    }
+    const OperationPtr op = makeMeasureTexture(MeasureTextureParameters().objects("objects"));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("measure.texture"), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile("measure.texture"), op->workingSetBytesPerTile());
 }

@@ -133,19 +133,38 @@ constexpr std::array<uint8_t, 256> binsOfPatterns() {
 }
 constexpr std::array<uint8_t, 256> kBinOfPattern = binsOfPatterns();
 
-// Provisional, not yet set from the meter. What one apply() call allocates
-// beyond its blocks, per pixel of the halo rect: the map of the objects the
-// tile owns, as measure.intensity declares it, and a grey level per pixel of
-// the measured object's box.
-constexpr int64_t kBytesPerPixel = 152 + 1;
-// Provisional likewise. What does not scale with the tile: the empty map, four
-// matrices of levels x levels doubles, and the measurement names of a plane, at
-// most 13 per distance, ten bins and two more, each of a capacity of at most
-// twice the prefix and 32 characters more.
-constexpr int64_t kNamesPerPlane = 13 * static_cast<int64_t>(kMaximumDistances) + 10 + 2;
-constexpr int64_t kBytesPerTile = 512 + kNamesPerPlane * (2 * 32 + 64);
-constexpr int64_t kBytesPerPrefixByte = kNamesPerPlane * 2;
-constexpr int64_t kBytesPerSquaredLevel = 4 * static_cast<int64_t>(sizeof(double));
+// What one apply() call allocates beyond its blocks, per pixel of the halo
+// rect. First the map of the objects the tile owns, at most one per pixel: per
+// object a node of two links, the anchor and its OwnedBase (64 under MSVC), and
+// the map's buckets (16 each, up to two per node after growth, 48 while they
+// are rehashed). Then the grey level of each pixel of the measured object's
+// box, a byte, two with the growth of the vector. The window columns, 24 bytes
+// and 48 with growth per column of the box, take at most 10 per pixel of a halo
+// rect, whose sides are 5 or more: they fit in the 16 the map frees after its
+// last rehash, before any buffer is allocated. The planes are measured one
+// after the other in the same map and buffers, so their number does not count.
+// The meter measures at most 108 per halo'd pixel (MSVC) in
+// test_working_set_segment.cpp where the tile outweighs the rest: every pixel
+// an object of its own, a 257-pixel tile, one plane or three.
+constexpr int64_t kBytesPerPixel = 64 + 48 + 2;
+// What does not scale with the tile. The empty map.
+constexpr int64_t kBytesPerTile = 512;
+// Per measurement name of a plane, 13 per distance, the ten bins and two more,
+// and per temporary they are built from, at most four at once: the FigureName
+// (40), its text, whose capacity is at most twice the prefix and 56 characters
+// more, and its entry in the figures list (16, 48 while the list grows).
+// The meter measures 8.9 KB with the empty map at eight distances, no prefix, and
+// 118 bytes more per byte of the prefix.
+constexpr int64_t kNamesPerDistance = static_cast<int64_t>(kStatisticNames.size());
+constexpr int64_t kOtherNames = static_cast<int64_t>(kPatternBins) + 2 + 4;
+constexpr int64_t kBytesPerName = 40 + (2 * 56 + 16) + 48;
+constexpr int64_t kBytesPerNameAndPrefixByte = 2;
+// The four co-occurrence matrices, of levels x levels doubles each, and by
+// level the marginal, the sums (two per level), the differences and the
+// histogram. The meter measures 144 KB in all at 64 levels and eight distances,
+// one object over the halo rect of a one-pixel tile.
+constexpr int64_t kBytesPerSquaredLevel = static_cast<int64_t>(kDirections.size() * sizeof(double));
+constexpr int64_t kBytesPerLevel = 5 * static_cast<int64_t>(sizeof(double));
 
 [[noreturn]] void fail(const std::string& problem) {
     throw InvalidArgumentError((std::string(kName) + ": " + problem).c_str());
@@ -402,7 +421,9 @@ public:
     bool producesObjects() const override { return false; }
     int64_t workingSetBytesPerLevelPixel() const override { return kBytesPerPixel; }
     int64_t workingSetBytesPerTile() const override {
-        return kBytesPerTile + kBytesPerPrefixByte * static_cast<int64_t>(namePrefix_.size()) +
+        const int64_t names = kNamesPerDistance * static_cast<int64_t>(distances_.size()) + kOtherNames;
+        const int64_t prefixBytes = kBytesPerNameAndPrefixByte * static_cast<int64_t>(namePrefix_.size());
+        return kBytesPerTile + names * (kBytesPerName + prefixBytes) + kBytesPerLevel * levels_ +
                kBytesPerSquaredLevel * levels_ * levels_;
     }
 
