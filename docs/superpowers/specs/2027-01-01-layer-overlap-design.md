@@ -40,7 +40,8 @@ regions whose overlap needs a grid the size of their box intersection in memory.
   intersection *and* for both areas, with its own scanline routine in the engine
   (`src/workspace/rules/detail/`): a pixel belongs to a polygon when its centre is inside.
   For lattice-aligned polygons that equals the pixel count and `area()`; for diagonals it is
-  the consistent discrete area, so every figure stays in [0, 1] and a polygon compared with
+  the consistent discrete area, so the three ratios (`iou`,
+  `fraction`, `covered`) stay in [0, 1], `count` being a count, and a polygon compared with
   itself has IoU 1 (my call, from the builder check; the denominator is the membership count,
   not `area()`).
 - The rule pattern of `object.relate` (`src/workspace/rules/relate.cpp`): `Values` parsed
