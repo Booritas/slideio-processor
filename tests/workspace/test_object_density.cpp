@@ -258,7 +258,7 @@ TEST_F(ObjectDensity, AnAnchorAtACellsFirstAndLastPixelIsInThatCell) {
 
 TEST_F(ObjectDensity, CellSizeInMicrometres) {
     open(kCorners, 0.25);
-    run(cellUm(2.5));  // 10 pixels
+    run(cellUm(2.5).setInt("cellSizePx", 0));  // 10 pixels; the other size's default is no second size
     const Cells expected = {{{0, 0}, 1.0},   {{1, 1}, 1.0},   {{10, 10}, 1.0},
                             {{19, 19}, 1.0}, {{25, 12}, 1.0}, {{64, 64}, 1.0}};
     EXPECT_EQ(filled(grid(65, 65, 10), 65), expected);
@@ -391,11 +391,9 @@ TEST_F(ObjectDensity, EveryParameterRefusal) {
         }
     };
     refused(cellPx(10).setDouble("cellSizeUm", 10.0), "'cellSizePx' and cellSizeUm are both given; give one");
-    refused(OperationParameters(), "'cellSizePx' or cellSizeUm is needed");
-    refused(cellUm(0.0), "'cellSizeUm' must be finite and above 0");
     refused(cellUm(-1.0), "'cellSizeUm' must be finite and above 0");
     // OperationParameters itself refuses a value that is not finite.
-    refused(cellPx(0), "'cellSizePx' must be at least 1");
+    refused(cellPx(-1), "'cellSizePx' must be at least 1");
     refused(cellPx(10).setString("statistic", "Sum"), "'measurement' is needed by statistic Sum");
     refused(cellPx(10).setString("statistic", "Mean"), "'measurement' is needed by statistic Mean");
     refused(cellPx(10).setString("measurement", "score"), "'measurement' has no use with statistic Count");
@@ -404,6 +402,14 @@ TEST_F(ObjectDensity, EveryParameterRefusal) {
     refused(cellPx(10).setString("assertedBy", "classify"), "'assertedBy' has no use with statistic Count");
     refused(cellPx(10).setString("statistic", "Sum").setString("assertedBy", "classify"),
             "'assertedBy' needs the measurement it asserted, in measurement");
+
+    // No cell size, absent or 0, is refused by the stage's gate and not at creation.
+    open();
+    const std::string needed = "object.density: parameter 'cellSizePx' or cellSizeUm is needed";
+    for (const OperationParameters& parameters : {OperationParameters(), cellPx(0), cellUm(0.0)}) {
+        EXPECT_NO_THROW(OperationCatalog::instance().createRule(kDensity, parameters));
+        expectRefused(parameters, needed);
+    }
 }
 
 TEST_F(ObjectDensity, AGridAboveTheMemoryCeilingIsRefused) {

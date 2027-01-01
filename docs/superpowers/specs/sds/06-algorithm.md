@@ -4197,13 +4197,13 @@ raster.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `cellSizeUm` | double | absent | the side of a cell in micrometres, above 0; needs the pixel size |
-| `cellSizePx` | int | absent | the side of a cell in level-0 pixels, at least 1 |
+| `cellSizeUm` | double | 0 | the side of a cell in micrometres, above 0, or 0 when not given; needs the pixel size |
+| `cellSizePx` | int | 0 | the side of a cell in level-0 pixels, at least 1, or 0 when not given |
 | `statistic` | enum `Count`, `Density`, `Sum`, `Mean` | `Count` | what a cell holds |
 | `measurement` | string | `""` | the measurement `Sum` and `Mean` take |
 | `assertedBy` | string | `""` | the stage whose assertion of `measurement` is read; empty for the producer's value |
 
-Exactly one of `cellSizeUm` and `cellSizePx` is given. The rule writes one raster,
+Exactly one of `cellSizeUm` and `cellSizePx` is given, that is, not 0. The rule writes one raster,
 `Float64` with one plane, which the stage declares with `writesRaster`
 (`04-workspace.md` 4.4).
 
@@ -4213,7 +4213,6 @@ Exactly one of `cellSizeUm` and `cellSizePx` is given. The rule writes one raste
 | Key | Problem |
 |---|---|
 | `cellSizePx` | `and cellSizeUm are both given; give one` |
-| `cellSizePx` | `or cellSizeUm is needed` |
 | `cellSizeUm` | `must be finite and above 0` |
 | `cellSizePx` | `must be at least 1` |
 | `measurement` | `has no use with statistic <statistic>`, for `Count` and `Density` |
@@ -4225,6 +4224,7 @@ Exactly one of `cellSizeUm` and `cellSizePx` is given. The rule writes one raste
 
 | Key | Problem |
 |---|---|
+| `cellSizePx` | `or cellSizeUm is needed` |
 | `cellSizeUm` | `needs the workspace's pixel size` |
 | `statistic` | `Density needs the workspace's pixel size` |
 | `assertedBy` | `names stage "<stage>", which the workspace does not have` |

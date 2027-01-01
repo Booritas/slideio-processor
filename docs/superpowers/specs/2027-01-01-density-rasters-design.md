@@ -271,3 +271,6 @@ Where the build departs from the text above:
 - The test that the registry accepts a written raster on an object stage is in
   `tests/workspace/test_stage_registry.cpp`, not in `test_object_stage.cpp` (§8).
 - No test shows that a gate refusal after a good run leaves the previous raster (§8).
+- `cellSizeUm` and `cellSizePx` declare a default of 0, meaning not given, with an
+  inclusive minimum of 0, and `validate`, not `create`, refuses a stage that gives neither.
+  The declarations oracle requires the declared defaults to create the rule (§5).

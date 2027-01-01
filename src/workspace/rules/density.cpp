@@ -55,7 +55,7 @@ void checkValues(const Values& values) {
     if (values.micrometres && (!std::isfinite(values.cellSizeUm) || values.cellSizeUm <= 0.0)) {
         refuse("cellSizeUm", "must be finite and above 0");
     }
-    if (!values.micrometres && values.cellSizePx < 1) refuse("cellSizePx", "must be at least 1");
+    if (!values.micrometres && values.cellSizePx < 0) refuse("cellSizePx", "must be at least 1");
     const std::string statistic = kStatistics[static_cast<int32_t>(values.statistic)];
     if (!takesMeasurement(values.statistic)) {
         if (!values.measurement.empty()) refuse("measurement", "has no use with statistic " + statistic);
@@ -76,6 +76,7 @@ public:
     const char* name() const noexcept override { return kName; }
 
     void validate(const RuleContext& context, const StageDeclarationView& stage) override {
+        if (!values_.micrometres && values_.cellSizePx == 0) refuse("cellSizePx", "or cellSizeUm is needed");
         double pixelSize = 0.0;
         const bool known = context.pixelSizeMicrometres(pixelSize);
         if (values_.micrometres && !known) refuse("cellSizeUm", "needs the workspace's pixel size");
@@ -215,21 +216,22 @@ class DensityFactory : public ObjectRuleFactory {
 public:
     const char* name() const override { return kName; }
 
-    // Refuses every value it can tell is wrong without a workspace; the pixel size, the grid's
-    // memory and whether `assertedBy` names what the stage declares are validate()'s.
+    // Refuses every value it can tell is wrong without a workspace; that a cell size is given, the
+    // pixel size, the grid's memory and whether `assertedBy` names what the stage declares are
+    // validate()'s. A cell size of 0 is one not given.
     ObjectRulePtr create(const OperationParameters& parameters) const override {
         BagReader bag(kName, parameters);
         Values values;
-        values.micrometres = bag.contains("cellSizeUm");
-        const bool pixels = bag.contains("cellSizePx");
         values.cellSizeUm = bag.getDouble("cellSizeUm", 0.0);
         values.cellSizePx = bag.getInt("cellSizePx", 0);
+        values.micrometres = values.cellSizeUm != 0.0;
         values.statistic = bag.getEnum("statistic", Statistic::Count, kStatistics, kStatisticCount);
         values.measurement = bag.getString("measurement", "");
         values.assertedBy = bag.getString("assertedBy", "");
         bag.finish();
-        if (values.micrometres && pixels) refuse("cellSizePx", "and cellSizeUm are both given; give one");
-        if (!values.micrometres && !pixels) refuse("cellSizePx", "or cellSizeUm is needed");
+        if (values.micrometres && values.cellSizePx != 0) {
+            refuse("cellSizePx", "and cellSizeUm are both given; give one");
+        }
         checkValues(values);
         return std::make_unique<DensityRule>(std::move(values));
     }
@@ -254,13 +256,16 @@ public:
 private:
     const std::vector<ParameterDescriptor> parameters_ = {
         ParameterDescriptor::real("cellSizeUm")
-            .minimum(0.0, true)
+            .defaultReal(0.0)
+            .minimum(0.0)
             .unit("um")
-            .description("The side of a cell in micrometres; give this or cellSizePx. Needs the pixel size"),
+            .description("The side of a cell in micrometres, 0 when not given; give this or cellSizePx. Needs the "
+                         "pixel size"),
         ParameterDescriptor::integer("cellSizePx")
-            .minimum(1)
+            .defaultInt(0)
+            .minimum(0)
             .unit("px")
-            .description("The side of a cell in level-0 pixels; give this or cellSizeUm"),
+            .description("The side of a cell in level-0 pixels, 0 when not given; give this or cellSizeUm"),
         ParameterDescriptor::enumeration("statistic", kStatistics, kStatisticCount)
             .defaultText("Count")
             .description("What a cell holds: the number of objects, that number per square millimetre, or the "

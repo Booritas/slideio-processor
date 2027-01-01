@@ -120,14 +120,15 @@ not a total.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `cellSizeUm` | double | absent | the side of a cell in micrometres, above 0 |
-| `cellSizePx` | int | absent | the side of a cell in level-0 pixels, at least 1 |
+| `cellSizeUm` | double | 0 | the side of a cell in micrometres, above 0; 0 when not given |
+| `cellSizePx` | int | 0 | the side of a cell in level-0 pixels, at least 1; 0 when not given |
 | `statistic` | enum | `Count` | `Count`, `Density`, `Sum` or `Mean` |
 | `measurement` | string | `""` | the measurement of `Sum` and `Mean` |
 | `assertedBy` | string | `""` | the stage that asserted the measurement |
 
-Exactly one of `cellSizeUm` and `cellSizePx` is given. The refusals are listed in
-SDS `06-algorithm.md` §6.11.
+Exactly one of `cellSizeUm` and `cellSizePx` is given, that is, not 0. The refusals
+are listed in SDS `06-algorithm.md` §6.11. A stage with neither is refused before the
+run, not when the rule is created.
 
 ## 7. Memory and cost
 
