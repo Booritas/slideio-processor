@@ -925,10 +925,11 @@ TEST(RefineObjects, CornerContactIsGapOne) {
     expectObjectAt(touching, layout, 31, 31, 36, {1}, "distance 0");
     expectMerged(touching, 0, "distance 0");
 
-    // The corner is filled, which makes the two squares one 4-connected object.
+    // Both pixels beside the corner are filled, the path's and its mirror: each
+    // is at distance 1 from either square, and 1 + 1 <= sqrt(2) + 1 (the lens).
     const Tagged filled = run(layout, defaults().addAction(mergeAction("both", 1)), rasters);
     ASSERT_EQ(filled.objects.size(), 1u);
-    expectObjectAt(filled, layout, 20, 20, 72 + bridgeArea(layout, 0, 1, 1), {0, 1}, "distance 1");
+    expectObjectAt(filled, layout, 20, 20, 72 + 2, {0, 1}, "distance 1");
     expectMerged(filled, 1, "distance 1");
 }
 
