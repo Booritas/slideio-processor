@@ -895,7 +895,8 @@ the path.
 ## 5.3a Object rules — `pipeline/object_rule.hpp`
 
 An **object rule** computes over stored objects rather than pixels: it is given the
-objects a stage selects, one at a time, annotates them and may assert parent edges.
+objects a stage selects, one at a time, annotates them, may assert parent edges and may
+write a raster.
 The module declares the
 interfaces and the catalog holds the factories. The stage that runs a rule belongs
 to `workspace`, which implements `LabelResolver`, `StageDeclarationView` and
@@ -917,6 +918,7 @@ public:
     virtual bool readsLayerNamed(const char* layer) const = 0;  // readsLayer or annotatesLayer
     virtual bool dependsOnStage(const char* stage) const = 0;   // explicit dependsOn
     virtual LayerId selectionLayer() const = 0;
+    virtual bool writesAnyRaster() const = 0;                   // declares writesRaster
 };
 
 class ObjectView {
@@ -943,6 +945,9 @@ public:
     virtual EdgeSink& edges() = 0;                              // parent edges of this run
     virtual LayerId parentLayer(LayerId layer) const = 0;       // invalid for none
     virtual bool parentOf(ObjectId child, ObjectId& out) const = 0;  // visible edges
+    virtual RasterSink* raster() = 0;                           // null when none is written
+    virtual Rect64 sceneRect() const = 0;                       // origin (0, 0), level-0 size
+    virtual int64_t memoryCeilingBytes() const = 0;             // of the workspace's configuration
 };
 
 class ObjectRule {
@@ -952,6 +957,7 @@ public:
     virtual void validate(const RuleContext& context, const StageDeclarationView& stage) = 0;
     virtual void prepare(RuleContext& context, const ObjectQuery& selection) = 0;
     virtual bool apply(const ObjectView& object, AnnotationSink& sink) = 0;
+    virtual void finish(RuleContext& context);                  // default does nothing
 };
 using ObjectRulePtr = std::unique_ptr<ObjectRule>;
 
@@ -964,6 +970,8 @@ public:
     virtual void forEachParameter(void (*visit)(const ParameterDescriptor&, void*),
                                   void* context) const = 0;
     virtual const char* correctnessReference() const = 0;
+    virtual bool writtenRasterFormat(DataType& type,            // default returns false
+                                     int32_t& planeCount) const;
 };
 using ObjectRuleFactoryPtr = std::shared_ptr<const ObjectRuleFactory>;
 
@@ -973,6 +981,7 @@ bool isRule(const char* name) const noexcept;
 ObjectRulePtr createRule(const char* name, const OperationParameters& parameters) const;
 int32_t     ruleCount() const noexcept;
 const char* ruleNameAt(int32_t index) const;
+bool ruleWritesRaster(const char* name, DataType& type, int32_t& planeCount) const;
 ```
 
 **Thread-safety:** `ObjectRuleFactory` and the catalog are ThreadSafe; a rule, its
@@ -983,12 +992,22 @@ UR-ALG-9.
 the stage's declarations before anything changes, and must not write. `prepare` then
 runs once: it registers the labels the rule asserts and computes what `apply` needs
 from the whole selection. `apply` runs once per selected object and returns `true`
-when it annotated the object, `false` when it skipped it.
+when it annotated the object, `false` when it skipped it. `finish` runs once, after the
+last `apply` and before the run's writers flush; the default does nothing.
+
+**A written raster.** A factory whose `writtenRasterFormat` returns `true` says that every
+stage running its rule writes one raster of exactly that sample type and plane count. The
+default returns `false` and leaves both arguments unchanged. `ruleWritesRaster` answers the
+same question by the rule's name, and throws `InvalidArgumentError` for a null name or one
+that is not a rule's. The rule hands its tiles to `raster()` in `finish`; the run flushes
+the sink afterwards. `sceneRect` is in the coordinates of objects and raster tiles, so its
+origin is (0, 0) wherever the scene lies in the slide. `memoryCeilingBytes` lets `validate`
+refuse a rule whose state would not fit.
 
 **Parent edges.** `edges` is the sink for the parent edges of the run, for `prepare` and
 `apply` and not for `validate`, which must not write. The edges it accepts belong to the
-running stage and are discarded with its output, and the run flushes it after the last
-`apply`. An object has one parent edge at most. Asserting one for an object that another
+running stage and are discarded with its output, and the run flushes it after
+`finish`. An object has one parent edge at most. Asserting one for an object that another
 stage attached fails the run, even to the same parent, and the sink's whole pending batch
 is dropped when it commits, so a rule looks before it asserts. `parentOf` answers from the
 edges of `Complete` stages only, whichever stage asserted them, so it does not see the run's
@@ -1026,8 +1045,10 @@ is an `InternalError`.
 
 **The `kind` key.** Every object `describe` writes has `kind` right after `name`:
 `operation` or `objectRule`. A rule's members are `name`, `kind`, `description`,
-`correctnessReference`, `figuresFor` (`defaults`) and `parameters`, the JSON Schema an
-operation's has; it has no tile figures. `describeAll` lists the operations in
+`correctnessReference`, `writesRaster`, `figuresFor` (`defaults`) and `parameters`, the JSON Schema an
+operation's has; it has no tile figures. `writesRaster` is `null`, or for a rule that
+writes a raster an object with its sample type's name and its plane count, for example
+`{"type": "Float64", "planes": 1}`. `describeAll` lists the operations in
 `nameAt` order, then the rules in `ruleNameAt` order.
 
 Tests: `tests/pipeline/test_object_rule.cpp`, `tests/pipeline/test_operation_catalog.cpp`

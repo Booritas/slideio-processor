@@ -253,3 +253,19 @@ The exact refusal texts beyond the shapes above; the helper shared with
 tile constant's name. `sceneRect()` comes from the workspace's open scene
 (`scene()->getRect()`, as `workspace_summary.cpp` reads it): a stage only runs with the
 slide open.
+
+## As built
+
+Where the build departs from the text above:
+
+- `RuleContext::sceneRect()` is the scene's rectangle in the coordinates of objects and
+  raster tiles, with origin (0, 0) and the scene's size. It is not
+  `scene()->getRect()`, whose x and y place the scene in the slide (§5, §12).
+- The runner and `SlideRun` do not reach the factory. `OperationCatalog` gained
+  `ruleWritesRaster(name, type, planeCount)`, which answers from
+  `writtenRasterFormat` (§4).
+- The runner checks the cancellation token again after `finish` (§4).
+- A run that fails in `finish` is tested with a test rule in
+  `tests/workspace/test_object_stage.cpp`, not with a seam in `object.density`. The
+  gate's raster refusals are tested there too, with test rules (§8).
+- No test shows that a gate refusal after a good run leaves the previous raster (§8).

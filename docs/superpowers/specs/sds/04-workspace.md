@@ -525,14 +525,21 @@ its parameters. The selection implies `annotatesLayer`, and so `readsLayer`: the
 stage depends on the layer's writers and goes stale with them. Replacing the
 selection drops the annotation the replaced one implied, unless `annotatesLayer`
 named that layer too. `declare` refuses, with an `InvalidArgumentError` naming the
-stage, an object stage that has a pipeline or an import, writes a layer or a
-raster, binds a raster input, is restricted to a layer, selects no objects, selects
+stage, an object stage that has a pipeline or an import, writes a layer, binds a
+raster input, is restricted to a layer, selects no objects, selects
 those of an undeclared or a primitive layer, or annotates any other layer; and a
 stage that selects objects and names no rule. `readsLayer` and `dependsOn` stay
 allowed, and a rule whose parameters name a layer or a stage needs them. The rule's
 name is not resolved at `declare`, as an operation's is not. A limit and
 `IncludeInFlight` are refused by `selectsObjects` itself: the record holds neither,
 so a restored stage would select other objects than the declared one.
+
+The one output an object stage may declare besides its annotations and edges is a
+raster (`writesRaster`, UR-SPA-3). It declares one exactly when its rule writes one
+(`ObjectRuleFactory::writtenRasterFormat`), with the rule's sample type and plane
+count. `declare` does not resolve the rule, so the runner's gate checks this (4.4).
+The raster's staleness edges are those of a tile stage's: they come from the
+definition, not from the kind of stage.
 
 **Dependencies are declared as data, not as stage names.** An earlier draft had
 `dependsOn("background")` alongside `restrictToLayer(tissue)` — the same fact
@@ -1811,24 +1818,47 @@ builds no pipeline and reads no pixel.
    the stage declares it with `readsLayer` or `dependsOn`, so the staleness graph
    is never narrower than what the rule reads.
 
-An `InvalidArgumentError` of cases 2 and 4 becomes a `StageError` whose message is
+Between cases 3 and 4 the gate compares the stage's declaration with the rule's
+factory (`OperationCatalog::ruleWritesRaster`), in this order:
+
+- a stage that declares a raster for a rule that writes none is refused:
+  `writes raster "r", which object.<rule> does not write`;
+- a rule that writes a raster in a stage that declares none is refused:
+  `object.density writes a raster, which the stage does not declare with
+  writesRaster`;
+- a declared raster of another sample type or plane count is refused:
+  `raster "r" is Int32 with 1 plane; object.density writes Float64 with 1 plane`.
+
+Case 5 above, a raster that another stage populated, applies to an object stage too.
+
+An `InvalidArgumentError` of cases 2 and 4, or of the raster comparison, becomes a `StageError` whose message is
 `stage "<name>" cannot run: ` and the error's own text, for example
 `stage "flag" cannot run: parameter 'source' names stage "x", which the stage does
 not declare with dependsOn`. A refusal changes nothing: the status, the earlier
 annotations and the vocabulary stay as they were.
 
-**The run.** After the re-run preparation, which removes the annotations and the parent
-edges the stage asserted before and leaves the objects:
+**The run.** After the re-run preparation, which removes the annotations, the parent
+edges and the raster the stage wrote before and leaves the objects:
 
-1. the stage's `EdgeWriter` is bound to the context, then `rule.prepare(context,
+1. the stage's `EdgeWriter` is bound to the context, and so is the sink of its
+   `RasterWriter` when the stage writes a raster, then `rule.prepare(context,
    selection)` runs, once. The rule registers its labels here;
 2. one cursor over the selection, objects of `Complete` stages only, and
    `rule.apply(view, writer)` for each object, with the stage's
    `AnnotationWriter` as the sink;
-3. the annotation writer's flush, then the edge writer's, then the counters, in which
+3. `rule.finish(context)`, once. A rule that writes a raster hands its tiles to
+   `context.raster()` here. The runner then checks the cancellation token again, so a
+   cancellation that the rule finished too late to see still cancels the stage;
+4. the annotation writer's flush, then the edge writer's, then the raster writer's,
+   so the raster is published last, as for a tile stage. Then the counters, in which
    `edgesAsserted` is the edge writer's `assertedCount()`, and `Complete`.
 
-The edge writer is unbound on every way out of the pass. The context outlives the discard
+A run that fails or is cancelled, in `finish` included, abandons the raster writer and
+leaves the raster unpopulated, so its readers see zero. The previous raster was
+discarded before the pass, so a `Failed` stage has none. Only a refusal at the gate
+leaves the previous raster standing.
+
+The edge writer and the raster sink are unbound on every way out of the pass. The context outlives the discard
 of a failed run, and a writer flushes as it is destroyed: one the context still held would
 store its pending edges after the discard.
 
@@ -1842,7 +1872,10 @@ the pass does not change what the cursor or the rule sees.
 given. `StageRuleContext` answers from the store and the registries: the objects,
 the asserted measurements, stages and layers by name, another stage's rule from its
 definition, the workspace's pixel size, override included, a layer's parent, an object's
-visible parent edge and the bound edge writer. `StoreLabelResolver`
+visible parent edge, the bound edge writer and raster sink, the scene's rectangle and
+the memory ceiling of the workspace's configuration. The scene rectangle has origin
+(0, 0) and the scene's width and height, the coordinates of objects and raster
+tiles, not the scene's position in the slide. `StoreLabelResolver`
 finds labels in the vocabulary, and `add` registers one it does not find as a
 workspace-local label (`VocabularyRegistry::addLocal`), counting it in
 `labelsRegistered`: the names are the caller's own classes, not an import's.

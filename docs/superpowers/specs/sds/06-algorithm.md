@@ -4188,3 +4188,99 @@ so it goes stale with the regions' producer (`04-workspace.md` 4.5).
 
 **Correctness reference:** analytic, the smallest distance between an outline and a
 region's rings, positive inside and negative outside (`docs/algorithms/relate.md`).
+
+### `object.density`
+
+Bins the selected objects into a grid of square cells and writes one figure per cell as a
+raster.
+**Requirements:** UR-SPA-3, UR-STG-14, UR-ALG-9.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `cellSizeUm` | double | absent | the side of a cell in micrometres, above 0; needs the pixel size |
+| `cellSizePx` | int | absent | the side of a cell in level-0 pixels, at least 1 |
+| `statistic` | enum `Count`, `Density`, `Sum`, `Mean` | `Count` | what a cell holds |
+| `measurement` | string | `""` | the measurement `Sum` and `Mean` take |
+| `assertedBy` | string | `""` | the stage whose assertion of `measurement` is read; empty for the producer's value |
+
+Exactly one of `cellSizeUm` and `cellSizePx` is given. The rule writes one raster,
+`Float64` with one plane, which the stage declares with `writesRaster`
+(`04-workspace.md` 4.4).
+
+**Creating the rule** refuses, with an `InvalidArgumentError` that reads
+`object.density: parameter '<key>' <problem>`:
+
+| Key | Problem |
+|---|---|
+| `cellSizePx` | `and cellSizeUm are both given; give one` |
+| `cellSizePx` | `or cellSizeUm is needed` |
+| `cellSizeUm` | `must be finite and above 0` |
+| `cellSizePx` | `must be at least 1` |
+| `measurement` | `has no use with statistic <statistic>`, for `Count` and `Density` |
+| `assertedBy` | `has no use with statistic <statistic>`, for `Count` and `Density` |
+| `assertedBy` | `needs the measurement it asserted, in measurement` |
+| `measurement` | `is needed by statistic <statistic>`, for `Sum` and `Mean` |
+
+**`validate`** refuses, in the same form:
+
+| Key | Problem |
+|---|---|
+| `cellSizeUm` | `needs the workspace's pixel size` |
+| `statistic` | `Density needs the workspace's pixel size` |
+| `assertedBy` | `names stage "<stage>", which the workspace does not have` |
+| `assertedBy` | `names stage "<stage>", which the stage does not declare with dependsOn` |
+| `cellSizeUm` or `cellSizePx` | `<value> gives a grid of <columns> x <rows> cells, <bytes> bytes, above the memory ceiling of <ceiling> bytes` |
+
+**The grid.** The cell side in level-0 pixels is `c = cellSizePx`, or
+`max(1, llround(cellSizeUm / pixelSize))`. With the scene rectangle of width `W` and
+height `H` and origin (0, 0), cell `(i, j)` covers the pixels `[i c, (i + 1) c) ×
+[j c, (j + 1) c)`, and the grid has `ceil(W / c)` columns and `ceil(H / c)` rows. The last
+column and row may reach past the scene. An object belongs to the cell that holds its
+anchor pixel (`ObjectId::anchorPoint()`). An object whose anchor lies outside the scene is
+skipped.
+
+**The statistics.**
+
+| `statistic` | A cell holds | A cell with nothing to take |
+|---|---|---|
+| `Count` | the number of objects | 0 |
+| `Density` | that number divided by `(c · pixelSize / 1000)²`, per mm² | 0 |
+| `Sum` | the sum of the measurement over the objects that have it | 0 |
+| `Mean` | that sum divided by the number of objects that have it | NaN |
+
+`Density` divides by the area of a whole cell, also in a last column or row that reaches
+past the scene. Under `Sum` and `Mean` an object without the measurement is skipped.
+`measurement` is read as `ObjectView::measurement`, or with `assertedBy` as
+`ObjectView::assertedMeasurement` of that stage. Every object that is binned counts as
+annotated, in `objectsAnnotated`, although the rule asserts nothing on it. Sums are added
+in the order of the store's cursor, by layer and anchor, so a run repeats exactly.
+
+**Memory.** The rule holds 8 bytes per cell for `Count` and `Density`, and 16 for `Sum`
+and `Mean`. `validate` refuses a grid above `RuleContext::memoryCeilingBytes()`. The bound
+covers these accumulators; no state grows with the number of objects.
+
+**The raster.** `finish` writes the grid in tiles of at most 1024 × 1024 cells, each a
+`BlockView` of level 0 whose `slideRect` is the tile's cells in level-0 pixels. One raster
+pixel is one cell, and the stored scale is `c`. The cancellation token is checked for
+every object and for every tile.
+
+**Overviews.** The raster's pyramid takes the mean of the samples of each 2 × 2 block that
+are not NaN (`03-storage.md`, S43), so a sparse `Mean` map keeps its values in the
+overviews. An overview sample of a `Count`, `Density` or `Sum` grid is therefore a
+per-cell average, not a total.
+
+**Verified by** (`tests/workspace/test_object_density.cpp`,
+`tests/workspace/test_object_stage.cpp`):
+`ObjectDensity.CountsByHand`,
+`ObjectDensity.AnAnchorAtACellsFirstAndLastPixelIsInThatCell`,
+`ObjectDensity.DensityPerSquareMillimetre`,
+`ObjectDensity.SumAndMeanOfAProducerMeasurement`,
+`ObjectDensity.AnAssertedMeasurementThroughAssertedBy`,
+`ObjectDensity.EveryParameterRefusal`,
+`ObjectDensity.AGridAboveTheMemoryCeilingIsRefused`,
+`ObjectDensity.TilesOfACoarseGridStartAtTheirCellOrigin`,
+`ObjectDensity.ALaterStageReadsTheGridBack` and
+`ObjectStage.AFailureInFinishLeavesNoRaster`, among others.
+
+**Correctness reference:** analytic, hand-laid objects on a grid
+(`docs/algorithms/density.md`).

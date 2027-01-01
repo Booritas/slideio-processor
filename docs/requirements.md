@@ -4,9 +4,17 @@
 |---|---|
 | **Document** | User Requirements Specification |
 | **Project** | `slideio-processor` |
-| **Version** | 0.36 (draft) |
-| **Date** | 2026-12-31 |
+| **Version** | 0.37 (draft) |
+| **Date** | 2027-01-01 |
 | **Status** | For review |
+
+**Changes in 0.37** — **UR-SPA-3 added**, density rasters: the selected objects are
+binned into a coarse grid, which is written as a raster that a later stage reads
+back. It is the object rule `object.density` (SDS `06-algorithm.md` §6.11), so the
+v1 catalog stays at thirty-six operations. **UR-STG-14 amended**: an object stage
+writes a raster when its rule writes one. Design
+`superpowers/specs/2027-01-01-density-rasters-design.md`. No requirement was
+renumbered.
 
 **Changes in 0.36** — **UR-SEG-18 added**, the merging of stored objects: objects
 selected by query that touch, or lie within a distance, are joined transitively and
@@ -1534,6 +1542,21 @@ or be able to corrupt what it writes.
   at two tile sizes (`tests/workspace/test_object_relate.cpp`,
   `tests/workspace/test_region_index.cpp`).
 
+- **UR-SPA-3 (Must)** — The library shall **bin the objects of a selection into a coarse
+  grid and write it as a raster**: for each cell of a chosen size in micrometres or level-0
+  pixels, aligned to the scene origin, the number of selected objects whose anchor pixel it
+  holds, that number per square millimetre, or the sum or mean of one measurement over them,
+  as a Float64 raster one stage writes and any later stage reads back; a cell without objects
+  holds 0, or NaN for a mean; a grid above the workspace's memory ceiling is refused before
+  the run.
+  *Acceptance:* hand-laid objects give the counts, densities, sums and means cell by cell,
+  including the last partial cell and an anchor on a cell's first and last pixel; the
+  statistics without a pixel size, an asserted measurement without `dependsOn` and a grid
+  above the ceiling are refused before the run; a later pixel stage reads each cell's value
+  over its footprint and goes stale when the grid is rewritten; a failed run leaves no
+  raster; the raster's overviews skip NaN (`tests/workspace/test_object_density.cpp`,
+  `tests/workspace/test_object_stage.cpp`, `tests/storage/test_pyramid_tiff_writer.cpp`).
+
 ## 10. Multi-stage processing and workspaces
 
 Analysis proceeds as a sequence of named stages — for example background
@@ -1686,8 +1709,10 @@ will contain.
 - **UR-STG-14 (Must)** — A stage shall be able to **select the objects of one
   layer and run a rule over them** in place of a pipeline: the selection as an
   object query naming the layer, the rule by catalog name with its parameters.
-  Such a stage annotates that layer only, writes no object and no raster, reads no raster
-  and has no restriction; its rule may assert parent edges for objects (UR-RES-5), which
+  Such a stage annotates that layer only, writes no object, reads no raster and has no
+  restriction; it writes one raster exactly when its rule writes one, of the rule's sample
+  type and plane count, which is checked before the run; its rule may assert parent edges
+  for objects (UR-RES-5), which
   a re-run discards; the declaration is part of its record, so other parameters are
   a changed stage and mark it and its dependents stale; a rule's parameters that
   name a layer or a stage must be declared as reads or dependencies, else the run

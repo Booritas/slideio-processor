@@ -1338,7 +1338,7 @@ classDiagram
     StageRunner ..> TileMaskSource : makeLayerMaskSource, binds
     StageRunner ..> TileRasterSource : makeLayerRasterSource, or makeSceneRasterSource for a label mask, binds
     StageRunner ..> GeoJsonImporter : an import stage's GeoJSON file
-    StageRunner ..> ObjectRule : an object stage's, applied to each selected object
+    StageRunner ..> ObjectRule : an object stage's, applied to each selected object, then finished
     StageRunner ..> RasterWriter : writerForStage, flush last, abandon on failure
     StageRunner ..> StageRegistry : markAffectedStale along the staleness graph on re-run, clearStale on success
     StageRunner ..> ObjectStore : discardStage on re-run and on failure
@@ -1613,6 +1613,7 @@ classDiagram
         +registerRuleFactory(ObjectRuleFactoryPtr) void
         +isRule(cstr name) bool
         +createRule(cstr name, OperationParameters) ObjectRulePtr
+        +ruleWritesRaster(cstr name, DataType& type, int32_t& planes) bool
         +ruleCount() int32_t
         +ruleNameAt(int32_t) cstr
         +writeSupportMatrix(cstr path) int64_t
@@ -1625,6 +1626,7 @@ classDiagram
         +description() cstr
         +forEachParameter(visit, void* context) void
         +correctnessReference() cstr
+        +writtenRasterFormat(DataType& type, int32_t& planes) bool
     }
 
     class ObjectRule {
@@ -1633,6 +1635,7 @@ classDiagram
         +validate(RuleContext, StageDeclarationView) void
         +prepare(RuleContext, ObjectQuery selection) void
         +apply(ObjectView, AnnotationSink) bool
+        +finish(RuleContext) void
     }
 
     class RuleContext {
@@ -1648,6 +1651,9 @@ classDiagram
         +edges() EdgeSink
         +parentLayer(LayerId) LayerId
         +parentOf(ObjectId, ObjectId& out) bool
+        +raster() RasterSink
+        +sceneRect() Rect64
+        +memoryCeilingBytes() int64_t
     }
 
     class LabelResolver {
@@ -1663,6 +1669,7 @@ classDiagram
         +readsLayerNamed(cstr) bool
         +dependsOnStage(cstr) bool
         +selectionLayer() LayerId
+        +writesAnyRaster() bool
     }
 
     class ObjectView {
@@ -1717,12 +1724,13 @@ classDiagram
     OperationCatalog ..> OperationParameters : create
     OperationCatalog o-- ObjectRuleFactory : registered by name, beside the operations
     ObjectRuleFactory ..> ObjectRule : creates
-    ObjectRule ..> RuleContext : validate and prepare
+    ObjectRule ..> RuleContext : validate, prepare and finish
     ObjectRule ..> StageDeclarationView : validate
     ObjectRule ..> ObjectView : apply, once per selected object
     RuleContext ..> ObjectView : view
     RuleContext *-- LabelResolver : labels
     RuleContext ..> EdgeSink : parent edges
+    RuleContext ..> RasterSink : the stage's raster, in finish
     ObjectView ..> AnnotationStore : asserted measurements
     PipelineSpec *-- OperationParameters : one bag per entry
     PipelineSpec ..> OperationCatalog : names resolved at validate, not at append
