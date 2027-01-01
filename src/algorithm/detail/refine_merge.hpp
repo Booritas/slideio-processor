@@ -46,7 +46,8 @@ struct NearestPair {
 /// map; each object has at least one pixel. A caller asking only about gaps up
 /// to some d may clip each box to within d + 1 pixels of the other: a pair at
 /// such a gap is found as it is without clipping, and a wider gap still comes
-/// out wider than d. Takes time and 4 bytes per pixel of the smallest rectangle
+/// out wider than d; an object left without a pixel in its clipped box gives the
+/// widest gap, INT64_MAX. Takes time and 4 bytes per pixel of the smallest rectangle
 /// holding both boxes.
 NearestPair nearestPair(const ObjectMap& map, int32_t x, const Rect64& boxX, int32_t y, const Rect64& boxY);
 

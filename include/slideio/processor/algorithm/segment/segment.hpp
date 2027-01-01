@@ -1177,26 +1177,30 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeWatershed(const WatershedParam
 
 /**
  * @brief What `segment.refine_objects` does with a raw object wider or higher
- * than `maximumObjectSizePx`.
+ * than `maximumObjectSizePx`, and with a group of objects an action merges whose
+ * mask, the members and the bridges between them, is.
  *
  * Stored in the operation's parameters as its enumerator spelling, `"Keep"`,
  * `"Drop"` or `"Fail"`.
  * @par Requirements
- * UR-SEG-11
+ * UR-SEG-11, UR-SEG-18
  */
 enum class OversizeObjects : int32_t {
-    /// The object is emitted unchanged, whatever action selects it.
+    /// The object is emitted unchanged, whatever action selects it; of a group,
+    /// each member is, unmerged.
     Keep,
-    /// The object is left out.
+    /// The object, or every member of the group, is left out.
     Drop,
     /// The tile, and so the run, fails with InvalidArgumentError naming the
-    /// operation, the object's anchor and its size.
+    /// operation, the anchor of the object or of the group's first member, and
+    /// the size of its bounding box.
     Fail
 };
 
 /**
  * @brief One action of `segment.refine_objects`: the selection it applies to and
- * the chain that segments a selected object, set one by one and passed to
+ * the chain that segments a selected object, or a group of them the action
+ * merges, set one by one and passed to
  * RefineObjectsParameters::addAction().
  *
  * The action is spelt in the operation's `actions` parameter as one element of
@@ -1204,7 +1208,7 @@ enum class OversizeObjects : int32_t {
  * | Key | Type | Default | Meaning |
  * |---|---|---|---|
  * | `select` | string | required | the binding of the selection raster, not empty |
- * | `operations` | array | `[]` | the chain, in a PipelineSpec's spelling; empty removes the object |
+ * | `operations` | array | `[]` | the chain, in a PipelineSpec's spelling; empty removes the object, or with `mergeDistancePx` 0 or more emits each group whole |
  * | `minimumPieceAreaPx` | int | 0 | at least 0, level pixels |
  * | `maximumNeckRatio` | double | 1 | 0 to 1 |
  * | `mergeDistancePx` | int | absent | -1, which spells absent, to `maximumObjectSizePx`, level pixels |
@@ -1343,6 +1347,12 @@ public:
     /**
      * @brief Makes the action merge the objects its selection names that touch
      * or lie at most @p distancePx apart; -1, the default, merges nothing.
+     *
+     * The chain then applies to each group of merged objects, the gaps between
+     * them filled, as to one object (makeRefineObjects()). With an empty chain
+     * a merging action emits each group whole, a selected object that merges
+     * with no other unchanged, where an action that merges nothing removes the
+     * objects it selects.
      * @param distancePx The largest gap, level pixels; 0 merges touching
      * objects only. Checked by makeRefineObjects(): -1 to
      * `maximumObjectSizePx`.
@@ -1396,7 +1406,7 @@ private:
  * @par Thread-safety
  * ThreadCompatible.
  * @par Requirements
- * UR-SEG-11
+ * UR-SEG-11, UR-SEG-18
  */
 class SLIDEIO_PROCESSOR_ENGINE_EXPORTS RefineObjectsParameters {
 public:
@@ -1483,26 +1493,28 @@ public:
      */
     RefineObjectsParameters& auxiliaryName(const char* bindingName);
     /**
-     * @brief Sets the declared size, in level pixels: an object whose bounding
-     * box is wider or higher is oversize; 64 by default.
+     * @brief Sets the declared size, in level pixels: an object, or a group of
+     * merged objects with the bridges between them, whose bounding box is wider
+     * or higher is oversize; 64 by default.
      * @param sizePx The size; checked by makeRefineObjects(): 1 to 4096.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When these parameters are moved-from.
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-11
+     * UR-SEG-11, UR-SEG-18
      */
     RefineObjectsParameters& maximumObjectSizePx(int32_t sizePx);
     /**
-     * @brief Sets what happens to an oversize object; `Keep` by default.
+     * @brief Sets what happens to an oversize object or group of merged
+     * objects; `Keep` by default.
      * @param behaviour The behaviour; checked by makeRefineObjects().
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When these parameters are moved-from.
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-11
+     * UR-SEG-11, UR-SEG-18
      */
     RefineObjectsParameters& oversizeObjects(OversizeObjects behaviour);
     /**
@@ -1521,8 +1533,9 @@ public:
      */
     RefineObjectsParameters& addAction(const RefineAction& action);
     /**
-     * @brief Sets whether each emitted object is tagged with its raw object's
-     * anchor, so the run asserts a derived-from edge to it; true by default.
+     * @brief Sets whether each emitted object is tagged with the anchors of the
+     * raw objects it comes from, one unless an action merged several, so the run
+     * asserts a derived-from edge to each; true by default.
      * @param tagged False to emit untagged objects, for a raw layer that is
      * semantic.
      * @return These parameters, so calls can be chained.
@@ -1530,7 +1543,7 @@ public:
      * @par Thread-safety
      * ThreadCompatible.
      * @par Requirements
-     * UR-SEG-11
+     * UR-SEG-11, UR-SEG-18
      */
     RefineObjectsParameters& derivedFromEdges(bool tagged);
     /**
@@ -1590,37 +1603,67 @@ private:
  * The raw objects are read from the `Int64` anchor raster bound under
  * `auxiliaryName`: a raw object in a tile's context is the set of pixels
  * inside the level holding one anchor value other than -1 (a restriction never
- * cuts it; it governs emission only). For each raw object with a pixel in the
- * tile:
- * - **Extent.** It is oversize when one of its pixels lies on a side of the
- *   context that is inside the level, or its bounding box is wider or higher
- *   than `maximumObjectSizePx`. `oversizeObjects` then keeps it unchanged,
- *   leaves it out, or fails the run with "segment.refine_objects: the object
- *   anchored at level-0 pixel (x, y) is wider or higher than
- *   maximumObjectSizePx (S): its bounding box spans at least W x H level
- *   pixels".
- * - **Select.** The first action whose selection raster holds the object's
- *   anchor at any of the object's pixels applies; with none, the object is
- *   emitted unchanged.
- * - **Block.** The object's bounding box grown by the action chain's halo,
- *   holding the input planes under the object's pixels and zero elsewhere, is
- *   evaluated by the chain (BlockChain) as its own level.
- * - **Pieces.** An empty chain removes the object. Otherwise the pieces are the
- *   4-connected parts of the object's pixels the chain's segmenter labelled,
- *   two parts of one label being two pieces and two labels meeting being two
- *   pieces; pixels it left at 0 belong to no piece. No piece removes the
- *   object.
- * - **Emit.** Each piece, or the unchanged object, is traced over the tile's
- *   pixels, mapped to level 0 and measured over its own pixels in input
- *   planes 0 to 2 (the scene channels behind them, through
+ * cuts it; it governs emission only). Each tile does the following:
+ * - **Select.** The first action whose selection raster holds an object's
+ *   anchor at any of the object's pixels owns the object; with none, the
+ *   object is emitted unchanged unless it is oversize.
+ * - **Group.** An action with a `mergeDistancePx` of 0 or more merges the
+ *   objects it owns into groups, the connected components of a relation. Two
+ *   objects are related when
+ *   - their gap is at most `mergeDistancePx`: the fewest background pixels a
+ *     4-connected path between them crosses, 0 for objects sharing a pixel
+ *     side and 1 for two meeting at a corner;
+ *   - the path between their nearest pixels is unobstructed: every pixel of it
+ *     is background whose nearest raw object, ties to the smaller anchor, is
+ *     one of the two;
+ *   - with a `minimumBridgeIntensityFraction` above 0 and a gap to cross, the
+ *     path is continuous: the minimum of input plane 0 over it is at least that
+ *     fraction of the smaller of the two objects' mean samples within 2 pixels
+ *     (Chebyshev) of the path.
+ *
+ *   The bridge of a related pair with a gap is the path and the background
+ *   pixels around it nearest to either object whose distances to the two add up
+ *   to at most one pixel more than the objects' nearest pixels are apart, as far
+ *   as they are 4-connected to the path or to the pair. A group's mask is its
+ *   members' pixels and its bridges. Any other object is a group of one, its
+ *   mask its own pixels. A group goes on in every tile holding a pixel of its
+ *   mask.
+ * - **Extent.** An object or a group is oversize when a pixel of its mask lies
+ *   on a side of the context that is inside the level, the mask's bounding box
+ *   is wider or higher than `maximumObjectSizePx`, or grouping it needed pixels
+ *   of the level beyond the context. `oversizeObjects` then keeps it, each
+ *   member unchanged as an object of its own, leaves it out, or fails the run
+ *   with "segment.refine_objects: the object anchored at level-0 pixel (x, y) is
+ *   wider or higher than maximumObjectSizePx (S): its bounding box spans at
+ *   least W x H level pixels", or for a group of two or more
+ *   "segment.refine_objects: the group of N objects whose first is anchored at
+ *   level-0 pixel (x, y) is wider or higher than maximumObjectSizePx (S): its
+ *   bounding box spans at least W x H level pixels", the first member being the
+ *   one with the smallest anchor.
+ * - **Block.** The bounding box of the object or the group's mask, grown by the
+ *   action chain's halo, holding the input planes under the mask's pixels and
+ *   zero elsewhere, is evaluated by the chain (BlockChain) as its own level.
+ * - **Pieces.** An empty chain removes the object, except in a merging action,
+ *   which emits the object or the group's mask as one object. Otherwise the
+ *   pieces are the 4-connected parts of the mask's pixels the chain's segmenter
+ *   labelled, two parts of one label being two pieces and two labels meeting
+ *   being two pieces; pixels it left at 0 belong to no piece. No piece removes
+ *   the object or the whole group.
+ * - **Emit.** Each piece, or the object or the group's mask left whole, is
+ *   traced over the tile's pixels, mapped to level 0 and measured over its own
+ *   pixels in input planes 0 to 2 (the scene channels behind them, through
  *   OperationContext::sourceInput()); one touching the tile's edge goes to
- *   the seam merger. The join key of a piece, or of an unchanged object that
- *   is not oversize, is the packed level-0 corner of its first pixel in
- *   row-major order at the run's level; an oversize object's is its raw
- *   anchor with bit 62 set. With
- *   `derivedFromEdges`, each is tagged with its raw object's anchor
- *   (OperationContext::emitObject()), and provenanceBinding() names
- *   `auxiliaryName`, so the run asserts a derived-from edge per stored object.
+ *   the seam merger. The join key of a piece, or of an object or a mask left
+ *   whole that is not oversize, is the packed level-0 corner of its first pixel
+ *   in row-major order at the run's level, a bridge's pixels included; that of
+ *   an oversize object, or of each member of an oversize group, is its raw
+ *   anchor with bit 62 set. With `derivedFromEdges`, each is tagged with the
+ *   anchors of its source objects, ascending and without duplicates
+ *   (OperationContext::emitObject()): an object's own anchor; for a merged
+ *   object every member's; for a piece of a group those of the members it
+ *   shares a pixel with, or every member's when it lies in a bridge alone.
+ *   provenanceBinding() names `auxiliaryName`, so the run asserts one
+ *   derived-from edge per stored object and source.
  *
  * The run counts what the refinement did: the selected objects removed
  * (OperationContext::countRemovedObjects()), those left whole because their
@@ -1679,7 +1722,7 @@ private:
  * Safe to call concurrently. The operation's apply() and finishObject() may
  * run concurrently on different contexts and objects.
  * @par Requirements
- * UR-SEG-11, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7
+ * UR-SEG-11, UR-SEG-18, UR-SEG-3, UR-SEG-4, UR-SEG-5, UR-SEG-7
  */
 SLIDEIO_PROCESSOR_ENGINE_EXPORTS OperationPtr makeRefineObjects(const RefineObjectsParameters& parameters);
 

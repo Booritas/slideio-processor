@@ -2,6 +2,7 @@
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
@@ -15,6 +16,7 @@
 #include <algorithm/support/layout.hpp>
 #include <detail/refine_merge.hpp>
 #include <detail/refine_pieces.hpp>
+#include <pipeline/detail/operation_context_state.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 #include <pipeline/test_support/test_operations.hpp>
 
@@ -869,6 +871,44 @@ void expectObjectAt(const Tagged& run, const Layout& layout, int64_t x, int64_t 
     EXPECT_EQ(run.provenanceLists[at], anchorsOf(layout, shapes)) << label;
 }
 
+// Applies @p op to the whole level as one tile, outside a run, so that what it
+// throws arrives as it is. What it emits goes nowhere.
+void applyToLevel(Operation& op, const Layout& layout, const Rasters& rasters) {
+    const Rect64 tile{0, 0, layout.width(), layout.height()};
+    const int64_t h = op.halo().left;
+    const Rect64 halo{-h, -h, tile.width + 2 * h, tile.height + 2 * h};
+    std::vector<float> samples;
+    for (int64_t y = halo.y; y < halo.bottom(); ++y) {
+        for (int64_t x = halo.x; x < halo.right(); ++x) {
+            samples.push_back(static_cast<float>(layout.pixel(x, y)));
+        }
+    }
+    const BlockPlane inPlane{samples.data(), DataType::Float32, halo.width * 4, 0};
+    const BlockView input(halo.width, halo.height, halo, 0, &inPlane, 1);
+    std::vector<int32_t> labels(static_cast<size_t>(tile.area()), 0);
+    const BlockPlane outPlane{labels.data(), DataType::Int32, tile.width * 4, 0};
+    BlockView output(tile.width, tile.height, tile, 0, &outPlane, 1);
+    std::vector<std::vector<int64_t>> anchors(rasters.size());
+    std::vector<BlockView> views;
+    views.reserve(rasters.size());
+    detail::OperationContextState state;
+    for (size_t r = 0; r < rasters.size(); ++r) {
+        anchors[r].resize(static_cast<size_t>(halo.area()));
+        const BlockPlane plane{anchors[r].data(), DataType::Int64, halo.width * 8, 0};
+        views.emplace_back(halo.width, halo.height, halo, 0, &plane, 1);
+        rasters[r].second->fillTile(views.back());
+        state.auxiliaries.emplace_back(rasters[r].first, &views.back());
+    }
+    state.input = &input;
+    state.output = &output;
+    state.tileRectAtLevel = state.tileRect = state.levelRectAtLevel = tile;
+    state.haloRectAtLevel = state.haloRect = halo;
+    state.targetLayer = ts::objectsLayer();
+    state.seamFragment = [](const Polygon&, LayerId, const IntensityPartial*, int32_t, int64_t, int64_t,
+                            const detail::ProvenanceTags&, bool) {};
+    op.apply(*detail::makeOperationContext(std::move(state)));
+}
+
 RefineAction mergeAction(const char* binding, int32_t distancePx) {
     return RefineAction().select(binding).mergeDistancePx(distancePx);
 }
@@ -1102,9 +1142,13 @@ TEST(RefineObjects, GroupOversizePolicies) {
         expectMerged(dropped, 0, "Drop, " + label);
     }
 
+    // A run reports any failing tile as a TileError: the operation's own type
+    // shows on its apply().
+    EXPECT_THROW(applyToLevel(*makeRefineObjects(with(OversizeObjects::Fail)), layout, rasters), InvalidArgumentError);
+    EXPECT_NO_THROW(applyToLevel(*makeRefineObjects(with(OversizeObjects::Drop)), layout, rasters));
     const std::string message = failureOf([&] { run(layout, with(OversizeObjects::Fail), rasters); });
     EXPECT_TRUE(contains(message, kName)) << message;
-    EXPECT_TRUE(contains(message, "(40, 32)")) << message;
+    EXPECT_TRUE(contains(message, "the group of 2 objects whose first is anchored at level-0 pixel (40, 32)")) << message;
     EXPECT_TRUE(contains(message, "37 x 17")) << message;
     EXPECT_TRUE(contains(message, "maximumObjectSizePx (20)")) << message;
 }

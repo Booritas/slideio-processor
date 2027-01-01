@@ -716,7 +716,7 @@ public:
             const int64_t boxHeight = static_cast<int64_t>(group.maxY) - group.minY + 1;
             if (group.onBorder || group.beyond || boxWidth > size_ || boxHeight > size_) {
                 if (oversize_ == OversizeObjects::Fail) {
-                    failOversize(objects[static_cast<size_t>(id)].anchor, boxWidth, boxHeight);
+                    failOversize(objects[static_cast<size_t>(id)].anchor, group.count, boxWidth, boxHeight);
                 }
                 for (int32_t m = 0; m < group.count; ++m) {
                     const int32_t index = members[m];
@@ -895,10 +895,13 @@ private:
         return anchor | kOversizeKeyBit;
     }
 
-    [[noreturn]] void failOversize(int64_t anchor, int64_t boxWidth, int64_t boxHeight) const {
+    // @p anchor is the object's, or of a group of @p count its first member's.
+    [[noreturn]] void failOversize(int64_t anchor, int32_t count, int64_t boxWidth, int64_t boxHeight) const {
         const int64_t x = anchor & ((int64_t(1) << 31) - 1);
         const int64_t y = anchor >> 31;
-        fail("the object anchored at level-0 pixel (" + std::to_string(x) + ", " + std::to_string(y) +
+        const std::string what =
+            count == 1 ? "the object" : "the group of " + std::to_string(count) + " objects whose first is";
+        fail(what + " anchored at level-0 pixel (" + std::to_string(x) + ", " + std::to_string(y) +
              ") is wider or higher than maximumObjectSizePx (" + std::to_string(size_) +
              "): its bounding box spans at least " + std::to_string(boxWidth) + " x " + std::to_string(boxHeight) +
              " level pixels");
@@ -1339,8 +1342,9 @@ OperationFactoryPtr makeRefineObjectsFactory() {
                  .defaultText("[]")
                  .description("The actions, as the text of a JSON array of objects with the keys select (required: "
                               "the binding of the selection raster), operations (array of {name, parameters}, "
-                              "default []: remove the object), minimumPieceAreaPx (integer of at least 0, default "
-                              "0, in level pixels), maximumNeckRatio (0 to 1, default 1), mergeDistancePx "
+                              "default []: remove the object, or with mergeDistancePx emit each merged group "
+                              "whole), minimumPieceAreaPx (integer of at least 0, default 0, in level pixels), "
+                              "maximumNeckRatio (0 to 1, default 1), mergeDistancePx "
                               "(integer, in level pixels, 0 to maximumObjectSizePx; -1 or absent: no merging) and "
                               "minimumBridgeIntensityFraction (0 to 1, default 0; above 0 needs a mergeDistancePx "
                               "of at least 1); the first action whose selection holds an object applies to it"),
