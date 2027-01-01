@@ -4,6 +4,8 @@
 // The ObjectStage tests use rules of the tests' own, the ThresholdClasses tests the built-in one.
 #include "common/raw_sqlite.hpp"
 #include "common/temp_path.hpp"
+#include "pipeline/test_support/test_rules.hpp"
+#include "storage/raster_test_util.hpp"
 #include "workspace/support/score_rule.hpp"
 #include "workspace/support/test_slide.hpp"
 
@@ -23,6 +25,7 @@
 #include <slideio/processor/storage/event_journal.hpp>
 #include <slideio/processor/storage/layer_registry.hpp>
 #include <slideio/processor/storage/object_store.hpp>
+#include <slideio/processor/storage/raster_store.hpp>
 #include <slideio/processor/storage/stage_state_reader.hpp>
 #include <slideio/processor/storage/store.hpp>
 #include <slideio/processor/storage/vocabulary_registry.hpp>
@@ -271,6 +274,36 @@ struct RegionFixture : Fixture {
         }
         EXPECT_EQ(edges().parentEdgeCount(), 9);
     }
+};
+
+// A fixture with a declared Float64 raster `r` and an Int32 raster `i32`, and the rule that
+// writes a 2 x 2 tile of `value` into a raster.
+struct RasterFixture : Fixture {
+    RasterFixture() {
+        writingRule = testing_support::registerRasterTestRule();
+        r = rasters().declare(RasterDeclaration("r", DataType::Float64, 1));
+        i32 = rasters().declare(RasterDeclaration("i32", DataType::Int32, 1));
+    }
+
+    RasterRegistry& rasters() { return workspace->store()->rasters(); }
+
+    // Declares the stage `s`: `rule` over the cells, writing `raster`.
+    StageId declare(const char* name, const OperationParameters& parameters, RasterId raster) {
+        StageDefinition def("s");
+        def.selectsObjects(ObjectQuery().layer(cells)).objectRule(name, parameters).writesRaster(raster);
+        return workspace->stages().declare(def);
+    }
+
+    // The sample of `r` at (0, 0), as its source reads it.
+    double sampleOfR() {
+        const auto view = makeView(0, Rect64{0, 0, 2, 2}, 2, 2, DataType::Float64, 1, -1.0);
+        rasters().sourceFor(r)->fillTile(view->view);
+        return *static_cast<const double*>(view->view.planeData(0));
+    }
+
+    const char* writingRule = nullptr;
+    RasterId r;
+    RasterId i32;
 };
 
 Configuration batchesOf(int64_t size) {
@@ -1038,4 +1071,79 @@ TEST(ThresholdClasses, DescribedInTheCatalog) {
     ASSERT_TRUE(properties.HasMember("classes"));
     EXPECT_STREQ(properties["classes"]["type"].GetString(), "array");
     EXPECT_STREQ(properties["classes"]["items"]["type"].GetString(), "string");
+}
+
+TEST(ObjectStage, ARuleWritingARasterPopulatesIt) {
+    RasterFixture f;
+    const StageId id = f.declare(f.writingRule, OperationParameters(), f.r);
+    EXPECT_FALSE(f.rasters().isPopulated(f.r));
+    StageRunner(*f.workspace, id).run();
+
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    ASSERT_TRUE(f.rasters().isPopulated(f.r));
+    EXPECT_EQ(f.rasters().writtenAtLevel(f.r), 0);
+    EXPECT_EQ(f.sampleOfR(), 7.0);
+}
+
+TEST(ObjectStage, AStageWritingARasterItsRuleDoesNotIsRefused) {
+    RasterFixture f;
+    const StageId id = f.declare(f.rule, flagParameters(0.45), f.r);
+    StageRunner runner(*f.workspace, id);
+    expectRefused(runner, "stage \"s\" cannot run: writes raster \"r\", which object.test.flag does not write", "s");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+    EXPECT_FALSE(f.rasters().isPopulated(f.r));
+}
+
+TEST(ObjectStage, ARuleWritingARasterTheStageDoesNotDeclareIsRefused) {
+    RasterFixture f;
+    StageDefinition def("s");
+    def.selectsObjects(ObjectQuery().layer(f.cells)).objectRule(f.writingRule, OperationParameters());
+    const StageId id = f.workspace->stages().declare(def);
+    StageRunner runner(*f.workspace, id);
+    expectRefused(runner,
+                  "stage \"s\" cannot run: object.test.raster writes a raster, which the stage does not declare "
+                  "with writesRaster",
+                  "s");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+    EXPECT_FALSE(f.rasters().isPopulated(f.r));
+}
+
+TEST(ObjectStage, ARasterOfAnotherFormatIsRefused) {
+    RasterFixture f;
+    const StageId id = f.declare(f.writingRule, OperationParameters(), f.i32);
+    StageRunner runner(*f.workspace, id);
+    expectRefused(runner,
+                  "stage \"s\" cannot run: raster \"i32\" is Int32 with 1 plane; object.test.raster writes Float64 "
+                  "with 1 plane",
+                  "s");
+    EXPECT_EQ(f.status(id), StageStatus::Pending);
+    EXPECT_FALSE(f.rasters().isPopulated(f.i32));
+}
+
+TEST(ObjectStage, ARerunReplacesTheRaster) {
+    RasterFixture f;
+    const StageId id = f.declare(f.writingRule, OperationParameters(), f.r);
+    StageRunner(*f.workspace, id).run();
+    ASSERT_EQ(f.sampleOfR(), 7.0);
+
+    ASSERT_EQ(f.declare(f.writingRule, OperationParameters().setDouble("value", 9.0), f.r), id);
+    StageRunner again(*f.workspace, id);
+    again.run();
+    EXPECT_TRUE(again.isRerun());
+    EXPECT_EQ(f.status(id), StageStatus::Complete);
+    EXPECT_EQ(f.sampleOfR(), 9.0);
+}
+
+TEST(ObjectStage, AFailureInFinishLeavesNoRaster) {
+    RasterFixture f;
+    const StageId id = f.declare(f.writingRule, OperationParameters(), f.r);
+    StageRunner(*f.workspace, id).run();
+    ASSERT_TRUE(f.rasters().isPopulated(f.r));
+
+    f.declare(f.writingRule, OperationParameters().setBool("failInFinish", true), f.r);
+    StageRunner failing(*f.workspace, id);
+    expectRefused(failing, "object.test.raster: failed in finish", "s");
+    EXPECT_EQ(f.status(id), StageStatus::Failed);
+    EXPECT_FALSE(f.rasters().isPopulated(f.r));
+    EXPECT_EQ(f.sampleOfR(), 0.0);
 }

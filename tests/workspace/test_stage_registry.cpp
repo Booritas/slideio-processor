@@ -1587,7 +1587,15 @@ TEST(StageRegistry, ImportAndRuleAreRefusedTogether) {
 TEST(StageRegistry, ObjectStageWithAWrittenLayerIsRefused) {
     Fixture f;
     expectObjectStageRefused(f, [&](StageDefinition& d) { d.writesLayer(f.x); }, "writes a layer");
-    expectObjectStageRefused(f, [&](StageDefinition& d) { d.writesRaster(f.probability); }, "writes a raster");
+}
+
+TEST(StageRegistry, ObjectStageWithAWrittenRasterIsAccepted) {
+    Fixture f;
+    StageDefinition def = objectStage(f, 0.5);
+    def.writesRaster(f.probability);
+    const StageId id = f.stages().declare(def);
+    EXPECT_TRUE(f.stages().definition(id).writesAnyRaster());
+    EXPECT_EQ(f.stages().definition(id).writtenRaster(), f.probability);
 }
 
 TEST(StageRegistry, ObjectStageWithARasterInputOrARestrictionIsRefused) {

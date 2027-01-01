@@ -936,6 +936,19 @@ TEST(OperationCatalog, DescribeOfARuleWritingARasterNamesItsFormat) {
     EXPECT_EQ(doc["writesRaster"]["planes"].GetInt(), 1);
 }
 
+TEST(OperationCatalog, RuleWritesRasterAnswersFromTheRuleFactory) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    DataType type = DataType::Unknown;
+    int32_t planeCount = 0;
+    EXPECT_FALSE(catalog.ruleWritesRaster(ts::registerTestRule(), type, planeCount));
+    EXPECT_EQ(type, DataType::Unknown);
+    EXPECT_EQ(planeCount, 0);
+    ASSERT_TRUE(catalog.ruleWritesRaster(ts::registerRasterTestRule(), type, planeCount));
+    EXPECT_EQ(type, DataType::Float64);
+    EXPECT_EQ(planeCount, 1);
+    EXPECT_THROW(catalog.ruleWritesRaster("object.test.unknown", type, planeCount), InvalidArgumentError);
+}
+
 TEST(OperationCatalog, CreateRuleRefusesAnOperationAndViceVersa) {
     ts::registerTestOperations();
     const std::string rule = ts::registerTestRule();

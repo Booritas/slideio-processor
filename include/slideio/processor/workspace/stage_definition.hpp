@@ -286,9 +286,10 @@ public:
      *
      * Implies annotatesLayer() of the query's layer, and so readsLayer(). An object stage
      * names its rule with objectRule() and annotates that layer only: it has no pipeline, no
-     * import, no written layer or raster, no raster input and no restriction, which
+     * import, no written layer, no raster input and no restriction, which
      * StageRegistry::declare() checks. It may read other layers (readsLayer()) and depend on
-     * other stages (dependsOn()).
+     * other stages (dependsOn()). It declares a raster with writesRaster() exactly when its
+     * rule writes one, of the rule's format, which StageRunner checks before the run.
      *
      * The layer makes the stage depend on every stage that writes it, but not on a stage that
      * only annotates its objects. When the selection filters on a label, or bounds a

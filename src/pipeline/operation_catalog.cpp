@@ -163,6 +163,13 @@ void writeWrittenRaster(JsonWriter& writer, const ObjectRuleFactory& factory) {
     writer.EndObject();
 }
 
+// Why `name`, which is no object rule, is refused as one.
+std::string notARule(const char* name, bool isOperation) {
+    const std::string quoted = std::string("'") + name + "'";
+    return isOperation ? quoted + " is an operation, not an object rule"
+                       : "no object rule named " + quoted + " is registered";
+}
+
 void writeRuleDescription(JsonWriter& writer, const std::string& name, const ObjectRuleFactory& factory) {
     writer.StartObject();
     writeText(writer, "name", name.c_str());
@@ -574,11 +581,8 @@ ObjectRulePtr OperationCatalog::createRule(const char* name, const OperationPara
     }
     const ObjectRuleFactoryPtr factory = impl_->ruleOrNull(name);
     if (factory == nullptr) {
-        const std::string quoted = std::string("'") + name + "'";
-        throw InvalidArgumentError(("OperationCatalog::createRule: " +
-                                    (isRegistered(name) ? quoted + " is an operation, not an object rule"
-                                                        : "no object rule named " + quoted + " is registered"))
-                                       .c_str());
+        throw InvalidArgumentError(
+            ("OperationCatalog::createRule: " + notARule(name, isRegistered(name))).c_str());
     }
     const std::string label = std::string("OperationCatalog::createRule: object rule '") + name + "'";
     ObjectRulePtr rule = createFrom(*factory, parameters, name, label);
@@ -589,6 +593,18 @@ ObjectRulePtr OperationCatalog::createRule(const char* name, const OperationPara
         throw InternalError((label + ": name differs from its factory's").c_str());
     }
     return rule;
+}
+
+bool OperationCatalog::ruleWritesRaster(const char* name, DataType& type, int32_t& planeCount) const {
+    if (name == nullptr) {
+        throw InvalidArgumentError("OperationCatalog::ruleWritesRaster: the rule name is null");
+    }
+    const ObjectRuleFactoryPtr factory = impl_->ruleOrNull(name);
+    if (factory == nullptr) {
+        throw InvalidArgumentError(
+            ("OperationCatalog::ruleWritesRaster: " + notARule(name, isRegistered(name))).c_str());
+    }
+    return factory->writtenRasterFormat(type, planeCount);
 }
 
 int32_t OperationCatalog::ruleCount() const noexcept {

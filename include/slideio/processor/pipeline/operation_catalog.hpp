@@ -698,6 +698,22 @@ public:
      */
     ObjectRulePtr createRule(const char* name, const OperationParameters& parameters) const;
     /**
+     * @brief Says whether an object rule writes a raster, and of what format, as its
+     * factory's writtenRasterFormat() does.
+     * @param name The UTF-8 name.
+     * @param type Receives the sample type when the rule writes a raster; otherwise unchanged.
+     * @param planeCount Receives the number of planes when the rule writes a raster;
+     * otherwise unchanged.
+     * @return True when the rule writes a raster.
+     * @throws InvalidArgumentError When the name is null, unknown or an
+     * operation's (the message names it).
+     * @par Thread-safety
+     * ThreadSafe.
+     * @par Requirements
+     * UR-STG-14
+     */
+    bool ruleWritesRaster(const char* name, DataType& type, int32_t& planeCount) const;
+    /**
      * @brief Returns the number of registered object rules.
      * @return The count.
      * @throws Nothing. Declared noexcept although it takes the catalog's

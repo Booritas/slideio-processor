@@ -287,7 +287,8 @@ public:
     }
 
     // An object stage runs a rule over the objects of one semantic layer and annotates them: it
-    // computes and writes nothing else, and the record keeps no pipeline or import for it.
+    // computes nothing else, and the record keeps no pipeline or import for it. The one other
+    // output it may declare is a raster; the runner's gate checks that against the rule.
     void validateObjectStage(const StageDefinition& def) const {
         const auto refuse = [&](const std::string& why) {
             throw InvalidArgumentError(("stage " + quoted(def.name()) + " runs an object rule and " + why).c_str());
@@ -295,7 +296,6 @@ public:
         if (!def.pipeline().equals(PipelineSpec())) refuse("has a pipeline; an object stage has none");
         if (def.hasImport()) refuse("imports a file; an object stage has no import");
         if (def.writtenLayerCount() != 0) refuse("writes a layer; an object stage only annotates");
-        if (def.writesAnyRaster()) refuse("writes a raster; an object stage only annotates");
         if (def.readRasterCount() != 0 || def.rasterLayerCount() != 0) {
             refuse("binds a raster input; an object stage reads no raster");
         }

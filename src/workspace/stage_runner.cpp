@@ -153,6 +153,21 @@ private:
     detail::StageRuleContext& context_;
 };
 
+// Binds a stage's raster writer, if it has one, to the context of its rule for the duration
+// of the pass, so that the context never holds a writer the run has abandoned.
+class RasterBindingScope {
+public:
+    RasterBindingScope(detail::StageRuleContext& context, RasterWriter* writer) : context_(context) {
+        context_.bindRaster(writer);
+    }
+    RasterBindingScope(const RasterBindingScope&) = delete;
+    RasterBindingScope& operator=(const RasterBindingScope&) = delete;
+    ~RasterBindingScope() { context_.bindRaster(nullptr); }
+
+private:
+    detail::StageRuleContext& context_;
+};
+
 #if defined(SLIDEIO_PROCESSOR_TEST_SEAMS)
 std::atomic<bool> gFailNextRecording{false};
 std::atomic<bool> gFailNextRerunDiscard{false};
@@ -375,11 +390,41 @@ public:
                                      std::to_string(selection.labelValue().value()) +
                                      ", which this library's vocabulary does not know");
             }
+            checkWrittenRaster(definition, prepared.store->rasters());
             prepared.context = std::make_unique<detail::StageRuleContext>(workspace, *prepared.store, cancel);
             prepared.rule->validate(*prepared.context, detail::DefinitionView(definition, layers));
         } catch (const InvalidArgumentError& e) {
             throwStage(name, refusal + causeOf(e));
         }
+    }
+
+    // An object stage declares a raster exactly when its rule writes one, and of the format
+    // the rule writes. Throws InvalidArgumentError otherwise.
+    static void checkWrittenRaster(const StageDefinition& definition, const RasterRegistry& rasters) {
+        const std::string rule = definition.objectRuleName();
+        DataType type = DataType::Unknown;
+        int32_t planeCount = 0;
+        const bool writes = OperationCatalog::instance().ruleWritesRaster(rule.c_str(), type, planeCount);
+        if (!definition.writesAnyRaster()) {
+            if (!writes) return;
+            throw InvalidArgumentError(
+                (rule + " writes a raster, which the stage does not declare with writesRaster").c_str());
+        }
+        const RasterId raster = definition.writtenRaster();
+        const std::string quoted = std::string("raster \"") + rasters.name(raster) + "\"";
+        if (!writes) {
+            throw InvalidArgumentError(("writes " + quoted + ", which " + rule + " does not write").c_str());
+        }
+        const DataType declaredType = rasters.planeType(raster);
+        const int32_t declaredPlanes = rasters.planeCount(raster);
+        if (declaredType == type && declaredPlanes == planeCount) return;
+        const auto format = [](DataType sample, int32_t planes) {
+            return std::string(dataTypeName(sample)) + " with " + std::to_string(planes) +
+                   (planes == 1 ? " plane" : " planes");
+        };
+        throw InvalidArgumentError((quoted + " is " + format(declaredType, declaredPlanes) + "; " + rule +
+                                    " writes " + format(type, planeCount))
+                                       .c_str());
     }
 
     // A label mask as its file describes it.
@@ -933,7 +978,8 @@ public:
     // The run of an object stage: its rule prepared once, then applied to each selected object
     // on this thread. The stage's own annotations and edges stay invisible until it is Complete,
     // so the batches the writers commit on the way do not change what the cursor or the rule sees.
-    void runObjects(const Prepared& prepared) {
+    // `rasterWriter` is the caller's, whose failure path abandons it.
+    void runObjects(const Prepared& prepared, RasterWriterPtr& rasterWriter) {
         Store& store = *prepared.store;
         detail::StageRuleContext& context = *prepared.context;
         ObjectRule& rule = *prepared.rule;
@@ -941,6 +987,10 @@ public:
             ObjectQuery(prepared.definition->selection()).visibility(StageVisibility::CompletedOnly);
         const EdgeWriterPtr edgeWriter = store.edges().writerForStage(stage);
         const EdgeBindingScope binding(context, edgeWriter);
+        if (prepared.definition->writesAnyRaster()) {  // after the discards, as in runTiles()
+            rasterWriter = store.rasters().writerForStage(stage, prepared.definition->writtenRaster());
+        }
+        const RasterBindingScope rasterBinding(context, rasterWriter.get());
         rule.prepare(context, selection);
 
         const AnnotationWriterPtr notes = store.annotations().writerForStage(stage);
@@ -961,8 +1011,10 @@ public:
             if (++visited % batch == 0 && visited < total) report(visited);
         }
         report(visited);
+        rule.finish(context);
         notes->flush();
         edgeWriter->flush();
+        if (rasterWriter) rasterWriter->flush();  // the raster is published last
         edges = edgeWriter->assertedCount();
         registered = context.labels().registeredCount();
     }
@@ -1071,7 +1123,7 @@ public:
             } else if (definition.hasImport()) {
                 runImport(prepared);
             } else if (definition.hasObjectRule()) {
-                runObjects(prepared);
+                runObjects(prepared, rasterWriter);
             } else {
                 runTiles(prepared, rasterWriter);
             }
