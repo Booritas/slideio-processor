@@ -114,10 +114,12 @@ public:
      * (StageDefinition::importsFile()) has a pipeline, does not write exactly one layer,
      * writes a raster, reads or annotates a layer, binds a raster input, is restricted to
      * a layer, has an empty path, or maps label values on a GeoJSON import; when an object
-     * stage (StageDefinition::objectRule()) has a pipeline or an import, writes a layer or a
-     * raster, binds a raster input, is restricted to a layer, selects no objects, selects
-     * those of a layer that is not semantic, or annotates another layer; or when a stage
-     * selects objects and names no rule. The message names the stage.
+     * stage (StageDefinition::objectRule()) has a pipeline or an import, writes a layer,
+     * binds a raster input, is restricted to a layer, selects no objects, selects those of
+     * a layer that is not semantic, or annotates another layer; or when a stage selects
+     * objects and names no rule. The message names the stage. A raster an object stage
+     * declares (StageDefinition::writesRaster()) is not checked against its rule here:
+     * StageRunner's gate does that before the run.
      * @throws StageError When an explicit dependency names an unknown stage (the message
      * names both stages) or the stage itself, or the effective graph would contain a
      * cycle (the message names the stages in it).

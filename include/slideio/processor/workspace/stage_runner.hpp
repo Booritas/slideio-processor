@@ -88,16 +88,22 @@ namespace slideio::processor {
  * Pipeline's, its last refusals are, in this order: a selection whose layer is not semantic; a
  * rule OperationCatalog::createRule() cannot create, because no rule has the name or its
  * parameters are not acceptable; a selection filtering on a label the vocabulary does not
- * recognise (VocabularyRegistry::isRecognised()); and a rule whose ObjectRule::validate()
- * throws InvalidArgumentError, as one does whose parameter names a layer or a stage the
- * stage does not declare. The message carries the text of the error. The run calls
- * ObjectRule::prepare() once, then ObjectRule::apply() once for each object of the
- * selection that a Complete stage produced, all on the thread that called run(). The
- * cancellation token is checked, and progress reported as objects visited of the
- * selection's count, after every AnnotationWriter::batchSizeAnnotations() objects and at the
- * end. A re-run discards the stage's annotations and parent edges and leaves the objects,
- * which are other stages'. A label the rule registers stays in the vocabulary when the run
- * then fails or is cancelled; a refused run registers none.
+ * recognise (VocabularyRegistry::isRecognised()); a stage that writes a raster
+ * (StageDefinition::writesRaster()) whose rule writes none
+ * (ObjectRuleFactory::writtenRasterFormat()); a rule that writes a raster in a stage that
+ * declares none; a declared raster whose sample type or plane count is not the rule's; and a
+ * rule whose ObjectRule::validate() throws InvalidArgumentError, as one does whose parameter
+ * names a layer or a stage the stage does not declare. The message carries the text of the
+ * error. The run calls ObjectRule::prepare() once, then ObjectRule::apply() once for each
+ * object of the selection that a Complete stage produced, then ObjectRule::finish() once,
+ * all on the thread that called run(). The cancellation token is checked, and progress
+ * reported as objects visited of the selection's count, after every
+ * AnnotationWriter::batchSizeAnnotations() objects and at the end; the token is checked once
+ * more after finish(). The writers are then flushed: annotations, edges, and the raster, if
+ * the stage writes one, last. A re-run discards the stage's annotations, parent edges and
+ * raster and leaves the objects, which are other stages'; a failed or cancelled run leaves
+ * no raster. A label the rule registers stays in the vocabulary when the run then fails or is
+ * cancelled; a refused run registers none.
  *
  * The stored outcome (StageStateReader::outcome()) is empty for a Complete stage,
  * "cancelled" for a Cancelled one, and for a Failed one the text of the error: the cause
