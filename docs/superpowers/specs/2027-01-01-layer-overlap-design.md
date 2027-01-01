@@ -30,11 +30,19 @@ regions whose overlap needs a grid the size of their box intersection in memory.
 
 - Geometry is integer on the pixel-corner lattice with the even-odd rule
   (`core/geometry.hpp`): a polygon's `area()` equals its pixel count, holes subtracted.
-- OpenCV may not be linked (ruling S40); the library's own coverage kernel
-  `detail::forEachCoveredSpan(polygon, grid, row)` (`src/core/detail/coverage.hpp`) yields the
-  covered runs `[x0, x1)` per row of a `PixelGrid` window; at level 0 (pixel size 1, integer
-  origin) a lattice polygon's covered pixels are exactly its interior pixels, since no edge
-  crosses a pixel's open interior.
+- OpenCV may not be linked (ruling S40). The library's coverage kernel
+  (`src/core/detail/coverage.hpp`, data library, not exported) is *conservative*: it marks
+  every pixel an edge passes through, so for a polygon with diagonal edges (imported
+  annotations keep theirs; simplified outlines have them) its count exceeds the shoelace
+  `area()`: a right triangle with legs of 10 has area 50 but covers 55 pixels, and two
+  triangles sharing only a diagonal would intersect. The rule therefore counts **pixel-centre
+  membership** under the even-odd rule, the test `Polygon::contains` makes, for the
+  intersection *and* for both areas, with its own scanline routine in the engine
+  (`src/workspace/rules/detail/`): a pixel belongs to a polygon when its centre is inside.
+  For lattice-aligned polygons that equals the pixel count and `area()`; for diagonals it is
+  the consistent discrete area, so every figure stays in [0, 1] and a polygon compared with
+  itself has IoU 1 (my call, from the builder check; the denominator is the membership count,
+  not `area()`).
 - The rule pattern of `object.relate` (`src/workspace/rules/relate.cpp`): `Values` parsed
   at create, `validate` checks the declaration (`readsLayerNamed`, the classifier via
   `workspace/detail/classifier_check.hpp`), `prepare` resolves the layer, `apply` per object
@@ -48,10 +56,16 @@ regions whose overlap needs a grid the size of their box intersection in memory.
 ## 4. Approaches considered
 
 - **Span intersection at level 0 (chosen).** For a pair (A, B), the window is the
-  intersection of their bounding boxes; the coverage kernel gives A's runs and B's runs per
-  row of that window; the intersection area is the summed overlap of the two run lists,
-  exact, with memory proportional to the runs, not the window's area. The union needed for
-  coverage is the per-row merge of the intersection runs over all candidates.
+  intersection of their bounding boxes; the centre-membership scanline gives A's runs and
+  B's runs per row of that window; the intersection area is the summed overlap of the two run
+  lists, exact under the membership rule, with memory proportional to the runs, not the
+  window's area. Each object's area is the same routine over its own box. The union needed
+  for coverage is the per-row merge of the intersection runs over all candidates. The runs
+  of a candidate B are computed over its whole box once and kept in a small cache keyed by
+  id, the last few candidates first, as `object.relate` keeps its region indices: a million
+  cells against one 100,000-vertex region must not rasterise the region a million times (my
+  call, from the builder check; the cache's size is bounded by a run budget, left to the
+  builder).
 - **Polygon clipping.** Exact too, but the library has no clipper and may not link one;
   a general even-odd clipper with holes is a project by itself. Rejected.
 - **A dense local grid.** Simple, but a pair of large regions needs their box intersection
@@ -93,7 +107,11 @@ greatest IoU; ties go to the smaller id (as `object.relate` resolves ties). When
 figures: below it, `iou` and `fraction` record 0 and `count` and `covered` stay as computed.
 
 **Validation**: `layer` declared and in `readsLayers`, and not the selection's layer (refusal
-`object.overlap: parameter 'layer' is the selection's own layer`); `label`/`labelledBy`/
+`object.overlap: parameter 'layer' is the selection's own layer`); with `assignParent`, `layer`
+must be a proper ancestor of the selection's layer, refused as `object.relate` refuses it
+(the store accepts a parent from an ancestor layer only; two segmentations compared are
+usually siblings, where no edge can be written), with the same treatment of parents left by
+unfinished stages; `label`/`labelledBy`/
 `classMeasurement` through the shared helper; `minimumIoU` in [0, 1]; `prefix` non-empty.
 Refusal texts follow `object.relate`'s shapes (`<rule>: parameter '<key>' <problem>`).
 
@@ -115,8 +133,11 @@ against a square covering the hole (the hole is not intersection); touching squa
 count 0, zeros); no candidates (zeros); `minimumIoU` gating the edge and the best figures;
 `assignParent` writing the edge to the best and not replacing an existing parent; the class
 filter through a `threshold_classes` stage; the selection's own layer refused; the other
-refusals; the catalog descriptor; staleness with the other layer; cancellation; the
-measurements' names with a prefix. A large-region case (a 5000 × 5000 region against a
+refusals (`assignParent` with a sibling layer among them); the catalog descriptor; staleness
+with the other layer; cancellation; the measurements' names with a prefix; a polygon with
+diagonal edges compared with a copy of itself (iou 1, fraction 1, covered 1) and two
+triangles sharing only a diagonal (count 0); a many-to-one case (thousands of small objects
+against one detailed region) within the test's time, proving the run cache. A large-region case (a 5000 × 5000 region against a
 4000 × 4000 one, offset) runs within the test's time and a modest memory (no dense grid).
 
 ## 7. Documents
@@ -131,6 +152,8 @@ and row 2.4 "bindings shipped" (the pending tweak).
 
 ## 8. Left to the builder
 
-The span-intersection helper's name and file (`src/workspace/rules/detail/`); whether A's
-runs are computed once per object over `box(A)` and clipped per candidate, or per pair; the
-exact refusal texts beyond the shapes above; the fixture's rectangle layout.
+The scanline and span-intersection helpers' names and file (`src/workspace/rules/detail/`,
+in the engine, so nothing of the data library needs exporting); the run cache's budget and
+eviction; whether A's runs are computed once per object over `box(A)` and clipped per
+candidate; the exact refusal texts beyond the shapes above; the fixture's layouts (a sibling
+pair and an ancestor pair).
