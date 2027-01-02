@@ -64,6 +64,9 @@ private:
     PassMode verticalMode_;
 };
 
+/// @p value rounded to the nearest float, ties to even; infinite beyond float's range.
+float toFloat(double value) noexcept;
+
 /// Writes @p values (output.height() rows of output.width() doubles, rows
 /// @p stride doubles apart) to @p plane of @p output, which must be Float32
 /// (each value rounded to nearest) or Float64 (exact); any other type throws

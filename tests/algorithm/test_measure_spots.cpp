@@ -1,11 +1,14 @@
 // Requirements: UR-SEG-21, UR-SEG-14, UR-ALG-6, UR-QA-2
 #include <slideio/processor/algorithm/measure/measure_spots.hpp>
+#include <slideio/processor/algorithm/pixel/filter.hpp>
+#include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
 #include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/geometry.hpp>
+#include <slideio/processor/core/object_record.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/parameter_descriptor.hpp>
 #include <slideio/processor/pipeline/pipeline.hpp>
@@ -79,25 +82,42 @@ struct Dot {
     double sigma = 2.0;
 };
 
-// One Float32 plane. Dots at least 14 pixels apart leave each other's centre
-// samples, the background plus the height, exact.
-std::shared_ptr<slideio::Scene> dotsScene(int64_t width, int64_t height, double background,
-                                          const std::vector<Dot>& dots) {
+// One Float32 plane per function, of a level of the given size.
+std::shared_ptr<slideio::Scene> planesScene(int64_t width, int64_t height,
+                                            const std::vector<std::function<double(int64_t, int64_t)>>& planes) {
     return ts::makeSyntheticScene(
-        {{static_cast<int>(width), static_cast<int>(height), 0, 0}}, {slideio::DataType::DT_Float32},
-        [=](int, int64_t x, int64_t y) {
-            double value = background;
-            for (const Dot& dot : dots) {
-                const auto squared = static_cast<double>((x - dot.x) * (x - dot.x) + (y - dot.y) * (y - dot.y));
-                value += dot.height * std::exp(-squared / (2.0 * dot.sigma * dot.sigma));
-            }
-            return value;
-        });
+        {{static_cast<int>(width), static_cast<int>(height), 0, 0}},
+        std::vector<slideio::DataType>(planes.size(), slideio::DataType::DT_Float32),
+        [planes](int channel, int64_t x, int64_t y) { return planes[static_cast<size_t>(channel)](x, y); });
 }
 
-std::shared_ptr<slideio::Scene> dotsScene(const std::vector<Dot>& dots) {
-    return dotsScene(kWidth, kHeight, kBackground, dots);
+// Dots at least 14 pixels apart leave each other's centre samples, the
+// background plus the height, exact.
+std::function<double(int64_t, int64_t)> dotsPlane(double background, const std::vector<Dot>& dots) {
+    return [=](int64_t x, int64_t y) {
+        double value = background;
+        for (const Dot& dot : dots) {
+            const auto squared = static_cast<double>((x - dot.x) * (x - dot.x) + (y - dot.y) * (y - dot.y));
+            value += dot.height * std::exp(-squared / (2.0 * dot.sigma * dot.sigma));
+        }
+        return value;
+    };
 }
+
+std::shared_ptr<slideio::Scene> dotsScene(const std::vector<Dot>& dots, double background = kBackground) {
+    return planesScene(kWidth, kHeight, {dotsPlane(background, dots)});
+}
+
+// The dots with the sample at one pixel replaced.
+std::shared_ptr<slideio::Scene> dotsSceneWith(const std::vector<Dot>& dots, Point64 pixel, double sample) {
+    const auto plane = dotsPlane(kBackground, dots);
+    return planesScene(kWidth, kHeight, {[=](int64_t x, int64_t y) {
+                           return x == pixel.x && y == pixel.y ? sample : plane(x, y);
+                       }});
+}
+
+// The packed anchor at each pixel, -1 for none.
+using Raster = std::function<int64_t(int64_t, int64_t)>;
 
 struct Disc {
     int64_t x;
@@ -112,7 +132,7 @@ struct Disc {
 };
 
 // Separate discs, each the object of its anchor.
-std::function<int64_t(int64_t, int64_t)> discRaster(const std::vector<Disc>& discs) {
+Raster discRaster(const std::vector<Disc>& discs) {
     return [discs](int64_t x, int64_t y) {
         for (const Disc& disc : discs) {
             if (disc.holds(x, y)) {
@@ -134,19 +154,67 @@ struct Measured {
     int64_t truncated = 0;
 };
 
-// One run with @p discs bound as "cells" with kLayer.
-Measured measure(const std::shared_ptr<slideio::Scene>& scene, const MeasureSpotsParameters& parameters,
-                 const std::vector<Disc>& discs, int32_t tileSize = 64) {
+Configuration configured(int32_t tileSize) {
+    return ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(4).build();
+}
+
+PipelineSpec measuring(const MeasureSpotsParameters& parameters) {
     PipelineSpec spec;
     spec.operation(kName, makeMeasureSpots(parameters)->parameters());
-    const Configuration config =
-        ConfigurationBuilder().tileSize(tileSize, tileSize).tileSizeFromSlide(false).workerCount(4).build();
-    ts::AnchorSource objects(discRaster(discs));
+    return spec;
+}
+
+// One run with @p anchors bound as "cells" with kLayer.
+Measured measureUnder(const std::shared_ptr<slideio::Scene>& scene, const MeasureSpotsParameters& parameters,
+                      const Raster& anchors, int32_t tileSize = 64) {
+    ts::AnchorSource objects(anchors);
     RecordingAnnotationSink sink;
-    Pipeline pipeline(scene, config, spec);
+    Pipeline pipeline(scene, configured(tileSize), measuring(parameters));
     pipeline.auxiliaryRaster("cells", &objects, kLayer).annotationSink(&sink);
     pipeline.run(nullptr, CancellationToken());
     return Measured{std::move(sink.values), std::move(sink.units), pipeline.truncatedObjectCount()};
+}
+
+Measured measure(const std::shared_ptr<slideio::Scene>& scene, const MeasureSpotsParameters& parameters,
+                 const std::vector<Disc>& discs, int32_t tileSize = 64) {
+    return measureUnder(scene, parameters, discRaster(discs), tileSize);
+}
+
+// The pixels of the objects pixel.blob_response and segment.local_maxima make
+// of the scene's first plane with the values of @p parameters, by the anchor
+// @p anchors holds there; those without one are left out.
+std::map<int64_t, std::vector<Point64>> chainSpotsByAnchor(const std::shared_ptr<slideio::Scene>& scene,
+                                                           const MeasureSpotsParameters& parameters,
+                                                           const Raster& anchors) {
+    const OperationPtr operation = makeMeasureSpots(parameters);
+    const OperationParameters& bag = operation->parameters();
+    double sigmaMin = 0.0;
+    double sigmaMax = 0.0;
+    double floor = 0.0;
+    int64_t scales = 0;
+    int64_t distance = 0;
+    EXPECT_TRUE(bag.getDouble("sigmaMinPx", sigmaMin) && bag.getDouble("sigmaMaxPx", sigmaMax) &&
+                bag.getDouble("minimumValue", floor) && bag.getInt("scales", scales) &&
+                bag.getInt("minimumDistancePx", distance));
+    const BlobPolarity polarity =
+        std::string(bag.getString("polarity", "")) == "Dark" ? BlobPolarity::Dark : BlobPolarity::Bright;
+    PipelineSpec spec;
+    spec.operation("pixel.blob_response",
+                   makeBlobResponse(sigmaMin, sigmaMax, static_cast<int32_t>(scales), polarity)->parameters());
+    spec.operation("segment.local_maxima", makeLocalMaxima(LocalMaximaParameters()
+                                                               .minimumDistancePx(static_cast<int32_t>(distance))
+                                                               .minimumValue(floor))
+                                               ->parameters());
+    std::map<int64_t, std::vector<Point64>> spotsByAnchor;
+    for (const ObjectRecord& object : ts::runEagerObjects(scene, spec, 64, 4)) {
+        const Rect64 box = object.boundingBox();
+        EXPECT_EQ(box, (Rect64{box.x, box.y, 1, 1}));
+        const int64_t anchor = anchors(box.x, box.y);
+        if (anchor >= 0) {
+            spotsByAnchor[anchor].push_back(Point64{box.x, box.y});
+        }
+    }
+    return spotsByAnchor;
 }
 
 // That @p measured holds exactly the figures of @p count spots of plane 0 whose
@@ -201,11 +269,11 @@ TEST(MeasureSpots, CountsTheDotsInsideEachDisc) {
         EXPECT_EQ(figure(0, "spots.0.peak.sum"), 0.0);
         EXPECT_EQ(got.values.count({discs[0].anchor(), "spots.0.peak.mean"}), 0u);
         EXPECT_EQ(figure(1, "spots.0.count"), 2.0);
-        EXPECT_DOUBLE_EQ(figure(1, "spots.0.peak.sum"), 140.0);
-        EXPECT_DOUBLE_EQ(figure(1, "spots.0.peak.mean"), 70.0);
+        EXPECT_EQ(figure(1, "spots.0.peak.sum"), 140.0);
+        EXPECT_EQ(figure(1, "spots.0.peak.mean"), 70.0);
         EXPECT_EQ(figure(2, "spots.0.count"), 5.0);
-        EXPECT_DOUBLE_EQ(figure(2, "spots.0.peak.sum"), 290.0);
-        EXPECT_DOUBLE_EQ(figure(2, "spots.0.peak.mean"), 58.0);
+        EXPECT_EQ(figure(2, "spots.0.peak.sum"), 290.0);
+        EXPECT_EQ(figure(2, "spots.0.peak.mean"), 58.0);
         EXPECT_EQ(got.values.size(), 8u);
         EXPECT_EQ(got.truncated, 0);
         EXPECT_EQ(got.units, (Units{{"spots.0.count", MeasurementUnit::Dimensionless},
@@ -228,6 +296,92 @@ TEST(MeasureSpots, ADotOnTheBoundaryBelongsToThePixelsOwner) {
     const Measured got = measure(dotsScene({{56, 40, 40.0}}), spots(), {disc, neighbour});
     EXPECT_EQ(got.values.at({disc.anchor(), "spots.0.count"}), 0.0);
     EXPECT_EQ(got.values.at({neighbour.anchor(), "spots.0.count"}), 1.0);
+}
+
+TEST(MeasureSpots, TwoPlanesAndRatios) {
+    const Disc both{40, 40, 24};
+    const Disc firstOnly{120, 40, 24};
+    const auto first = dotsPlane(kBackground, {{32, 40, 40.0}, {48, 40, 40.0}, {120, 40, 40.0}});
+    const auto second =
+        dotsPlane(kBackground, {{26, 40, 40.0}, {54, 40, 40.0}, {40, 26, 40.0}, {40, 54, 40.0}});
+    const auto scene = planesScene(kWidth, kHeight, {first, second});
+    for (const int32_t tileSize : {32, 64, 256}) {
+        SCOPED_TRACE("tile " + std::to_string(tileSize));
+        const Measured got = measure(scene, spots().ratios("0/1,1/0"), {both, firstOnly}, tileSize);
+        EXPECT_EQ(got.values, (Assertions{{{both.anchor(), "spots.0.count"}, 2.0},
+                                          {{both.anchor(), "spots.0.peak.sum"}, 100.0},
+                                          {{both.anchor(), "spots.0.peak.mean"}, 50.0},
+                                          {{both.anchor(), "spots.1.count"}, 4.0},
+                                          {{both.anchor(), "spots.1.peak.sum"}, 200.0},
+                                          {{both.anchor(), "spots.1.peak.mean"}, 50.0},
+                                          {{both.anchor(), "spots.ratio.0.1"}, 0.5},
+                                          {{both.anchor(), "spots.ratio.1.0"}, 2.0},
+                                          // No spot in plane 1, so no ratio over it.
+                                          {{firstOnly.anchor(), "spots.0.count"}, 1.0},
+                                          {{firstOnly.anchor(), "spots.0.peak.sum"}, 50.0},
+                                          {{firstOnly.anchor(), "spots.0.peak.mean"}, 50.0},
+                                          {{firstOnly.anchor(), "spots.1.count"}, 0.0},
+                                          {{firstOnly.anchor(), "spots.1.peak.sum"}, 0.0},
+                                          {{firstOnly.anchor(), "spots.ratio.1.0"}, 0.0}}));
+        EXPECT_EQ(got.units.at("spots.ratio.0.1"), MeasurementUnit::Dimensionless);
+        EXPECT_EQ(got.units.at("spots.ratio.1.0"), MeasurementUnit::Dimensionless);
+        EXPECT_EQ(got.truncated, 0);
+    }
+
+    // Planes named out of order, with one between them that no pair names.
+    const Measured apart = measure(planesScene(kWidth, kHeight, {first, dotsPlane(kBackground, {}), second}),
+                                   spots().ratios("2/0").prefix("fish"), {both});
+    EXPECT_EQ(apart.values.at({both.anchor(), "fish.spots.ratio.2.0"}), 2.0);
+    EXPECT_EQ(apart.values.size(), 3u + 2u + 3u + 1u);
+}
+
+TEST(MeasureSpots, ARatioPlaneBeyondTheInputIsRefusedAtTheFirstTile) {
+    const Disc disc{40, 40, 24};
+    const auto plane = dotsPlane(kBackground, {{40, 40, 40.0}});
+    const auto scene = planesScene(kWidth, kHeight, {plane, plane});
+    // The largest index is the one named.
+    const std::vector<std::pair<std::string, std::string>> cases = {{"0/2", "2"}, {"3/0,0/2", "3"}};
+    for (const auto& [ratios, named] : cases) {
+        SCOPED_TRACE(ratios);
+        ts::AnchorSource objects(discRaster({disc}));
+        RecordingAnnotationSink sink;
+        Pipeline pipeline(scene, configured(64), measuring(spots().ratios(ratios.c_str())));
+        pipeline.auxiliaryRaster("cells", &objects, kLayer).annotationSink(&sink);
+        // The run wraps the operation's refusal, naming the tile.
+        std::string message;
+        try {
+            pipeline.run(nullptr, CancellationToken());
+        } catch (const ProcessorError& e) {
+            message = e.what();
+        }
+        EXPECT_NE(message.find("measure.spots: parameter 'ratios' names plane " + named +
+                               ", but the input has 2 planes"),
+                  std::string::npos)
+            << message;
+        EXPECT_TRUE(sink.values.empty());
+    }
+}
+
+TEST(MeasureSpots, RefusesBadRatios) {
+    const auto refused = [](const char* ratios) {
+        return refusal([&] { makeMeasureSpots(spots().ratios(ratios)); });
+    };
+    const std::string parameter = "measure.spots: parameter 'ratios' ";
+    for (const char* ratios : {"", "0/1", "0/1,1/0", "10/2,0/10"}) {
+        EXPECT_EQ(refused(ratios), "") << ratios;
+    }
+    for (const char* ratios : {"a/b", "0-1", "0", "/", "0/", "/1", "0/1,", ",0/1", "0/1,,1/0", ",", " ", "0/1, 1/0",
+                               "0 /1", "0/1 ", "-1/0", "+1/0", "0/1/2", "0.5/1", "0/1;1/0", "0x1/0",
+                               // Beyond every plane index, and beyond 64 bits.
+                               "2147483648/0", "0/99999999999999999999"}) {
+        EXPECT_EQ(refused(ratios), parameter + "must list pairs p/q of plane indices") << ratios;
+    }
+    for (const char* ratios : {"0/0", "0/1,2/2", "1/01"}) {
+        EXPECT_EQ(refused(ratios), parameter + "must not name a plane with itself") << ratios;
+    }
+    for (const char* ratios : {"0/1,0/1", "0/1,1/0,0/1", "0/1,00/1"}) {
+        EXPECT_EQ(refused(ratios), parameter + "must not list a pair twice") << ratios;
+    }
 }
 
 // A bump of the filter's own sigma responds with about half its height: 20 and 40.
@@ -258,6 +412,118 @@ TEST(MeasureSpots, DarkPolarityFindsDarkDots) {
     expectOnly(measure(scene, parameters, {disc}), disc.anchor(), 1, 50.0);
     expectOnly(measure(scene, MeasureSpotsParameters(parameters).polarity(BlobPolarity::Dark), {disc}),
                disc.anchor(), 1, -30.0);
+}
+
+TEST(MeasureSpots, ATruncatedObjectRecordsNothing) {
+    // 80 pixels wide under a cap of 16, and a disc beside it that fits.
+    const Disc disc{150, 40, 7};
+    const Raster anchors = [disc](int64_t x, int64_t y) {
+        if (x >= 20 && x < 100 && y >= 36 && y < 45) return packed(20, 36);
+        return disc.holds(x, y) ? disc.anchor() : int64_t{-1};
+    };
+    const auto scene = dotsScene({{40, 40, 40.0}, {90, 40, 40.0}, {150, 40, 40.0}});
+    const MeasureSpotsParameters parameters = spots().maximumObjectSizePx(16);
+    const Measured tiled = measureUnder(scene, parameters, anchors, 32);
+    EXPECT_EQ(tiled.truncated, 1);
+    EXPECT_EQ(tiled.values, (Assertions{{{disc.anchor(), "spots.0.count"}, 1.0},
+                                        {{disc.anchor(), "spots.0.peak.sum"}, 50.0},
+                                        {{disc.anchor(), "spots.0.peak.mean"}, 50.0}}));
+
+    // One tile over the level: nothing cuts the object.
+    const Measured whole = measureUnder(scene, parameters, anchors, 256);
+    EXPECT_EQ(whole.truncated, 0);
+    EXPECT_EQ(whole.values.at({packed(20, 36), "spots.0.count"}), 2.0);
+}
+
+// Tile 64, cap 16, distance 5, sigma 2 (reach 6), so a halo of 28. The tile at
+// the origin holds columns 0 to 63; its walked rect ends with column 80, 17
+// beyond the tile, and its halo rect with column 91. A bar over columns 62 to
+// 81, anchored in that tile, crosses the walked rect's side and not the halo's,
+// and its dot at column 81 lies in the band between them, where no spot is
+// looked for: measured, the bar would lose it.
+TEST(MeasureSpots, AnObjectLeavingTheInnerRectIsTruncated) {
+    const int64_t anchor = packed(62, 30);
+    const auto bar = [anchor](int64_t right) {
+        return [=](int64_t x, int64_t y) {
+            return x >= 62 && x < right && y >= 30 && y < 35 ? anchor : int64_t{-1};
+        };
+    };
+    const MeasureSpotsParameters parameters =
+        spots().maximumObjectSizePx(16).minimumDistancePx(5).sigmaMinPx(2.0).sigmaMaxPx(2.0);
+    ASSERT_EQ(makeMeasureSpots(parameters)->halo().right, 28);
+    const auto scene = dotsScene({{81, 32, 40.0}});
+    const Measured cut = measureUnder(scene, parameters, bar(82), 64);
+    EXPECT_EQ(cut.truncated, 1);
+    EXPECT_TRUE(cut.values.empty());
+    expectOnly(measureUnder(scene, parameters, bar(82), 256), anchor, 1, 50.0);
+    // Up to column 79, the cap beyond the tile, with a dot there: measured whole.
+    expectOnly(measureUnder(dotsScene({{79, 32, 40.0}}), parameters, bar(80), 64), anchor, 1, 50.0);
+}
+
+// An anchor on the level's right or bottom edge, as an object's far apex gives,
+// lies in no tile rect; the tile holding the level's last column or row owns the
+// object. The background is that of the pixels beyond the level, 0, so the edge
+// itself has no response.
+TEST(MeasureSpots, AnAnchorBeyondTheLevelEdgeIsJudgedAtTheEdge) {
+    const Disc right{188, 40, 11};
+    const Disc bottom{100, 68, 11};
+    const int64_t rightAnchor = packed(kWidth, 40);
+    const int64_t bottomAnchor = packed(100, kHeight);
+    const Raster anchors = [=](int64_t x, int64_t y) {
+        return right.holds(x, y) ? rightAnchor : bottom.holds(x, y) ? bottomAnchor : int64_t{-1};
+    };
+    const auto scene = dotsScene({{188, 40, 40.0}, {100, 68, 80.0}}, 0.0);
+    for (const int32_t tileSize : {32, 64, 256}) {
+        SCOPED_TRACE("tile " + std::to_string(tileSize));
+        const Measured got = measureUnder(scene, spots(), anchors, tileSize);
+        EXPECT_EQ(got.values, (Assertions{{{rightAnchor, "spots.0.count"}, 1.0},
+                                          {{rightAnchor, "spots.0.peak.sum"}, 40.0},
+                                          {{rightAnchor, "spots.0.peak.mean"}, 40.0},
+                                          {{bottomAnchor, "spots.0.count"}, 1.0},
+                                          {{bottomAnchor, "spots.0.peak.sum"}, 80.0},
+                                          {{bottomAnchor, "spots.0.peak.mean"}, 80.0}}));
+        EXPECT_EQ(got.truncated, 0);
+    }
+}
+
+// Narrow dots under a narrow filter, 1 pixel from the left and bottom edges, on
+// a background far below the zeros read beyond the level: those pixels respond
+// more than the dots and lie within the distance, and must not come first.
+TEST(MeasureSpots, ADotAtTheLevelEdge) {
+    const Disc left{10, 40, 12};
+    const Disc bottom{100, 70, 12};
+    const auto scene = dotsScene({{1, 40, 80.0, 0.5}, {100, kHeight - 2, 80.0, 0.5}}, -1000.0);
+    const MeasureSpotsParameters parameters = spots().sigmaMinPx(0.5).sigmaMaxPx(0.5);
+    for (const int32_t tileSize : {32, 64, 256}) {
+        SCOPED_TRACE("tile " + std::to_string(tileSize));
+        expectOnly(measure(scene, parameters, {left}, tileSize), left.anchor(), 1, -920.0);
+        expectOnly(measure(scene, parameters, {bottom}, tileSize), bottom.anchor(), 1, -920.0);
+    }
+}
+
+TEST(MeasureSpots, NaNSamplesHostNoSpot) {
+    const Disc disc{44, 40, 24};
+    const std::vector<Dot> dots{{32, 40, 40.0}, {56, 40, 80.0}};
+    expectOnly(measure(dotsScene(dots), spots(), {disc}), disc.anchor(), 2, 140.0);
+    expectOnly(measure(dotsSceneWith(dots, {32, 40}, kNaN), spots(), {disc}), disc.anchor(), 1, 90.0);
+}
+
+// The infinite pixel's own response is NaN. Neighbours may respond infinitely
+// and become spots, as in the chain.
+TEST(MeasureSpots, AnInfiniteSampleIsNoSpotItself) {
+    const Disc disc{100, 40, 24};
+    const Point64 infinite{88, 40};
+    const auto scene = dotsSceneWith({{112, 40, 40.0}}, infinite, kInfinity);
+    const auto chain = chainSpotsByAnchor(scene, spots(), discRaster({disc}));
+    ASSERT_EQ(chain.count(disc.anchor()), 1u);
+    const std::vector<Point64>& pixels = chain.at(disc.anchor());
+    for (const Point64& pixel : pixels) {
+        EXPECT_FALSE(pixel.x == infinite.x && pixel.y == infinite.y);
+    }
+    const Measured got = measure(scene, spots(), {disc});
+    EXPECT_EQ(got.values.at({disc.anchor(), "spots.0.count"}), static_cast<double>(pixels.size()));
+    // Left out if the infinite sample were among the spots'.
+    EXPECT_EQ(got.values.count({disc.anchor(), "spots.0.peak.sum"}), 1u);
 }
 
 TEST(MeasureSpots, TheCatalogDescribesTheOperation) {

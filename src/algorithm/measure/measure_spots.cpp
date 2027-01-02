@@ -71,9 +71,6 @@ namespace owned = detail::owned;
 
 constexpr const char* kName = "measure.spots";
 constexpr int32_t kMaximumPx = 4096; // of the distance and of the object size
-// In enumerator order.
-constexpr const char* const kPolaritySpellings[] = {"Bright", "Dark"};
-constexpr int32_t kPolarityCount = 2;
 
 // What one apply() call allocates beyond its blocks, per pixel of the halo
 // rect, which holds the response rect; a filter pass's own buffers come on top
@@ -87,14 +84,17 @@ constexpr int32_t kPolarityCount = 2;
 // pixel: per object a node of two links, the anchor and its Owned (80 under
 // MSVC), and the map's buckets (16 each, up to two per node after growth, 48
 // while they are rehashed). The planes are measured one after the other in the
-// same map and buffers, so their number does not count.
+// same map and buffers, so their number does not count; only the spots of the
+// planes the ratios name are kept, kBytesPerRatioPlane per object and plane.
 constexpr int64_t kBytesPerPixel = 8 + 16 + 4 + 1 + 80 + 48;
+constexpr int64_t kBytesPerRatioPlane = sizeof(int64_t);
 // What does not scale with the tile: the empty map, and the three measurement
 // names of a plane with the temporaries they are built from, six strings whose
-// capacity is at most twice the prefix and 32 characters more; and the
-// allocator's overhead on the five buffers and the pass's own.
+// capacity is at most twice the prefix and 32 characters more, and more than
+// the names of the ratios, built one at a time; and the allocator's overhead on
+// the five buffers, the ratios' counts and the pass's own.
 constexpr int64_t kBytesPerTile =
-    512 + 6 * (2 * 32 + 64) + (5 + detail::SeparableFilter::kWorkingSetBlocks) * detail::kAllocatorBlockOverhead;
+    512 + 6 * (2 * 32 + 64) + (6 + detail::SeparableFilter::kWorkingSetBlocks) * detail::kAllocatorBlockOverhead;
 constexpr int64_t kBytesPerPrefixByte = 6 * 2;
 
 [[noreturn]] void fail(const std::string& problem) {
@@ -107,6 +107,66 @@ constexpr int64_t kBytesPerPrefixByte = 6 * 2;
 
 [[noreturn]] void internal(const std::string& problem) {
     throw InternalError((std::string(kName) + ": " + problem).c_str());
+}
+
+// A count ratio: the spots of one plane over those of another.
+struct Ratio {
+    int32_t over;
+    int32_t under;
+
+    bool operator==(const Ratio& other) const { return over == other.over && under == other.under; }
+};
+
+// The plane index written at @p at of @p text, in decimal digits alone, with
+// @p at moved past it; -1 when there is none or it is beyond an int32.
+int32_t readPlaneIndex(const std::string& text, size_t& at) {
+    int64_t index = -1;
+    for (; at < text.size() && text[at] >= '0' && text[at] <= '9'; ++at) {
+        index = std::max<int64_t>(index, 0) * 10 + (text[at] - '0');
+        if (index > std::numeric_limits<int32_t>::max()) {
+            return -1;
+        }
+    }
+    return static_cast<int32_t>(index);
+}
+
+// The pairs p/q of the parameter 'ratios', in its order; none for an empty text.
+std::vector<Ratio> parseRatios(const std::string& text) {
+    std::vector<Ratio> ratios;
+    size_t at = 0;
+    while (at < text.size() || !ratios.empty()) {
+        Ratio ratio{readPlaneIndex(text, at), -1};
+        if (ratio.over >= 0 && at < text.size() && text[at] == '/') {
+            ratio.under = readPlaneIndex(text, ++at);
+        }
+        if (ratio.under < 0 || (at < text.size() && text[at] != ',')) {
+            failParameter("ratios", "must list pairs p/q of plane indices");
+        }
+        if (ratio.over == ratio.under) {
+            failParameter("ratios", "must not name a plane with itself");
+        }
+        if (std::find(ratios.begin(), ratios.end(), ratio) != ratios.end()) {
+            failParameter("ratios", "must not list a pair twice");
+        }
+        ratios.push_back(ratio);
+        if (at == text.size()) {
+            break;
+        }
+        ++at; // the comma, which another pair must follow
+    }
+    return ratios;
+}
+
+// The planes @p ratios name, each once, ascending.
+std::vector<int32_t> planesOf(const std::vector<Ratio>& ratios) {
+    std::vector<int32_t> planes;
+    for (const Ratio& ratio : ratios) {
+        planes.push_back(ratio.over);
+        planes.push_back(ratio.under);
+    }
+    std::sort(planes.begin(), planes.end());
+    planes.erase(std::unique(planes.begin(), planes.end()), planes.end());
+    return planes;
 }
 
 Rect64 grown(const Rect64& rect, int64_t margin) {
@@ -128,6 +188,9 @@ struct Scratch {
     std::vector<double> alongY;
     std::vector<int32_t> rowFirst;
     std::vector<int32_t> window;
+    // The spots in each plane the ratios name, kept to the last plane: a row
+    // per such plane, ascending, of a count per object, in the map's order.
+    std::vector<int64_t> ratioSpots;
 };
 
 class MeasureSpotsOperation : public Operation {
@@ -139,12 +202,14 @@ public:
           distance_(p.minimumDistancePx),
           floor_(p.minimumValue),
           size_(p.maximumObjectSizePx),
+          ratios_(parseRatios(p.ratios)),
+          ratioPlanes_(planesOf(ratios_)),
           namePrefix_(owned::namePrefix(p.prefix)) {
         parameters_.setString("objects", p.objects.c_str())
             .setDouble("sigmaMinPx", p.sigmaMinPx)
             .setDouble("sigmaMaxPx", p.sigmaMaxPx)
             .setInt("scales", p.scales)
-            .setString("polarity", kPolaritySpellings[static_cast<int32_t>(p.polarity)])
+            .setString("polarity", detail::kPolaritySpellings[static_cast<int32_t>(p.polarity)])
             .setInt("minimumDistancePx", p.minimumDistancePx)
             .setDouble("minimumValue", p.minimumValue)
             .setString("ratios", p.ratios.c_str())
@@ -164,7 +229,8 @@ public:
     const OperationParameters& parameters() const override { return parameters_; }
     bool producesObjects() const override { return false; }
     int64_t workingSetBytesPerLevelPixel() const override {
-        return kBytesPerPixel + scales_.back().alongX.workingSetBytesPerPixel();
+        return kBytesPerPixel + kBytesPerRatioPlane * static_cast<int64_t>(ratioPlanes_.size()) +
+               scales_.back().alongX.workingSetBytesPerPixel();
     }
     int64_t workingSetBytesPerTile() const override {
         return kBytesPerTile + kBytesPerPrefixByte * static_cast<int64_t>(namePrefix_.size());
@@ -190,6 +256,10 @@ public:
         if (!layer.isValid()) {
             fail("parameter 'objects': the raster bound under '" + objects_ + "' is bound without a layer");
         }
+        if (!ratioPlanes_.empty() && ratioPlanes_.back() >= in.planeCount()) {
+            failParameter("ratios", "names plane " + std::to_string(ratioPlanes_.back()) + ", but the input has " +
+                                        std::to_string(in.planeCount()) + " planes");
+        }
         // The detector holds pixels as int32 indices.
         if (responseRect.width * responseRect.height >= std::numeric_limits<int32_t>::max()) {
             fail("the tile has too many pixels to search");
@@ -212,11 +282,18 @@ public:
             return;
         }
         Scratch scratch;
+        scratch.ratioSpots.reserve(ratioPlanes_.size() * objects.size());
         for (int32_t p = 0; p < in.planeCount(); ++p) {
             respond(in, p, halo, responseRect, context.levelRectAtLevel(), scratch);
             gather(in, p, anchors, halo, responseRect, objects, scratch);
             assertPlane(*sink, layer, p, objects);
+            if (std::binary_search(ratioPlanes_.begin(), ratioPlanes_.end(), p)) {
+                for (const auto& entry : objects) {
+                    scratch.ratioSpots.push_back(entry.second.spots);
+                }
+            }
         }
+        assertRatios(*sink, layer, objects, scratch.ratioSpots);
     }
 
 private:
@@ -238,7 +315,7 @@ private:
                 if (!rowInside || x < inside.x || x >= inside.right()) {
                     response[at] = std::numeric_limits<double>::quiet_NaN();
                 } else if (rounded) {
-                    response[at] = static_cast<double>(static_cast<float>(response[at]));
+                    response[at] = static_cast<double>(detail::toFloat(response[at]));
                 }
             }
         }
@@ -295,12 +372,40 @@ private:
         }
     }
 
+    // Asserts the count ratios on every untruncated object with a spot in the
+    // plane below the line; @p spots is Scratch::ratioSpots, complete.
+    void assertRatios(AnnotationSink& sink, LayerId layer, const OwnedObjects& objects,
+                      const std::vector<int64_t>& spots) const {
+        const auto rowOfPlane = [&](int32_t plane) {
+            const auto found = std::lower_bound(ratioPlanes_.begin(), ratioPlanes_.end(), plane);
+            return static_cast<size_t>(found - ratioPlanes_.begin()) * objects.size();
+        };
+        for (const Ratio& ratio : ratios_) {
+            const std::string name =
+                namePrefix_ + "spots.ratio." + std::to_string(ratio.over) + "." + std::to_string(ratio.under);
+            size_t over = rowOfPlane(ratio.over);
+            size_t under = rowOfPlane(ratio.under);
+            // The map is unchanged since the counts were kept, and so is its order.
+            for (const auto& entry : objects) {
+                const int64_t numerator = spots[over++];
+                const int64_t denominator = spots[under++];
+                if (!entry.second.truncated && denominator > 0) {
+                    sink.assertMeasurement(owned::objectOf(layer, entry.first), name.c_str(),
+                                           static_cast<double>(numerator) / static_cast<double>(denominator),
+                                           MeasurementUnit::Dimensionless);
+                }
+            }
+        }
+    }
+
     std::string objects_;
     std::vector<detail::BlobScale> scales_; // by sigma, the smallest first
     BlobPolarity polarity_;
     int32_t distance_;
     double floor_;
     int32_t size_;
+    std::vector<Ratio> ratios_;        // in the order given
+    std::vector<int32_t> ratioPlanes_; // those they name, ascending
     std::string namePrefix_; // empty, or the prefix and its dot
     OperationParameters parameters_;
 };
@@ -338,7 +443,7 @@ OperationPtr measureSpotsFromParameters(const OperationParameters& parameters) {
     p.sigmaMinPx = bag.getDouble("sigmaMinPx", p.sigmaMinPx);
     p.sigmaMaxPx = bag.getDouble("sigmaMaxPx", p.sigmaMaxPx);
     p.scales = readInt32(bag, "scales", p.scales);
-    p.polarity = bag.getEnum("polarity", p.polarity, kPolaritySpellings, kPolarityCount);
+    p.polarity = bag.getEnum("polarity", p.polarity, detail::kPolaritySpellings, detail::kPolarityCount);
     p.minimumDistancePx = readInt32(bag, "minimumDistancePx", p.minimumDistancePx);
     p.minimumValue = bag.getDouble("minimumValue", p.minimumValue);
     p.ratios = bag.getString("ratios", "");
@@ -461,7 +566,8 @@ OperationFactoryPtr makeMeasureSpotsFactory() {
     return std::make_shared<BuiltinFactory>(
         BuiltinDescription{
             "Counts the blob-response local maxima of each plane under each object of another layer, with the sum and "
-            "mean of the plane at those pixels, and asserts the results on the objects.",
+            "mean of the plane at those pixels and the count ratios of named plane pairs, and asserts the results on "
+            "the objects.",
             {ParameterDescriptor::rasterBinding("objects")
                  .required()
                  .description("The measured layer, bound as the raster of its objects' anchors; not empty"),
@@ -495,8 +601,9 @@ OperationFactoryPtr makeMeasureSpotsFactory() {
                  .defaultReal(0.0)
                  .description("The response a spot must be above, in units of pixel.blob_response"),
              ParameterDescriptor::text("ratios").defaultText("").description(
-                 "The count ratios wanted: pairs p/q of plane indices from 0, separated by commas, without spaces; "
-                 "empty: none. Recorded only: not checked, and no ratio is asserted yet"),
+                 "The count ratios to assert, the spots of plane p over those of plane q: pairs p/q of two different "
+                 "plane indices from 0, separated by commas, without spaces, no pair twice; each plane must be one of "
+                 "the input's; empty: none"),
              ParameterDescriptor::integer("maximumObjectSizePx")
                  .defaultInt(256)
                  .minimum(1)
@@ -509,7 +616,7 @@ OperationFactoryPtr makeMeasureSpotsFactory() {
              ParameterDescriptor::text("prefix").defaultText("").description(
                  "Put before every measurement name, followed by a dot unless it ends in one; empty: none")}},
         &measureSpotsFromParameters, makeMeasureSpots(MeasureSpotsParameters().objects("objects")),
-        "Analytic: synthetic dots of known position and height give exact counts, sums and means",
+        "Analytic: synthetic dots of known position and height give exact counts, sums, means and ratios",
         "O(n * (k + 1)) per plane for n halo'd pixels and kernel length k: the separable passes per scale, then the "
         "O(n) sliding detector");
 }

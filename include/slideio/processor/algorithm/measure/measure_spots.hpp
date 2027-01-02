@@ -40,7 +40,7 @@ struct MeasureSpotsParametersAccess;
  * | `polarity` | string | `Bright` | `Bright` or `Dark` |
  * | `minimumDistancePx` | int | 5 | 1 to 4096 |
  * | `minimumValue` | double | 0.0 | finite |
- * | `ratios` | string | `""`: none | pairs `p/q` of two different plane indices from 0, separated by commas, without spaces or repeats |
+ * | `ratios` | string | `""`: none | pairs `p/q` of plane indices from 0, `p` not `q`, no pair twice, separated by commas without spaces; each index below the input's plane count, checked at the first tile |
  * | `maximumObjectSizePx` | int | 256 | 1 to 4096 |
  * | `prefix` | string | `""`: none | |
  *
@@ -210,12 +210,12 @@ public:
      */
     MeasureSpotsParameters& minimumValue(double value);
     /**
-     * @brief Names the pairs of planes whose count ratios are wanted.
-     *
-     * Only recorded in the operation's parameters so far: the text is not checked
-     * and no ratio is asserted.
+     * @brief Names the pairs of planes whose count ratios are asserted: `0/1`
+     * gives the spots of plane 0 over those of plane 1, `spots.ratio.0.1`.
      * @param list Pairs `p/q` of plane indices, separated by commas, without
-     * spaces; not null; copied; empty, the default, for none.
+     * spaces; not null; copied; empty, the default, for none. Checked by
+     * makeMeasureSpots(): decimal indices from 0, two different ones in a pair,
+     * no pair twice; and by the first tile: each index names an input plane.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When @p list is null or these parameters
      * are moved-from.
@@ -295,6 +295,11 @@ private:
  * - `spots.<p>.peak.mean`: that sum over the count, MeasurementUnit::Intensity;
  *   nothing without a spot.
  *
+ * For each pair p/q of `ratios`, after the same prefix:
+ * - `spots.ratio.<p>.<q>`: `spots.<p>.count` over `spots.<q>.count`,
+ *   MeasurementUnit::Dimensionless; 0 when only plane q has spots, nothing when
+ *   plane q has none.
+ *
  * A sum or mean that is not finite is left out. A pixel whose sample is NaN or
  * infinite is no spot; a NaN also keeps every pixel whose kernel reaches it from
  * being one.
@@ -305,8 +310,9 @@ private:
  * makeMeasureIntensity().
  *
  * The first tile fails with InvalidArgumentError when nothing is bound under
- * `objects`, when it was bound without a layer, and when it is not one `Int64`
- * plane; a tile fails so when it has too many pixels with its halo.
+ * `objects`, when it was bound without a layer, when it is not one `Int64`
+ * plane, and when `ratios` names a plane the input does not have; a tile fails so
+ * when it has too many pixels with its halo.
  * @param parameters The parameters; not moved-from.
  * @return The operation.
  * @throws InvalidArgumentError When a value is outside its range; the message

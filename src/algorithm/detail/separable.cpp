@@ -21,8 +21,9 @@ constexpr const char* kWho = "separable filter";
     throw InternalError((std::string(kWho) + ": " + problem).c_str());
 }
 
-// @p value rounded to the nearest float, ties to even, as IEEE 754 does. A
-// magnitude beyond float's range is handled here, since converting it by a
+} // namespace
+
+// A magnitude beyond float's range is handled here, since converting it by a
 // cast is undefined: from FLT_MAX plus half an ulp (a tie, which goes to the
 // even neighbour, infinity) up it is infinity, below that FLT_MAX.
 float toFloat(double value) noexcept {
@@ -38,8 +39,6 @@ float toFloat(double value) noexcept {
     }
     return static_cast<float>(value);
 }
-
-} // namespace
 
 SeparableFilter::SeparableFilter(std::vector<double> horizontal, std::vector<double> vertical,
                                  PassMode horizontalMode, PassMode verticalMode)

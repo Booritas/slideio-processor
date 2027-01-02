@@ -24,9 +24,6 @@ constexpr const char* kName = "pixel.blob_response";
 constexpr double kDefaultSigma = 2.0;
 constexpr int32_t kMaximumScales = detail::kMaximumBlobScales;
 constexpr const char* kScalesRule = detail::kBlobScalesRule;
-// In enumerator order.
-constexpr const char* const kPolaritySpellings[] = {"Bright", "Dark"};
-constexpr int32_t kPolarityCount = 2;
 
 [[noreturn]] void throwInternal(const std::string& problem) {
     throw InternalError((std::string(kName) + ": " + problem).c_str());
@@ -41,7 +38,7 @@ public:
         parameters_.setDouble("sigmaMinPx", sigmaMin)
             .setDouble("sigmaMaxPx", sigmaMax)
             .setInt("scales", scales)
-            .setString("polarity", kPolaritySpellings[static_cast<int32_t>(polarity)]);
+            .setString("polarity", detail::kPolaritySpellings[static_cast<int32_t>(polarity)]);
     }
 
     const char* name() const override { return kName; }
@@ -116,7 +113,8 @@ OperationPtr blobResponseFromParameters(const OperationParameters& parameters) {
     if (scales < 1 || scales > kMaximumScales) {
         bag.throwBadValue("scales", kScalesRule);
     }
-    const BlobPolarity polarity = bag.getEnum("polarity", BlobPolarity::Bright, kPolaritySpellings, kPolarityCount);
+    const BlobPolarity polarity =
+        bag.getEnum("polarity", BlobPolarity::Bright, detail::kPolaritySpellings, detail::kPolarityCount);
     bag.finish();
     return makeBlobResponse(sigmaMin, sigmaMax, static_cast<int32_t>(scales), polarity);
 }

@@ -15,6 +15,9 @@ namespace slideio::processor::detail {
 constexpr double kMinimumBlobSigma = 0.5;
 constexpr int32_t kMaximumBlobScales = 16;
 constexpr const char* kBlobScalesRule = "must be from 1 to 16";
+/// The values of BlobPolarity as parameters spell them, in enumerator order.
+constexpr const char* const kPolaritySpellings[] = {"Bright", "Dark"};
+constexpr int32_t kPolarityCount = 2;
 
 /// One scale: its sigma and the two passes whose sum is the Laplacian of the
 /// Gaussian, g''(x) g(y) and g(x) g''(y). The derivative passes subtract the
