@@ -2,6 +2,7 @@
 #include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/convert.hpp>
 #include <slideio/processor/algorithm/pixel/from_auxiliary.hpp>
+#include <slideio/processor/algorithm/pixel/texture.hpp>
 #include <slideio/processor/algorithm/pixel/threshold.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/error.hpp>
@@ -155,6 +156,25 @@ TEST(WorkingSetPixel, DeclarationsBoundTheMeasuredPeak) {
     const int64_t harnessPeak = ts::measureApplyPeak(*adaptive, {DataType::Float32}, {0}, 64, 64,
                                                      [](int32_t, int64_t x, int64_t y) { return double(x ^ y); });
     EXPECT_LE(harnessPeak, declaredWorkingSet(*adaptive, 64, 64));
+}
+
+// The default figures, and every family at the most levels, the largest window
+// and seven distances.
+TEST(WorkingSetPixel, TextureBoundedOnThePattern) {
+    expectApplyBounded("texture default", [] { return create("pixel.texture", OperationParameters()); },
+                       {DataType::Byte});
+    // The pattern fills few levels of this range, so the matrices are sparse and
+    // their statistics quick. What is allocated does not depend on the samples.
+    expectApplyBounded("texture 64 levels, window 63, 7 distances",
+                       [] {
+                           return makePixelTexture(PixelTextureParameters()
+                                                       .features("haralick,lbp,entropy,localStdDev")
+                                                       .levels(64)
+                                                       .windowPx(63)
+                                                       .distancesPx("1,2,4,8,16,32,62")
+                                                       .range(-10000.0, 10000.0));
+                       },
+                       {DataType::Float32});
 }
 
 // Many channels in one tile, each with a tiny histogram: the per-call figure

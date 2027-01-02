@@ -86,6 +86,7 @@ add_executable(slideio_processor_algorithm_tests
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/region_trace.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/ring_simplify.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/detail/separable.cpp
+    ${PROJECT_SOURCE_DIR}/src/algorithm/detail/texture_kernels.cpp
     ${PROJECT_SOURCE_DIR}/src/algorithm/segment/detail/region_graph.cpp
     ${PROJECT_SOURCE_DIR}/src/pipeline/detail/operation_context_state.cpp
 )

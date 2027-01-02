@@ -12,12 +12,14 @@
 #include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
+#include <algorithm/detail/texture_kernels.hpp>
 #include <algorithm/support/harness.hpp>
 #include <pipeline/test_support/synthetic_scene.hpp>
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -32,6 +34,7 @@
 
 using namespace slideio::processor;
 namespace ts = slideio::processor::testing_support;
+namespace tk = slideio::processor::detail::texture;
 
 namespace {
 
@@ -39,6 +42,7 @@ constexpr const char* kName = "pixel.texture";
 constexpr const char* kDefaultFeatures =
     "haralick.contrast,haralick.inverseDifferenceMoment,haralick.angularSecondMoment,haralick.entropy,entropy,"
     "localStdDev";
+constexpr const char* kAllFeatures = "haralick,lbp,entropy,localStdDev";
 constexpr int64_t kWidth = 48;
 constexpr int64_t kHeight = 40;
 // Half the window of 15 pixels the tests use.
@@ -133,6 +137,240 @@ std::string refusal(const std::function<void()>& call) {
     }
     return std::string();
 }
+
+// ---------------------------------------------------------------------------
+// The per-pixel reference: every figure of a pixel from the definition, by
+// gathering its clipped window afresh. Nothing slides and nothing is shared
+// between pixels. Of the operation's kernels it uses the statistics of a
+// matrix and the bins of the patterns, which test_measure_texture.cpp proves.
+
+struct Reference {
+    Sample sample; // NaN where there is none
+    int64_t width;
+    int64_t height;
+    int32_t levels;
+    double lo;
+    double hi;
+    int64_t windowPx;
+    std::vector<int64_t> distances;
+};
+
+// A pixel's window clipped to the level: columns left to right - 1, rows top to
+// bottom - 1.
+struct ReferenceWindow {
+    int64_t left;
+    int64_t top;
+    int64_t right;
+    int64_t bottom;
+
+    bool contains(int64_t x, int64_t y) const { return x >= left && x < right && y >= top && y < bottom; }
+};
+
+ReferenceWindow referenceWindow(const Reference& r, int64_t x, int64_t y) {
+    const int64_t radius = r.windowPx / 2;
+    return {std::max<int64_t>(0, x - radius), std::max<int64_t>(0, y - radius), std::min(r.width, x + radius + 1),
+            std::min(r.height, y + radius + 1)};
+}
+
+// The samples of the window, without the NaN ones.
+std::vector<double> referenceSamples(const Reference& r, const ReferenceWindow& window) {
+    std::vector<double> samples;
+    for (int64_t y = window.top; y < window.bottom; ++y) {
+        for (int64_t x = window.left; x < window.right; ++x) {
+            const double v = r.sample(x, y);
+            if (!std::isnan(v)) {
+                samples.push_back(v);
+            }
+        }
+    }
+    return samples;
+}
+
+size_t referenceLevel(const Reference& r, double v) {
+    return static_cast<size_t>(std::clamp(std::floor((v - r.lo) * r.levels / (r.hi - r.lo)), 0.0, r.levels - 1.0));
+}
+
+// The probabilities of the symmetric co-occurrence matrix of the offset
+// (dx, dy); empty when the window holds no such pair.
+std::vector<double> referenceMatrix(const Reference& r, const ReferenceWindow& window, int64_t dx, int64_t dy) {
+    const auto levels = static_cast<size_t>(r.levels);
+    std::vector<double> matrix(levels * levels, 0.0);
+    double entries = 0.0;
+    for (int64_t y = window.top; y < window.bottom; ++y) {
+        for (int64_t x = window.left; x < window.right; ++x) {
+            if (!window.contains(x + dx, y + dy)) {
+                continue;
+            }
+            const double a = r.sample(x, y);
+            const double b = r.sample(x + dx, y + dy);
+            if (std::isnan(a) || std::isnan(b)) {
+                continue;
+            }
+            matrix[referenceLevel(r, a) * levels + referenceLevel(r, b)] += 1.0;
+            matrix[referenceLevel(r, b) * levels + referenceLevel(r, a)] += 1.0;
+            entries += 2.0;
+        }
+    }
+    if (entries == 0.0) {
+        return {};
+    }
+    for (double& cell : matrix) {
+        cell /= entries;
+    }
+    return matrix;
+}
+
+// The thirteen statistics at one distance, each the mean over the four
+// directions where it is finite; NaN where it is in none.
+std::vector<double> referenceHaralick(const Reference& r, const ReferenceWindow& window, int64_t distance) {
+    const std::vector<std::pair<int64_t, int64_t>> offsets = {
+        {distance, 0}, {distance, distance}, {0, distance}, {-distance, distance}};
+    std::vector<double> totals(tk::kStatisticNames.size(), 0.0);
+    std::vector<int> directions(totals.size(), 0);
+    for (const auto& offset : offsets) {
+        const std::vector<double> matrix = referenceMatrix(r, window, offset.first, offset.second);
+        if (matrix.empty()) {
+            continue;
+        }
+        tk::StatisticsScratch scratch;
+        const tk::Statistics statistics = tk::statisticsOf(matrix.data(), r.levels, scratch);
+        for (size_t s = 0; s < totals.size(); ++s) {
+            if (std::isfinite(statistics[s])) {
+                totals[s] += statistics[s];
+                ++directions[s];
+            }
+        }
+    }
+    for (size_t s = 0; s < totals.size(); ++s) {
+        totals[s] = directions[s] > 0 ? totals[s] / directions[s] : kNaN;
+    }
+    return totals;
+}
+
+// The fraction of the window's centres in each pattern bin; NaN without a
+// centre.
+std::vector<double> referencePatterns(const Reference& r, const ReferenceWindow& window) {
+    // Counter-clockwise from the right, y pointing down.
+    const std::array<std::pair<int64_t, int64_t>, 8> ring = {
+        {{1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}, {0, 1}, {1, 1}}};
+    std::vector<double> bins(tk::kPatternBins, 0.0);
+    double centres = 0.0;
+    for (int64_t y = window.top; y < window.bottom; ++y) {
+        for (int64_t x = window.left; x < window.right; ++x) {
+            const double centre = r.sample(x, y);
+            bool isCentre = !std::isnan(centre);
+            uint32_t pattern = 0;
+            for (size_t bit = 0; isCentre && bit < ring.size(); ++bit) {
+                const int64_t nx = x + ring[bit].first;
+                const int64_t ny = y + ring[bit].second;
+                isCentre = window.contains(nx, ny) && !std::isnan(r.sample(nx, ny));
+                if (isCentre && r.sample(nx, ny) >= centre) {
+                    pattern |= 1u << bit;
+                }
+            }
+            if (isCentre) {
+                bins[tk::kBinOfPattern[pattern]] += 1.0;
+                centres += 1.0;
+            }
+        }
+    }
+    for (double& bin : bins) {
+        bin = centres > 0.0 ? bin / centres : kNaN;
+    }
+    return bins;
+}
+
+double referenceEntropy(const Reference& r, const std::vector<double>& samples) {
+    if (samples.empty()) {
+        return kNaN;
+    }
+    std::map<size_t, int> histogram;
+    for (const double v : samples) {
+        ++histogram[referenceLevel(r, v)];
+    }
+    std::vector<int> counts;
+    for (const auto& level : histogram) {
+        counts.push_back(level.second);
+    }
+    return entropyOf(counts);
+}
+
+// The population standard deviation in two passes; NaN without a sample, and
+// with an infinite one, whose deviation from the mean is NaN.
+double referenceStdDev(const std::vector<double>& samples) {
+    const auto count = static_cast<double>(samples.size());
+    double sum = 0.0;
+    for (const double v : samples) {
+        sum += v;
+    }
+    const double mean = sum / count;
+    double squares = 0.0;
+    for (const double v : samples) {
+        squares += (v - mean) * (v - mean);
+    }
+    return std::sqrt(squares / count);
+}
+
+// The planes of kAllFeatures at the pixel (x, y), in the canonical order.
+std::vector<double> referenceFigures(const Reference& r, int64_t x, int64_t y) {
+    const ReferenceWindow window = referenceWindow(r, x, y);
+    std::vector<double> figures;
+    for (const int64_t distance : r.distances) {
+        const std::vector<double> haralick = referenceHaralick(r, window, distance);
+        figures.insert(figures.end(), haralick.begin(), haralick.end());
+    }
+    const std::vector<double> patterns = referencePatterns(r, window);
+    figures.insert(figures.end(), patterns.begin(), patterns.end());
+    const std::vector<double> samples = referenceSamples(r, window);
+    figures.push_back(referenceEntropy(r, samples));
+    figures.push_back(referenceStdDev(samples));
+    return figures;
+}
+
+// Compares every pixel of every plane; the last plane is localStdDev.
+void expectMatchesReference(const ts::Image& image, const Reference& r) {
+    ASSERT_EQ(image.width, r.width);
+    ASSERT_EQ(image.height, r.height);
+    for (int64_t y = 0; y < r.height; ++y) {
+        for (int64_t x = 0; x < r.width; ++x) {
+            const std::vector<double> want = referenceFigures(r, x, y);
+            ASSERT_EQ(image.planes.size(), want.size());
+            for (size_t p = 0; p < want.size(); ++p) {
+                const double got = image.at(static_cast<int32_t>(p), x, y);
+                if (std::isnan(want[p])) {
+                    ASSERT_TRUE(std::isnan(got)) << "plane " << p << " at " << x << ", " << y << " is " << got;
+                    continue;
+                }
+                double tolerance =
+                    p + 1 == want.size() ? 1e-7 * 17.0 : std::max(1e-12, 1e-9 * std::abs(want[p]));
+                if (image.types[p] == DataType::Float32) {
+                    // The rounding of the figure to the plane's type: half a unit
+                    // in the last place.
+                    tolerance += std::abs(want[p]) * std::numeric_limits<float>::epsilon() / 2.0;
+                }
+                ASSERT_NEAR(got, want[p], tolerance) << "plane " << p << " at " << x << ", " << y;
+            }
+        }
+    }
+}
+
+// Values between -5 and 12.
+double wholePattern(int64_t x, int64_t y) {
+    return std::sin(static_cast<double>(x) * 0.37) * 3.0 + std::cos(static_cast<double>(y) * 0.21) * 2.0 +
+           static_cast<double>((x * y) % 7);
+}
+
+// The pattern with a patch of 6 x 5 NaN.
+double referencePattern(int64_t x, int64_t y) {
+    return x >= 20 && x < 26 && y >= 8 && y < 13 ? kNaN : wholePattern(x, y);
+}
+
+// The pattern scaled into the samples of UInt8, without the patch.
+double referenceBytePattern(int64_t x, int64_t y) {
+    return std::floor((wholePattern(x, y) + 5.0) / 17.0 * 255.0);
+}
+
+// ---------------------------------------------------------------------------
 
 } // namespace
 
@@ -365,34 +603,50 @@ TEST(PixelTexture, NaNIsNotASample) {
             ASSERT_EQ(image.at(1, x, y), 0.0) << x << ", " << y;
         }
     }
+}
+
+TEST(PixelTexture, AnAllNaNWindowIsNaNEverywhere) {
     const auto nothing = sceneOf([](int64_t, int64_t) { return kNaN; }, slideio::DataType::DT_Float32, 3, 3);
-    const ts::Image empty =
-        run(nothing, PixelTextureParameters().features("entropy,localStdDev").windowPx(3).range(0.0, 10.0));
+    const ts::Image image =
+        run(nothing, PixelTextureParameters().features(kAllFeatures).windowPx(3).range(0.0, 10.0));
+    ASSERT_EQ(image.planes.size(), 25u);
     for (int64_t y = 0; y < 3; ++y) {
         for (int64_t x = 0; x < 3; ++x) {
-            EXPECT_TRUE(std::isnan(empty.at(0, x, y))) << x << ", " << y;
-            EXPECT_TRUE(std::isnan(empty.at(1, x, y))) << x << ", " << y;
+            for (int32_t plane = 0; plane < 25; ++plane) {
+                EXPECT_TRUE(std::isnan(image.at(plane, x, y))) << plane << " at " << x << ", " << y;
+            }
         }
     }
 }
 
-TEST(PixelTexture, AnInfinityIsASampleOfTheEndLevel) {
-    const auto scene = sceneOf([](int64_t x, int64_t y) { return x == 20 && y == 18 ? kInfinity : 0.0; },
-                               slideio::DataType::DT_Float64);
-    const ts::Image image = run(scene, PixelTextureParameters().features("entropy,localStdDev").range(0.0, 10.0));
+TEST(PixelTexture, InfinityIsASample) {
+    const auto scene = sceneOf([](int64_t x, int64_t y) { return x == 20 && y == 18 ? kInfinity : 1.0; });
+    const ts::Image image = run(scene, PixelTextureParameters()
+                                           .features("haralick.contrast,lbp.0,lbp.8,entropy,localStdDev")
+                                           .windowPx(5)
+                                           .range(0.0, 2.0));
+    ASSERT_EQ(image.planes.size(), 5u);
     for (int64_t y = 0; y < kHeight; ++y) {
         for (int64_t x = 0; x < kWidth; ++x) {
-            if (std::abs(x - 20) > kRadius || std::abs(y - 18) > kRadius) {
+            const int64_t away = std::max(std::abs(x - 20), std::abs(y - 18));
+            // The infinity is above its neighbours, and each of them is a centre
+            // with no neighbour below it. Two pixels away it is no centre.
+            ASSERT_NEAR(image.at(1, x, y), away <= 1 ? 1.0 / 9.0 : 0.0, 1e-7) << x << ", " << y;
+            ASSERT_NEAR(image.at(2, x, y), away <= 1 ? 8.0 / 9.0 : 1.0, 1e-7) << x << ", " << y;
+            if (away <= 2) {
+                ASSERT_NEAR(image.at(3, x, y), entropyOf({24, 1}), 1e-7) << x << ", " << y;
+                ASSERT_TRUE(std::isnan(image.at(4, x, y))) << x << ", " << y;
+            } else {
                 // Also where the window has slid past the infinity.
                 ASSERT_EQ(image.at(0, x, y), 0.0) << x << ", " << y;
-                ASSERT_EQ(image.at(1, x, y), 0.0) << x << ", " << y;
-            } else {
-                ASSERT_GT(image.at(0, x, y), 0.0) << x << ", " << y;
-                ASSERT_TRUE(std::isnan(image.at(1, x, y))) << x << ", " << y;
+                ASSERT_EQ(image.at(3, x, y), 0.0) << x << ", " << y;
+                ASSERT_EQ(image.at(4, x, y), 0.0) << x << ", " << y;
             }
         }
     }
-    EXPECT_NEAR(image.at(0, 20, 18), entropyOf({224, 1}), 1e-12);
+    // The infinity is in level 7 and the rest in level 4: in each direction two
+    // pairs differ by 3, of 20 along the axes and of 16 along the diagonals.
+    EXPECT_NEAR(image.at(0, 20, 18), (2.0 * 9.0 * 2.0 / 20.0 + 2.0 * 9.0 * 2.0 / 16.0) / 4.0, 1e-6);
 }
 
 TEST(PixelTexture, ACheckerboardAveragesTheFourDirections) {
@@ -637,23 +891,91 @@ TEST(PixelTexture, AgreesWithMeasureTextureOnASquareObject) {
     }
 }
 
-TEST(PixelTexture, TheTileGridDoesNotShow) {
-    const auto pattern = [](int64_t x, int64_t y) { return static_cast<double>((x * x + 7 * y * x + 3 * y) % 251); };
-    const auto scene = sceneOf(pattern, slideio::DataType::DT_Byte);
+TEST(PixelTexture, MatchesAPerPixelBruteForceReference) {
+    struct Case {
+        int32_t levels;
+        int32_t windowPx;
+        const char* distancesPx;
+        std::vector<int64_t> distances;
+    };
+    const std::vector<Case> cases = {{8, 5, "1,2", {1, 2}}, {22, 9, "1,3,5", {1, 3, 5}}};
+    // Float64 planes hold the figures as closely as they are compared.
+    const auto floatScene = sceneOf(referencePattern, slideio::DataType::DT_Float64);
+    const auto byteScene = sceneOf(referenceBytePattern, slideio::DataType::DT_Byte);
+    for (const Case& c : cases) {
+        const PixelTextureParameters parameters = PixelTextureParameters()
+                                                      .features(kAllFeatures)
+                                                      .levels(c.levels)
+                                                      .windowPx(c.windowPx)
+                                                      .distancesPx(c.distancesPx);
+        {
+            SCOPED_TRACE(std::string("Float64, distances ") + c.distancesPx);
+            expectMatchesReference(
+                run(floatScene, PixelTextureParameters(parameters).range(-5.0, 12.0)),
+                Reference{referencePattern, kWidth, kHeight, c.levels, -5.0, 12.0, c.windowPx, c.distances});
+        }
+        {
+            SCOPED_TRACE(std::string("UInt8, distances ") + c.distancesPx);
+            expectMatchesReference(
+                run(byteScene, parameters),
+                Reference{referenceBytePattern, kWidth, kHeight, c.levels, 0.0, 255.0, c.windowPx, c.distances});
+        }
+    }
+}
+
+TEST(PixelTexture, ALevelSmallerThanTheWindowIsStillValued) {
+    constexpr int64_t kSide = 5;
+    const Sample ramp = [](int64_t x, int64_t y) { return static_cast<double>(x + kSide * y); };
+    const auto sceneOfSide = [](const Sample& sample) {
+        return sceneOf(sample, slideio::DataType::DT_Float64, kSide, kSide);
+    };
+    const PixelTextureParameters parameters = PixelTextureParameters().windowPx(15).range(0.0, 25.0);
+    const ts::Image image = run(sceneOfSide(ramp), PixelTextureParameters(parameters).features(kAllFeatures));
+    // A brighter pixel in the middle is the one of the nine centres in bin 0.
+    const ts::Image peak =
+        run(sceneOfSide([ramp](int64_t x, int64_t y) { return x == 2 && y == 2 ? 100.0 : ramp(x, y); }),
+            PixelTextureParameters(parameters).features("lbp.0"));
+    ASSERT_EQ(image.planes.size(), 25u);
+    for (int64_t y = 0; y < kSide; ++y) {
+        for (int64_t x = 0; x < kSide; ++x) {
+            for (int32_t plane = 0; plane < 25; ++plane) {
+                ASSERT_EQ(image.at(plane, x, y), image.at(plane, 0, 0)) << plane << " at " << x << ", " << y;
+            }
+            ASSERT_NEAR(peak.at(0, x, y), 1.0 / 9.0, 1e-12) << x << ", " << y;
+        }
+    }
+    // The levels of 0 to 24, and the neighbours not below a centre: the right one
+    // and the three under it.
+    EXPECT_NEAR(image.at(23, 0, 0), entropyOf({4, 3, 3, 3, 3, 3, 3, 3}), 1e-12);
+    EXPECT_NEAR(image.at(24, 0, 0), std::sqrt(624.0 / 12.0), 1e-9);
+    EXPECT_EQ(image.at(13 + 4, 0, 0), 1.0);
+}
+
+TEST(PixelTexture, InvariantAtThreeTileSizes) {
     const PixelTextureParameters parameters =
-        PixelTextureParameters().features("haralick,lbp,entropy,localStdDev").distancesPx("1,3").windowPx(9);
-    const ts::Image whole = run(scene, parameters, 256);
-    for (const int32_t tileSize : {16, 37}) {
-        const ts::Image tiled = run(scene, parameters, tileSize);
-        for (int64_t y = 0; y < kHeight; ++y) {
-            for (int64_t x = 0; x < kWidth; ++x) {
-                // The 26 haralick planes, the 10 lbp planes and entropy.
-                for (int32_t plane = 0; plane < 37; ++plane) {
-                    ASSERT_EQ(tiled.at(plane, x, y), whole.at(plane, x, y))
-                        << tileSize << ": plane " << plane << " at " << x << ", " << y;
+        PixelTextureParameters().features(kAllFeatures).distancesPx("1,3").windowPx(9);
+    const std::vector<std::pair<std::shared_ptr<slideio::Scene>, PixelTextureParameters>> runs = {
+        {sceneOf(referencePattern, slideio::DataType::DT_Float64),
+         PixelTextureParameters(parameters).range(-5.0, 12.0)},
+        {sceneOf(referenceBytePattern, slideio::DataType::DT_Byte), parameters}};
+    for (const auto& one : runs) {
+        const ts::Image whole = run(one.first, one.second, 256);
+        // The 26 haralick planes, the 10 lbp planes, entropy and localStdDev.
+        ASSERT_EQ(whole.planes.size(), 38u);
+        for (const int32_t tileSize : {16, 37}) {
+            SCOPED_TRACE(std::string(dataTypeName(whole.types[0])) + " planes, tile " + std::to_string(tileSize));
+            const ts::Image tiled = run(one.first, one.second, tileSize);
+            for (int32_t plane = 0; plane < 37; ++plane) {
+                // Bit for bit, the NaN included.
+                ASSERT_TRUE(tiled.planes[static_cast<size_t>(plane)] == whole.planes[static_cast<size_t>(plane)])
+                    << "plane " << plane;
+            }
+            for (int64_t y = 0; y < kHeight; ++y) {
+                for (int64_t x = 0; x < kWidth; ++x) {
+                    // The constant the deviations are summed from differs by tile.
+                    ASSERT_NEAR(tiled.at(37, x, y), whole.at(37, x, y), 1e-7 * whole.at(37, x, y))
+                        << x << ", " << y;
                 }
-                ASSERT_NEAR(tiled.at(37, x, y), whole.at(37, x, y), 1e-7 * whole.at(37, x, y))
-                    << tileSize << ": " << x << ", " << y;
             }
         }
     }
