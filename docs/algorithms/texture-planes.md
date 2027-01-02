@@ -126,7 +126,7 @@ window they have these values:
 | `haralick.inverseDifferenceMoment` | 1 |
 | `haralick.entropy` | 0 |
 | `entropy` | 0 |
-| `localStdDev` | 0 |
+| `localStdDev` | 0; for float samples up to rounding (section 7) |
 
 A window without a pair, as one with a single sample, has NaN in every `haralick` plane.
 
@@ -153,7 +153,12 @@ NaN when a sample of the window is infinite.
 The sums take each sample less a constant of the tile, near the mean of its samples, which
 keeps the rounding small. For integer inputs the constant is an integer. So a flat window of
 8- or 16-bit samples gives exactly 0. The squares of 32-bit samples can be larger than a
-double holds exactly, so there the result can round, as it can for float samples.
+double holds exactly, so there the result can round.
+
+For float samples the constant is not rounded. A flat or nearly flat window then gives 0 only
+up to rounding: the square root turns a tiny residue of the sums into a larger one. The figure
+stays small against the range of the samples. For a flat window of 255 it can reach about
+10⁻⁵. So do not test this plane for exactly 0. Compare it with a small threshold.
 
 ## 8. The order of the planes
 
@@ -198,11 +203,20 @@ planes are 24. Region maps rarely need level 0. Select the planes you use and a 
 
 **The tile grid does not show.** All planes but `localStdDev` are the same bit for bit at every
 tile size. `localStdDev` can differ in its rounding, because the constant of section 7 differs
-from tile to tile. The tests accept 10⁻⁷ of the value.
+from tile to tile. On textured windows the tests accept 10⁻⁷ of the value. On a flat or nearly
+flat window of float samples the difference can be larger than that share of the value: one
+tile can give 0 and another a small positive figure, as section 7 describes.
 
-**Differences from `measure.texture`.** On a square object of the window's side, with the same
-range, each plane at the object's centre equals the measurement. Where the measurement is left
-out, the plane is NaN. Two things differ otherwise:
+**Differences from `measure.texture`.** On a square object of the window's side, each plane at
+the object's centre equals the measurement, up to rounding. Where the measurement is left out,
+the plane is NaN. This holds under two conditions:
+
+- `levels`, `rangeMin`, `rangeMax`, `distancesPx` and `windowPx` are the same in both
+  operations. The defaults differ: `windowPx` is 15 here and 5 there.
+- No sample of the object is NaN. With one, `measure.texture` leaves `localStdDev` out, while
+  the plane has a value.
+
+Two things differ otherwise:
 
 - `localStdDev` here is the deviation of one window over its samples that are not NaN.
   `measure.texture` averages the deviations of the whole windows inside the object, and
@@ -222,7 +236,7 @@ more in the files the table names.
 |---|---|
 | every plane equals a brute-force reference at every pixel, the level's edge included | `PixelTexture.MatchesAPerPixelBruteForceReference` |
 | the planes agree with `measure.texture` on a square object | `PixelTexture.AgreesWithMeasureTextureOnASquareObject` |
-| the same at every tile size | `PixelTexture.InvariantAtThreeTileSizes` |
+| the same at three tile sizes, `localStdDev` up to rounding | `PixelTexture.InvariantAtThreeTileSizes` |
 | the order and the selection of the planes | `PixelTexture.PlanesComeInCanonicalOrder`, `TwoDistancesGiveTwoPlaneSets` |
 | the range: needed for float, the type's for integers, clipping | `PixelTexture.FloatInputNeedsARange`, `UInt16QuantisesOverTheTypeRangeByDefault`, `ARangeClipsSamplesOutsideIt` |
 | Haralick by hand | `PixelTexture.ACheckerboardAveragesTheFourDirections`, `AFlatWindowLeavesTheUndefinedStatisticsNaN`, `TheLargestDistanceStillPairs`, `APairWithANaNEndIsNotCounted` |
