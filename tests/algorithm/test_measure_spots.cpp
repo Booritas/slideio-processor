@@ -676,6 +676,27 @@ TEST(MeasureSpots, AnInfiniteSampleIsNoSpotItself) {
     EXPECT_DOUBLE_EQ(got.values.at({disc.anchor(), "spots.0.peak.sum"}), sum);
 }
 
+// Two samples that are finite and whose sum is not. The responses are about half
+// the height, so finite, and the floor is a tenth of it. The second disc, with
+// one of these dots, keeps its figures.
+TEST(MeasureSpots, AnOverflowingSumLeavesThePeakFiguresOut) {
+    constexpr double kHuge = 1e308;
+    const Disc two{40, 40, 20};
+    const Disc one{140, 40, 20};
+    const auto plane = dotsPlane(0.0, {{32, 40, kHuge}, {48, 40, kHuge}, {140, 40, kHuge}});
+    ASSERT_TRUE(std::isfinite(plane(32, 40)) && std::isfinite(plane(48, 40)));
+    ASSERT_FALSE(std::isfinite(plane(32, 40) + plane(48, 40)));
+    const auto scene = ts::makeSyntheticScene({{static_cast<int>(kWidth), static_cast<int>(kHeight), 0, 0}},
+                                              {slideio::DataType::DT_Float64},
+                                              [plane](int, int64_t x, int64_t y) { return plane(x, y); });
+    const Measured got = measure(scene, spots().minimumValue(1e307), {two, one});
+    EXPECT_EQ(got.values, (Assertions{{{two.anchor(), "spots.0.count"}, 2.0},
+                                      {{one.anchor(), "spots.0.count"}, 1.0},
+                                      {{one.anchor(), "spots.0.peak.sum"}, kHuge},
+                                      {{one.anchor(), "spots.0.peak.mean"}, kHuge}}));
+    EXPECT_EQ(got.truncated, 0);
+}
+
 // The spots are the one-pixel objects of pixel.blob_response and
 // segment.local_maxima, by the object at their pixel.
 TEST(MeasureSpots, AgreesWithTheSeedingChain) {
@@ -739,9 +760,11 @@ TEST(MeasureSpots, AgreesWithTheSeedingChainOnTies) {
         }
         EXPECT_EQ(left + right, 165u);
         // That the order of the sums shows in double is what makes this a test. It is
-        // portable: SeparableFilter fixes the order, no compiler contracts (built with
-        // -ffp-contract=off) or reassociates the sums, and about a fifth of the 165 dots
-        // fall right in double, so an ulp in a library's exp cannot remove them all.
+        // portable: SeparableFilter fixes the order, and no compiler contracts the sums
+        // (built with -ffp-contract=off) or reassociates them: the language fixes the order
+        // of evaluation, which compilers keep unless a fast-math flag is set, and the build
+        // files set none. About a fifth of the 165 dots fall right in double, so an ulp in a
+        // library's exp cannot remove them all.
         EXPECT_EQ(right > 0, type == slideio::DataType::DT_Float64) << right;
         expectChainFigures(measureUnder(scene, spots(), halves), chain, level, halves);
     }

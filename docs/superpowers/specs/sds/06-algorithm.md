@@ -3648,12 +3648,13 @@ where it is defined: `correlation` is undefined where the marginal variance is 0
 and `informationMeasure1` where the marginal entropy is 0. The other statistics
 keep their own directions. So a thin or uniform object keeps the figures it has.
 
-**The walk is that of `measure.intensity`.** Both operations, and `measure.spots`, use
+**The walk is that of `measure.intensity`.** The two operations and `measure.spots` use
 `src/algorithm/measure/detail/owned_objects.hpp`: the binding check, which tile
 measures an object, the treatment of the level's edge and of a restriction, and
-the object that reaches a side of the halo'd rectangle, which is skipped and
-counted through `countTruncatedObjects()`. The halo is `maximumObjectSizePx` + 1 on every
-side for the same reason.
+the object that reaches a side of the walked rectangle, which is skipped and
+counted through `countTruncatedObjects()`. The walked rectangle is the tile grown by
+`maximumObjectSizePx` + 1 on every side. For `measure.intensity` and `measure.texture` it is
+the halo'd rectangle; for `measure.spots` it is the inner one, and the halo is wider (below).
 
 > **Limit.** That of `measure.intensity`: an object with parts farther apart than
 > the declared size, or whose pixels at the halo's side lie under an object with a
@@ -3797,7 +3798,8 @@ pixels to search`, as by `segment.local_maxima`.
 
 **Why it is tile-invariant.** Every response comes from the pixel's own window in one fixed
 order, every maximum from its whole window, and the samples are summed in an order that
-follows the level's coordinates. Every figure is the same bit for bit at every tile size.
+follows the level's coordinates. Every figure of an object within `maximumObjectSizePx` is
+the same bit for bit at every tile size.
 
 > **Limit.** That of `measure.intensity`, on the inner rectangle: of an object with parts
 > farther apart than the declared size, a part beyond the inner rectangle is neither counted

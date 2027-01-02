@@ -286,7 +286,8 @@ private:
  * The anchor raster bound under `objects` and which tile measures an object are
  * as for makeMeasureIntensity(). An object with a pixel more than
  * `maximumObjectSizePx` beyond that tile, and not at the level's edge, is skipped
- * and counted truncated. The figures do not change with the tile size.
+ * and counted truncated. The figures of an object within `maximumObjectSizePx` do
+ * not change with the tile size.
  *
  * For each input plane p, counted from 0 in the chain and not by scene channel,
  * each name after `<prefix>.` when a prefix is set:
@@ -314,7 +315,8 @@ private:
  * The first tile fails with InvalidArgumentError when nothing is bound under
  * `objects`, when it was bound without a layer, when it is not one `Int64`
  * plane, and when `ratios` names a plane the input does not have; a tile fails so
- * when it has too many pixels with its halo.
+ * when, grown by `maximumObjectSizePx + 1 + minimumDistancePx` on every side, it
+ * has too many pixels.
  * @param parameters The parameters; not moved-from.
  * @return The operation.
  * @throws InvalidArgumentError When a value is outside its range; the message

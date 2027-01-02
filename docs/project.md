@@ -612,8 +612,9 @@ test suite must demonstrate, and nothing in the design may treat them as bounds.
     needs a change in SlideIO.
   - **Known limit: `measure.intensity`, `measure.texture`, `measure.spots` and the
     declared object size.** An object with parts farther apart than `maximumObjectSizePx`, or
-    whose pixels at the halo's side lie under an object with a smaller id, is
-    measured over the visible pixels and not counted truncated (SDS 06 §6.8).
+    whose pixels at the side of the walked rectangle lie under an object with a
+    smaller id, is measured over the visible pixels and not counted truncated
+    (SDS 06 §6.8).
   - **Follow-up: provenance of an imported file.** The stage records the path and
     the counts. The provenance a GeoJSON file carries is not stored.
 - [Label rasters as geometry](superpowers/specs/2026-10-11-label-raster-geometry.md)

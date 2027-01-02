@@ -139,9 +139,9 @@ With R the radius of a dot, in analysis-level pixels:
 |---|---|---|
 | `sigmaMinPx`, `sigmaMaxPx` | R / √2 | a disc of radius R responds most at that scale; a dot with a Gaussian profile at its own standard deviation |
 | `scales` | 1 when all dots have one size; otherwise 2 or 3 between the smallest and the largest R / √2 | each scale costs one more filter pass |
-| `minimumDistancePx` | below the smallest distance between two dots to be told apart | dots closer than it count once |
+| `minimumDistancePx` | below the smallest distance between two dots to be told apart | dots within it along both axes count once |
 | `minimumValue` | from a negative control | see below |
-| `maximumObjectSizePx` | at least the extent of the largest object | a larger object records nothing |
+| `maximumObjectSizePx` | at least the extent of the largest object | a larger object may record nothing, or lose spots (§7) |
 
 **The floor** is in units of the response, not of the samples. At a matching scale a dot with a
 Gaussian profile responds with about half its height above the background, and a flat disc with
@@ -186,10 +186,11 @@ object size around each tile, so a size far above the real one is paid for in me
 
 ## 8. Exactness
 
-Every figure is the same bit for bit at every tile size. Each response is computed from the
-pixel's own window in one fixed order, each maximum is decided from its whole window, and ties are
-broken by position. The samples are summed in an order that follows from the level's coordinates
-and not from the tile.
+Every figure of an object within `maximumObjectSizePx` is the same bit for bit at every tile size.
+Each response is computed from the pixel's own window in one fixed order, each maximum is decided
+from its whole window, and ties are broken by position. The samples are summed in an order that
+follows from the level's coordinates and not from the tile. What a larger object records can depend
+on the tile size (§7).
 
 ## 9. Tests
 
@@ -207,6 +208,7 @@ the files the table names.
 | truncation, the inner rectangle, a part beyond it | `MeasureSpots.ATruncatedObjectRecordsNothing`, `AnObjectLeavingTheInnerRectIsTruncated`, `APartBeyondTheInnerRectIsNotCounted` |
 | the level's edge | `MeasureSpots.AnAnchorBeyondTheLevelEdgeIsJudgedAtTheEdge`, `ADotAtTheLevelEdge` |
 | NaN and infinite samples | `MeasureSpots.NaNSamplesHostNoSpot`, `AnInfiniteSampleIsNoSpotItself` |
+| a sum that is not finite is left out, and its mean | `MeasureSpots.AnOverflowingSumLeavesThePeakFiguresOut` |
 | refusals, the catalog entry | `MeasureSpots.RefusesBadParameters`, `TheCatalogDescribesTheOperation` |
 | the declared memory | `WorkingSetSegment.MeasureSpotsIsDeclared` in `tests/algorithm/test_working_set_segment.cpp` |
 | counts stored on segmented nuclei | `SpotsStage.CountsAreStoredOnTheLayer` in `tests/workspace/test_measure_stage.cpp` |
