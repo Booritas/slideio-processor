@@ -14,7 +14,7 @@
 #include "detail/measurement_finish.hpp"
 #include "detail/region_emit.hpp"
 #include "detail/sample_codec.hpp"
-#include "detail/sliding_first.hpp"
+#include "detail/strict_maxima.hpp"
 
 #include <algorithm>
 #include <array>
@@ -177,35 +177,15 @@ private:
                     beyond ? std::numeric_limits<double>::quiet_NaN() : sampleAt(in, 0, x, y);
             }
         }
-        // By value, descending, then by row and column: a total order on the
-        // pixels that are not NaN, and one that does not depend on the tile, so
-        // the first pixel of a window is the first of its rows' first pixels.
-        const auto precedes = [&values](int32_t a, int32_t b) {
-            const double va = values[static_cast<size_t>(a)];
-            const double vb = values[static_cast<size_t>(b)];
-            return va > vb || (va == vb && a < b);
-        };
-        std::vector<int32_t> rowFirst(static_cast<size_t>(width * height), -1);
-        std::vector<int32_t> window(static_cast<size_t>(std::max(width, height)));
-        for (int64_t y = 0; y < height; ++y) {
-            const int64_t row = y * width;
-            detail::slidingFirst(
-                width, distance_, window, precedes,
-                [&](int64_t x) {
-                    return std::isnan(values[static_cast<size_t>(row + x)]) ? -1 : static_cast<int32_t>(row + x);
-                },
-                [&](int64_t x, int32_t first) { rowFirst[static_cast<size_t>(row + x)] = first; });
+        for (int64_t y = 0; y < height - 2 * distance_; ++y) {
+            std::fill_n(labels + y * stride, width - 2 * distance_, 0);
         }
-        for (int64_t x = distance_; x < width - distance_; ++x) {
-            detail::slidingFirst(
-                height, distance_, window, precedes,
-                [&](int64_t y) { return rowFirst[static_cast<size_t>(y * width + x)]; },
-                [&](int64_t y, int32_t first) {
-                    const int64_t i = y * width + x;
-                    const bool maximum = first == i && values[static_cast<size_t>(i)] > floor_;
-                    labels[(y - distance_) * stride + x - distance_] = maximum ? 1 : 0;
-                });
-        }
+        std::vector<int32_t> rowFirst;
+        std::vector<int32_t> window;
+        detail::markStrictMaxima(values, width, height, distance_, floor_, rowFirst, window,
+                                 [&](int64_t x, int64_t y) {
+                                     labels[(y - distance_) * stride + x - distance_] = 1;
+                                 });
     }
 
     // Numbers the marked pixels 1.. row by row and emits each as a finished

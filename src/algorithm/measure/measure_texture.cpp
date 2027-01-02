@@ -265,13 +265,13 @@ public:
         }
         owned::passThrough(in, context.output(), tile, halo, kName);
 
-        const owned::Visible visible = owned::visiblePixels(context, halo);
+        const owned::Visible visible = owned::visiblePixels(context, halo, halo);
         if (visible.pixels.isEmpty()) {
             return;
         }
         OwnedObjects objects;
-        owned::collectOwned(context, anchors, visible.pixels, objects);
-        const int64_t truncated = owned::markTruncated(visible, halo, anchors, objects);
+        owned::collectOwned(context, anchors, halo, visible.pixels, objects);
+        const int64_t truncated = owned::markTruncated(visible, halo, halo, anchors, objects);
         if (truncated > 0) {
             context.countTruncatedObjects(truncated);
         }

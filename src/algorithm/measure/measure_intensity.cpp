@@ -179,15 +179,15 @@ public:
         }
         owned::passThrough(in, context.output(), tile, halo, kName);
 
-        const owned::Visible visible = owned::visiblePixels(context, halo);
+        const owned::Visible visible = owned::visiblePixels(context, halo, halo);
         const Rect64 pixels = visible.pixels;
         if (pixels.isEmpty()) {
             return;
         }
 
         OwnedObjects objects;
-        owned::collectOwned(context, anchors, pixels, objects);
-        const int64_t truncated = owned::markTruncated(visible, halo, anchors, objects);
+        owned::collectOwned(context, anchors, halo, pixels, objects);
+        const int64_t truncated = owned::markTruncated(visible, halo, halo, anchors, objects);
         if (truncated > 0) {
             context.countTruncatedObjects(truncated);
         }
@@ -201,7 +201,7 @@ public:
                 entry.second.clearSamples();
             }
             const DataType type = in.planeType(p);
-            owned::forEachOwned(anchors, pixels, objects, [&](Accumulator& object, int64_t x, int64_t y) {
+            owned::forEachOwned(anchors, halo, pixels, objects, [&](Accumulator& object, int64_t x, int64_t y) {
                 const double v = detail::sampleAsDouble(detail::readSample(owned::rowOf(in, p, y), x, type));
                 if (!object.truncated && !std::isnan(v)) {
                     object.add(v);

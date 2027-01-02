@@ -2,6 +2,7 @@ add_library(slideio-processor-algorithm OBJECT
     registry.cpp
     detail/bag.cpp
     detail/bag_recorder_testing.cpp
+    detail/blob_scales.cpp
     detail/common_parameters.cpp
     detail/builtin_factory.cpp
     detail/colour_math.cpp
@@ -21,6 +22,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/rgb_input.cpp
     detail/sample_codec.cpp
     detail/separable.cpp
+    detail/strict_maxima.cpp
     detail/texture_kernels.cpp
     measure/measure.cpp
     measure/detail/owned_objects.cpp

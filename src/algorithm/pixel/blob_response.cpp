@@ -4,14 +4,13 @@
 #include <slideio/processor/core/error.hpp>
 
 #include "detail/bag.hpp"
+#include "detail/blob_scales.hpp"
 #include "detail/builtin_factory.hpp"
 #include "detail/builtin_operations.hpp"
-#include "detail/gaussian_kernel.hpp"
 #include "detail/separable.hpp"
 #include "detail/working_set.hpp"
 
-#include <algorithm>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -22,83 +21,23 @@ namespace slideio::processor {
 namespace {
 
 constexpr const char* kName = "pixel.blob_response";
-constexpr double kMinimumSigma = 0.5;
 constexpr double kDefaultSigma = 2.0;
-constexpr int32_t kMaximumScales = 16;
-constexpr const char* kScalesRule = "must be from 1 to 16";
+constexpr int32_t kMaximumScales = detail::kMaximumBlobScales;
+constexpr const char* kScalesRule = detail::kBlobScalesRule;
 // In enumerator order.
 constexpr const char* const kPolaritySpellings[] = {"Bright", "Dark"};
 constexpr int32_t kPolarityCount = 2;
 
-[[noreturn]] void throwParameter(const char* key, const char* problem) {
-    throw InvalidArgumentError((std::string(kName) + ": parameter '" + key + "' " + problem).c_str());
-}
-
 [[noreturn]] void throwInternal(const std::string& problem) {
     throw InternalError((std::string(kName) + ": " + problem).c_str());
-}
-
-// One scale: its sigma and the two passes whose sum is the Laplacian of the
-// Gaussian, g''(x) g(y) and g(x) g''(y). The derivative passes subtract the
-// window's centre, so equal samples give exactly 0.
-struct Scale {
-    explicit Scale(double sigmaPx)
-        : sigma(sigmaPx),
-          alongX(detail::gaussianSecondDerivativeKernel(sigmaPx, detail::derivedGaussianSize(sigmaPx)),
-                 detail::gaussianKernel(sigmaPx, detail::derivedGaussianSize(sigmaPx)),
-                 detail::PassMode::CentreSubtracting, detail::PassMode::Plain),
-          alongY(detail::gaussianKernel(sigmaPx, detail::derivedGaussianSize(sigmaPx)),
-                 detail::gaussianSecondDerivativeKernel(sigmaPx, detail::derivedGaussianSize(sigmaPx)),
-                 detail::PassMode::Plain, detail::PassMode::CentreSubtracting) {}
-
-    double sigma;
-    detail::SeparableFilter alongX;
-    detail::SeparableFilter alongY;
-};
-
-void checkParameters(double sigmaMin, double sigmaMax, int32_t scales, BlobPolarity polarity) {
-    if (!std::isfinite(sigmaMin) || sigmaMin < kMinimumSigma) {
-        throwParameter("sigmaMinPx", "must be finite and at least 0.5");
-    }
-    if (!std::isfinite(sigmaMax) || sigmaMax < sigmaMin) {
-        throwParameter("sigmaMaxPx", "must be finite and at least 'sigmaMinPx'");
-    }
-    if (scales < 1 || scales > kMaximumScales) {
-        throwParameter("scales", kScalesRule);
-    }
-    if (scales == 1 && sigmaMax != sigmaMin) {
-        throwParameter("sigmaMaxPx", "must equal 'sigmaMinPx' when 'scales' is 1");
-    }
-    if (detail::derivedGaussianSize(sigmaMax) == 0) {
-        throwParameter("sigmaMaxPx", "must derive a kernel no larger than 1025");
-    }
-    if (polarity != BlobPolarity::Bright && polarity != BlobPolarity::Dark) {
-        throwParameter("polarity", "is not a BlobPolarity");
-    }
-}
-
-// The sigmas from the smallest to the largest, spaced geometrically. The ends
-// are the values given and none exceeds the largest, whatever pow() rounds to,
-// so no kernel is wider than the halo.
-std::vector<Scale> makeScales(double sigmaMin, double sigmaMax, int32_t count) {
-    std::vector<Scale> scales;
-    scales.reserve(static_cast<size_t>(count));
-    scales.emplace_back(sigmaMin);
-    for (int32_t k = 1; k < count; ++k) {
-        const double sigma =
-            k == count - 1 ? sigmaMax
-                           : sigmaMin * std::pow(sigmaMax / sigmaMin, static_cast<double>(k) / (count - 1));
-        scales.emplace_back(std::min(sigma, sigmaMax));
-    }
-    return scales;
 }
 
 class BlobResponseOperation : public Operation {
 public:
     BlobResponseOperation(double sigmaMin, double sigmaMax, int32_t scales, BlobPolarity polarity)
         : polarity_(polarity) {
-        checkParameters(sigmaMin, sigmaMax, scales, polarity);
-        scales_ = makeScales(sigmaMin, sigmaMax, scales);
+        detail::checkBlobParameters(kName, sigmaMin, sigmaMax, scales, polarity);
+        scales_ = detail::makeBlobScales(sigmaMin, sigmaMax, scales);
         parameters_.setDouble("sigmaMinPx", sigmaMin)
             .setDouble("sigmaMaxPx", sigmaMax)
             .setInt("scales", scales)
@@ -109,7 +48,7 @@ public:
     ChannelArity arity() const override { return ChannelArity::Joint; }
     bool requiresUniformTypes() const override { return false; }
     DataTypeSet supportedTypes() const override { return detail::floatFilterTypes(); }
-    Halo halo() const override { return Halo::uniform(scales_.back().alongX.horizontalRadius()); }
+    Halo halo() const override { return Halo::uniform(detail::blobReach(scales_)); }
     DataType outputType(DataType input) const override { return detail::floatFilterOutputType(input); }
     const OperationParameters& parameters() const override { return parameters_; }
     int32_t outputPlaneCount(int32_t) const override { return kOutputPlanes; }
@@ -150,27 +89,10 @@ public:
 
         const size_t count = static_cast<size_t>(tile.width * tile.height);
         std::vector<double> best(count);
-        std::vector<double> alongX(count);
-        std::vector<double> alongY(count);
-        std::vector<uint8_t> winner(count, uint8_t{0});
-        for (size_t k = 0; k < scales_.size(); ++k) {
-            const Scale& scale = scales_[k];
-            scale.alongX.apply(in, 0, haloRect, tile, alongX.data(), tile.width);
-            scale.alongY.apply(in, 0, haloRect, tile, alongY.data(), tile.width);
-            const double variance = scale.sigma * scale.sigma;
-            for (size_t i = 0; i < count; ++i) {
-                const double laplacian = alongX[i] + alongY[i];
-                // Subtracted from 0 rather than negated, so a response of 0 is never -0.
-                const double response = variance * (polarity_ == BlobPolarity::Bright ? 0.0 - laplacian : laplacian);
-                // Strictly greater, so the smallest scale wins a tie. A NaN
-                // compares false, so the first is taken explicitly, and then
-                // nothing is greater than it.
-                if (k == 0 || response > best[i] || (std::isnan(response) && !std::isnan(best[i]))) {
-                    best[i] = response;
-                    winner[i] = static_cast<uint8_t>(k);
-                }
-            }
-        }
+        std::vector<double> alongX;
+        std::vector<double> alongY;
+        std::vector<uint8_t> winner(count);
+        detail::blobResponse(scales_, polarity_, in, 0, haloRect, tile, best.data(), winner.data(), alongX, alongY);
         detail::writeFloatResult(out, 0, best.data(), tile.width);
         for (size_t i = 0; i < count; ++i) {
             best[i] = scales_[winner[i]].sigma;
@@ -182,7 +104,7 @@ private:
     static constexpr int32_t kOutputPlanes = 2;
 
     BlobPolarity polarity_;
-    std::vector<Scale> scales_; // by sigma, the smallest first
+    std::vector<detail::BlobScale> scales_; // by sigma, the smallest first
     OperationParameters parameters_;
 };
 
@@ -214,12 +136,12 @@ OperationFactoryPtr makeBlobResponseFactory() {
             "sizes, and gives the size that responds most.",
             {ParameterDescriptor::real("sigmaMinPx")
                  .defaultReal(kDefaultSigma)
-                 .minimum(kMinimumSigma)
+                 .minimum(detail::kMinimumBlobSigma)
                  .unit("px")
                  .description("Smallest scale; a disc of radius R responds most at R / sqrt(2)"),
              ParameterDescriptor::real("sigmaMaxPx")
                  .defaultReal(kDefaultSigma)
-                 .minimum(kMinimumSigma)
+                 .minimum(detail::kMinimumBlobSigma)
                  .unit("px")
                  .description("Largest scale, at least sigmaMinPx and equal to it when scales is 1; the derived "
                               "kernel, 2 * ceil(3 * sigmaMaxPx) + 1, must not exceed 1025"),

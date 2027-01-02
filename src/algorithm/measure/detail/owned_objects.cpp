@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-14
+// Requirements: UR-SEG-14, UR-SEG-21
 #include "owned_objects.hpp"
 
 #include <slideio/processor/core/data_type.hpp>
@@ -65,18 +65,19 @@ int64_t anchorAt(const uint8_t* row, int64_t x) {
     return anchor;
 }
 
-Visible visiblePixels(const OperationContext& context, const Rect64& halo) {
+Visible visiblePixels(const OperationContext& context, const Rect64& viewRect, const Rect64& walkRect) {
     const Rect64 level = context.levelRectAtLevel();
     const bool known = !level.isEmpty();
-    const Rect64 inside = known ? halo.intersected(level) : halo;
+    const Rect64 walked = walkRect.intersected(viewRect);
+    const Rect64 inside = known ? walked.intersected(level) : walked;
     Visible visible{};
     if (!inside.isEmpty()) {
-        visible.pixels = Rect64{inside.x - halo.x, inside.y - halo.y, inside.width, inside.height};
+        visible.pixels = inside;
     }
-    visible.leftInside = !known || halo.x > level.x;
-    visible.topInside = !known || halo.y > level.y;
-    visible.rightInside = !known || halo.right() < level.right();
-    visible.bottomInside = !known || halo.bottom() < level.bottom();
+    visible.leftInside = !known || walkRect.x > level.x;
+    visible.topInside = !known || walkRect.y > level.y;
+    visible.rightInside = !known || walkRect.right() < level.right();
+    visible.bottomInside = !known || walkRect.bottom() < level.bottom();
     return visible;
 }
 
