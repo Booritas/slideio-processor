@@ -226,7 +226,13 @@ private:
  *   in the window, averaged over the offsets (d, 0), (d, d), (0, d) and (-d, d)
  *   where it is defined. NaN where it is defined at none, as `correlation` is in
  *   a flat window, and every statistic in a window without a pair.
- * - **`lbp.<bin>`**: not computed yet; NaN.
+ * - **`lbp.<bin>`**: the fraction of the window's centres whose local binary
+ *   pattern is in the bin. A centre is a sample whose eight neighbours are all
+ *   samples in the window. Its pattern has a bit for each neighbour, set where
+ *   the neighbour is not below the centre, comparing the samples as they are. A
+ *   pattern with at most two changes between adjacent bits around the circle is
+ *   in the bin of its number of set bits, 0 to 8, and every other one in bin 9.
+ *   NaN in a window without a centre.
  *
  * Where the window has no sample every plane is NaN.
  *

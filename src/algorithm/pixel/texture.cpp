@@ -76,10 +76,13 @@ constexpr int32_t kMaximumLevels = 64;
 constexpr int32_t kMinimumWindowPx = 3;
 constexpr int32_t kMaximumWindowPx = 63;
 constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+// The pattern bin of a pixel that has no local binary pattern; above every bin.
+constexpr uint8_t kNoPattern = 255;
 
 // What one apply() call allocates beyond its blocks. Per pixel of the halo rect,
-// the grey level, a byte. The rest covers the window's columns: 24 bytes for each
-// of windowPx columns, where the halo rect has at least windowPx^2 pixels.
+// the grey level and the pattern bin, a byte each. The rest covers the window's
+// columns: 24 bytes for each of windowPx columns, where the halo rect has at
+// least windowPx^2 pixels.
 constexpr int64_t kBytesPerPixel = 8;
 // What does not scale with the tile, as an upper bound: per distance, a double
 // for each cell of the four co-occurrence matrices, which covers their 32-bit
@@ -236,12 +239,17 @@ struct PreparedBlock {
     // it holds NaN or lies beyond the level. Such a pixel is in no window, which
     // is what clips the windows to the level.
     std::vector<uint8_t> levels;
+    // Laid out as the levels: the bin of each pixel's local binary pattern,
+    // kNoPattern where the pixel or one of its eight neighbours has no level.
+    // Empty when no plane needs it.
+    std::vector<uint8_t> patternBins;
     // The mean of the finite samples, rounded for an integer type; 0 without any.
     // The deviations are summed from it, which leaves them as they are and keeps
     // the squares, and so their rounding, small.
     double shift = 0.0;
 
     uint8_t levelAt(int64_t x, int64_t y) const { return levels[static_cast<size_t>(y * width + x)]; }
+    uint8_t patternBinAt(int64_t x, int64_t y) const { return patternBins[static_cast<size_t>(y * width + x)]; }
     double sampleAt(int64_t x, int64_t y) const {
         const auto* row = static_cast<const uint8_t*>(input.planeData(0)) + y * input.planeRowStrideBytes(0);
         return detail::sampleAsDouble(detail::readSample(row, x, input.planeType(0)));
@@ -270,6 +278,10 @@ struct WindowState {
     // Counts, so the sliding leaves no rounding behind.
     std::vector<int32_t> matrices;
     std::vector<int32_t> pairs;
+    // Pixels by the bin of their local binary pattern, and their number: of the
+    // window's centres, the pixels whose eight neighbours are in it too.
+    std::array<int32_t, tk::kPatternBins> patterns{};
+    int32_t centres = 0;
 };
 
 // What the haralick planes of one pixel are computed in, reused from pixel to
@@ -287,6 +299,7 @@ public:
         : planes_(planPlanes(selection, distances.size())),
           haralick_(std::find(selection.haralick.begin(), selection.haralick.end(), true) !=
                     selection.haralick.end()),
+          lbp_(std::find(selection.lbp.begin(), selection.lbp.end(), true) != selection.lbp.end()),
           localStdDev_(selection.localStdDev),
           levels_(p.levels),
           distances_(std::move(distances)),
@@ -399,7 +412,7 @@ private:
 
     PreparedBlock prepare(const BlockView& in, const Rect64& halo, const Rect64& level) const {
         const SampleRange range = levelRange(in.planeType(0));
-        PreparedBlock block{in, halo.width, {}};
+        PreparedBlock block{in, halo.width, {}, {}};
         block.levels.assign(static_cast<size_t>(halo.width * halo.height), tk::kNoLevel);
         // The level is unknown, and empty, in a context built without a run.
         const Rect64 visible = level.isEmpty() ? halo : halo.intersected(level);
@@ -435,7 +448,37 @@ private:
                 block.shift = std::round(block.shift);
             }
         }
+        if (lbp_) {
+            findPatterns(block, halo.height);
+        }
         return block;
+    }
+
+    // Sets the pattern bins of @p block, of @p height rows, from its levels and
+    // samples. The block's outermost pixels keep kNoPattern: no window has them
+    // as a centre.
+    static void findPatterns(PreparedBlock& block, int64_t height) {
+        block.patternBins.assign(block.levels.size(), kNoPattern);
+        for (int64_t y = 1; y < height - 1; ++y) {
+            for (int64_t x = 1; x < block.width - 1; ++x) {
+                const auto isSample = [&block, x, y](const tk::Direction& to) {
+                    return block.levelAt(x + to.dx, y + to.dy) != tk::kNoLevel;
+                };
+                if (block.levelAt(x, y) == tk::kNoLevel ||
+                    !std::all_of(tk::kNeighbours.begin(), tk::kNeighbours.end(), isSample)) {
+                    continue;
+                }
+                const double centre = block.sampleAt(x, y);
+                uint32_t pattern = 0;
+                for (size_t bit = 0; bit < tk::kNeighbours.size(); ++bit) {
+                    const tk::Direction& to = tk::kNeighbours[bit];
+                    if (block.sampleAt(x + to.dx, y + to.dy) >= centre) {
+                        pattern |= 1u << bit;
+                    }
+                }
+                block.patternBins[static_cast<size_t>(y * block.width + x)] = tk::kBinOfPattern[pattern];
+            }
+        }
     }
 
     void clear(WindowState& window) const {
@@ -449,6 +492,8 @@ private:
             window.matrices.assign(offsets * cells(), 0);
             window.pairs.assign(offsets, 0);
         }
+        window.patterns.fill(0);
+        window.centres = 0;
     }
 
     // The cells of one co-occurrence matrix.
@@ -498,6 +543,22 @@ private:
         }
     }
 
+    // Adds @p count, 1 or -1, to the patterns for every centre in the block's
+    // column @p x, which is neither the first nor the last of the window whose
+    // top row is @p top. The top and the bottom row hold no centre either. Where
+    // the level clips the window, the pixels along the clipped side have no
+    // pattern, so they are no centres.
+    void countCentresOfColumn(const PreparedBlock& block, int64_t x, int64_t top, int32_t count,
+                              WindowState& window) const {
+        for (int64_t y = top + 1; y < top + window_ - 1; ++y) {
+            const uint8_t bin = block.patternBinAt(x, y);
+            if (bin != kNoPattern) {
+                window.patterns[bin] += count;
+                window.centres += count;
+            }
+        }
+    }
+
     // Takes in the block's column @p x, from the window's top row @p top down.
     // The window already holds the columns from @p first to the one before x.
     void enterColumn(const PreparedBlock& block, int64_t x, int64_t first, int64_t top, WindowState& window) const {
@@ -526,6 +587,10 @@ private:
         if (haralick_) {
             countPairsOfColumn(block, x, first, x, top, 1, window);
         }
+        // The column before x now has its right neighbours in the window.
+        if (lbp_ && x - 1 > first) {
+            countCentresOfColumn(block, x - 1, top, 1, window);
+        }
     }
 
     // Takes out the column @p x that enterColumn() took in, the first of a whole
@@ -540,6 +605,10 @@ private:
         }
         if (haralick_) {
             countPairsOfColumn(block, x, x, x + window_ - 1, top, -1, window);
+        }
+        // The column after x loses its left neighbours.
+        if (lbp_) {
+            countCentresOfColumn(block, x + 1, top, -1, window);
         }
     }
 
@@ -602,7 +671,7 @@ private:
         case Family::Haralick:
             return haralick.figures[plane.distance][plane.item];
         case Family::LocalBinaryPatterns:
-            break; // not computed yet
+            return window.centres > 0 ? static_cast<double>(window.patterns[plane.item]) / window.centres : kNaN;
         }
         return kNaN;
     }
@@ -637,6 +706,7 @@ private:
 
     std::vector<PlaneSpec> planes_;
     bool haralick_;    // whether a plane needs the co-occurrence matrices
+    bool lbp_;         // whether a plane needs the pattern bins
     bool localStdDev_; // whether a plane needs the window's columns
     int32_t levels_;
     std::optional<SampleRange> range_; // none: the input type's

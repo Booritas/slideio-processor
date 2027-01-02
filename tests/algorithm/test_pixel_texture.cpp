@@ -1,10 +1,15 @@
 // Requirements: UR-SEG-20, UR-ALG-6, UR-QA-2
+#include <slideio/processor/algorithm/measure/measure_texture.hpp>
 #include <slideio/processor/algorithm/pixel/texture.hpp>
+#include <slideio/processor/config/configuration.hpp>
+#include <slideio/processor/core/control.hpp>
 #include <slideio/processor/core/data_type.hpp>
 #include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/flow.hpp>
 #include <slideio/processor/core/geometry.hpp>
 #include <slideio/processor/pipeline/operation_catalog.hpp>
 #include <slideio/processor/pipeline/parameter_descriptor.hpp>
+#include <slideio/processor/pipeline/pipeline.hpp>
 #include <slideio/processor/pipeline/pipeline_spec.hpp>
 
 #include <algorithm/support/harness.hpp>
@@ -12,12 +17,15 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <functional>
 #include <limits>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -74,6 +82,46 @@ double entropyOf(const std::vector<int>& counts) {
         entropy -= count / total * std::log2(count / total);
     }
     return entropy;
+}
+
+// Keeps the measurements asserted, by name; for a run over one object.
+class RecordingAnnotationSink : public AnnotationSink {
+public:
+    void assertLabel(ObjectId, LabelId) override { ADD_FAILURE() << "a label was asserted"; }
+    void assertMeasurement(ObjectId, const char* name, double value, MeasurementUnit) override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        EXPECT_TRUE(values.emplace(name, value).second) << name << " asserted twice";
+    }
+    void flush() override {}
+    int64_t assertedCount() const override {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return static_cast<int64_t>(values.size());
+    }
+
+    std::map<std::string, double> values;
+
+private:
+    mutable std::mutex mutex_;
+};
+
+// What measure.texture records, by name, on the one object of the scene: the
+// square of @p side pixels with its top-left pixel at (left, top).
+std::map<std::string, double> measureSquare(const std::shared_ptr<slideio::Scene>& scene,
+                                            const MeasureTextureParameters& parameters, int64_t left, int64_t top,
+                                            int64_t side) {
+    ts::AnchorSource objects([=](int64_t x, int64_t y) {
+        const bool inside = x >= left && x < left + side && y >= top && y < top + side;
+        return inside ? (top << 31) | left : int64_t{-1};
+    });
+    PipelineSpec spec;
+    spec.operation("measure.texture", makeMeasureTexture(parameters)->parameters());
+    const Configuration config =
+        ConfigurationBuilder().tileSize(64, 64).tileSizeFromSlide(false).workerCount(4).build();
+    RecordingAnnotationSink sink;
+    Pipeline pipeline(scene, config, spec);
+    pipeline.auxiliaryRaster("cells", &objects, LayerId(5)).annotationSink(&sink);
+    pipeline.run(nullptr, CancellationToken());
+    return std::move(sink.values);
 }
 
 // The message of the InvalidArgumentError @p call throws; empty for none.
@@ -185,12 +233,11 @@ TEST(PixelTexture, PlanesComeInCanonicalOrder) {
     const auto flat = sceneOf([](int64_t, int64_t) { return 100.0; }, slideio::DataType::DT_Byte);
     const ts::Image image =
         run(flat, PixelTextureParameters().features("localStdDev,lbp.8, haralick.contrast ,entropy").distancesPx("1,3"));
-    // Contrast at distances 1 and 3, lbp.8, entropy, localStdDev. The pattern
-    // bins are not computed yet and are NaN.
+    // Contrast at distances 1 and 3, lbp.8, entropy, localStdDev.
     ASSERT_EQ(image.planes.size(), 5u);
     for (int64_t y = 0; y < kHeight; ++y) {
         for (int64_t x = 0; x < kWidth; ++x) {
-            ASSERT_TRUE(std::isnan(image.at(2, x, y))) << x << ", " << y;
+            ASSERT_EQ(image.at(2, x, y), 1.0) << x << ", " << y;
             for (const int32_t plane : {0, 1, 3, 4}) {
                 ASSERT_EQ(image.at(plane, x, y), 0.0) << plane << " at " << x << ", " << y;
             }
@@ -454,22 +501,158 @@ TEST(PixelTexture, APairWithANaNEndIsNotCounted) {
     }
 }
 
+TEST(PixelTexture, AFlatWindowIsAllBinEight) {
+    const auto flat = sceneOf([](int64_t, int64_t) { return 100.0; }, slideio::DataType::DT_Byte);
+    const ts::Image image = run(flat, PixelTextureParameters().features("lbp"));
+    ASSERT_EQ(image.planes.size(), 10u);
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            for (int32_t bin = 0; bin < 10; ++bin) {
+                ASSERT_EQ(image.at(bin, x, y), bin == 8 ? 1.0 : 0.0) << bin << " at " << x << ", " << y;
+            }
+        }
+    }
+    // A window of 3 pixels has one centre, and none where the level clips it.
+    const ts::Image smallest = run(flat, PixelTextureParameters().features("lbp").windowPx(3));
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            const bool whole = x > 0 && y > 0 && x < kWidth - 1 && y < kHeight - 1;
+            for (int32_t bin = 0; bin < 10; ++bin) {
+                if (whole) {
+                    ASSERT_EQ(smallest.at(bin, x, y), bin == 8 ? 1.0 : 0.0) << bin << " at " << x << ", " << y;
+                } else {
+                    ASSERT_TRUE(std::isnan(smallest.at(bin, x, y))) << bin << " at " << x << ", " << y;
+                }
+            }
+        }
+    }
+}
+
+TEST(PixelTexture, ABrightPixelMakesOneBinZeroCentre) {
+    const auto scene = sceneOf([](int64_t x, int64_t y) { return x == 20 && y == 20 ? 1.0 : 0.0; },
+                               slideio::DataType::DT_Float64);
+    const ts::Image image = run(scene, PixelTextureParameters().features("lbp").windowPx(5).range(0.0, 1.0));
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            // The bright pixel is a centre of the windows at most one pixel away.
+            // Two pixels away it is in the window, as a neighbour only.
+            const bool centre = std::abs(x - 20) <= 1 && std::abs(y - 20) <= 1;
+            for (int32_t bin = 0; bin < 10; ++bin) {
+                double want = 0.0;
+                if (bin == 0) {
+                    want = centre ? 1.0 / 9.0 : 0.0;
+                } else if (bin == 8) {
+                    want = centre ? 8.0 / 9.0 : 1.0;
+                }
+                ASSERT_NEAR(image.at(bin, x, y), want, 1e-12) << bin << " at " << x << ", " << y;
+            }
+        }
+    }
+}
+
+TEST(PixelTexture, ACentreBesideANaNHasNoPattern) {
+    // The bright pixel's pattern would be in bin 0, were its neighbour a sample.
+    const auto scene = sceneOf(
+        [](int64_t x, int64_t y) {
+            if (x == 21 && y == 20) {
+                return kNaN;
+            }
+            return x == 20 && y == 20 ? 1.0 : 0.0;
+        },
+        slideio::DataType::DT_Float64);
+    const PixelTextureParameters parameters = PixelTextureParameters().features("lbp.0,lbp.8").range(0.0, 1.0);
+    const ts::Image image = run(scene, PixelTextureParameters(parameters).windowPx(5));
+    EXPECT_EQ(image.at(0, 20, 20), 0.0);
+    EXPECT_EQ(image.at(1, 20, 20), 1.0);
+    // All nine centres of this window touch the NaN or are it.
+    EXPECT_TRUE(std::isnan(image.at(0, 21, 20)));
+    EXPECT_TRUE(std::isnan(image.at(1, 21, 20)));
+}
+
+TEST(PixelTexture, AgreesWithMeasureTextureOnASquareObject) {
+    constexpr int64_t kLeft = 10;
+    constexpr int64_t kTop = 12;
+    constexpr int64_t kSide = 9;
+    const auto pattern = [](int64_t x, int64_t y) { return static_cast<double>((x * 7 + y * 3) % 5); };
+    // The last two leave figures out: the statistics a flat object does not
+    // define, and the deviation of an infinite sample.
+    const std::vector<std::pair<const char*, Sample>> samples = {
+        {"pattern", pattern},
+        {"flat", [](int64_t, int64_t) { return 2.0; }},
+        {"infinity", [pattern](int64_t x, int64_t y) { return x == 13 && y == 15 ? kInfinity : pattern(x, y); }}};
+
+    std::vector<std::string> names;
+    for (const char* distance : {"1", "2"}) {
+        for (const char* statistic :
+             {"angularSecondMoment", "contrast", "correlation", "variance", "inverseDifferenceMoment", "sumAverage",
+              "sumVariance", "sumEntropy", "entropy", "differenceVariance", "differenceEntropy", "informationMeasure1",
+              "informationMeasure2"}) {
+            names.push_back(std::string("texture.0.haralick.") + distance + "." + statistic);
+        }
+    }
+    for (int bin = 0; bin < 10; ++bin) {
+        names.push_back("texture.0.lbp." + std::to_string(bin));
+    }
+    names.emplace_back("texture.0.entropy");
+    names.emplace_back("texture.0.localStdDev");
+
+    for (const auto& sample : samples) {
+        SCOPED_TRACE(sample.first);
+        const auto scene = sceneOf(sample.second, slideio::DataType::DT_Float64);
+        const std::map<std::string, double> measured =
+            measureSquare(scene,
+                          MeasureTextureParameters()
+                              .objects("cells")
+                              .features("Haralick,LocalBinaryPatterns,Entropy,LocalStdDev")
+                              .levels(8)
+                              .range(0.0, 4.0)
+                              .distancesPx("1,2")
+                              .windowPx(static_cast<int32_t>(kSide))
+                              .maximumObjectSizePx(24),
+                          kLeft, kTop, kSide);
+        const ts::Image image = run(scene, PixelTextureParameters()
+                                               .features("haralick,lbp,entropy,localStdDev")
+                                               .levels(8)
+                                               .range(0.0, 4.0)
+                                               .distancesPx("1,2")
+                                               .windowPx(static_cast<int32_t>(kSide)));
+        ASSERT_EQ(image.planes.size(), names.size());
+        size_t found = 0;
+        for (size_t p = 0; p < names.size(); ++p) {
+            const double got = image.at(static_cast<int32_t>(p), kLeft + kSide / 2, kTop + kSide / 2);
+            const auto figure = measured.find(names[p]);
+            if (figure == measured.end()) {
+                EXPECT_TRUE(std::isnan(got)) << names[p] << " is " << got;
+                continue;
+            }
+            ++found;
+            const double tolerance = names[p] == "texture.0.localStdDev"
+                                         ? 1e-7 * 4.0
+                                         : std::max(1e-12, 1e-9 * std::abs(figure->second));
+            EXPECT_NEAR(got, figure->second, tolerance) << names[p];
+        }
+        // Every measurement has its plane, and some are left out but of the pattern.
+        EXPECT_EQ(found, measured.size());
+        EXPECT_EQ(found == names.size(), std::string(sample.first) == "pattern");
+    }
+}
+
 TEST(PixelTexture, TheTileGridDoesNotShow) {
     const auto pattern = [](int64_t x, int64_t y) { return static_cast<double>((x * x + 7 * y * x + 3 * y) % 251); };
     const auto scene = sceneOf(pattern, slideio::DataType::DT_Byte);
     const PixelTextureParameters parameters =
-        PixelTextureParameters().features("haralick,entropy,localStdDev").distancesPx("1,3").windowPx(9);
+        PixelTextureParameters().features("haralick,lbp,entropy,localStdDev").distancesPx("1,3").windowPx(9);
     const ts::Image whole = run(scene, parameters, 256);
     for (const int32_t tileSize : {16, 37}) {
         const ts::Image tiled = run(scene, parameters, tileSize);
         for (int64_t y = 0; y < kHeight; ++y) {
             for (int64_t x = 0; x < kWidth; ++x) {
-                // The 26 haralick planes and entropy.
-                for (int32_t plane = 0; plane < 27; ++plane) {
+                // The 26 haralick planes, the 10 lbp planes and entropy.
+                for (int32_t plane = 0; plane < 37; ++plane) {
                     ASSERT_EQ(tiled.at(plane, x, y), whole.at(plane, x, y))
                         << tileSize << ": plane " << plane << " at " << x << ", " << y;
                 }
-                ASSERT_NEAR(tiled.at(27, x, y), whole.at(27, x, y), 1e-7 * whole.at(27, x, y))
+                ASSERT_NEAR(tiled.at(37, x, y), whole.at(37, x, y), 1e-7 * whole.at(37, x, y))
                     << tileSize << ": " << x << ", " << y;
             }
         }
