@@ -82,11 +82,17 @@ constexpr int32_t kMaximumPx = 4096; // of the distance and of the object size
 // shorter side is at least 7 pixels (the margins are at least 3), so at most
 // 4 / 7 per pixel, 1. Last the map of the objects the tile owns, at most one per
 // pixel: per object a node of two links, the anchor and its Owned (80 under
-// MSVC), and the map's buckets (16 each, up to two per node after growth, 48
-// while they are rehashed). The planes are measured one after the other in the
-// same map and buffers, so their number does not count; only the spots of the
-// planes the ratios name are kept, kBytesPerRatioPlane per object and plane.
-constexpr int64_t kBytesPerPixel = 8 + 16 + 4 + 1 + 80 + 48;
+// MSVC), and the map's buckets (16 each, up to two per node, 32). The 16 more
+// they take while they are rehashed are freed before any buffer is allocated.
+// The planes are measured one after the other in the same map and buffers, so
+// their number does not count; only the spots of the planes the ratios name are
+// kept, kBytesPerRatioPlane per object and plane. On three planes the meter
+// measures at most 131 per halo'd pixel, and 154 with all three named in
+// ratios (MSVC), in test_working_set_segment.cpp where the halo is narrowest:
+// every pixel an object of its own, a 257-pixel tile. At the default size, a
+// distance of 16 and a sigma of 8 it measures 38, as the tile owns less of the
+// halo rect.
+constexpr int64_t kBytesPerPixel = 8 + 16 + 4 + 1 + 80 + 32;
 constexpr int64_t kBytesPerRatioPlane = sizeof(int64_t);
 // What does not scale with the tile: the empty map, and the three measurement
 // names of a plane with the temporaries they are built from, six strings whose
@@ -616,7 +622,9 @@ OperationFactoryPtr makeMeasureSpotsFactory() {
              ParameterDescriptor::text("prefix").defaultText("").description(
                  "Put before every measurement name, followed by a dot unless it ends in one; empty: none")}},
         &measureSpotsFromParameters, makeMeasureSpots(MeasureSpotsParameters().objects("objects")),
-        "Analytic: synthetic dots of known position and height give exact counts, sums, means and ratios",
+        "Analytic: synthetic dots of known position and height give exact counts, sums, means and ratios; the spots "
+        "are those of pixel.blob_response and segment.local_maxima on random scenes, and do not change with the tile "
+        "size",
         "O(n * (k + 1)) per plane for n halo'd pixels and kernel length k: the separable passes per scale, then the "
         "O(n) sliding detector");
 }

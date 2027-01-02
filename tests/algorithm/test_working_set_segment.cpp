@@ -1,6 +1,7 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16, UR-SEG-17, UR-SEG-18, UR-SEG-19
+// Requirements: UR-EXE-2, UR-ALG-8, UR-SEG-1, UR-SEG-2, UR-SEG-8, UR-SEG-9, UR-SEG-11, UR-SEG-12, UR-SEG-13, UR-SEG-14, UR-SEG-15, UR-SEG-16, UR-SEG-17, UR-SEG-18, UR-SEG-19, UR-SEG-21
 #include <slideio/processor/algorithm/measure/measure.hpp>
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
+#include <slideio/processor/algorithm/measure/measure_spots.hpp>
 #include <slideio/processor/algorithm/measure/measure_texture.hpp>
 #include <slideio/processor/algorithm/segment/segment.hpp>
 #include <slideio/processor/core/block_view.hpp>
@@ -1581,4 +1582,73 @@ TEST(MeasureTexture, WorkingSetIsDeclared) {
     const OperationCatalog& catalog = OperationCatalog::instance();
     EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("measure.texture"), op->workingSetBytesPerLevelPixel());
     EXPECT_EQ(catalog.workingSetBytesPerTile("measure.texture"), op->workingSetBytesPerTile());
+}
+
+// measure.spots on three Float32 planes with the counts of all of them kept for
+// the ratios: with a wide halo, where the buffers over the walked rect weigh
+// most, and with the narrowest, where the tile owns nearly an object per pixel.
+TEST(WorkingSetSegment, MeasureSpotsIsDeclared) {
+    struct Setting {
+        const char* name;
+        MeasureSpotsParameters parameters;
+        const char* ratios;
+        std::string prefix;
+        int64_t margin; // of the response's rect around the tile: the size and one, and the distance
+    };
+    const MeasureSpotsParameters wide =
+        MeasureSpotsParameters().maximumObjectSizePx(256).minimumDistancePx(16).sigmaMinPx(2.0).sigmaMaxPx(8.0).scales(
+            3);
+    const MeasureSpotsParameters narrow =
+        MeasureSpotsParameters().maximumObjectSizePx(1).minimumDistancePx(1).sigmaMinPx(0.5).sigmaMaxPx(0.5);
+    const std::vector<Setting> settings = {
+        {"wide halo", wide, "0/1,2/1", "", 256 + 1 + 16},
+        {"narrow halo", narrow, "0/1,2/1", "", 1 + 1 + 1},
+        {"narrow halo, no ratio", narrow, "", "", 1 + 1 + 1},
+        {"narrow halo, long prefix", narrow, "0/1,2/1", std::string(1000, 'p'), 1 + 1 + 1}};
+    const std::vector<std::pair<const char*, std::function<int64_t(int64_t, int64_t)>>> inputs = {
+        {"every pixel its own object", [](int64_t x, int64_t y) { return packedPixel(x, y); }},
+        {"objects of four pixels", [](int64_t x, int64_t y) { return packedPixel(x - x % 2, y - y % 2); }},
+        {"no object", [](int64_t, int64_t) { return int64_t{-1}; }}};
+    const std::vector<DataType> types(3, DataType::Float32);
+    for (const Setting& setting : settings) {
+        const OperationPtr op = makeMeasureSpots(MeasureSpotsParameters(setting.parameters)
+                                                     .objects("anchors")
+                                                     .ratios(setting.ratios)
+                                                     .prefix(setting.prefix.c_str()));
+        for (const int64_t tile : {int64_t{1}, ts::kWorkingSetTileSizes[0], ts::kWorkingSetTileSizes[1]}) {
+            const int64_t side = tile + op->halo().left + op->halo().right;
+            // A dot at every fourth pixel along each axis.
+            std::vector<std::vector<uint8_t>> planes(
+                types.size(), std::vector<uint8_t>(static_cast<size_t>(side * side) * sizeof(float)));
+            for (size_t p = 0; p < planes.size(); ++p) {
+                for (int64_t i = 0; i < side * side; ++i) {
+                    const int64_t x = i % side + static_cast<int64_t>(p);
+                    const float v = x % 4 == 0 && i / side % 4 == 0 ? 50.0f : static_cast<float>(x % 3);
+                    std::memcpy(&planes[p][static_cast<size_t>(i) * sizeof(float)], &v, sizeof(float));
+                }
+            }
+            for (const auto& input : inputs) {
+                ts::WorkingSetAuxiliary anchors = anchorsOf(input.second, side, side);
+                anchors.layer = LayerId(2);
+                const int64_t peak = ts::measureWorkingSetPeakOn(*op, types, planes, tile, tile,
+                                                                 ts::WorkingSetCall::Apply, &anchors,
+                                                                 ts::WorkingSetPlacement::Interior);
+                const int64_t declared = ts::declaredWorkingSet(*op, tile, tile);
+                EXPECT_LE(peak, declared) << setting.name << ", " << input.first << ", tile " << tile
+                                          << ": measured " << peak << " ("
+                                          << static_cast<double>(peak) / static_cast<double>(side * side)
+                                          << " per halo'd pixel)";
+                if (std::string(input.first) == "every pixel its own object" && tile > 1) {
+                    // The meter saw the response, the two passes and the detector's row
+                    // windows, and the map: at least an anchor and its Owned per object.
+                    const int64_t response = tile + 2 * setting.margin;
+                    EXPECT_GE(peak, response * response * 28 + tile * tile * 64) << setting.name << ", tile " << tile;
+                }
+            }
+        }
+    }
+    const OperationPtr op = makeMeasureSpots(MeasureSpotsParameters().objects("objects"));
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    EXPECT_EQ(catalog.workingSetBytesPerLevelPixel("measure.spots"), op->workingSetBytesPerLevelPixel());
+    EXPECT_EQ(catalog.workingSetBytesPerTile("measure.spots"), op->workingSetBytesPerTile());
 }

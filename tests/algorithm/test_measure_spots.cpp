@@ -19,13 +19,16 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -225,6 +228,133 @@ void expectOnly(const Measured& measured, int64_t anchor, int64_t count, double 
         want[{anchor, "spots.0.peak.mean"}] = sum / static_cast<double>(count);
     }
     EXPECT_EQ(measured.values, want);
+    EXPECT_EQ(measured.truncated, 0);
+}
+
+// The samples of a level's one plane, row-major, as a channel of @p type holds
+// them: Float32 rounded to nearest, Byte to whole numbers.
+struct Level {
+    int64_t width;
+    int64_t height;
+    slideio::DataType type;
+    std::vector<double> samples;
+
+    double at(int64_t x, int64_t y) const { return samples[static_cast<size_t>(y * width + x)]; }
+};
+
+Level renderedAs(slideio::DataType type, Level level) {
+    level.type = type;
+    for (double& sample : level.samples) {
+        if (type == slideio::DataType::DT_Byte) {
+            sample = std::round(sample);
+            EXPECT_TRUE(sample >= 0.0 && sample <= 255.0) << sample << " would be clamped";
+        } else if (type == slideio::DataType::DT_Float32) {
+            sample = static_cast<double>(static_cast<float>(sample));
+        }
+    }
+    return level;
+}
+
+std::shared_ptr<slideio::Scene> sceneOf(const Level& level) {
+    return ts::makeSyntheticScene({{level.width, level.height, 0, 0}}, {level.type},
+                                  [level](int, int64_t x, int64_t y) { return level.at(x, y); });
+}
+
+const std::vector<std::pair<const char*, slideio::DataType>>& renderings() {
+    static const std::vector<std::pair<const char*, slideio::DataType>> types = {
+        {"Float32", slideio::DataType::DT_Float32},
+        {"Float64", slideio::DataType::DT_Float64},
+        {"UInt8", slideio::DataType::DT_Byte}};
+    return types;
+}
+
+// A number in [low, high) of one draw; the standard distributions differ
+// between libraries.
+double drawn(std::mt19937& rng, double low, double high) {
+    return low + (high - low) * (static_cast<double>(rng()) / 4294967296.0);
+}
+
+int64_t drawnInt(std::mt19937& rng, int64_t low, int64_t high) {
+    return low + static_cast<int64_t>(rng()) % (high - low);
+}
+
+struct RandomScene {
+    Level level; // Float64
+    std::vector<Disc> discs;
+};
+
+// 300 dots on a noisy background under 40 discs, which may overlap and reach
+// beyond the level's left, right and bottom edges; the top pixel of each, its
+// anchor, lies in the level.
+RandomScene randomScene() {
+    std::mt19937 rng(20270103u); // no dots add up beyond 255
+    RandomScene scene{{300, 220, slideio::DataType::DT_Float64, {}}, {}};
+    for (int i = 0; i < 40; ++i) {
+        const int64_t radius = drawnInt(rng, 8, 21);
+        const int64_t x = drawnInt(rng, 0, scene.level.width);
+        scene.discs.push_back(Disc{x, drawnInt(rng, radius, scene.level.height), radius});
+    }
+    std::vector<Dot> dots;
+    for (int i = 0; i < 300; ++i) {
+        const int64_t x = drawnInt(rng, 0, scene.level.width);
+        const int64_t y = drawnInt(rng, 0, scene.level.height);
+        const double height = drawn(rng, 20.0, 120.0);
+        dots.push_back(Dot{x, y, height, drawn(rng, 1.5, 2.5)});
+    }
+    const auto plane = dotsPlane(kBackground, dots);
+    for (int64_t y = 0; y < scene.level.height; ++y) {
+        for (int64_t x = 0; x < scene.level.width; ++x) {
+            scene.level.samples.push_back(plane(x, y) + drawn(rng, -2.0, 2.0));
+        }
+    }
+    return scene;
+}
+
+// One scale and no floor, so that the noise has spots too; and three scales
+// with a short distance and a floor.
+std::vector<std::pair<const char*, MeasureSpotsParameters>> randomSceneParameters() {
+    const MeasureSpotsParameters common = MeasureSpotsParameters().objects("cells").maximumObjectSizePx(50);
+    return {{"one scale", MeasureSpotsParameters(common).minimumDistancePx(5).minimumValue(0.0)},
+            {"three scales", MeasureSpotsParameters(common)
+                                 .sigmaMinPx(1.5)
+                                 .sigmaMaxPx(3.0)
+                                 .scales(3)
+                                 .minimumDistancePx(3)
+                                 .minimumValue(50.0)}};
+}
+
+// That @p measured holds, on every object of @p anchors, the figures of the
+// spots @p chain gives it, and nothing else.
+void expectChainFigures(const Measured& measured, const std::map<int64_t, std::vector<Point64>>& chain,
+                        const Level& level, const Raster& anchors) {
+    std::map<int64_t, std::vector<Point64>> spotsOfObject = chain;
+    for (int64_t y = 0; y < level.height; ++y) {
+        for (int64_t x = 0; x < level.width; ++x) {
+            if (const int64_t anchor = anchors(x, y); anchor >= 0) {
+                spotsOfObject.try_emplace(anchor);
+            }
+        }
+    }
+    size_t figures = 0;
+    for (const auto& [anchor, pixels] : spotsOfObject) {
+        SCOPED_TRACE("object " + std::to_string(anchor));
+        double sum = 0.0;
+        for (const Point64& pixel : pixels) {
+            sum += level.at(pixel.x, pixel.y);
+        }
+        const auto figure = [&, object = anchor](const char* name) {
+            const auto found = measured.values.find({object, name});
+            return found == measured.values.end() ? kNaN : found->second;
+        };
+        EXPECT_EQ(figure("spots.0.count"), static_cast<double>(pixels.size()));
+        EXPECT_DOUBLE_EQ(figure("spots.0.peak.sum"), sum);
+        figures += 2;
+        if (!pixels.empty()) {
+            EXPECT_DOUBLE_EQ(figure("spots.0.peak.mean"), sum / static_cast<double>(pixels.size()));
+            ++figures;
+        }
+    }
+    EXPECT_EQ(measured.values.size(), figures);
     EXPECT_EQ(measured.truncated, 0);
 }
 
@@ -460,6 +590,21 @@ TEST(MeasureSpots, AnObjectLeavingTheInnerRectIsTruncated) {
     expectOnly(measureUnder(dotsScene({{79, 32, 40.0}}), parameters, bar(80), 64), anchor, 1, 50.0);
 }
 
+// The geometry of AnObjectLeavingTheInnerRectIsTruncated with an object in two
+// parts farther apart than the cap: the second, over columns 82 to 84, lies
+// between the walked rect and the halo's side, where a maximum's window is not
+// whole. It does not cut the object, and its dot is not counted.
+TEST(MeasureSpots, APartBeyondTheInnerRectIsNotCounted) {
+    const int64_t anchor = packed(50, 30);
+    const Raster parts = [anchor](int64_t x, int64_t y) {
+        return ((x >= 50 && x < 55) || (x >= 82 && x < 85)) && y >= 30 && y < 35 ? anchor : int64_t{-1};
+    };
+    const MeasureSpotsParameters parameters = spots().maximumObjectSizePx(16);
+    const auto scene = dotsScene({{52, 32, 40.0}, {83, 32, 80.0}});
+    expectOnly(measureUnder(scene, parameters, parts, 64), anchor, 1, 50.0);
+    expectOnly(measureUnder(scene, parameters, parts, 256), anchor, 2, 140.0);
+}
+
 // An anchor on the level's right or bottom edge, as an object's far apex gives,
 // lies in no tile rect; the tile holding the level's last column or row owns the
 // object. The background is that of the pixels beyond the level, 0, so the edge
@@ -513,17 +658,109 @@ TEST(MeasureSpots, NaNSamplesHostNoSpot) {
 TEST(MeasureSpots, AnInfiniteSampleIsNoSpotItself) {
     const Disc disc{100, 40, 24};
     const Point64 infinite{88, 40};
-    const auto scene = dotsSceneWith({{112, 40, 40.0}}, infinite, kInfinity);
+    const std::vector<Dot> dots{{112, 40, 40.0}};
+    const auto scene = dotsSceneWith(dots, infinite, kInfinity);
     const auto chain = chainSpotsByAnchor(scene, spots(), discRaster({disc}));
     ASSERT_EQ(chain.count(disc.anchor()), 1u);
     const std::vector<Point64>& pixels = chain.at(disc.anchor());
+    const auto plane = dotsPlane(kBackground, dots);
+    double sum = 0.0;
     for (const Point64& pixel : pixels) {
         EXPECT_FALSE(pixel.x == infinite.x && pixel.y == infinite.y);
+        sum += static_cast<double>(static_cast<float>(plane(pixel.x, pixel.y)));
     }
     const Measured got = measure(scene, spots(), {disc});
     EXPECT_EQ(got.values.at({disc.anchor(), "spots.0.count"}), static_cast<double>(pixels.size()));
     // Left out if the infinite sample were among the spots'.
-    EXPECT_EQ(got.values.count({disc.anchor(), "spots.0.peak.sum"}), 1u);
+    ASSERT_EQ(got.values.count({disc.anchor(), "spots.0.peak.sum"}), 1u);
+    EXPECT_DOUBLE_EQ(got.values.at({disc.anchor(), "spots.0.peak.sum"}), sum);
+}
+
+// The spots are the one-pixel objects of pixel.blob_response and
+// segment.local_maxima, by the object at their pixel.
+TEST(MeasureSpots, AgreesWithTheSeedingChain) {
+    const RandomScene drawnScene = randomScene();
+    const Raster anchors = discRaster(drawnScene.discs);
+    for (const auto& [rendering, type] : renderings()) {
+        const Level level = renderedAs(type, drawnScene.level);
+        const auto scene = sceneOf(level);
+        for (const auto& [name, parameters] : randomSceneParameters()) {
+            SCOPED_TRACE(std::string(rendering) + ", " + name);
+            const auto chain = chainSpotsByAnchor(scene, parameters, anchors);
+            size_t spotCount = 0;
+            size_t most = 0;
+            for (const auto& entry : chain) {
+                spotCount += entry.second.size();
+                most = std::max(most, entry.second.size());
+            }
+            // Enough to tell, and objects with several.
+            EXPECT_GE(spotCount, 10u);
+            EXPECT_GE(most, 2u);
+            expectChainFigures(measureUnder(scene, parameters, anchors), chain, level, anchors);
+        }
+    }
+}
+
+// Dots centred between two pixels, whose responses are equal but for the order
+// of their sums, each pixel under an object of its own. Rounded to Float32, as
+// the chain stores them, they tie and the left one comes first; in double, as
+// for a Float64 plane, either may.
+TEST(MeasureSpots, AgreesWithTheSeedingChainOnTies) {
+    constexpr int64_t kCell = 20;
+    Level exact{15 * kCell, 11 * kCell, slideio::DataType::DT_Float64, {}};
+    for (int64_t y = 0; y < exact.height; ++y) {
+        for (int64_t x = 0; x < exact.width; ++x) {
+            const auto cell = static_cast<double>(y / kCell * 15 + x / kCell);
+            const double dx = static_cast<double>(x % kCell) - 9.5;
+            const double dy = static_cast<double>(y % kCell) - 10.0;
+            const double sigma = 1.5 + cell / 165.0;
+            exact.samples.push_back(kBackground +
+                                    (40.0 + cell) * std::exp(-(dx * dx + dy * dy) / (2.0 * sigma * sigma)));
+        }
+    }
+    const auto isRight = [](int64_t x) { return x % kCell >= 10; };
+    const Raster halves = [=](int64_t x, int64_t y) {
+        const int64_t inX = x % kCell;
+        const int64_t inY = y % kCell;
+        if (inX < 5 || inX >= 15 || inY < 5 || inY >= 15) return int64_t{-1};
+        return packed(x - inX + (isRight(x) ? 10 : 5), y - inY + 5);
+    };
+    for (const auto& [rendering, type] : renderings()) {
+        SCOPED_TRACE(rendering);
+        const Level level = renderedAs(type, exact);
+        const auto scene = sceneOf(level);
+        const auto chain = chainSpotsByAnchor(scene, spots(), halves);
+        size_t left = 0;
+        size_t right = 0;
+        for (const auto& entry : chain) {
+            for (const Point64& pixel : entry.second) {
+                ++(isRight(pixel.x) ? right : left);
+            }
+        }
+        EXPECT_EQ(left + right, 165u);
+        // That the order of the sums shows in double is what makes this a test.
+        EXPECT_EQ(right > 0, type == slideio::DataType::DT_Float64) << right;
+        expectChainFigures(measureUnder(scene, spots(), halves), chain, level, halves);
+    }
+}
+
+TEST(MeasureSpots, InvariantAtThreeTileSizes) {
+    const RandomScene drawnScene = randomScene();
+    for (const auto& [rendering, type] : renderings()) {
+        const auto scene = sceneOf(renderedAs(type, drawnScene.level));
+        for (const auto& [name, parameters] : randomSceneParameters()) {
+            SCOPED_TRACE(std::string(rendering) + ", " + name);
+            const Measured whole = measure(scene, parameters, drawnScene.discs, 256);
+            EXPECT_FALSE(whole.values.empty());
+            for (const int32_t tileSize : {32, 64}) {
+                SCOPED_TRACE("tile " + std::to_string(tileSize));
+                const Measured tiled = measure(scene, parameters, drawnScene.discs, tileSize);
+                // Every figure to the bit.
+                EXPECT_EQ(tiled.values, whole.values);
+                EXPECT_EQ(tiled.truncated, whole.truncated);
+            }
+        }
+    }
 }
 
 TEST(MeasureSpots, TheCatalogDescribesTheOperation) {

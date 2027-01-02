@@ -40,7 +40,7 @@ struct MeasureSpotsParametersAccess;
  * | `polarity` | string | `Bright` | `Bright` or `Dark` |
  * | `minimumDistancePx` | int | 5 | 1 to 4096 |
  * | `minimumValue` | double | 0.0 | finite |
- * | `ratios` | string | `""`: none | pairs `p/q` of plane indices from 0, `p` not `q`, no pair twice, separated by commas without spaces; each index below the input's plane count, checked at the first tile |
+ * | `ratios` | string | `""`: none | pairs `p/q` of plane indices from 0, `p` not `q`, no pair twice, separated by commas without spaces; leading zeros are accepted and compared by value (`0/1,00/1` is a repeated pair); each index below the input's plane count, checked at the first tile |
  * | `maximumObjectSizePx` | int | 256 | 1 to 4096 |
  * | `prefix` | string | `""`: none | |
  *
@@ -215,7 +215,9 @@ public:
      * @param list Pairs `p/q` of plane indices, separated by commas, without
      * spaces; not null; copied; empty, the default, for none. Checked by
      * makeMeasureSpots(): decimal indices from 0, two different ones in a pair,
-     * no pair twice; and by the first tile: each index names an input plane.
+     * no pair twice; leading zeros are accepted and indices compared by value,
+     * so `0/1,00/1` is a repeated pair; and by the first tile: each index names
+     * an input plane.
      * @return These parameters, so calls can be chained.
      * @throws InvalidArgumentError When @p list is null or these parameters
      * are moved-from.
