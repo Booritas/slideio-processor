@@ -235,9 +235,9 @@ struct PreparedBlock {
     // it holds NaN or lies beyond the level. Such a pixel is in no window, which
     // is what clips the windows to the level.
     std::vector<uint8_t> levels;
-    // The mean of the finite samples, 0 without any. The deviations are summed
-    // from it, which leaves them as they are and keeps the squares, and so their
-    // rounding, small.
+    // The mean of the finite samples, rounded for an integer type; 0 without any.
+    // The deviations are summed from it, which leaves them as they are and keeps
+    // the squares, and so their rounding, small.
     double shift = 0.0;
 
     uint8_t levelAt(int64_t x, int64_t y) const { return levels[static_cast<size_t>(y * width + x)]; }
@@ -396,7 +396,7 @@ private:
                     continue;
                 }
                 block.levels[static_cast<size_t>(y * block.width + x)] =
-                    tk::levelOf(std::clamp(v, range.lo, range.hi) * scale, range.lo * scale, span, levels_);
+                    tk::levelOf(v * scale, range.lo * scale, span, levels_);
                 if (std::isfinite(v)) {
                     lowest = std::min(lowest, v);
                     highest = std::max(highest, v);
@@ -408,6 +408,11 @@ private:
         if (finite > 0) {
             // Clamped, so the mean of a uniform block is its sample exactly.
             block.shift = std::clamp(sum / static_cast<double>(finite), lowest, highest);
+            if (rangeOfType(in.planeType(0))) {
+                // An integer, so the sums over samples of up to 16 bits are exact
+                // and the deviation of a flat window is exactly 0.
+                block.shift = std::round(block.shift);
+            }
         }
         return block;
     }
@@ -495,7 +500,8 @@ private:
         return entropy;
     }
 
-    // The population standard deviation of the samples; NaN when one is infinite.
+    // The population standard deviation of the samples; NaN when one is infinite
+    // or the sums overflow.
     static double localStdDevOf(const WindowState& window) {
         WindowColumn total;
         for (const WindowColumn& column : window.columns) {

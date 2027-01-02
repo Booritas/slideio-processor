@@ -194,6 +194,15 @@ TEST(PixelTexture, PlanesComeInCanonicalOrder) {
             }
         }
     }
+    // On a checkerboard the last two planes differ, which pins their order.
+    const auto checkerboard = sceneOf([](int64_t x, int64_t y) { return static_cast<double>((x + y) % 2); },
+                                      slideio::DataType::DT_Float64);
+    const ts::Image reversed =
+        run(checkerboard, PixelTextureParameters().features("localStdDev,entropy").range(0.0, 1.0));
+    ASSERT_EQ(reversed.planes.size(), 2u);
+    EXPECT_NEAR(reversed.at(0, 20, 20), entropyOf({113, 112}), 1e-12);
+    EXPECT_NEAR(reversed.at(1, 20, 20), std::sqrt(113.0 * 112.0) / 225.0, 1e-12);
+
     const OperationPtr full = makePixelTexture(
         PixelTextureParameters().features("haralick,lbp,entropy,localStdDev").distancesPx("1,3"));
     EXPECT_EQ(full->outputPlaneCount(1), 38);
@@ -212,6 +221,7 @@ TEST(PixelTexture, FloatInputNeedsARange) {
         EXPECT_NE(message.find(kName), std::string::npos) << message;
         EXPECT_NE(message.find(type.second), std::string::npos) << message;
         EXPECT_NE(message.find("rangeMin"), std::string::npos) << message;
+        EXPECT_NE(message.find("rangeMax"), std::string::npos) << message;
         EXPECT_EQ(run(scene, PixelTextureParameters().features("entropy").range(0.0, 1.0)).at(0, 20, 20), 0.0);
     }
 }
@@ -245,6 +255,29 @@ TEST(PixelTexture, ARampHasAKnownLocalStdDev) {
         }
         ASSERT_NEAR(image.at(0, 0, y), edge, 1e-9 * edge) << y;
         ASSERT_NEAR(image.at(0, kWidth - 1, y), edge, 1e-9 * edge) << y;
+    }
+}
+
+TEST(PixelTexture, AFlatWindowInATexturedTileIsExactlyZero) {
+    constexpr int64_t kLeft = 12;
+    constexpr int64_t kTop = 9;
+    constexpr int64_t kSide = 21;
+    const auto inPatch = [](int64_t x, int64_t y, int64_t margin) {
+        return x >= kLeft + margin && x < kLeft + kSide - margin && y >= kTop + margin && y < kTop + kSide - margin;
+    };
+    const auto pattern = [inPatch](int64_t x, int64_t y) {
+        return inPatch(x, y, 0) ? 37.0 : static_cast<double>((x * x + 7 * y * x + 3 * y) % 251);
+    };
+    const auto scene = sceneOf(pattern, slideio::DataType::DT_Byte);
+    for (const int32_t tileSize : {16, 37, 256}) {
+        const ts::Image image = run(scene, PixelTextureParameters().features("localStdDev").windowPx(5), tileSize);
+        for (int64_t y = 0; y < kHeight; ++y) {
+            for (int64_t x = 0; x < kWidth; ++x) {
+                if (inPatch(x, y, 2)) {
+                    ASSERT_EQ(image.at(0, x, y), 0.0) << tileSize << ": " << x << ", " << y;
+                }
+            }
+        }
     }
 }
 

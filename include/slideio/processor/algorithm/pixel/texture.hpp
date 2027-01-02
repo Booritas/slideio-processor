@@ -220,7 +220,7 @@ private:
  *   from 0 to `levels - 1`, where lo and hi are `rangeMin` and `rangeMax`, or
  *   without them the ends of the input type's range.
  * - **`localStdDev`**: the population standard deviation of the window's samples
- *   as they are, NaN when one is infinite.
+ *   as they are, NaN when a sample is infinite or the sums overflow.
  * - **`haralick.<statistic>`** and **`lbp.<bin>`**: not computed yet; NaN.
  *
  * Where the window has no sample every plane is NaN.
