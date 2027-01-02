@@ -1198,22 +1198,19 @@ carries its own correctness reference (UR-ALG-6) rather than inheriting one.
   and differently under a fixed range (`tests/algorithm/test_measure_texture.cpp`,
   `tests/workspace/test_measure_stage.cpp`).
 
-- **UR-SEG-20 (Should)** — A stage shall be able to compute **texture planes**: the
-  Haralick co-occurrence statistics, the local-binary-pattern histogram, the grey-level
-  entropy and the local standard deviation of the square window around every pixel of the
-  analysis level, one plane per figure. The planes shall not depend on the tiling, but for
-  the rounding of the local standard deviation. Grey
-  levels shall be quantised over one fixed range, the same for every window. A compact set
-  of planes shall be the default and the full set selectable, in a documented order, and
-  the planes shall be stored as an ordinary raster that a later stage can read.
+- **UR-SEG-20 (Should)** — A stage shall be able to compute **texture planes**: the Haralick
+  co-occurrence statistics, the local-binary-pattern histogram, the grey-level entropy and
+  the local standard deviation of the square window around every pixel of the analysis
+  level, one plane per figure. The planes shall not depend on the tiling. Grey levels shall
+  be quantised over one fixed range, the same for every window. A compact set of planes
+  shall be the default and the full set selectable, in a documented order, and the planes
+  shall be stored as an ordinary raster that a later stage can read.
   *Acceptance:* every plane equals a per-pixel double-precision brute-force reference, the
-  level's edge and NaN samples included; the planes are the same at three tile sizes, bit
-  for bit but for the local standard deviation, which agrees within a relative 1e-7 on
-  textured windows and, on flat or nearly flat windows of float samples, is 0 only up to a
-  rounding small against the sample range; flat windows of 8- and 16-bit samples give
-  exactly 0; the planes agree with UR-SEG-19's figures on a square object of the window's
-  side without NaN samples, under the same parameters; a stage
-  stores the default planes and they are read back (`tests/algorithm/test_pixel_texture.cpp`,
+  level's edge and NaN samples included; the planes are the same bit for bit at three tile
+  sizes; the local standard deviation of a flat window is exactly 0, and an extreme sample
+  outside a window does not change it; the planes agree with UR-SEG-19's figures on a square
+  object of the window's side without NaN samples, under the same parameters; a stage stores
+  the default planes and they are read back (`tests/algorithm/test_pixel_texture.cpp`,
   `tests/workspace/test_measure_stage.cpp`).
 
 ## 9. Results, storage and interoperability

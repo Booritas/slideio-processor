@@ -82,13 +82,15 @@ constexpr uint8_t kNoPattern = 255;
 // What one apply() call allocates beyond its blocks. Per pixel of the halo rect,
 // the grey level and the pattern bin, a byte each. The rest covers the window's
 // columns: 24 bytes for each of windowPx columns, where the halo rect has at
-// least windowPx^2 pixels.
+// least windowPx^2 pixels. In a window of 3 over a tile of one pixel those are
+// 18 bytes more than the 72 declared per pixel; kBytesPerTile covers them.
 constexpr int64_t kBytesPerPixel = 8;
 // What does not scale with the tile, as an upper bound: per distance, a double
 // for each cell of the four co-occurrence matrices, which covers their 32-bit
 // counts and the one matrix of probabilities, and for each of the thirteen
 // statistics in the four directions; the histograms of the levels and of the
-// pattern bins; and the allocator's overhead.
+// pattern bins; and, in kBytesPerTile and the slack of the matrices, the
+// StatisticsScratch of about 32 bytes per level and the allocator's overhead.
 constexpr int64_t kBytesPerDistanceAndSquaredLevel = static_cast<int64_t>(tk::kDirections.size() * sizeof(double));
 constexpr int64_t kBytesPerDistance =
     static_cast<int64_t>(tk::kDirections.size() * tk::kStatisticNames.size() * sizeof(double));
@@ -243,10 +245,6 @@ struct PreparedBlock {
     // kNoPattern where the pixel or one of its eight neighbours has no level.
     // Empty when no plane needs it.
     std::vector<uint8_t> patternBins;
-    // The mean of the finite samples, rounded for an integer type; 0 without any.
-    // The deviations are summed from it, which leaves them as they are and keeps
-    // the squares, and so their rounding, small.
-    double shift = 0.0;
 
     uint8_t levelAt(int64_t x, int64_t y) const { return levels[static_cast<size_t>(y * width + x)]; }
     uint8_t patternBinAt(int64_t x, int64_t y) const { return patternBins[static_cast<size_t>(y * width + x)]; }
@@ -256,11 +254,45 @@ struct PreparedBlock {
     }
 };
 
-// The sums over one column of the window.
+// The mean and the squared deviations of a set of samples: of one column of the
+// window, or of several merged. They come from those samples alone, so no other
+// sample of the tile can change them or their rounding.
 struct WindowColumn {
-    double sum = 0.0; // of the samples less the block's shift
-    double sumOfSquares = 0.0;
-    int32_t infinite = 0; // samples whose square is not finite, left out of the sums
+    double mean = 0.0;
+    double squares = 0.0; // the sum of the squared deviations from the mean
+    int32_t samples = 0;  // the finite ones
+    int32_t infinite = 0; // left out of the mean and the squares
+
+    // Takes in one sample, not NaN (Welford's update).
+    void add(double v) {
+        if (std::isinf(v)) {
+            ++infinite;
+            return;
+        }
+        ++samples;
+        const double delta = v - mean;
+        mean += delta / samples;
+        squares += delta * (v - mean);
+    }
+
+    // Takes in the samples of @p other.
+    void merge(const WindowColumn& other) {
+        infinite += other.infinite;
+        if (other.samples == 0) {
+            return;
+        }
+        const double before = samples;
+        const double added = other.samples;
+        samples += other.samples;
+        const double delta = other.mean - mean;
+        mean += delta * (added / samples);
+        squares += other.squares;
+        // The first samples bring their own squares only. Their mean squared can
+        // overflow, which would make the product with 0 NaN.
+        if (before > 0.0) {
+            squares += delta * delta * (before * added / samples);
+        }
+    }
 };
 
 // What the window holds as it slides along one output row, by entering and
@@ -269,9 +301,12 @@ struct WindowState {
     std::vector<int32_t> histogram; // samples by grey level
     int32_t samples = 0;
     // The window's columns, each in the slot of its position modulo the window's
-    // side. Summed afresh at every pixel: subtracting a column that has left
+    // side. Merged afresh at every pixel: subtracting a column that has left
     // would leave its rounding behind.
     std::vector<WindowColumn> columns;
+    // The slot of the window's leftmost column. The merge starts there, since its
+    // rounding depends on the order and the slots depend on the tile.
+    size_t leftmost = 0;
     // Of each distance and, within it, each of tk::kDirections: the symmetric
     // co-occurrence matrix, levels x levels and row-major, of the pixel pairs in
     // the window, and the number of those pairs, each of which is two entries.
@@ -419,10 +454,6 @@ private:
         // Halved when the span of the range is more than a double can hold.
         const double scale = std::isfinite(range.hi - range.lo) ? 1.0 : 0.5;
         const double span = range.hi * scale - range.lo * scale;
-        double lowest = std::numeric_limits<double>::infinity();
-        double highest = -std::numeric_limits<double>::infinity();
-        double sum = 0.0;
-        int64_t finite = 0;
         for (int64_t y = visible.y - halo.y; y < visible.bottom() - halo.y; ++y) {
             for (int64_t x = visible.x - halo.x; x < visible.right() - halo.x; ++x) {
                 const double v = block.sampleAt(x, y);
@@ -431,21 +462,6 @@ private:
                 }
                 block.levels[static_cast<size_t>(y * block.width + x)] =
                     tk::levelOf(v * scale, range.lo * scale, span, levels_);
-                if (std::isfinite(v)) {
-                    lowest = std::min(lowest, v);
-                    highest = std::max(highest, v);
-                    sum += v;
-                    ++finite;
-                }
-            }
-        }
-        if (finite > 0) {
-            // Clamped, so the mean of a uniform block is its sample exactly.
-            block.shift = std::clamp(sum / static_cast<double>(finite), lowest, highest);
-            if (rangeOfType(in.planeType(0))) {
-                // An integer, so the sums over samples of up to 16 bits are exact
-                // and the deviation of a flat window is exactly 0.
-                block.shift = std::round(block.shift);
             }
         }
         if (lbp_) {
@@ -570,19 +586,13 @@ private:
             }
             ++window.histogram[level];
             ++window.samples;
-            if (!localStdDev_) {
-                continue;
-            }
-            const double v = block.sampleAt(x, y) - block.shift;
-            if (std::isfinite(v * v)) {
-                column.sum += v;
-                column.sumOfSquares += v * v;
-            } else {
-                ++column.infinite;
+            if (localStdDev_) {
+                column.add(block.sampleAt(x, y));
             }
         }
         if (localStdDev_) {
             window.columns[static_cast<size_t>(x % window_)] = column;
+            window.leftmost = static_cast<size_t>(first % window_);
         }
         if (haralick_) {
             countPairsOfColumn(block, x, first, x, top, 1, window);
@@ -689,19 +699,14 @@ private:
     // or the sums overflow.
     static double localStdDevOf(const WindowState& window) {
         WindowColumn total;
-        for (const WindowColumn& column : window.columns) {
-            total.sum += column.sum;
-            total.sumOfSquares += column.sumOfSquares;
-            total.infinite += column.infinite;
+        for (size_t i = 0; i < window.columns.size(); ++i) {
+            total.merge(window.columns[(window.leftmost + i) % window.columns.size()]);
         }
-        const double mean = total.sum / window.samples;
-        const double variance = total.sumOfSquares / window.samples - mean * mean;
-        // Tested before the clamp, which would turn the NaN that an overflown sum
-        // leaves into 0.
-        if (total.infinite > 0 || !std::isfinite(variance)) {
+        if (total.infinite > 0 || total.samples == 0) {
             return kNaN;
         }
-        return std::sqrt(std::max(0.0, variance));
+        const double variance = total.squares / total.samples;
+        return std::isfinite(variance) ? std::sqrt(variance) : kNaN;
     }
 
     std::vector<PlaneSpec> planes_;

@@ -126,7 +126,7 @@ window they have these values:
 | `haralick.inverseDifferenceMoment` | 1 |
 | `haralick.entropy` | 0 |
 | `entropy` | 0 |
-| `localStdDev` | 0; for float samples up to rounding (section 7) |
+| `localStdDev` | 0 |
 
 A window without a pair, as one with a single sample, has NaN in every `haralick` plane.
 
@@ -148,17 +148,12 @@ share of the samples in level k. It is at most log₂ L: 3 for 8 levels.
 ## 7. Local standard deviation
 
 The population standard deviation of the window's samples, in the units of the input. It is
-NaN when a sample of the window is infinite.
+NaN when a sample of the window is infinite or the sums overflow.
 
-The sums take each sample less a constant of the tile, near the mean of its samples, which
-keeps the rounding small. For integer inputs the constant is an integer. So a flat window of
-8- or 16-bit samples gives exactly 0. The squares of 32-bit samples can be larger than a
-double holds exactly, so there the result can round.
-
-For float samples the constant is not rounded. A flat or nearly flat window then gives 0 only
-up to rounding: the square root turns a tiny residue of the sums into a larger one. The figure
-stays small against the range of the samples. For a flat window of 255 it can reach about
-10⁻⁵. So do not test this plane for exactly 0. Compare it with a small threshold.
+Each column of the window has a mean and a sum of squared deviations from it, computed from
+the column's samples alone (Welford's method). The columns are merged from left to right. So
+only the samples of the window count: an extreme sample elsewhere, such as a no-data value of
+−3.4 · 10³⁸, does not change the figure. A flat window gives exactly 0 for every input type.
 
 ## 8. The order of the planes
 
@@ -201,11 +196,7 @@ default parameters the second part is 3632 bytes.
 **Storage.** Each `Float32` plane is 4 bytes per pixel before compression, so the six default
 planes are 24. Region maps rarely need level 0. Select the planes you use and a coarser level.
 
-**The tile grid does not show.** All planes but `localStdDev` are the same bit for bit at every
-tile size. `localStdDev` can differ in its rounding, because the constant of section 7 differs
-from tile to tile. On textured windows the tests accept 10⁻⁷ of the value. On a flat or nearly
-flat window of float samples the difference can be larger than that share of the value: one
-tile can give 0 and another a small positive figure, as section 7 describes.
+**The tile grid does not show.** Every plane is the same bit for bit at every tile size.
 
 **Differences from `measure.texture`.** On a square object of the window's side, each plane at
 the object's centre equals the measurement, up to rounding. Where the measurement is left out,
@@ -236,12 +227,12 @@ more in the files the table names.
 |---|---|
 | every plane equals a brute-force reference at every pixel, the level's edge included | `PixelTexture.MatchesAPerPixelBruteForceReference` |
 | the planes agree with `measure.texture` on a square object | `PixelTexture.AgreesWithMeasureTextureOnASquareObject` |
-| the same at three tile sizes, `localStdDev` up to rounding | `PixelTexture.InvariantAtThreeTileSizes` |
+| the same bit for bit at three tile sizes | `PixelTexture.InvariantAtThreeTileSizes` |
 | the order and the selection of the planes | `PixelTexture.PlanesComeInCanonicalOrder`, `TwoDistancesGiveTwoPlaneSets` |
 | the range: needed for float, the type's for integers, clipping | `PixelTexture.FloatInputNeedsARange`, `UInt16QuantisesOverTheTypeRangeByDefault`, `ARangeClipsSamplesOutsideIt` |
 | Haralick by hand | `PixelTexture.ACheckerboardAveragesTheFourDirections`, `AFlatWindowLeavesTheUndefinedStatisticsNaN`, `TheLargestDistanceStillPairs`, `APairWithANaNEndIsNotCounted` |
 | local binary patterns | `PixelTexture.AFlatWindowIsAllBinEight`, `ABrightPixelMakesOneBinZeroCentre`, `ACentreBesideANaNHasNoPattern` |
-| entropy and local standard deviation | `PixelTexture.ACheckerboardHasAKnownEntropy`, `ARampHasAKnownLocalStdDev`, `AFlatWindowInATexturedTileIsExactlyZero` |
+| entropy and local standard deviation | `PixelTexture.ACheckerboardHasAKnownEntropy`, `ARampHasAKnownLocalStdDev`, `AFlatWindowInATexturedTileIsExactlyZero`, `AnOutlierElsewhereInTheTileDoesNotChangeLocalStdDev` |
 | NaN and infinite samples | `PixelTexture.NaNIsNotASample`, `AnAllNaNWindowIsNaNEverywhere`, `InfinityIsASample` |
 | a level smaller than the window | `PixelTexture.ALevelSmallerThanTheWindowIsStillValued` |
 | refusals, the catalog entry | `PixelTexture.RefusalsAtCreation`, `TheCatalogDescribesTheOperation`, `TheCatalogCreatesItWithARange` |

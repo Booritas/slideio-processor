@@ -1,4 +1,4 @@
-// Requirements: UR-SEG-19
+// Requirements: UR-SEG-19, UR-SEG-20
 #include "detail/texture_kernels.hpp"
 
 #include <slideio/processor/core/error.hpp>

@@ -239,16 +239,17 @@ The text above is the design as approved. What was built differs in these points
   This holds for `Float16` too, which §5.1 does not name.
 - **The working set is 8 bytes per halo'd pixel**, and per tile
   32 · D · L² + 416 · D + 8 · (L + 10) + 1024 for D distances and L levels (§5.8). There are no
-  column sums per tile: the sums of the `windowPx` columns of one window are kept, 24 bytes
+  column sums per tile: the figures of the `windowPx` columns of one window are kept, 24 bytes
   each, and the per-pixel figure covers them. The closest measured peak is 528 076 of the
   1 049 040 bytes declared, at 64 levels, a window of 63, seven distances, all families and a
   tile of 64 pixels.
-- **The sums of `localStdDev` are added up afresh at every pixel** from the window's columns,
-  rather than by subtracting the column that leaves (§5.7). The cost is still linear in the
-  window's side, and no rounding accumulates along the row.
-- **The shift of those sums is rounded to an integer for integer inputs** (§5.6). A flat window
-  of 8- or 16-bit samples gives exactly 0. Squares of 32-bit samples can exceed what a double
-  holds exactly.
+- **`localStdDev` has no per-tile shift** (§5.6, §5.7). Each column of the window keeps the
+  count, the mean and the sum of squared deviations of its own samples (Welford). The columns
+  are merged in window order, left to right, afresh at every pixel. The cost is still linear in
+  the window's side. With the shift, one extreme sample in a tile spoiled the figure of windows
+  that did not hold it.
+- **`localStdDev` is the same bit for bit at every tile size**, like the other planes, rather
+  than within 1e-7 (§6). A flat window gives exactly 0 for every input type.
 - **The tests' scenes are `Float64` and `UInt8`, not `Float32`** (§6). A `Float32` plane cannot
   hold a relative 1e-9. For the `Float32` planes of the `UInt8` scene the tolerance is wider by
   half a unit in the last place.

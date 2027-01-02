@@ -493,6 +493,7 @@ TEST(PixelTexture, PlanesComeInCanonicalOrder) {
     EXPECT_EQ(full->outputPlaneCount(1), 38);
 }
 
+// Float16 input is refused alike, but the synthetic scene cannot serve it.
 TEST(PixelTexture, FloatInputNeedsARange) {
     for (const auto& type : {std::make_pair(slideio::DataType::DT_Float32, "Float32"),
                              std::make_pair(slideio::DataType::DT_Float64, "Float64")}) {
@@ -553,16 +554,43 @@ TEST(PixelTexture, AFlatWindowInATexturedTileIsExactlyZero) {
     const auto pattern = [inPatch](int64_t x, int64_t y) {
         return inPatch(x, y, 0) ? 37.0 : static_cast<double>((x * x + 7 * y * x + 3 * y) % 251);
     };
-    const auto scene = sceneOf(pattern, slideio::DataType::DT_Byte);
-    for (const int32_t tileSize : {16, 37, 256}) {
-        const ts::Image image = run(scene, PixelTextureParameters().features("localStdDev").windowPx(5), tileSize);
-        for (int64_t y = 0; y < kHeight; ++y) {
-            for (int64_t x = 0; x < kWidth; ++x) {
-                if (inPatch(x, y, 2)) {
-                    ASSERT_EQ(image.at(0, x, y), 0.0) << tileSize << ": " << x << ", " << y;
+    const PixelTextureParameters parameters =
+        PixelTextureParameters().features("localStdDev").windowPx(5).range(0.0, 255.0);
+    for (const auto& type : {std::make_pair(slideio::DataType::DT_Byte, "UInt8"),
+                             std::make_pair(slideio::DataType::DT_Float32, "Float32")}) {
+        const auto scene = sceneOf(pattern, type.first);
+        for (const int32_t tileSize : {16, 37, 256}) {
+            const ts::Image image = run(scene, parameters, tileSize);
+            for (int64_t y = 0; y < kHeight; ++y) {
+                for (int64_t x = 0; x < kWidth; ++x) {
+                    if (inPatch(x, y, 2)) {
+                        ASSERT_EQ(image.at(0, x, y), 0.0)
+                            << type.second << ", tile " << tileSize << ": " << x << ", " << y;
+                    }
                 }
             }
         }
+    }
+}
+
+TEST(PixelTexture, AnOutlierElsewhereInTheTileDoesNotChangeLocalStdDev) {
+    const auto texture = [](int64_t x, int64_t y) { return static_cast<double>((x * 7 + y * 3) % 5); };
+    // A usual no-data value, far outside the window of the pixel checked. Tiles
+    // of 16 pixels keep the two apart; one of 256 holds both.
+    const auto scene =
+        sceneOf([texture](int64_t x, int64_t y) { return x == 40 && y == 35 ? -3.4e38 : texture(x, y); });
+    std::vector<double> samples;
+    for (int64_t y = 8; y <= 12; ++y) {
+        for (int64_t x = 8; x <= 12; ++x) {
+            samples.push_back(texture(x, y));
+        }
+    }
+    const double want = referenceStdDev(samples);
+    ASSERT_GT(want, 1.0);
+    for (const int32_t tileSize : {16, 256}) {
+        const ts::Image image =
+            run(scene, PixelTextureParameters().features("localStdDev").windowPx(5).range(0.0, 4.0), tileSize);
+        EXPECT_NEAR(image.at(0, 10, 10), want, 1e-6 * want) << "tile " << tileSize;
     }
 }
 
@@ -965,17 +993,10 @@ TEST(PixelTexture, InvariantAtThreeTileSizes) {
         for (const int32_t tileSize : {16, 37}) {
             SCOPED_TRACE(std::string(dataTypeName(whole.types[0])) + " planes, tile " + std::to_string(tileSize));
             const ts::Image tiled = run(one.first, one.second, tileSize);
-            for (int32_t plane = 0; plane < 37; ++plane) {
+            ASSERT_EQ(tiled.planes.size(), whole.planes.size());
+            for (size_t plane = 0; plane < whole.planes.size(); ++plane) {
                 // Bit for bit, the NaN included.
-                ASSERT_TRUE(tiled.planes[static_cast<size_t>(plane)] == whole.planes[static_cast<size_t>(plane)])
-                    << "plane " << plane;
-            }
-            for (int64_t y = 0; y < kHeight; ++y) {
-                for (int64_t x = 0; x < kWidth; ++x) {
-                    // The constant the deviations are summed from differs by tile.
-                    ASSERT_NEAR(tiled.at(37, x, y), whole.at(37, x, y), 1e-7 * whole.at(37, x, y))
-                        << x << ", " << y;
-                }
+                ASSERT_TRUE(tiled.planes[plane] == whole.planes[plane]) << "plane " << plane;
             }
         }
     }

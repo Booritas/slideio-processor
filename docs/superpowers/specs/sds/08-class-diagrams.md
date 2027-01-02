@@ -2601,7 +2601,8 @@ through its internal `detail::BagReader` and computing centroids with its intern
 `StainVectors`, `filterFactories` with `BlobPolarity`, `BorderMode`, `StructuringShape` and
 `StructuringElement`, `thresholdFactories` with `ThresholdDirection` and
 `AdaptiveMethod`, `convertFactories` with `RoundingMode` and
-`OverflowMode`, `textureFactories` with `PixelTextureParameters`, and `fromAuxiliaryFactory` are built, in `registry.hpp`, `pixel/colour.hpp`,
+`OverflowMode`, `textureFactories` with `PixelTextureParameters`, and
+`fromAuxiliaryFactory` are built, in `registry.hpp`, `pixel/colour.hpp`,
 `pixel/filter.hpp`, `pixel/threshold.hpp`, `pixel/convert.hpp`, `pixel/texture.hpp` and
 `pixel/from_auxiliary.hpp`; `registerPixelOperations()` registers the twenty-eight
 `pixel.*` operations, `pixel.math` and `pixel.rescale` among them, which have no
