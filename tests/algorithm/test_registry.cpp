@@ -84,8 +84,9 @@ bool pipelineValidates(const char* name, DataType type) {
     PipelineSpec spec;
     spec.operation(name, parametersFor(name));
     const OperationCatalog& catalog = OperationCatalog::instance();
-    // A per-channel object producer takes exactly one channel; the others take all three.
-    if (catalog.producesObjects(name) && catalog.arity(name) == ChannelArity::PerChannel) {
+    // A per-channel object producer and pixel.texture take exactly one channel; the others take all three.
+    if ((catalog.producesObjects(name) && catalog.arity(name) == ChannelArity::PerChannel) ||
+        std::strcmp(name, "pixel.texture") == 0) {
         spec.channels(ChannelSelection::single(0));
     }
     const Configuration config = ConfigurationBuilder().tileSize(16, 16).tileSizeFromSlide(false).workerCount(1).build();
@@ -111,7 +112,7 @@ TEST(Registry, RegisteredAtLoad) {
           "pixel.threshold_adaptive",
           "pixel.gaussian_blur", "pixel.median_blur",
           "pixel.sobel", "pixel.scharr", "pixel.laplacian", "pixel.blob_response",
-          "pixel.canny", "pixel.bilateral_filter",
+          "pixel.canny", "pixel.texture", "pixel.bilateral_filter",
           "pixel.morph_erode", "pixel.morph_dilate", "pixel.morph_open", "pixel.morph_close",
           "pixel.distance_transform", "pixel.distance_weight", "pixel.fill_holes", "pixel.remove_large_objects",
           "segment.connected_components", "segment.contours", "segment.local_maxima", "segment.watershed",

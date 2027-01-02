@@ -86,6 +86,7 @@ void registerPixelOperations() {
     registerOne("pixel.remove_large_objects", &detail::makeRemoveLargeObjectsFactory);
     registerOne("pixel.bilateral_filter", &detail::makeBilateralFilterFactory);
     registerOne("pixel.canny", &detail::makeCannyFactory);
+    registerOne("pixel.texture", &detail::makePixelTextureFactory);
 }
 
 void registerSegmentationOperations() {

@@ -41,6 +41,7 @@ add_executable(slideio_processor_algorithm_tests
     test_morphology.cpp
     test_bilateral_filter.cpp
     test_canny.cpp
+    test_pixel_texture.cpp
     test_cv_plane.cpp
     test_region_trace.cpp
     test_ring_simplify.cpp

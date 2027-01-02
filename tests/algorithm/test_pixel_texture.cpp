@@ -1,0 +1,334 @@
+// Requirements: UR-SEG-20, UR-ALG-6, UR-QA-2
+#include <slideio/processor/algorithm/pixel/texture.hpp>
+#include <slideio/processor/core/data_type.hpp>
+#include <slideio/processor/core/error.hpp>
+#include <slideio/processor/core/geometry.hpp>
+#include <slideio/processor/pipeline/operation_catalog.hpp>
+#include <slideio/processor/pipeline/parameter_descriptor.hpp>
+#include <slideio/processor/pipeline/pipeline_spec.hpp>
+
+#include <algorithm/support/harness.hpp>
+#include <pipeline/test_support/synthetic_scene.hpp>
+
+#include <gtest/gtest.h>
+
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <functional>
+#include <limits>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace slideio::processor;
+namespace ts = slideio::processor::testing_support;
+
+namespace {
+
+constexpr const char* kName = "pixel.texture";
+constexpr const char* kDefaultFeatures =
+    "haralick.contrast,haralick.inverseDifferenceMoment,haralick.angularSecondMoment,haralick.entropy,entropy,"
+    "localStdDev";
+constexpr int64_t kWidth = 48;
+constexpr int64_t kHeight = 40;
+// Half the window of 15 pixels the tests use.
+constexpr int64_t kRadius = 7;
+constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
+constexpr double kInfinity = std::numeric_limits<double>::infinity();
+
+using Sample = std::function<double(int64_t x, int64_t y)>;
+
+std::shared_ptr<slideio::Scene> sceneOf(const Sample& sample,
+                                        slideio::DataType type = slideio::DataType::DT_Float32,
+                                        int64_t width = kWidth, int64_t height = kHeight) {
+    return ts::makeSyntheticScene({{width, height, 0, 0}}, {type},
+                                  [sample](int, int64_t x, int64_t y) { return sample(x, y); });
+}
+
+ts::Image run(const std::shared_ptr<slideio::Scene>& scene, const PixelTextureParameters& parameters,
+              int32_t tileSize = 16) {
+    PipelineSpec spec;
+    spec.operation(kName, makePixelTexture(parameters)->parameters());
+    return ts::runEager(scene, spec, tileSize, 4);
+}
+
+// Whether the window of 15 pixels around (x, y) lies in the level.
+bool isWhole(int64_t x, int64_t y) {
+    return x >= kRadius && y >= kRadius && x < kWidth - kRadius && y < kHeight - kRadius;
+}
+
+// The Shannon entropy in bits of the level counts.
+double entropyOf(const std::vector<int>& counts) {
+    double total = 0.0;
+    for (const int count : counts) {
+        total += count;
+    }
+    double entropy = 0.0;
+    for (const int count : counts) {
+        entropy -= count / total * std::log2(count / total);
+    }
+    return entropy;
+}
+
+// The message of the InvalidArgumentError @p call throws; empty for none.
+std::string refusal(const std::function<void()>& call) {
+    try {
+        call();
+    } catch (const InvalidArgumentError& e) {
+        return e.what();
+    }
+    return std::string();
+}
+
+} // namespace
+
+TEST(PixelTexture, TheCatalogDescribesTheOperation) {
+    const OperationCatalog& catalog = OperationCatalog::instance();
+    // Name and declared default, null for none.
+    const std::vector<std::pair<std::string, std::string>> want = {
+        {"features", std::string("\"") + kDefaultFeatures + "\""},
+        {"levels", "8"},
+        {"rangeMin", "null"},
+        {"rangeMax", "null"},
+        {"distancesPx", "\"1\""},
+        {"windowPx", "15"}};
+    std::vector<std::pair<std::string, std::string>> got;
+    for (int32_t i = 0; i < catalog.parameterCount(kName); ++i) {
+        const ParameterDescriptor& parameter = catalog.parameterAt(kName, i);
+        got.emplace_back(parameter.name(), parameter.hasDefault() ? parameter.defaultJson() : "null");
+        EXPECT_FALSE(parameter.isRequired()) << parameter.name();
+    }
+    EXPECT_EQ(got, want);
+    EXPECT_GT(catalog.describe(kName, nullptr, 0), 0);
+    EXPECT_EQ(catalog.arity(kName), ChannelArity::Joint);
+    EXPECT_FALSE(catalog.producesObjects(kName));
+
+    const Halo halo = catalog.halo(kName);
+    EXPECT_EQ(halo.left, kRadius);
+    EXPECT_EQ(halo.top, kRadius);
+    EXPECT_EQ(halo.right, kRadius);
+    EXPECT_EQ(halo.bottom, kRadius);
+
+    const OperationPtr created = makePixelTexture(PixelTextureParameters());
+    EXPECT_EQ(created->outputPlaneCount(1), 6);
+    EXPECT_EQ(refusal([&] { created->outputPlaneCount(3); }), "pixel.texture: takes one input plane, got 3");
+    EXPECT_EQ(created->outputType(DataType::Byte), DataType::Float32);
+    EXPECT_EQ(created->outputType(DataType::Float64), DataType::Float64);
+}
+
+TEST(PixelTexture, TheCatalogCreatesItWithARange) {
+    const OperationPtr op = makePixelTexture(PixelTextureParameters().range(0.0, 1.0).distancesPx("1,2"));
+    const OperationPtr created = OperationCatalog::instance().create(kName, op->parameters());
+    EXPECT_EQ(created->outputPlaneCount(1), 10);
+}
+
+TEST(PixelTexture, RefusalsAtCreation) {
+    using P = PixelTextureParameters;
+    const auto refused = [](const P& parameters) { return refusal([&] { makePixelTexture(parameters); }); };
+    const auto message = [](const char* key, const std::string& problem) {
+        return std::string("pixel.texture: parameter '") + key + "' " + problem;
+    };
+    ASSERT_EQ(refused(P()), "");
+    EXPECT_EQ(refused(P().features("")), message("features", "must not be empty"));
+    for (const char* word : {"texture", "lbp.10", "lbp.01", "lbp.", "haralick.", "haralick.Contrast", "Entropy"}) {
+        EXPECT_EQ(refused(P().features(word)),
+                  message("features", std::string("names an unknown feature '") + word + "'"));
+    }
+    EXPECT_EQ(refused(P().features("entropy,")), message("features", "names an unknown feature ''"));
+    const std::vector<std::pair<const char*, const char*>> repeats = {
+        {"entropy,entropy", "entropy"},
+        {"localStdDev, localStdDev", "localStdDev"},
+        {"haralick,haralick.contrast", "haralick.contrast"},
+        {"haralick.contrast,haralick", "haralick"},
+        {"lbp,lbp.3", "lbp.3"},
+        {"lbp.3,lbp", "lbp"}};
+    for (const auto& repeat : repeats) {
+        EXPECT_EQ(refused(P().features(repeat.first)),
+                  message("features", std::string("selects a plane twice with '") + repeat.second + "'"));
+    }
+    for (const int32_t levels : {1, 65}) {
+        EXPECT_EQ(refused(P().levels(levels)), message("levels", "must be between 2 and 64")) << levels;
+    }
+    for (const int32_t side : {1, 4, 65}) {
+        EXPECT_EQ(refused(P().windowPx(side)), message("windowPx", "must be odd and between 3 and 63")) << side;
+    }
+    for (const char* list : {"", "a", "0", "65", "2,1", "1,1", "1,2,3,4,5,6,7,8,9"}) {
+        EXPECT_EQ(refused(P().distancesPx(list)),
+                  message("distancesPx", "must list one to eight increasing integers between 1 and 64"))
+            << list;
+    }
+    EXPECT_EQ(refused(P().distancesPx("15").windowPx(15)), message("distancesPx", "must list distances below windowPx"));
+    EXPECT_EQ(refused(P().distancesPx("1,14").windowPx(15)), "");
+    EXPECT_EQ(refused(P().range(kNaN, 1.0)), message("rangeMin", "must be finite"));
+    EXPECT_EQ(refused(P().range(0.0, kInfinity)), message("rangeMax", "must be finite"));
+    for (const double maximum : {1.0, 0.0}) {
+        EXPECT_EQ(refused(P().range(1.0, maximum)), message("rangeMax", "must be above rangeMin")) << maximum;
+    }
+    for (const char* key : {"rangeMin", "rangeMax"}) {
+        const std::string text = refusal(
+            [key] { OperationCatalog::instance().create(kName, OperationParameters().setDouble(key, 1.0)); });
+        EXPECT_NE(text.find(message(key, "is set alone; rangeMin and rangeMax are set together")), std::string::npos)
+            << text;
+    }
+    // The ends of each bound.
+    EXPECT_EQ(refused(P().levels(2).windowPx(3)), "");
+    EXPECT_EQ(refused(P().levels(64).windowPx(63).distancesPx("62")), "");
+}
+
+TEST(PixelTexture, PlanesComeInCanonicalOrder) {
+    const auto flat = sceneOf([](int64_t, int64_t) { return 100.0; }, slideio::DataType::DT_Byte);
+    const ts::Image image =
+        run(flat, PixelTextureParameters().features("localStdDev,lbp.8, haralick.contrast ,entropy").distancesPx("1,3"));
+    // Contrast at distances 1 and 3, lbp.8, entropy, localStdDev. The families
+    // not computed yet are NaN.
+    ASSERT_EQ(image.planes.size(), 5u);
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            for (const int32_t plane : {0, 1, 2}) {
+                ASSERT_TRUE(std::isnan(image.at(plane, x, y))) << plane << " at " << x << ", " << y;
+            }
+            for (const int32_t plane : {3, 4}) {
+                ASSERT_EQ(image.at(plane, x, y), 0.0) << plane << " at " << x << ", " << y;
+            }
+        }
+    }
+    const OperationPtr full = makePixelTexture(
+        PixelTextureParameters().features("haralick,lbp,entropy,localStdDev").distancesPx("1,3"));
+    EXPECT_EQ(full->outputPlaneCount(1), 38);
+}
+
+TEST(PixelTexture, FloatInputNeedsARange) {
+    for (const auto& type : {std::make_pair(slideio::DataType::DT_Float32, "Float32"),
+                             std::make_pair(slideio::DataType::DT_Float64, "Float64")}) {
+        const auto scene = sceneOf([](int64_t, int64_t) { return 0.5; }, type.first);
+        std::string message;
+        try {
+            run(scene, PixelTextureParameters().features("entropy"));
+        } catch (const ProcessorError& e) {
+            message = e.what();
+        }
+        EXPECT_NE(message.find(kName), std::string::npos) << message;
+        EXPECT_NE(message.find(type.second), std::string::npos) << message;
+        EXPECT_NE(message.find("rangeMin"), std::string::npos) << message;
+        EXPECT_EQ(run(scene, PixelTextureParameters().features("entropy").range(0.0, 1.0)).at(0, 20, 20), 0.0);
+    }
+}
+
+TEST(PixelTexture, UInt16QuantisesOverTheTypeRangeByDefault) {
+    const auto ramp = [](int64_t x, int64_t) { return std::floor(4095.0 * static_cast<double>(x) / (kWidth - 1)); };
+    const auto scene = sceneOf(ramp, slideio::DataType::DT_UInt16);
+    const ts::Image byType = run(scene, PixelTextureParameters().features("entropy").windowPx(15));
+    const ts::Image byRange = run(scene, PixelTextureParameters().features("entropy").windowPx(15).range(0.0, 4095.0));
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            ASSERT_EQ(byType.at(0, x, y), 0.0) << x << ", " << y;
+            if (isWhole(x, y)) {
+                ASSERT_GT(byRange.at(0, x, y), 0.0) << x << ", " << y;
+            }
+        }
+    }
+}
+
+// Float64 input where a figure is compared more closely than a Float32 plane holds it.
+TEST(PixelTexture, ARampHasAKnownLocalStdDev) {
+    const auto scene =
+        sceneOf([](int64_t x, int64_t) { return static_cast<double>(x); }, slideio::DataType::DT_Float64);
+    const ts::Image image =
+        run(scene, PixelTextureParameters().features("localStdDev").windowPx(15).range(0.0, 1000.0));
+    const double whole = std::sqrt(224.0 / 12.0);
+    const double edge = std::sqrt(63.0 / 12.0); // of 8 columns
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = kRadius; x < kWidth - kRadius; ++x) {
+            ASSERT_NEAR(image.at(0, x, y), whole, 1e-9 * whole) << x << ", " << y;
+        }
+        ASSERT_NEAR(image.at(0, 0, y), edge, 1e-9 * edge) << y;
+        ASSERT_NEAR(image.at(0, kWidth - 1, y), edge, 1e-9 * edge) << y;
+    }
+}
+
+TEST(PixelTexture, ACheckerboardHasAKnownEntropy) {
+    const auto scene =
+        sceneOf([](int64_t x, int64_t y) { return static_cast<double>((x + y) % 2); }, slideio::DataType::DT_Float64);
+    const ts::Image image =
+        run(scene, PixelTextureParameters().features("entropy,localStdDev").windowPx(15).range(0.0, 1.0));
+    const double entropy = entropyOf({113, 112});
+    for (int64_t y = kRadius; y < kHeight - kRadius; ++y) {
+        for (int64_t x = kRadius; x < kWidth - kRadius; ++x) {
+            const double ones = ((x + y) % 2 == 1 ? 113.0 : 112.0) / 225.0;
+            ASSERT_NEAR(image.at(0, x, y), entropy, 1e-12) << x << ", " << y;
+            ASSERT_NEAR(image.at(1, x, y), std::sqrt(ones * (1.0 - ones)), 1e-12) << x << ", " << y;
+        }
+    }
+}
+
+TEST(PixelTexture, ARangeClipsSamplesOutsideIt) {
+    const auto scene =
+        sceneOf([](int64_t x, int64_t) { return static_cast<double>(x); }, slideio::DataType::DT_Float64);
+    const ts::Image image =
+        run(scene, PixelTextureParameters().features("entropy,localStdDev").windowPx(15).range(2.0, 6.0));
+    // Columns 0 to 14: 0 to 2 in level 0, then 3, 4 and 5 in levels 2, 4 and 6,
+    // and 6 to 14 in level 7.
+    EXPECT_NEAR(image.at(0, 7, 20), entropyOf({3, 1, 1, 1, 9}), 1e-12);
+    // Columns 23 to 37 all lie above the range.
+    EXPECT_EQ(image.at(0, 30, 20), 0.0);
+    // The deviation is of the samples, not of the clipped ones.
+    EXPECT_NEAR(image.at(1, 30, 20), std::sqrt(224.0 / 12.0), 1e-9);
+}
+
+TEST(PixelTexture, NaNIsNotASample) {
+    const auto hole = sceneOf([](int64_t x, int64_t y) { return x == 20 && y == 18 ? kNaN : 5.0; });
+    const ts::Image image = run(hole, PixelTextureParameters().features("entropy,localStdDev").range(0.0, 10.0));
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            ASSERT_EQ(image.at(0, x, y), 0.0) << x << ", " << y;
+            ASSERT_EQ(image.at(1, x, y), 0.0) << x << ", " << y;
+        }
+    }
+    const auto nothing = sceneOf([](int64_t, int64_t) { return kNaN; }, slideio::DataType::DT_Float32, 3, 3);
+    const ts::Image empty =
+        run(nothing, PixelTextureParameters().features("entropy,localStdDev").windowPx(3).range(0.0, 10.0));
+    for (int64_t y = 0; y < 3; ++y) {
+        for (int64_t x = 0; x < 3; ++x) {
+            EXPECT_TRUE(std::isnan(empty.at(0, x, y))) << x << ", " << y;
+            EXPECT_TRUE(std::isnan(empty.at(1, x, y))) << x << ", " << y;
+        }
+    }
+}
+
+TEST(PixelTexture, AnInfinityIsASampleOfTheEndLevel) {
+    const auto scene = sceneOf([](int64_t x, int64_t y) { return x == 20 && y == 18 ? kInfinity : 0.0; },
+                               slideio::DataType::DT_Float64);
+    const ts::Image image = run(scene, PixelTextureParameters().features("entropy,localStdDev").range(0.0, 10.0));
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            if (std::abs(x - 20) > kRadius || std::abs(y - 18) > kRadius) {
+                // Also where the window has slid past the infinity.
+                ASSERT_EQ(image.at(0, x, y), 0.0) << x << ", " << y;
+                ASSERT_EQ(image.at(1, x, y), 0.0) << x << ", " << y;
+            } else {
+                ASSERT_GT(image.at(0, x, y), 0.0) << x << ", " << y;
+                ASSERT_TRUE(std::isnan(image.at(1, x, y))) << x << ", " << y;
+            }
+        }
+    }
+    EXPECT_NEAR(image.at(0, 20, 18), entropyOf({224, 1}), 1e-12);
+}
+
+TEST(PixelTexture, TheTileGridDoesNotShow) {
+    const auto pattern = [](int64_t x, int64_t y) { return static_cast<double>((x * x + 7 * y * x + 3 * y) % 251); };
+    const auto scene = sceneOf(pattern, slideio::DataType::DT_Byte);
+    const PixelTextureParameters parameters = PixelTextureParameters().features("entropy,localStdDev").windowPx(9);
+    const ts::Image whole = run(scene, parameters, 256);
+    for (const int32_t tileSize : {16, 37}) {
+        const ts::Image tiled = run(scene, parameters, tileSize);
+        for (int64_t y = 0; y < kHeight; ++y) {
+            for (int64_t x = 0; x < kWidth; ++x) {
+                ASSERT_EQ(tiled.at(0, x, y), whole.at(0, x, y)) << tileSize << ": " << x << ", " << y;
+                ASSERT_NEAR(tiled.at(1, x, y), whole.at(1, x, y), 1e-7 * whole.at(1, x, y))
+                    << tileSize << ": " << x << ", " << y;
+            }
+        }
+    }
+}

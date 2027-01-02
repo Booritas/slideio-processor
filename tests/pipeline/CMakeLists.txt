@@ -104,6 +104,7 @@ add_library(pipeline_headers_are_opencv_free OBJECT
     header_check/check_algorithm_pixel_convert.cpp
     header_check/check_algorithm_pixel_filter.cpp
     header_check/check_algorithm_pixel_from_auxiliary.cpp
+    header_check/check_algorithm_pixel_texture.cpp
     header_check/check_algorithm_pixel_threshold.cpp
     header_check/check_algorithm_registry.cpp
     header_check/check_algorithm_segment_label_image.cpp

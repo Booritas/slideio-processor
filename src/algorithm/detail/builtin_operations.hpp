@@ -89,6 +89,9 @@ OperationFactoryPtr makeBilateralFilterFactory();
 /// pixel.canny
 OperationFactoryPtr makeCannyFactory();
 
+/// pixel.texture
+OperationFactoryPtr makePixelTextureFactory();
+
 /// segment.connected_components
 OperationFactoryPtr makeConnectedComponentsFactory();
 
