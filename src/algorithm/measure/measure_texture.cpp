@@ -14,17 +14,16 @@
 #include "detail/builtin_operations.hpp"
 #include "detail/owned_objects.hpp"
 #include "detail/sample_codec.hpp"
+#include "detail/texture_kernels.hpp"
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <optional>
 #include <string>
-#include <system_error>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -74,14 +73,13 @@ MeasureTextureParametersAccess::values(const MeasureTextureParameters& parameter
 namespace {
 
 namespace owned = detail::owned;
+namespace tk = detail::texture;
 
 constexpr const char* kName = "measure.texture";
 constexpr int32_t kMinimumLevels = 2;
 constexpr int32_t kMaximumLevels = 64;
 constexpr int32_t kMinimumWindowPx = 3;
 constexpr int32_t kMaximumWindowPx = 31;
-constexpr int32_t kMaximumDistancePx = 64;
-constexpr size_t kMaximumDistances = 8;
 constexpr int32_t kMaximumSizePx = 4096;
 
 enum class Feature : int32_t { Haralick, LocalBinaryPatterns, Entropy, LocalStdDev };
@@ -89,49 +87,6 @@ enum class Feature : int32_t { Haralick, LocalBinaryPatterns, Entropy, LocalStdD
 constexpr std::array<const char*, 4> kFeatureSpellings = {"Haralick", "LocalBinaryPatterns", "Entropy",
                                                           "LocalStdDev"};
 using FeatureSet = std::array<bool, kFeatureSpellings.size()>;
-
-// The co-occurrence statistics of Haralick et al., in the order of Statistics.
-constexpr std::array<const char*, 13> kStatisticNames = {
-    "angularSecondMoment", "contrast",            "correlation",        "variance",   "inverseDifferenceMoment",
-    "sumAverage",          "sumVariance",         "sumEntropy",         "entropy",    "differenceVariance",
-    "differenceEntropy",   "informationMeasure1", "informationMeasure2"};
-using Statistics = std::array<double, kStatisticNames.size()>;
-
-struct Direction {
-    int32_t x;
-    int32_t y;
-};
-// The directions of the pixel pairs, each scaled by the offset distance.
-constexpr std::array<Direction, 4> kDirections = {{{1, 0}, {1, 1}, {0, 1}, {-1, 1}}};
-// The neighbours of a pixel by their bit in its local binary pattern:
-// counter-clockwise from the right one, y pointing down.
-constexpr std::array<Direction, 8> kNeighbours = {
-    {{1, 0}, {1, -1}, {0, -1}, {-1, -1}, {-1, 0}, {-1, 1}, {0, 1}, {1, 1}}};
-
-// The bins of the local binary patterns: the uniform ones by their number of
-// set bits, 0 to 8, and one for every other pattern.
-constexpr size_t kPatternBins = 10;
-constexpr uint8_t kNonUniformBin = 9;
-
-// The bin of each pattern, the rotation-invariant uniform mapping of Ojala et
-// al.: uniform with at most two changes between neighbouring bits, around the
-// circle.
-constexpr std::array<uint8_t, 256> binsOfPatterns() {
-    std::array<uint8_t, 256> bins{};
-    for (uint32_t pattern = 0; pattern < 256; ++pattern) {
-        uint8_t setBits = 0;
-        int32_t changes = 0;
-        for (uint32_t bit = 0; bit < 8; ++bit) {
-            const uint32_t here = (pattern >> bit) & 1u;
-            const uint32_t next = (pattern >> ((bit + 1) % 8)) & 1u;
-            setBits = static_cast<uint8_t>(setBits + here);
-            changes += here != next ? 1 : 0;
-        }
-        bins[pattern] = changes <= 2 ? setBits : kNonUniformBin;
-    }
-    return bins;
-}
-constexpr std::array<uint8_t, 256> kBinOfPattern = binsOfPatterns();
 
 // What one apply() call allocates beyond its blocks, per pixel of the halo
 // rect. First the map of the objects the tile owns, at most one per pixel: per
@@ -155,15 +110,15 @@ constexpr int64_t kBytesPerTile = 512;
 // more, and its entry in the figures list (16, 48 while the list grows).
 // The meter measures 8.9 KB with the empty map at eight distances, no prefix, and
 // 118 bytes more per byte of the prefix.
-constexpr int64_t kNamesPerDistance = static_cast<int64_t>(kStatisticNames.size());
-constexpr int64_t kOtherNames = static_cast<int64_t>(kPatternBins) + 2 + 4;
+constexpr int64_t kNamesPerDistance = static_cast<int64_t>(tk::kStatisticNames.size());
+constexpr int64_t kOtherNames = static_cast<int64_t>(tk::kPatternBins) + 2 + 4;
 constexpr int64_t kBytesPerName = 40 + (2 * 56 + 16) + 48;
 constexpr int64_t kBytesPerNameAndPrefixByte = 2;
 // The four co-occurrence matrices, of levels x levels doubles each, and by
 // level the marginal, the sums (two per level), the differences and the
 // histogram. The meter measures 144 KB in all at 64 levels and eight distances,
 // one object over the halo rect of a one-pixel tile.
-constexpr int64_t kBytesPerSquaredLevel = static_cast<int64_t>(kDirections.size() * sizeof(double));
+constexpr int64_t kBytesPerSquaredLevel = static_cast<int64_t>(tk::kDirections.size() * sizeof(double));
 constexpr int64_t kBytesPerLevel = 5 * static_cast<int64_t>(sizeof(double));
 
 [[noreturn]] void fail(const std::string& problem) {
@@ -178,24 +133,12 @@ constexpr int64_t kBytesPerLevel = 5 * static_cast<int64_t>(sizeof(double));
     throw InternalError((std::string(kName) + ": " + problem).c_str());
 }
 
-// The items of a comma-separated list; an empty text is one empty item.
-std::vector<std::string> splitList(const std::string& text) {
-    std::vector<std::string> items;
-    size_t begin = 0;
-    for (size_t end = text.find(','); end != std::string::npos; end = text.find(',', begin)) {
-        items.push_back(text.substr(begin, end - begin));
-        begin = end + 1;
-    }
-    items.push_back(text.substr(begin));
-    return items;
-}
-
 FeatureSet parseFeatures(const std::string& list) {
     if (list.empty()) {
         failParameter("features", "must not be empty");
     }
     FeatureSet selected{};
-    for (const std::string& item : splitList(list)) {
+    for (const std::string& item : tk::splitList(list)) {
         const auto found = std::find(kFeatureSpellings.begin(), kFeatureSpellings.end(), item);
         if (found == kFeatureSpellings.end()) {
             failParameter("features", "names an unknown feature '" + item + "'");
@@ -207,22 +150,6 @@ FeatureSet parseFeatures(const std::string& list) {
         feature = true;
     }
     return selected;
-}
-
-std::vector<int32_t> parseDistances(const std::string& list) {
-    std::vector<int32_t> distances;
-    for (const std::string& item : splitList(list)) {
-        int32_t distance = 0;
-        const char* end = item.data() + item.size();
-        const std::from_chars_result parsed = std::from_chars(item.data(), end, distance);
-        const int32_t previous = distances.empty() ? 0 : distances.back();
-        if (parsed.ec != std::errc() || parsed.ptr != end || distance <= previous || distance > kMaximumDistancePx ||
-            distances.size() == kMaximumDistances) {
-            failParameter("distancesPx", "must list one to eight increasing integers between 1 and 64");
-        }
-        distances.push_back(distance);
-    }
-    return distances;
 }
 
 // The samples of one plane as doubles, by halo-local position.
@@ -246,20 +173,17 @@ struct FigureName {
     MeasurementUnit unit;
 };
 
-using StatisticFigureNames = std::array<FigureName, kStatisticNames.size()>;
+using StatisticFigureNames = std::array<FigureName, tk::kStatisticNames.size()>;
 
 // The names of one plane's figures.
 struct PlaneNames {
     std::vector<StatisticFigureNames> haralick; // by distance
-    std::array<FigureName, kPatternBins> lbp;
+    std::array<FigureName, tk::kPatternBins> lbp;
     FigureName entropy;
     FigureName localStdDev;
 };
 
 using Figures = std::vector<std::pair<const FigureName*, double>>;
-
-// The level of a box pixel that is not the object's or holds NaN.
-constexpr uint8_t kOutside = 255;
 
 // One column of the window rows that LocalStdDev slides down an object's box.
 struct WindowColumn {
@@ -273,115 +197,11 @@ struct WindowColumn {
 struct Scratch {
     std::vector<uint8_t> levelsOfBox; // row-major over the box
     std::vector<int64_t> histogram;
-    std::vector<double> matrices; // levels x levels for each of kDirections
-    std::vector<double> marginal;
-    std::vector<double> sums;        // by i + j
-    std::vector<double> differences; // by |i - j|
+    std::vector<double> matrices; // levels x levels for each of tk::kDirections
+    tk::StatisticsScratch statistics;
     std::vector<WindowColumn> columns;
     Figures figures;
 };
-
-// One term of a Shannon entropy in bits; 0 for a probability of 0.
-double entropyTerm(double probability) {
-    return probability > 0.0 ? -probability * std::log2(probability) : 0.0;
-}
-
-// The statistics of the symmetric co-occurrence matrix @p p, levels x levels
-// and of sum 1. One that is undefined is not finite.
-Statistics statisticsOf(const double* p, int32_t levels, Scratch& scratch) {
-    const auto count = static_cast<size_t>(levels);
-    std::vector<double>& marginal = scratch.marginal;
-    std::vector<double>& sums = scratch.sums;
-    std::vector<double>& differences = scratch.differences;
-    marginal.assign(count, 0.0);
-    sums.assign(2 * count - 1, 0.0);
-    differences.assign(count, 0.0);
-
-    double angularSecondMoment = 0.0;
-    double contrast = 0.0;
-    double inverseDifferenceMoment = 0.0;
-    double meanProduct = 0.0;
-    double entropy = 0.0;
-    for (size_t i = 0; i < count; ++i) {
-        for (size_t j = 0; j < count; ++j) {
-            const double pij = p[i * count + j];
-            if (pij == 0.0) {
-                continue;
-            }
-            const size_t difference = i > j ? i - j : j - i;
-            const auto squaredDifference = static_cast<double>(difference * difference);
-            angularSecondMoment += pij * pij;
-            contrast += squaredDifference * pij;
-            inverseDifferenceMoment += pij / (1.0 + squaredDifference);
-            meanProduct += static_cast<double>(i * j) * pij;
-            entropy += entropyTerm(pij);
-            marginal[i] += pij;
-            sums[i + j] += pij;
-            differences[difference] += pij;
-        }
-    }
-
-    double mean = 0.0;
-    double marginalEntropy = 0.0;
-    for (size_t i = 0; i < count; ++i) {
-        mean += static_cast<double>(i) * marginal[i];
-        marginalEntropy += entropyTerm(marginal[i]);
-    }
-    double variance = 0.0;
-    double crossEntropy1 = 0.0; // of the matrix against the product of its margins
-    double crossEntropy2 = 0.0; // of that product
-    for (size_t i = 0; i < count; ++i) {
-        if (marginal[i] == 0.0) {
-            continue;
-        }
-        const double deviation = static_cast<double>(i) - mean;
-        variance += deviation * deviation * marginal[i];
-        for (size_t j = 0; j < count; ++j) {
-            const double product = marginal[i] * marginal[j];
-            if (product > 0.0) {
-                const double bits = -std::log2(product);
-                crossEntropy1 += p[i * count + j] * bits;
-                crossEntropy2 += product * bits;
-            }
-        }
-    }
-
-    double sumAverage = 0.0;
-    double sumEntropy = 0.0;
-    for (size_t k = 0; k < sums.size(); ++k) {
-        sumAverage += static_cast<double>(k) * sums[k];
-        sumEntropy += entropyTerm(sums[k]);
-    }
-    double sumVariance = 0.0;
-    for (size_t k = 0; k < sums.size(); ++k) {
-        const double deviation = static_cast<double>(k) - sumAverage;
-        sumVariance += deviation * deviation * sums[k];
-    }
-
-    double differenceAverage = 0.0;
-    double differenceEntropy = 0.0;
-    for (size_t k = 0; k < count; ++k) {
-        differenceAverage += static_cast<double>(k) * differences[k];
-        differenceEntropy += entropyTerm(differences[k]);
-    }
-    double differenceVariance = 0.0;
-    for (size_t k = 0; k < count; ++k) {
-        const double deviation = static_cast<double>(k) - differenceAverage;
-        differenceVariance += deviation * deviation * differences[k];
-    }
-
-    // Of one level only, the variance and the marginal entropy are exactly 0.
-    constexpr double kUndefined = std::numeric_limits<double>::quiet_NaN();
-    const double correlation = variance > 0.0 ? (meanProduct - mean * mean) / variance : kUndefined;
-    const double informationMeasure1 =
-        marginalEntropy > 0.0 ? (entropy - crossEntropy1) / marginalEntropy : kUndefined;
-    // Not negative but for rounding.
-    const double information = std::max(0.0, crossEntropy2 - entropy);
-    const double informationMeasure2 = std::sqrt(1.0 - std::exp(-2.0 * information));
-    return {angularSecondMoment, contrast,            correlation,        variance, inverseDifferenceMoment,
-            sumAverage,          sumVariance,         sumEntropy,         entropy,  differenceVariance,
-            differenceEntropy,   informationMeasure1, informationMeasure2};
-}
 
 class MeasureTextureOperation : public Operation {
 public:
@@ -490,15 +310,15 @@ private:
         names.resize(distances_.size());
         for (size_t d = 0; d < distances_.size(); ++d) {
             const std::string stem = texture + ".haralick." + std::to_string(distances_[d]) + ".";
-            for (size_t s = 0; s < kStatisticNames.size(); ++s) {
-                names[d][s] = FigureName{stem + kStatisticNames[s], MeasurementUnit::Dimensionless};
+            for (size_t s = 0; s < tk::kStatisticNames.size(); ++s) {
+                names[d][s] = FigureName{stem + tk::kStatisticNames[s], MeasurementUnit::Dimensionless};
             }
         }
         return names;
     }
 
-    static std::array<FigureName, kPatternBins> lbpNames(const std::string& texture) {
-        std::array<FigureName, kPatternBins> names;
+    static std::array<FigureName, tk::kPatternBins> lbpNames(const std::string& texture) {
+        std::array<FigureName, tk::kPatternBins> names;
         for (size_t bin = 0; bin < names.size(); ++bin) {
             names[bin] = FigureName{texture + ".lbp." + std::to_string(bin), MeasurementUnit::Dimensionless};
         }
@@ -530,13 +350,13 @@ private:
         }
     }
 
-    // Sets @p levelsOfBox to the grey level of each pixel of @p box, kOutside
+    // Sets @p levelsOfBox to the grey level of each pixel of @p box, tk::kNoLevel
     // where the pixel is not the object's or holds NaN. Returns the mean
     // of the object's finite samples; none, with the levels unset, when it has
     // none.
     std::optional<double> quantise(const PlaneSamples& samples, const BlockView& anchors, int64_t anchor,
                                    const Rect64& box, std::vector<uint8_t>& levelsOfBox) const {
-        levelsOfBox.assign(static_cast<size_t>(box.width * box.height), kOutside);
+        levelsOfBox.assign(static_cast<size_t>(box.width * box.height), tk::kNoLevel);
         double lowest = std::numeric_limits<double>::infinity();
         double highest = -std::numeric_limits<double>::infinity();
         double sum = 0.0;
@@ -577,18 +397,11 @@ private:
         at = 0;
         for (int64_t y = box.y; y < box.bottom(); ++y) {
             for (int64_t x = box.x; x < box.right(); ++x, ++at) {
-                if (levelsOfBox[at] == kOutside) {
+                if (levelsOfBox[at] == tk::kNoLevel) {
                     continue;
                 }
                 const double v = std::clamp(samples.at(x, y), lo, hi);
-                const double above = v * scale - lo * scale;
-                // Multiplied first, so a sample on a level's lower boundary is not rounded
-                // below it; divided first where the product is more than a double can hold.
-                const double product = above * levels_;
-                const double position = std::isfinite(product) ? product / span : above / span * levels_;
-                // Not negative, so the conversion rounds down.
-                const auto level = static_cast<int32_t>(position);
-                levelsOfBox[at] = static_cast<uint8_t>(std::min(level, levels_ - 1));
+                levelsOfBox[at] = tk::levelOf(v * scale, lo * scale, span, levels_);
             }
         }
         return mean;
@@ -600,23 +413,23 @@ private:
                     Scratch& scratch) const {
         const auto levels = static_cast<size_t>(levels_);
         const size_t cells = levels * levels;
-        scratch.matrices.assign(kDirections.size() * cells, 0.0);
-        std::array<int64_t, kDirections.size()> pairs{};
+        scratch.matrices.assign(tk::kDirections.size() * cells, 0.0);
+        std::array<int64_t, tk::kDirections.size()> pairs{};
         const uint8_t* levelsOfBox = scratch.levelsOfBox.data();
         for (int64_t y = 0; y < box.height; ++y) {
             for (int64_t x = 0; x < box.width; ++x) {
                 const uint8_t a = levelsOfBox[y * box.width + x];
-                if (a == kOutside) {
+                if (a == tk::kNoLevel) {
                     continue;
                 }
-                for (size_t d = 0; d < kDirections.size(); ++d) {
-                    const int64_t otherX = x + int64_t{distance} * kDirections[d].x;
-                    const int64_t otherY = y + int64_t{distance} * kDirections[d].y;
+                for (size_t d = 0; d < tk::kDirections.size(); ++d) {
+                    const int64_t otherX = x + int64_t{distance} * tk::kDirections[d].dx;
+                    const int64_t otherY = y + int64_t{distance} * tk::kDirections[d].dy;
                     if (otherX < 0 || otherX >= box.width || otherY >= box.height) {
                         continue;
                     }
                     const uint8_t b = levelsOfBox[otherY * box.width + otherX];
-                    if (b == kOutside) {
+                    if (b == tk::kNoLevel) {
                         continue;
                     }
                     double* matrix = scratch.matrices.data() + d * cells;
@@ -627,16 +440,16 @@ private:
             }
         }
 
-        Statistics totals{};
-        std::array<int32_t, kStatisticNames.size()> directions{};
-        for (size_t d = 0; d < kDirections.size(); ++d) {
+        tk::Statistics totals{};
+        std::array<int32_t, tk::kStatisticNames.size()> directions{};
+        for (size_t d = 0; d < tk::kDirections.size(); ++d) {
             if (pairs[d] == 0) {
                 continue;
             }
             double* matrix = scratch.matrices.data() + d * cells;
             const double entries = 2.0 * static_cast<double>(pairs[d]);
             std::for_each(matrix, matrix + cells, [entries](double& cell) { cell /= entries; });
-            const Statistics statistics = statisticsOf(matrix, levels_, scratch);
+            const tk::Statistics statistics = tk::statisticsOf(matrix, levels_, scratch.statistics);
             for (size_t s = 0; s < statistics.size(); ++s) {
                 if (std::isfinite(statistics[s])) {
                     totals[s] += statistics[s];
@@ -655,26 +468,26 @@ private:
     // all lie in the object, from the samples as they are.
     void lbpOf(const PlaneSamples& samples, const Rect64& box, const PlaneNames& names, Scratch& scratch) const {
         const uint8_t* levelsOfBox = scratch.levelsOfBox.data();
-        const auto inObject = [&](int64_t x, int64_t y) { return levelsOfBox[y * box.width + x] != kOutside; };
-        std::array<int64_t, kPatternBins> counts{};
+        const auto inObject = [&](int64_t x, int64_t y) { return levelsOfBox[y * box.width + x] != tk::kNoLevel; };
+        std::array<int64_t, tk::kPatternBins> counts{};
         int64_t pixels = 0;
         // A pixel on the box's border has a neighbour outside the object.
         for (int64_t y = 1; y < box.height - 1; ++y) {
             for (int64_t x = 1; x < box.width - 1; ++x) {
-                if (!inObject(x, y) || !std::all_of(kNeighbours.begin(), kNeighbours.end(), [&](const Direction& to) {
-                        return inObject(x + to.x, y + to.y);
-                    })) {
+                const auto neighbourInObject = [&](const tk::Direction& to) { return inObject(x + to.dx, y + to.dy); };
+                if (!inObject(x, y) ||
+                    !std::all_of(tk::kNeighbours.begin(), tk::kNeighbours.end(), neighbourInObject)) {
                     continue;
                 }
                 const double centre = samples.at(box.x + x, box.y + y);
                 uint32_t pattern = 0;
-                for (size_t bit = 0; bit < kNeighbours.size(); ++bit) {
-                    const Direction& to = kNeighbours[bit];
-                    if (samples.at(box.x + x + to.x, box.y + y + to.y) >= centre) {
+                for (size_t bit = 0; bit < tk::kNeighbours.size(); ++bit) {
+                    const tk::Direction& to = tk::kNeighbours[bit];
+                    if (samples.at(box.x + x + to.dx, box.y + y + to.dy) >= centre) {
                         pattern |= 1u << bit;
                     }
                 }
-                ++counts[kBinOfPattern[pattern]];
+                ++counts[tk::kBinOfPattern[pattern]];
                 ++pixels;
             }
         }
@@ -692,7 +505,7 @@ private:
         scratch.histogram.assign(static_cast<size_t>(levels_), 0);
         int64_t pixels = 0;
         for (const uint8_t level : scratch.levelsOfBox) {
-            if (level != kOutside) {
+            if (level != tk::kNoLevel) {
                 ++scratch.histogram[level];
                 ++pixels;
             }
@@ -721,7 +534,7 @@ private:
         const auto slideRow = [&](int64_t row, int32_t sign) {
             const uint8_t* levels = scratch.levelsOfBox.data() + row * box.width;
             for (int64_t x = 0; x < box.width; ++x) {
-                if (levels[x] == kOutside) {
+                if (levels[x] == tk::kNoLevel) {
                     continue;
                 }
                 WindowColumn& column = scratch.columns[static_cast<size_t>(x)];
@@ -831,7 +644,7 @@ OperationPtr makeFrom(const detail::MeasureTextureValues& p) {
         failParameter("levels", "must be between 2 and 64");
     }
     checkRange(p.rangeMin, p.rangeMax);
-    std::vector<int32_t> distances = parseDistances(p.distancesPx);
+    std::vector<int32_t> distances = tk::parseDistances(p.distancesPx, kName);
     if (p.windowPx < kMinimumWindowPx || p.windowPx > kMaximumWindowPx || p.windowPx % 2 == 0) {
         failParameter("windowPx", "must be odd and between 3 and 31");
     }

@@ -21,6 +21,7 @@ add_library(slideio-processor-algorithm OBJECT
     detail/rgb_input.cpp
     detail/sample_codec.cpp
     detail/separable.cpp
+    detail/texture_kernels.cpp
     measure/measure.cpp
     measure/detail/owned_objects.cpp
     measure/measure_intensity.cpp
