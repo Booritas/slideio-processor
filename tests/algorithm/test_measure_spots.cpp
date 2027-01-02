@@ -738,20 +738,31 @@ TEST(MeasureSpots, AgreesWithTheSeedingChainOnTies) {
             }
         }
         EXPECT_EQ(left + right, 165u);
-        // That the order of the sums shows in double is what makes this a test.
+        // That the order of the sums shows in double is what makes this a test. It is
+        // portable: SeparableFilter fixes the order, no compiler contracts (built with
+        // -ffp-contract=off) or reassociates the sums, and about a fifth of the 165 dots
+        // fall right in double, so an ulp in a library's exp cannot remove them all.
         EXPECT_EQ(right > 0, type == slideio::DataType::DT_Float64) << right;
         expectChainFigures(measureUnder(scene, spots(), halves), chain, level, halves);
     }
 }
 
+// Two planes, the second the first mirrored left to right, and their ratios.
 TEST(MeasureSpots, InvariantAtThreeTileSizes) {
     const RandomScene drawnScene = randomScene();
     for (const auto& [rendering, type] : renderings()) {
-        const auto scene = sceneOf(renderedAs(type, drawnScene.level));
-        for (const auto& [name, parameters] : randomSceneParameters()) {
+        const Level level = renderedAs(type, drawnScene.level);
+        const auto scene = ts::makeSyntheticScene({{level.width, level.height, 0, 0}}, {type, type},
+                                                  [level](int channel, int64_t x, int64_t y) {
+                                                      return level.at(channel == 0 ? x : level.width - 1 - x, y);
+                                                  });
+        for (const auto& [name, unpaired] : randomSceneParameters()) {
             SCOPED_TRACE(std::string(rendering) + ", " + name);
+            const MeasureSpotsParameters parameters = MeasureSpotsParameters(unpaired).ratios("0/1,1/0");
             const Measured whole = measure(scene, parameters, drawnScene.discs, 256);
-            EXPECT_FALSE(whole.values.empty());
+            EXPECT_EQ(whole.units.count("spots.1.count"), 1u);
+            EXPECT_EQ(whole.units.count("spots.ratio.0.1"), 1u);
+            EXPECT_EQ(whole.units.count("spots.ratio.1.0"), 1u);
             for (const int32_t tileSize : {32, 64}) {
                 SCOPED_TRACE("tile " + std::to_string(tileSize));
                 const Measured tiled = measure(scene, parameters, drawnScene.discs, tileSize);

@@ -623,8 +623,10 @@ OperationFactoryPtr makeMeasureSpotsFactory() {
                  "Put before every measurement name, followed by a dot unless it ends in one; empty: none")}},
         &measureSpotsFromParameters, makeMeasureSpots(MeasureSpotsParameters().objects("objects")),
         "Analytic: synthetic dots of known position and height give exact counts, sums, means and ratios; the spots "
-        "are those of pixel.blob_response and segment.local_maxima on random scenes, and do not change with the tile "
-        "size",
+        "are those of pixel.blob_response and segment.local_maxima on a random scene "
+        "(MeasureSpots.AgreesWithTheSeedingChain, AgreesWithTheSeedingChainOnTies) and every figure is the same to "
+        "the bit at three tile sizes (MeasureSpots.InvariantAtThreeTileSizes); dots drawn in a slide's nuclei are "
+        "counted through a workspace stage (SpotsStage.CountsAreStoredOnTheLayer)",
         "O(n * (k + 1)) per plane for n halo'd pixels and kernel length k: the separable passes per scale, then the "
         "O(n) sliding detector");
 }

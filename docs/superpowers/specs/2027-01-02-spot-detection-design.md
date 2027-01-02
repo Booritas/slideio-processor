@@ -271,3 +271,50 @@ Calls made after the builder check (the builder's questions, settled here):
 - One input type per stage (`requiresUniformTypes()`), as every measuring operation; Int64/UInt64 are
   refused at validation, not at the first tile.
 - No anchor is the raster's −1; the counts kept across planes are those of the `ratios` planes.
+
+## As built
+
+The text above is the design as approved. What was built differs in these points, or settles
+what it left open.
+
+- **The helpers take the view and the walk separately** (§5.5). The anchor raster covers the
+  halo'd rect, so `owned::visiblePixels` and `owned::markTruncated` take the halo rect as the view
+  and the inner rect I as the walk. `owned::collectOwned` and `owned::forEachOwned` take the view
+  and `Visible::pixels`, which is I clipped to the level and now in level coordinates; §5.5 says
+  that `collectOwned` takes I. `measure.intensity` and `measure.texture` pass the halo rect for
+  both, and the visible pixels likewise, so nothing changed for them.
+- **The shared code** (§8) is `src/algorithm/detail/blob_scales.{hpp,cpp}`, the scales, their
+  checks, the response and the spellings of `polarity`, and
+  `src/algorithm/detail/strict_maxima.{hpp,cpp}`, the detector, which calls back once per maximum.
+  The rounding of §5.2 is the filters' own `toFloat`, now exposed in `separable.hpp`.
+- **One more refusal** (§5.1). The detector holds pixels as `int32` indices. A response rect of
+  2³¹ − 1 pixels or more is refused with `measure.spots: the tile has too many pixels to search`,
+  as by `segment.local_maxima`.
+- **`ratios`** (§5.1) accepts leading zeros and compares indices by value, so `0/1,00/1` is a
+  repeated pair. An index beyond an `int32` is refused at construction as no plane index. The index
+  beyond the input is refused at the first tile with the text of §5.1, with or without a sink.
+- **The working set** (§5.7) has no second plane of values and no mark plane: the response is
+  rounded and masked in place, and the detector's callback assigns each maximum directly. Per
+  halo'd pixel it is 141, plus the filter's own figure, plus 8 for each plane `ratios` names. Per
+  tile it is 1792, plus 12 for each byte of the prefix with its dot.
+- **The large configuration is not the worst case** (§5.7). With a size of 256, a distance of 16,
+  sigmas 2 to 8 and three planes the meter measures 27 346 088 bytes, 37.8 per halo'd pixel of the
+  174 declared, because the tile owns few of the halo'd pixels. The meter therefore also runs the
+  narrowest halo, a size and a distance of 1 and a sigma of 0.5: 10 917 041 bytes, 153.1 per halo'd
+  pixel of the 175 declared. Both are MSVC figures on a 257-pixel tile, every pixel an object.
+- **`TheDistanceMergesCloseDots` uses dots and a filter of sigma 0.5** (§6). Two dots of sigma 2,
+  3 pixels apart, have one response maximum at every distance, so they would not test the distance.
+- **Two tests were added** (§6), because the random scene does not catch every fault. It catches a
+  sum of the response in place of the sample. `AgreesWithTheSeedingChainOnTies`, 165 dots centred
+  between two pixels, catches a missing rounding. `APartBeyondTheInnerRectIsNotCounted`, an object
+  in two parts, catches maxima counted outside the inner rect. That second test also fixes the
+  known limit of §3: such a part is neither counted nor does it make the object truncated.
+- **The agreement and the invariance are tested on `Float32`, `Float64` and `UInt8`** (§6), the
+  invariance on two planes and their ratios, bit for bit at tiles of 32, 64 and 256.
+- **Names** (§6). The meter's test is `WorkingSetSegment.MeasureSpotsIsDeclared`, and the header
+  check `check_algorithm_measure_measure_spots.cpp`.
+- **The stage test** (§6) has a slide writer of its own, `writeDottedBlobSlide`: the nine dark
+  discs of `writeBlobSlide`, grey 20 on white, with three squares of 3 × 3 pixels of grey 100 in
+  each of the first two discs of the top row. The dots are brighter than the disc and below the
+  threshold of 128 that finds the nuclei, so the polarity is `Bright`. Sigma is 1.5, the distance 3
+  and the floor 10.

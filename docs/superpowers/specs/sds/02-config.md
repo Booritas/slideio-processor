@@ -247,7 +247,7 @@ yields the empty set, and the dependency on question 7 is weaker than it looks
 resolved at twenty-one operations (`06-algorithm.md` 6.10; twenty-three since
 requirements 0.14, twenty-four since 0.16, twenty-six since 0.19, twenty-seven since
 0.21, twenty-nine since 0.23, thirty since 0.24, thirty-four since 0.26, thirty-six since 0.31,
-thirty-seven since 0.39, thirty-eight since 0.40), none of which emits
+thirty-seven since 0.39, thirty-eight since 0.40, thirty-nine since 0.41), none of which emits
 a label, which confirms the reading rather than changing it. What the vocabulary is
 actually for is the other two paths: what imports cleanly under
 `ImportPolicy::Strict` (`03-storage.md` 3.11), and what a user's own

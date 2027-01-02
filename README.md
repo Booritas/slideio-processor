@@ -125,8 +125,9 @@ The project builds two shared libraries:
   (`pixel.from_auxiliary`), contours of a label raster (`segment.contours`, whose
   `valueMode` keeps touching values apart or joins them and whose
   `valueMeasurement` stores each region's value), local maxima as one-pixel
-  objects (`segment.local_maxima`), and intensity (`measure.intensity`) and
-  texture (`measure.texture`) measured under the objects of another layer,
+  objects (`segment.local_maxima`), and intensity (`measure.intensity`),
+  texture (`measure.texture`) and the number of spots (`measure.spots`)
+  measured under the objects of another layer,
   registered when the library loads), with `workspace` to join it later. It
   links `slideio-processor-data` and
   `slideio::slideio` **publicly**, because its public headers name their types

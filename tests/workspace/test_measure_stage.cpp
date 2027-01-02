@@ -1,11 +1,13 @@
-// Requirements: UR-SEG-14, UR-SEG-19, UR-SEG-20, UR-RES-21
+// Requirements: UR-SEG-14, UR-SEG-19, UR-SEG-20, UR-SEG-21, UR-RES-21
 // measure.intensity and measure.texture through the workspace: a stage measures the objects an import stage
-// wrote over a stain-separated chain and asserts the figures on them. And pixel.texture, whose planes a stage
-// stores as a raster.
+// wrote over a stain-separated chain and asserts the figures on them. measure.spots, on the nuclei another stage
+// segmented. And pixel.texture, whose planes a stage stores as a raster.
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
+#include <slideio/processor/algorithm/measure/measure_spots.hpp>
 #include <slideio/processor/algorithm/measure/measure_texture.hpp>
+#include <slideio/processor/algorithm/pixel/filter.hpp>
 #include <slideio/processor/algorithm/pixel/texture.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/block_view.hpp>
@@ -39,6 +41,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -300,6 +303,84 @@ TEST(MeasureStage, ImportedObjectsGetTextureInADeconvolvedPlane) {
         }
     }
     EXPECT_EQ(objects, 3);
+    workspace->close();
+}
+
+// Nuclei with dots in two of them: the discs of writeDottedBlobSlide are segmented as
+// dark objects, and their dots, brighter than the disc but below the threshold, are counted in the grey plane.
+TEST(SpotsStage, CountsAreStoredOnTheLayer) {
+    TempDirectory dir;
+    fs::create_directories(dir.path());
+    const fs::path slide = testing_support::writeDottedBlobSlide(dir.path() / "slide.tif", kWidth, kHeight);
+    const Configuration config =
+        ConfigurationBuilder(Configuration::defaults()).tileSize(64, 64).tileSizeFromSlide(false).build();
+    const WorkspacePtr workspace =
+        Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
+    const LayerId nuclei = workspace->layerLifecycle().declareSemantic("nuclei", workspace->layers().pixelLayer());
+
+    PipelineSpec grey;
+    grey.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    PipelineSpec discs = grey;
+    discs.operation("pixel.threshold_fixed",
+                    OperationParameters().setDouble("value", 128.0).setString("direction", "Below"));
+    discs.operation("segment.connected_components", OperationParameters());
+    StageDefinition segmenting("nuclei");
+    segmenting.writesLayer(nuclei).pipeline(discs);
+    StageRunner(*workspace, workspace->stages().declare(segmenting)).run();
+
+    PipelineSpec chain = grey;
+    chain.operation("measure.spots", makeMeasureSpots(MeasureSpotsParameters()
+                                                          .objects("nuclei")
+                                                          .sigmaMinPx(1.5)
+                                                          .sigmaMaxPx(1.5)
+                                                          .polarity(BlobPolarity::Bright)
+                                                          .minimumDistancePx(3)
+                                                          .minimumValue(10.0)
+                                                          .maximumObjectSizePx(60)
+                                                          .prefix("sp"))
+                                         ->parameters());
+    StageDefinition measure("spots");
+    measure.readsLayerAsRaster("nuclei", nuclei, LayerRasterContent::ObjectAnchor)
+        .annotatesLayer(nuclei)
+        .pipeline(chain);
+    const StageId stage = workspace->stages().declare(measure);
+    StageRunner runner(*workspace, stage);
+    runner.run();
+    EXPECT_EQ(workspace->stages().status(stage), StageStatus::Complete);
+    EXPECT_EQ(runner.objectsWritten(), 0);
+
+    const AnnotationStore& notes = workspace->store()->annotations();
+    std::map<std::pair<int64_t, int64_t>, double> counts; // by disc centre, row first
+    const CursorPtr cursor = workspace->store()->objects().query(ObjectQuery().layer(nuclei));
+    while (cursor->next()) {
+        const ObjectRecord& object = cursor->current();
+        const Rect64 box = object.boundingBox();
+        ASSERT_EQ(box.width, 41); // a disc of radius 20, whole
+        ASSERT_EQ(box.height, 41);
+        // In name order: count, peak.mean where there is a spot, peak.sum.
+        const int32_t figures = notes.assertedMeasurementCount(object.id());
+        ASSERT_GE(figures, 2);
+        const Measurement count = notes.assertedMeasurementAt(object.id(), 0);
+        EXPECT_EQ(count.name(), std::string("sp.spots.0.count"));
+        EXPECT_EQ(count.unit(), MeasurementUnit::Dimensionless);
+        EXPECT_EQ(notes.measurementAssertedBy(object.id(), 0), stage);
+        const Measurement sum = notes.assertedMeasurementAt(object.id(), figures - 1);
+        EXPECT_EQ(sum.name(), std::string("sp.spots.0.peak.sum"));
+        EXPECT_EQ(sum.unit(), MeasurementUnit::Intensity);
+        EXPECT_NEAR(sum.value(), 100.0 * count.value(), 1e-3); // the grey of a dot
+        ASSERT_EQ(figures, count.value() > 0.0 ? 3 : 2);
+        if (figures == 3) {
+            const Measurement mean = notes.assertedMeasurementAt(object.id(), 1);
+            EXPECT_EQ(mean.name(), std::string("sp.spots.0.peak.mean"));
+            EXPECT_NEAR(mean.value(), 100.0, 1e-3);
+        }
+        counts[{box.y + 20, box.x + 20}] = count.value();
+    }
+    // The middle disc of the top row lies across the tile seam at column 128, with a dot on it.
+    const std::map<std::pair<int64_t, int64_t>, double> want{
+        {{32, 42}, 3.0},  {{32, 128}, 3.0},  {{32, 213}, 0.0},  {{96, 42}, 0.0},  {{96, 128}, 0.0},
+        {{96, 213}, 0.0}, {{160, 42}, 0.0}, {{160, 128}, 0.0}, {{160, 213}, 0.0}};
+    EXPECT_EQ(counts, want);
     workspace->close();
 }
 

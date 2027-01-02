@@ -96,8 +96,8 @@ bindings are separate work.
 
 | # | Item | Why | Tiling | Size |
 |---|---|---|---|---|
-| 3.1 | *Done (library: `measure.texture` per object and `pixel.texture` planes; bindings follow).* **Texture features**: Haralick co-occurrence at chosen scales, local binary patterns, entropy, local standard deviation; per object and per tile. | Chromatin texture; input for the Python classifier and classical tumour-stroma maps. | Per object with halo; per tile by construction. | M–L |
-| 3.2 | **Spot and punctum detection per nucleus**: LoG local maxima inside each nucleus counted per channel, ratios. | FISH and RNA-scope signal counting. Depends on 1.2. | Per object. | M |
+| 3.1 | *Done (library and bindings).* **Texture features**: Haralick co-occurrence at chosen scales, local binary patterns, entropy, local standard deviation; per object and per tile. | Chromatin texture; input for the Python classifier and classical tumour-stroma maps. | Per object with halo; per tile by construction. | M–L |
+| 3.2 | *Done (library; bindings follow).* **Spot and punctum detection per nucleus**: LoG local maxima inside each nucleus counted per channel, ratios. | FISH and RNA-scope signal counting. Depends on 1.2. | Per object. | M |
 | 3.3 | **Colocalisation**: Pearson, Manders, overlap coefficients per object and per region over two planes. | MeasureColocalization. | Per object. | S–M |
 | 3.4 | **Granularity spectrum** and **radial intensity distribution** per object. | MeasureGranularity, MeasureObjectIntensityDistribution. | Per object with halo of the largest radius. | M |
 | 3.5 | **Shape extras**: Feret diameters, minimum bounding rectangle, orientation, ellipse fit, convexity, Zernike moments, Euler number. Check which the Shape kind already has. | Fibre, vessel and gland questions; MeasureObjectSizeShape. | Per object. | S–M |

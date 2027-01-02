@@ -8,7 +8,7 @@ the result does not depend on how the slide is tiled.
 |---|---|
 | Operation names | `pixel.blob_response`, `segment.local_maxima` |
 | Implementations | [src/algorithm/pixel/blob_response.cpp](../../src/algorithm/pixel/blob_response.cpp), [src/algorithm/segment/local_maxima.cpp](../../src/algorithm/segment/local_maxima.cpp) |
-| Shared parts | [src/algorithm/detail/separable.hpp](../../src/algorithm/detail/separable.hpp), [src/algorithm/detail/sliding_first.hpp](../../src/algorithm/detail/sliding_first.hpp) |
+| Shared parts | [src/algorithm/detail/blob_scales.hpp](../../src/algorithm/detail/blob_scales.hpp) and [src/algorithm/detail/strict_maxima.hpp](../../src/algorithm/detail/strict_maxima.hpp) (the response and the detector, shared with `measure.spots`), [src/algorithm/detail/separable.hpp](../../src/algorithm/detail/separable.hpp), [src/algorithm/detail/sliding_first.hpp](../../src/algorithm/detail/sliding_first.hpp) |
 | Public API | `BlobPolarity`, `makeBlobResponse()` in [include/slideio/processor/algorithm/pixel/filter.hpp](../../include/slideio/processor/algorithm/pixel/filter.hpp); `LocalMaximaParameters`, `makeLocalMaxima()` in [include/slideio/processor/algorithm/segment/segment.hpp](../../include/slideio/processor/algorithm/segment/segment.hpp) |
 | Requirements | UR-PIX-13, UR-SEG-15 |
 
@@ -249,6 +249,11 @@ was considered for roadmap 1.3 and not built. It would be a `minimumMarkerPromin
 key on the watershed, with the prominence flood bounded by `maximumMarkerSpacingPx`.
 The two existing controls were preferred as long as they stabilise the cases users
 meet.
+
+## See also
+
+[spots.md](spots.md): `measure.spots`, which counts the maxima of the same response and detector
+under each object of another layer, without storing them.
 
 ## References
 

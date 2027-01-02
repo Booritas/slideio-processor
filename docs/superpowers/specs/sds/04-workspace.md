@@ -1418,8 +1418,8 @@ when the original carries one. The stage is left as it was: no status change,
 no discard, no stale marking. The runner keeps no copy of the resolution, so
 the two cannot disagree.
 
-**A measuring stage must annotate a layer.** `measure.intensity` and
-`measure.texture` (`06-algorithm.md` 6.8) assert on the objects of the layer their
+**A measuring stage must annotate a layer.** `measure.intensity`,
+`measure.texture` and `measure.spots` (`06-algorithm.md` 6.8) assert on the objects of the layer their
 raster was bound from, and have no parameter that names a layer. A stage that uses
 one of them declares that layer with `annotatesLayer` as well as
 `readsLayerAsRaster`: the declaration is what records which stages annotated a

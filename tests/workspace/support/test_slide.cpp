@@ -157,6 +157,21 @@ std::filesystem::path writeBlobSlide(const std::filesystem::path& file, int32_t 
     });
 }
 
+std::filesystem::path writeDottedBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height) {
+    return writeSlide("writeDottedBlobSlide", file, width, height, 1, 0.0, [=](uint32_t x, uint32_t y, uint8_t* px) {
+        constexpr int64_t kDots[][2] = {{0, -8}, {-8, 6}, {8, 6}};
+        bool dotted = false;
+        for (const int64_t column : {1, 3}) {
+            for (const auto& dot : kDots) {
+                const int64_t dx = static_cast<int64_t>(x) - (int64_t{width} * column / 6 + dot[0]);
+                const int64_t dy = static_cast<int64_t>(y) - (int64_t{height} / 6 + dot[1]);
+                dotted = dotted || (dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1);
+            }
+        }
+        px[0] = px[1] = px[2] = dotted ? 100 : (insideDisc(x, y, width, height, false) ? 20 : 255);
+    });
+}
+
 std::filesystem::path writeHalfBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height) {
     return writeSlide("writeHalfBlobSlide", file, width, height, 1, 0.0, [=](uint32_t x, uint32_t y, uint8_t* px) {
         const bool inside = insideDisc(x, y, width, height, true);

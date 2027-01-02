@@ -66,9 +66,9 @@ SLIDEIO_PROCESSOR_ENGINE_EXPORTS void registerSegmentationOperations();
  * @brief Registers the measurement operations (`measure.*`) only, for a build
  * that ships a subset.
  *
- * Idempotent, as registerBuiltinOperations(). Registers `measure.intensity` and
- * `measure.texture`, which measure another layer's objects; the segmentation
- * operations measure their own (measure.hpp).
+ * Idempotent, as registerBuiltinOperations(). Registers `measure.intensity`,
+ * `measure.texture` and `measure.spots`, which measure another layer's objects;
+ * the segmentation operations measure their own (measure.hpp).
  * @throws InvalidArgumentError As registerBuiltinOperations().
  * @throws std::bad_alloc When memory is exhausted.
  * @par Thread-safety

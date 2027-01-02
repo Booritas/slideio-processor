@@ -2323,6 +2323,7 @@ classDiagram
         <<free functions>>
         +makeMeasureIntensity(MeasureIntensityParameters) OperationPtr
         +makeMeasureTexture(MeasureTextureParameters) OperationPtr
+        +makeMeasureSpots(MeasureSpotsParameters) OperationPtr
     }
 
     class MeasureIntensityParameters {
@@ -2343,6 +2344,20 @@ classDiagram
         +windowPx(int32_t) MeasureTextureParameters
         +maximumObjectSizePx(int32_t) MeasureTextureParameters
         +prefix(cstr) MeasureTextureParameters
+    }
+
+    class MeasureSpotsParameters {
+        <<ThreadCompatible>>
+        +objects(cstr bindingName) MeasureSpotsParameters
+        +sigmaMinPx(double) MeasureSpotsParameters
+        +sigmaMaxPx(double) MeasureSpotsParameters
+        +scales(int32_t) MeasureSpotsParameters
+        +polarity(BlobPolarity) MeasureSpotsParameters
+        +minimumDistancePx(int32_t) MeasureSpotsParameters
+        +minimumValue(double) MeasureSpotsParameters
+        +ratios(cstr list) MeasureSpotsParameters
+        +maximumObjectSizePx(int32_t) MeasureSpotsParameters
+        +prefix(cstr) MeasureSpotsParameters
     }
 
     class RoundingMode {
@@ -2567,6 +2582,8 @@ classDiagram
     measureFactories ..> Operation
     measureFactories ..> MeasureIntensityParameters
     measureFactories ..> MeasureTextureParameters
+    measureFactories ..> MeasureSpotsParameters
+    MeasureSpotsParameters ..> BlobPolarity
     MeasureIntensityParameters ..> MeasurementSelection : the intensity kinds and PlaneMean only
     segmentFactories ..> WatershedParameters
     segmentFactories ..> TissueDetectParameters
@@ -2611,13 +2628,14 @@ typed factory and are created by name. The Otsu, multi-class Otsu and percentile
 `PartitionSource`, `OversizeObjects`, `RefineAction` and the eight parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the eight `segment.*` operations,
-and the catalog closes at thirty-eight (`06-algorithm.md` 6.10). The segmenters that
+and the catalog closes at thirty-nine (`06-algorithm.md` 6.10). The segmenters that
 see intensity take a `MeasurementSelection` and measure their own objects as each
 is finished. `measureFactories` with `MeasureIntensityParameters`, in
-`measure/measure_intensity.hpp`, and `MeasureTextureParameters`, in
-`measure/measure_texture.hpp`, make the two operations that measure the objects
+`measure/measure_intensity.hpp`, `MeasureTextureParameters`, in
+`measure/measure_texture.hpp`, and `MeasureSpotsParameters`, in
+`measure/measure_spots.hpp`, make the three operations that measure the objects
 of another layer, and `registerMeasurementOperations()` registers them
-(`06-algorithm.md` 6.8). The two share the walk over those objects, an internal
+(`06-algorithm.md` 6.8). The three share the walk over those objects, an internal
 helper (`src/algorithm/measure/detail/owned_objects.hpp`).
 The parameters classes are pimpl'd with the full copy and move set, and a
 moved-from one is refused by every setter and factory. `MeasurementSelection`

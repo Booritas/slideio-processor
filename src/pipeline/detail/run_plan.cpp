@@ -57,8 +57,8 @@ bool selectsSceneIntensity(const char* measurements) {
 
 // A chain whose first operation reads no scene input leaves sourceInput() all zeros, so a later
 // operation measuring intensity from it would store zeros for a real channel. One that produces no
-// objects (measure.intensity, measure.texture) measures the chain's planes, not the scene, and is
-// exempt.
+// objects (measure.intensity, measure.texture, measure.spots) measures the chain's planes, not the
+// scene, and is exempt.
 void checkNoSceneIntensity(const std::vector<OperationPtr>& operations) {
     if (operations.empty() || operations.front()->readsSceneInput()) {
         return;

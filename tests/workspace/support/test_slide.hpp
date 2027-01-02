@@ -1,4 +1,4 @@
-// Requirements: UR-STG-1, UR-SEG-11, UR-RES-21
+// Requirements: UR-STG-1, UR-SEG-11, UR-SEG-21, UR-RES-21
 // Test-only: a slide file SlideIO opens, and a temporary directory that removes itself.
 #pragma once
 
@@ -28,6 +28,11 @@ std::filesystem::path writeTestSlide(const std::filesystem::path& file, int32_t 
 // pyramid levels (any other extension opens one level). `dotsPerInch` is as for writeTestSlide.
 std::filesystem::path writeBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height,
                                      int32_t levels = 1, double dotsPerInch = 0);
+
+// A blob slide (one level) with three bright dots inside each of the first two discs of its top row, and
+// none in the other seven. A dot is a square of 3 x 3 pixels of grey 100 on the disc's 20, so a threshold
+// at 128 still takes each disc whole; the centres lie at (0, -8), (-8, 6) and (8, 6) from the disc's.
+std::filesystem::path writeDottedBlobSlide(const std::filesystem::path& file, int32_t width, int32_t height);
 
 // A blob slide whose left half (x < width / 2) is white and whose right half is light grey
 // (200), with the nine discs but the middle column of them: three dark discs on the left, three
