@@ -238,7 +238,8 @@ further distance adds 13.
   long on the slide as at level 0 when the levels halve. Compare only figures measured at
   one level and at one pixel size.
 - **An object without a finite sample in a plane** records nothing for that plane.
-- Figures per tile, as a texture map of the slide, are not part of this operation.
+- Figures at every pixel, as a texture map of the slide, are written by `pixel.texture`
+  ([texture-planes.md](texture-planes.md)), not by this operation.
 
 **Cost.** The work goes with the pixels times the number of distances, plus the square of
 `levels` for each object, plane and distance. The matrices are small: 128 KiB at 64 levels.
@@ -267,6 +268,13 @@ more in the files the table names.
 | refusals, the catalog entry | `MeasureTexture.RefusalsAtCreation`, `BindingRefusalsOnTheFirstTile`, `TheCatalogDescribesTheOperation` |
 | the declared memory | `MeasureTexture.WorkingSetIsDeclared` in `tests/algorithm/test_working_set_segment.cpp` |
 | imported objects in a stain plane | `MeasureStage.ImportedObjectsGetTextureInADeconvolvedPlane` in `tests/workspace/test_measure_stage.cpp` |
+
+## See also
+
+[texture-planes.md](texture-planes.md): `pixel.texture`, the same figures at every pixel, over
+the window around it. Its `localStdDev` is the deviation of that one window over its samples
+that are not NaN, where this operation records the mean over the whole windows inside the
+object.
 
 ## References
 

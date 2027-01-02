@@ -1,4 +1,4 @@
-// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-10, UR-PIX-11, UR-PIX-12
+// Requirements: UR-EXE-2, UR-ALG-8, UR-PIX-10, UR-PIX-11, UR-PIX-12, UR-SEG-20
 #include <slideio/processor/algorithm/pixel/colour.hpp>
 #include <slideio/processor/algorithm/pixel/convert.hpp>
 #include <slideio/processor/algorithm/pixel/from_auxiliary.hpp>

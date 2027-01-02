@@ -96,7 +96,7 @@ bindings are separate work.
 
 | # | Item | Why | Tiling | Size |
 |---|---|---|---|---|
-| 3.1 | *Done in part (library: `measure.texture`, Haralick at chosen distances, LBP, entropy and local standard deviation per object of an existing layer; the texture planes for tile-level maps follow as their own design; bindings follow).* **Texture features**: Haralick co-occurrence at chosen scales, local binary patterns, entropy, local standard deviation; per object and per tile. | Chromatin texture; input for the Python classifier and classical tumour-stroma maps. | Per object with halo; per tile by construction. | M–L |
+| 3.1 | *Done (library: `measure.texture` per object and `pixel.texture` planes; bindings follow).* **Texture features**: Haralick co-occurrence at chosen scales, local binary patterns, entropy, local standard deviation; per object and per tile. | Chromatin texture; input for the Python classifier and classical tumour-stroma maps. | Per object with halo; per tile by construction. | M–L |
 | 3.2 | **Spot and punctum detection per nucleus**: LoG local maxima inside each nucleus counted per channel, ratios. | FISH and RNA-scope signal counting. Depends on 1.2. | Per object. | M |
 | 3.3 | **Colocalisation**: Pearson, Manders, overlap coefficients per object and per region over two planes. | MeasureColocalization. | Per object. | S–M |
 | 3.4 | **Granularity spectrum** and **radial intensity distribution** per object. | MeasureGranularity, MeasureObjectIntensityDistribution. | Per object with halo of the largest radius. | M |

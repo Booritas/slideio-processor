@@ -226,3 +226,35 @@ NaNs, a level edge and non-uniform texture; the header-check and registry wiring
 - ±infinity is a sample (clamped into the extreme level, compared in LBP, fatal to the local
   standard deviation), as in `measure.texture`; only NaN is left out. The shared level formula
   then means the same thing in both operations.
+
+## As built
+
+The text above is the design as approved. What was built differs in these points.
+
+- **A float input without a range is refused at the first tile, not at validation** (§5.1,
+  §5.3, §6). The catalog requires `supportedTypes()` to be the same for every instance of an
+  operation, whatever its parameters, and neither `outputType()` nor `resolveForRun()` sees
+  the input type with the parameters. So the float types are in `supportedTypes()`, and the
+  first tile throws `UnsupportedDataTypeError` naming the type, `rangeMin` and `rangeMax`.
+  This holds for `Float16` too, which §5.1 does not name.
+- **The working set is 8 bytes per halo'd pixel**, and per tile
+  32 · D · L² + 416 · D + 8 · (L + 10) + 1024 for D distances and L levels (§5.8). There are no
+  column sums per tile: the sums of the `windowPx` columns of one window are kept, 24 bytes
+  each, and the per-pixel figure covers them. The closest measured peak is 528 076 of the
+  1 049 040 bytes declared, at 64 levels, a window of 63, seven distances, all families and a
+  tile of 64 pixels.
+- **The sums of `localStdDev` are added up afresh at every pixel** from the window's columns,
+  rather than by subtracting the column that leaves (§5.7). The cost is still linear in the
+  window's side, and no rounding accumulates along the row.
+- **The shift of those sums is rounded to an integer for integer inputs** (§5.6). A flat window
+  of 8- or 16-bit samples gives exactly 0. Squares of 32-bit samples can exceed what a double
+  holds exactly.
+- **The tests' scenes are `Float64` and `UInt8`, not `Float32`** (§6). A `Float32` plane cannot
+  hold a relative 1e-9. For the `Float32` planes of the `UInt8` scene the tolerance is wider by
+  half a unit in the last place.
+- **`localStdDev` is over the window's samples that are not NaN**, while `measure.texture`
+  averages whole windows inside the object and leaves the figure out when none fits. The two
+  agree on a square object without NaN (§6). The algorithm page states the difference.
+- **The stored-raster test gives a range** (§6). `pixel.colour_convert` writes `Float32`, so the
+  chain of colour conversion and `pixel.texture` needs one. It runs over the slide of nine dark
+  discs on white, whose background is flat.

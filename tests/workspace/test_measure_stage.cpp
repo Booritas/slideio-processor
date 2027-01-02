@@ -1,10 +1,12 @@
-// Requirements: UR-SEG-14, UR-SEG-19, UR-RES-21
+// Requirements: UR-SEG-14, UR-SEG-19, UR-SEG-20, UR-RES-21
 // measure.intensity and measure.texture through the workspace: a stage measures the objects an import stage
-// wrote over a stain-separated chain and asserts the figures on them.
+// wrote over a stain-separated chain and asserts the figures on them. And pixel.texture, whose planes a stage
+// stores as a raster.
 #include "workspace/support/test_slide.hpp"
 
 #include <slideio/processor/algorithm/measure/measure_intensity.hpp>
 #include <slideio/processor/algorithm/measure/measure_texture.hpp>
+#include <slideio/processor/algorithm/pixel/texture.hpp>
 #include <slideio/processor/config/configuration.hpp>
 #include <slideio/processor/core/block_view.hpp>
 #include <slideio/processor/core/control.hpp>
@@ -298,6 +300,63 @@ TEST(MeasureStage, ImportedObjectsGetTextureInADeconvolvedPlane) {
         }
     }
     EXPECT_EQ(objects, 3);
+    workspace->close();
+}
+
+// The default planes of pixel.texture in a stored raster, read back over the whole slide.
+TEST(TextureStage, ADefaultTextureRasterIsStoredAndReadBack) {
+    TempDirectory dir;
+    fs::create_directories(dir.path());
+    // Dark discs of radius 20 on white, one of them centred at (128, 96).
+    const fs::path slide = testing_support::writeBlobSlide(dir.path() / "slide.tif", kWidth, kHeight);
+    const Configuration config =
+        ConfigurationBuilder(Configuration::defaults()).tileSize(64, 64).tileSizeFromSlide(false).build();
+    const WorkspacePtr workspace =
+        Workspace::create((dir.path() / "ws").u8string().c_str(), slide.u8string().c_str(), 0, config);
+
+    constexpr int32_t kPlanes = 6;
+    const RasterId raster =
+        workspace->store()->rasters().declare(RasterDeclaration("texture", DataType::Float32, kPlanes));
+    PipelineSpec chain;
+    chain.operation("pixel.colour_convert", OperationParameters().setString("from", "Rgb").setString("to", "Grey"));
+    // The grey plane is Float32, which has no type range for the grey levels to span.
+    chain.operation("pixel.texture", makePixelTexture(PixelTextureParameters().range(0.0, 255.0))->parameters());
+    StageDefinition definition("texture");
+    definition.writesRaster(raster).pipeline(chain);
+    const StageId stage = workspace->stages().declare(definition);
+    StageRunner(*workspace, stage).run();
+    ASSERT_EQ(workspace->stages().status(stage), StageStatus::Complete);
+    ASSERT_EQ(workspace->store()->rasters().writtenAtLevel(raster), 0);
+
+    constexpr size_t kPixels = size_t{kWidth} * kHeight;
+    std::vector<float> samples(kPixels * kPlanes, -1.0f);
+    std::vector<BlockPlane> planes;
+    for (size_t p = 0; p < size_t{kPlanes}; ++p) {
+        planes.push_back(BlockPlane{samples.data() + p * kPixels, DataType::Float32,
+                                    kWidth * static_cast<int64_t>(sizeof(float)), 0});
+    }
+    BlockView view(kWidth, kHeight, Rect64{0, 0, kWidth, kHeight}, 0, planes.data(), kPlanes);
+    workspace->store()->rasters().sourceFor(raster)->fillTile(view);
+    const auto at = [&samples](size_t plane, size_t x, size_t y) {
+        return samples[plane * kPixels + y * kWidth + x];
+    };
+
+    // In the canonical order: angularSecondMoment, contrast, inverseDifferenceMoment and entropy
+    // of haralick, then entropy and localStdDev. The background is flat, and no disc is within
+    // the window's reach of (85, 64).
+    const float background[kPlanes] = {1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f};
+    for (size_t p = 0; p < 5; ++p) {
+        EXPECT_EQ(at(p, 85, 64), background[p]) << "plane " << p;
+    }
+    // On float samples the deviation of a flat window is 0 up to the rounding of its sums.
+    EXPECT_NEAR(at(5, 85, 64), background[5], 1e-7 * 255.0);
+    // The rim of the middle disc.
+    EXPECT_LT(at(0, 148, 96), 1.0f);
+    EXPECT_GT(at(1, 148, 96), 0.0f);
+    EXPECT_LT(at(2, 148, 96), 1.0f);
+    for (size_t p = 3; p < size_t{kPlanes}; ++p) {
+        EXPECT_GT(at(p, 148, 96), 0.0f) << "plane " << p;
+    }
     workspace->close();
 }
 

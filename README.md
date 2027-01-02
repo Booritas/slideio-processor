@@ -119,6 +119,7 @@ The project builds two shared libraries:
   conversion, stain deconvolution, the Gaussian, median, Sobel, Scharr,
   Laplacian, Canny and bilateral filters, a blob response
   (`pixel.blob_response`), erode, dilate, open and close,
+  planes of texture figures over a window at every pixel (`pixel.texture`),
   arithmetic on planes (`pixel.math`), rescaling against a whole-slide range
   (`pixel.rescale`), a bound raster as the chain's planes
   (`pixel.from_auxiliary`), contours of a label raster (`segment.contours`, whose

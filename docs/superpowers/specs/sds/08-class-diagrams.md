@@ -2305,6 +2305,20 @@ classDiagram
         +makeFromAuxiliary(cstr auxiliaryName, DataType, int32_t plane, int32_t planeCount) OperationPtr
     }
 
+    class textureFactories {
+        <<free functions>>
+        +makePixelTexture(PixelTextureParameters) OperationPtr
+    }
+
+    class PixelTextureParameters {
+        <<ThreadCompatible>>
+        +features(cstr list) PixelTextureParameters
+        +levels(int32_t) PixelTextureParameters
+        +range(double minimum, double maximum) PixelTextureParameters
+        +distancesPx(cstr list) PixelTextureParameters
+        +windowPx(int32_t) PixelTextureParameters
+    }
+
     class measureFactories {
         <<free functions>>
         +makeMeasureIntensity(MeasureIntensityParameters) OperationPtr
@@ -2548,6 +2562,8 @@ classDiagram
     segmentFactories ..> ContourParameters
     ContourParameters ..> ValueMode
     fromAuxiliaryFactory ..> Operation
+    textureFactories ..> Operation
+    textureFactories ..> PixelTextureParameters
     measureFactories ..> Operation
     measureFactories ..> MeasureIntensityParameters
     measureFactories ..> MeasureTextureParameters
@@ -2585,16 +2601,16 @@ through its internal `detail::BagReader` and computing centroids with its intern
 `StainVectors`, `filterFactories` with `BlobPolarity`, `BorderMode`, `StructuringShape` and
 `StructuringElement`, `thresholdFactories` with `ThresholdDirection` and
 `AdaptiveMethod`, `convertFactories` with `RoundingMode` and
-`OverflowMode`, and `fromAuxiliaryFactory` are built, in `registry.hpp`, `pixel/colour.hpp`,
-`pixel/filter.hpp`, `pixel/threshold.hpp`, `pixel/convert.hpp` and
-`pixel/from_auxiliary.hpp`; `registerPixelOperations()` registers the twenty-seven
+`OverflowMode`, `textureFactories` with `PixelTextureParameters`, and `fromAuxiliaryFactory` are built, in `registry.hpp`, `pixel/colour.hpp`,
+`pixel/filter.hpp`, `pixel/threshold.hpp`, `pixel/convert.hpp`, `pixel/texture.hpp` and
+`pixel/from_auxiliary.hpp`; `registerPixelOperations()` registers the twenty-eight
 `pixel.*` operations, `pixel.math` and `pixel.rescale` among them, which have no
 typed factory and are created by name. The Otsu, multi-class Otsu and percentile thresholds share one internal base, `HistogramThresholdOperation` (`src/algorithm/detail/histogram_threshold.hpp`), which owns the per-channel histograms and both passes; each subclass supplies only its rule for the threshold bin (`06-algorithm.md` 6.5).
 `segmentFactories` with `Connectivity`, `ValueMode`, `WatershedMarkers`, `WatershedUnreached`,
 `PartitionSource`, `OversizeObjects`, `RefineAction` and the eight parameters classes (`RefineAction` is a value held by `RefineObjectsParameters`), in `segment/segment.hpp`, and `MeasurementSelection`,
 `MeasurementKind` and `calibration`, in `measure/measure.hpp`, are built too;
 `registerSegmentationOperations()` registers the eight `segment.*` operations,
-and the catalog closes at thirty-seven (`06-algorithm.md` 6.10). The segmenters that
+and the catalog closes at thirty-eight (`06-algorithm.md` 6.10). The segmenters that
 see intensity take a `MeasurementSelection` and measure their own objects as each
 is finished. `measureFactories` with `MeasureIntensityParameters`, in
 `measure/measure_intensity.hpp`, and `MeasureTextureParameters`, in

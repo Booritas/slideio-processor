@@ -897,7 +897,8 @@ OperationFactoryPtr makePixelTextureFactory() {
                  .unit("px")
                  .description("The side of the square window, odd")}},
         &pixelTextureFromParameters,
-        "Analytic: the entropy and deviation of ramps and checkerboards; Haralick et al. 1973, Ojala et al. 2002",
+        "Brute force: every window gathered afresh per pixel, in double; equal to measure.texture on a square object of "
+        "the window's side; Haralick et al. 1973, Ojala et al. 2002",
         "O(n * distances * (windowPx + levels^2)) in the halo'd pixels; the window side enters linearly");
 }
 
