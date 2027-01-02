@@ -54,7 +54,8 @@ std::vector<std::string> splitCsv(const std::string& line) {
 // derived-from edges, validation does not ask for the binding's layer.
 // segment.expand_cells needs its nucleus binding and both sizes, and
 // pixel.from_auxiliary its binding and output type; pixel.math its operation;
-// measure.intensity and measure.texture the binding of the objects they measure.
+// measure.intensity, measure.texture and measure.spots the binding of the objects
+// they measure.
 OperationParameters parametersFor(const std::string& name) {
     OperationParameters parameters;
     if (name == "segment.refine_objects") {
@@ -69,7 +70,7 @@ OperationParameters parametersFor(const std::string& name) {
     if (name == "pixel.math") {
         parameters.setString("operation", "Add");
     }
-    if (name == "measure.intensity" || name == "measure.texture") {
+    if (name == "measure.intensity" || name == "measure.texture" || name == "measure.spots") {
         parameters.setString("objects", "objects");
     }
     return parameters;
@@ -118,7 +119,7 @@ TEST(Registry, RegisteredAtLoad) {
           "segment.connected_components", "segment.contours", "segment.local_maxima", "segment.watershed",
           "segment.multiresolution",
           "segment.tissue_detect", "segment.refine_objects", "segment.expand_cells",
-          "measure.intensity", "measure.texture"}) {
+          "measure.intensity", "measure.texture", "measure.spots"}) {
         EXPECT_TRUE(OperationCatalog::instance().isRegistered(name)) << name;
     }
 }

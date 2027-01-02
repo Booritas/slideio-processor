@@ -122,4 +122,7 @@ OperationFactoryPtr makeMeasureIntensityFactory();
 /// measure.texture
 OperationFactoryPtr makeMeasureTextureFactory();
 
+/// measure.spots
+OperationFactoryPtr makeMeasureSpotsFactory();
+
 } // namespace slideio::processor::detail

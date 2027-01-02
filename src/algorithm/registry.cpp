@@ -103,6 +103,7 @@ void registerSegmentationOperations() {
 void registerMeasurementOperations() {
     registerOne("measure.intensity", &detail::makeMeasureIntensityFactory);
     registerOne("measure.texture", &detail::makeMeasureTextureFactory);
+    registerOne("measure.spots", &detail::makeMeasureSpotsFactory);
 }
 
 } // namespace slideio::processor

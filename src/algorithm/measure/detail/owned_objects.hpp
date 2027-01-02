@@ -46,7 +46,8 @@ struct Visible {
     bool bottomInside;
 };
 
-// An unknown level holds every pixel. Pixels outside the view are not visible.
+// The view must hold the walk rect; pixels outside the view are not visible. An
+// unknown level holds every pixel.
 Visible visiblePixels(const OperationContext& context, const Rect64& viewRect, const Rect64& walkRect);
 
 // What the walk keeps of one owned object.
@@ -67,16 +68,16 @@ inline Rect64 viewLocal(const Rect64& viewRect, const Rect64& rect) {
     return Rect64{rect.x - viewRect.x, rect.y - viewRect.y, rect.width, rect.height};
 }
 
-// Enters into @p owned every object with a pixel in @p walkRect whose anchor
+// Enters into @p owned every object with a pixel in @p pixels whose anchor
 // this tile holds and the run's restriction admits, and widens its box over
-// its pixels there. @p anchors covers @p viewRect, which holds the walk rect;
-// pass Visible::pixels to keep to the level. An anchor on or beyond the
+// its pixels there. @p pixels is Visible::pixels, at the level and inside it;
+// @p anchors covers @p viewRect, which holds them. An anchor on or beyond the
 // level's right or bottom edge, which no tile holds, is judged at the level's
 // last pixel; an unknown level moves none. Object derives from OwnedBase.
 template <typename Object>
 void collectOwned(const OperationContext& context, const BlockView& anchors, const Rect64& viewRect,
-                  const Rect64& walkRect, std::unordered_map<int64_t, Object>& owned) {
-    const Rect64 pixels = viewLocal(viewRect, walkRect);
+                  const Rect64& pixels, std::unordered_map<int64_t, Object>& owned) {
+    const Rect64 walked = viewLocal(viewRect, pixels);
     const Rect64 level = context.levelRectAtLevel();
     constexpr int64_t kUnbounded = std::numeric_limits<int64_t>::max();
     Point64 end{kUnbounded, kUnbounded};
@@ -85,9 +86,9 @@ void collectOwned(const OperationContext& context, const BlockView& anchors, con
     }
     int64_t last = -1;
     Object* object = nullptr;
-    for (int64_t y = pixels.y; y < pixels.bottom(); ++y) {
+    for (int64_t y = walked.y; y < walked.bottom(); ++y) {
         const uint8_t* row = rowOf(anchors, 0, y);
-        for (int64_t x = pixels.x; x < pixels.right(); ++x) {
+        for (int64_t x = walked.x; x < walked.right(); ++x) {
             const int64_t anchor = anchorAt(row, x);
             if (anchor != last) {
                 last = anchor;
@@ -117,17 +118,17 @@ void collectOwned(const OperationContext& context, const BlockView& anchors, con
 }
 
 // Calls visit(object, x, y), in view-local coordinates, for each pixel of
-// @p walkRect an owned object holds, in row-major order. The rects are as for
+// @p pixels an owned object holds, in row-major order. The rects are as for
 // collectOwned().
 template <typename Object, typename Visit>
-void forEachOwned(const BlockView& anchors, const Rect64& viewRect, const Rect64& walkRect,
+void forEachOwned(const BlockView& anchors, const Rect64& viewRect, const Rect64& pixels,
                   std::unordered_map<int64_t, Object>& owned, const Visit& visit) {
-    const Rect64 pixels = viewLocal(viewRect, walkRect);
+    const Rect64 walked = viewLocal(viewRect, pixels);
     int64_t last = -1;
     Object* object = nullptr;
-    for (int64_t y = pixels.y; y < pixels.bottom(); ++y) {
+    for (int64_t y = walked.y; y < walked.bottom(); ++y) {
         const uint8_t* row = rowOf(anchors, 0, y);
-        for (int64_t x = pixels.x; x < pixels.right(); ++x) {
+        for (int64_t x = walked.x; x < walked.right(); ++x) {
             const int64_t anchor = anchorAt(row, x);
             if (anchor != last) {
                 last = anchor;
@@ -142,8 +143,9 @@ void forEachOwned(const BlockView& anchors, const Rect64& viewRect, const Rect64
 }
 
 // Marks truncated each owned object with a pixel on a side of the walk rect
-// that lies inside the level, and returns how many are. @p visible is
-// visiblePixels() of the same two rects.
+// that lies inside the level, and returns how many are. @p walkRect is the
+// whole walk rect, not clipped to the level, and the view must hold it;
+// @p visible is visiblePixels() of the same two rects.
 template <typename Object>
 int64_t markTruncated(const Visible& visible, const Rect64& viewRect, const Rect64& walkRect,
                       const BlockView& anchors, std::unordered_map<int64_t, Object>& owned) {
