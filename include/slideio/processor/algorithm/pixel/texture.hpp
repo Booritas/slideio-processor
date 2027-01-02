@@ -221,7 +221,12 @@ private:
  *   without them the ends of the input type's range.
  * - **`localStdDev`**: the population standard deviation of the window's samples
  *   as they are, NaN when a sample is infinite or the sums overflow.
- * - **`haralick.<statistic>`** and **`lbp.<bin>`**: not computed yet; NaN.
+ * - **`haralick.<statistic>`**, at a distance d: the statistic of the symmetric
+ *   co-occurrence matrix of the grey levels, over the pixel pairs with both ends
+ *   in the window, averaged over the offsets (d, 0), (d, d), (0, d) and (-d, d)
+ *   where it is defined. NaN where it is defined at none, as `correlation` is in
+ *   a flat window, and every statistic in a window without a pair.
+ * - **`lbp.<bin>`**: not computed yet; NaN.
  *
  * Where the window has no sample every plane is NaN.
  *

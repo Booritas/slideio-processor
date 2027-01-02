@@ -59,6 +59,10 @@ bool isWhole(int64_t x, int64_t y) {
     return x >= kRadius && y >= kRadius && x < kWidth - kRadius && y < kHeight - kRadius;
 }
 
+double checkerboard(int64_t x, int64_t y) {
+    return static_cast<double>((x + y) % 2);
+}
+
 // The Shannon entropy in bits of the level counts.
 double entropyOf(const std::vector<int>& counts) {
     double total = 0.0;
@@ -181,24 +185,20 @@ TEST(PixelTexture, PlanesComeInCanonicalOrder) {
     const auto flat = sceneOf([](int64_t, int64_t) { return 100.0; }, slideio::DataType::DT_Byte);
     const ts::Image image =
         run(flat, PixelTextureParameters().features("localStdDev,lbp.8, haralick.contrast ,entropy").distancesPx("1,3"));
-    // Contrast at distances 1 and 3, lbp.8, entropy, localStdDev. The families
-    // not computed yet are NaN.
+    // Contrast at distances 1 and 3, lbp.8, entropy, localStdDev. The pattern
+    // bins are not computed yet and are NaN.
     ASSERT_EQ(image.planes.size(), 5u);
     for (int64_t y = 0; y < kHeight; ++y) {
         for (int64_t x = 0; x < kWidth; ++x) {
-            for (const int32_t plane : {0, 1, 2}) {
-                ASSERT_TRUE(std::isnan(image.at(plane, x, y))) << plane << " at " << x << ", " << y;
-            }
-            for (const int32_t plane : {3, 4}) {
+            ASSERT_TRUE(std::isnan(image.at(2, x, y))) << x << ", " << y;
+            for (const int32_t plane : {0, 1, 3, 4}) {
                 ASSERT_EQ(image.at(plane, x, y), 0.0) << plane << " at " << x << ", " << y;
             }
         }
     }
     // On a checkerboard the last two planes differ, which pins their order.
-    const auto checkerboard = sceneOf([](int64_t x, int64_t y) { return static_cast<double>((x + y) % 2); },
-                                      slideio::DataType::DT_Float64);
-    const ts::Image reversed =
-        run(checkerboard, PixelTextureParameters().features("localStdDev,entropy").range(0.0, 1.0));
+    const ts::Image reversed = run(sceneOf(checkerboard, slideio::DataType::DT_Float64),
+                                   PixelTextureParameters().features("localStdDev,entropy").range(0.0, 1.0));
     ASSERT_EQ(reversed.planes.size(), 2u);
     EXPECT_NEAR(reversed.at(0, 20, 20), entropyOf({113, 112}), 1e-12);
     EXPECT_NEAR(reversed.at(1, 20, 20), std::sqrt(113.0 * 112.0) / 225.0, 1e-12);
@@ -282,8 +282,7 @@ TEST(PixelTexture, AFlatWindowInATexturedTileIsExactlyZero) {
 }
 
 TEST(PixelTexture, ACheckerboardHasAKnownEntropy) {
-    const auto scene =
-        sceneOf([](int64_t x, int64_t y) { return static_cast<double>((x + y) % 2); }, slideio::DataType::DT_Float64);
+    const auto scene = sceneOf(checkerboard, slideio::DataType::DT_Float64);
     const ts::Image image =
         run(scene, PixelTextureParameters().features("entropy,localStdDev").windowPx(15).range(0.0, 1.0));
     const double entropy = entropyOf({113, 112});
@@ -349,17 +348,128 @@ TEST(PixelTexture, AnInfinityIsASampleOfTheEndLevel) {
     EXPECT_NEAR(image.at(0, 20, 18), entropyOf({224, 1}), 1e-12);
 }
 
+TEST(PixelTexture, ACheckerboardAveragesTheFourDirections) {
+    const auto scene = sceneOf(checkerboard, slideio::DataType::DT_Float64);
+    const ts::Image image =
+        run(scene, PixelTextureParameters().features("haralick").levels(8).windowPx(15).range(0.0, 1.0));
+    // Every axial pair is of the levels 0 and 7, every diagonal pair of one
+    // level, half of them of each: the figures of measure.texture's test of this
+    // name.
+    const std::vector<std::pair<const char*, double>> want = {
+        {"angularSecondMoment", 0.5},
+        {"contrast", 24.5},
+        {"correlation", 0.0},
+        {"variance", 12.25},
+        {"inverseDifferenceMoment", 0.51},
+        {"sumAverage", 7.0},
+        {"sumVariance", 24.5},
+        {"sumEntropy", 0.5},
+        {"entropy", 1.0},
+        {"differenceVariance", 0.0},
+        {"differenceEntropy", 0.0},
+        {"informationMeasure1", -1.0},
+        {"informationMeasure2", std::sqrt(1.0 - std::exp(-2.0))}};
+    ASSERT_EQ(image.planes.size(), want.size());
+    for (int64_t y = kRadius; y < kHeight - kRadius; ++y) {
+        for (int64_t x = kRadius; x < kWidth - kRadius; ++x) {
+            for (size_t s = 0; s < want.size(); ++s) {
+                ASSERT_NEAR(image.at(static_cast<int32_t>(s), x, y), want[s].second, 1e-12)
+                    << want[s].first << " at " << x << ", " << y;
+            }
+        }
+    }
+}
+
+TEST(PixelTexture, AFlatWindowLeavesTheUndefinedStatisticsNaN) {
+    const auto flat = sceneOf([](int64_t, int64_t) { return 100.0; }, slideio::DataType::DT_Byte);
+    const ts::Image image = run(flat, PixelTextureParameters().features("haralick"));
+    ASSERT_EQ(image.planes.size(), 13u);
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            ASSERT_EQ(image.at(0, x, y), 1.0) << "angularSecondMoment at " << x << ", " << y;
+            ASSERT_EQ(image.at(1, x, y), 0.0) << "contrast at " << x << ", " << y;
+            ASSERT_TRUE(std::isnan(image.at(2, x, y))) << "correlation at " << x << ", " << y;
+            ASSERT_EQ(image.at(4, x, y), 1.0) << "inverseDifferenceMoment at " << x << ", " << y;
+            ASSERT_EQ(image.at(8, x, y), 0.0) << "entropy at " << x << ", " << y;
+            ASSERT_TRUE(std::isnan(image.at(11, x, y))) << "informationMeasure1 at " << x << ", " << y;
+            ASSERT_EQ(image.at(12, x, y), 0.0) << "informationMeasure2 at " << x << ", " << y;
+        }
+    }
+}
+
+TEST(PixelTexture, TwoDistancesGiveTwoPlaneSets) {
+    const auto scene = sceneOf(checkerboard, slideio::DataType::DT_Float64);
+    const ts::Image image =
+        run(scene, PixelTextureParameters().features("haralick.contrast").distancesPx("1,2").range(0.0, 1.0));
+    ASSERT_EQ(image.planes.size(), 2u);
+    for (int64_t y = kRadius; y < kHeight - kRadius; ++y) {
+        for (int64_t x = kRadius; x < kWidth - kRadius; ++x) {
+            ASSERT_NEAR(image.at(0, x, y), 24.5, 1e-12) << x << ", " << y;
+            // Two pixels apart, every pair is of one level.
+            ASSERT_EQ(image.at(1, x, y), 0.0) << x << ", " << y;
+        }
+    }
+}
+
+TEST(PixelTexture, TheLargestDistanceStillPairs) {
+    const auto scene = sceneOf([](int64_t x, int64_t) { return static_cast<double>(x % 8); });
+    const ts::Image image = run(
+        scene,
+        PixelTextureParameters().features("haralick.contrast").levels(8).distancesPx("4").windowPx(5).range(0.0, 8.0));
+    for (int64_t y = 2; y < kHeight - 2; ++y) {
+        for (int64_t x = 2; x < kWidth - 2; ++x) {
+            // The levels four columns apart differ by 4, also across the wrap; the
+            // vertical pairs are of one level.
+            ASSERT_NEAR(image.at(0, x, y), (16.0 + 16.0 + 0.0 + 16.0) / 4.0, 1e-12) << x << ", " << y;
+        }
+    }
+}
+
+TEST(PixelTexture, APairWithANaNEndIsNotCounted) {
+    const PixelTextureParameters parameters =
+        PixelTextureParameters()
+            .features("haralick.contrast,haralick.angularSecondMoment,haralick.inverseDifferenceMoment,entropy")
+            .windowPx(3)
+            .range(0.0, 10.0);
+    const auto column = sceneOf([](int64_t x, int64_t) { return x == 20 ? kNaN : 5.0; });
+    const ts::Image image = run(column, parameters);
+    for (int64_t y = 0; y < kHeight; ++y) {
+        for (int64_t x = 0; x < kWidth; ++x) {
+            // The probabilities sum to 1, all in one cell.
+            ASSERT_EQ(image.at(0, x, y), 1.0) << x << ", " << y;
+            ASSERT_EQ(image.at(1, x, y), 0.0) << x << ", " << y;
+            ASSERT_EQ(image.at(2, x, y), 1.0) << x << ", " << y;
+        }
+    }
+    // Samples three pixels apart: a window holds one of them and no pair.
+    const auto isolated = sceneOf([](int64_t x, int64_t y) { return x % 3 == 0 && y % 3 == 0 ? 5.0 : kNaN; });
+    const ts::Image alone = run(isolated, parameters);
+    for (int64_t y = 1; y < kHeight - 1; ++y) {
+        for (int64_t x = 1; x < kWidth - 1; ++x) {
+            for (const int32_t plane : {0, 1, 2}) {
+                ASSERT_TRUE(std::isnan(alone.at(plane, x, y))) << plane << " at " << x << ", " << y;
+            }
+            ASSERT_EQ(alone.at(3, x, y), 0.0) << x << ", " << y;
+        }
+    }
+}
+
 TEST(PixelTexture, TheTileGridDoesNotShow) {
     const auto pattern = [](int64_t x, int64_t y) { return static_cast<double>((x * x + 7 * y * x + 3 * y) % 251); };
     const auto scene = sceneOf(pattern, slideio::DataType::DT_Byte);
-    const PixelTextureParameters parameters = PixelTextureParameters().features("entropy,localStdDev").windowPx(9);
+    const PixelTextureParameters parameters =
+        PixelTextureParameters().features("haralick,entropy,localStdDev").distancesPx("1,3").windowPx(9);
     const ts::Image whole = run(scene, parameters, 256);
     for (const int32_t tileSize : {16, 37}) {
         const ts::Image tiled = run(scene, parameters, tileSize);
         for (int64_t y = 0; y < kHeight; ++y) {
             for (int64_t x = 0; x < kWidth; ++x) {
-                ASSERT_EQ(tiled.at(0, x, y), whole.at(0, x, y)) << tileSize << ": " << x << ", " << y;
-                ASSERT_NEAR(tiled.at(1, x, y), whole.at(1, x, y), 1e-7 * whole.at(1, x, y))
+                // The 26 haralick planes and entropy.
+                for (int32_t plane = 0; plane < 27; ++plane) {
+                    ASSERT_EQ(tiled.at(plane, x, y), whole.at(plane, x, y))
+                        << tileSize << ": plane " << plane << " at " << x << ", " << y;
+                }
+                ASSERT_NEAR(tiled.at(27, x, y), whole.at(27, x, y), 1e-7 * whole.at(27, x, y))
                     << tileSize << ": " << x << ", " << y;
             }
         }

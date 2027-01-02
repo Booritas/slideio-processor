@@ -81,10 +81,11 @@ constexpr double kNaN = std::numeric_limits<double>::quiet_NaN();
 // the grey level, a byte. The rest covers the window's columns: 24 bytes for each
 // of windowPx columns, where the halo rect has at least windowPx^2 pixels.
 constexpr int64_t kBytesPerPixel = 8;
-// What does not scale with the tile: per distance, the four co-occurrence
-// matrices of levels x levels doubles and the thirteen statistics in each of the
-// four directions; the histograms of the levels and of the pattern bins; and the
-// allocator's overhead.
+// What does not scale with the tile, as an upper bound: per distance, a double
+// for each cell of the four co-occurrence matrices, which covers their 32-bit
+// counts and the one matrix of probabilities, and for each of the thirteen
+// statistics in the four directions; the histograms of the levels and of the
+// pattern bins; and the allocator's overhead.
 constexpr int64_t kBytesPerDistanceAndSquaredLevel = static_cast<int64_t>(tk::kDirections.size() * sizeof(double));
 constexpr int64_t kBytesPerDistance =
     static_cast<int64_t>(tk::kDirections.size() * tk::kStatisticNames.size() * sizeof(double));
@@ -263,6 +264,20 @@ struct WindowState {
     // side. Summed afresh at every pixel: subtracting a column that has left
     // would leave its rounding behind.
     std::vector<WindowColumn> columns;
+    // Of each distance and, within it, each of tk::kDirections: the symmetric
+    // co-occurrence matrix, levels x levels and row-major, of the pixel pairs in
+    // the window, and the number of those pairs, each of which is two entries.
+    // Counts, so the sliding leaves no rounding behind.
+    std::vector<int32_t> matrices;
+    std::vector<int32_t> pairs;
+};
+
+// What the haralick planes of one pixel are computed in, reused from pixel to
+// pixel.
+struct HaralickScratch {
+    std::vector<double> probabilities; // one matrix
+    tk::StatisticsScratch statistics;
+    std::vector<tk::Statistics> figures; // by distance, the means over the directions
 };
 
 class PixelTextureOperation : public Operation {
@@ -270,6 +285,8 @@ public:
     PixelTextureOperation(const detail::PixelTextureValues& p, const Selection& selection,
                           std::vector<int32_t> distances)
         : planes_(planPlanes(selection, distances.size())),
+          haralick_(std::find(selection.haralick.begin(), selection.haralick.end(), true) !=
+                    selection.haralick.end()),
           localStdDev_(selection.localStdDev),
           levels_(p.levels),
           distances_(std::move(distances)),
@@ -316,17 +333,21 @@ public:
 
         const PreparedBlock block = prepare(in, halo, context.levelRectAtLevel());
         WindowState window;
+        HaralickScratch haralick;
         // The first window's top-left pixel in the block.
         const int64_t left = tile.x - halo.x - window_ / 2;
         const int64_t top = tile.y - halo.y - window_ / 2;
         for (int64_t y = 0; y < tile.height; ++y) {
             clear(window);
             for (int64_t x = left; x < left + window_ - 1; ++x) {
-                enterColumn(block, x, top + y, window);
+                enterColumn(block, x, left, top + y, window);
             }
             for (int64_t x = 0; x < tile.width; ++x) {
-                enterColumn(block, left + x + window_ - 1, top + y, window);
-                writePixel(window, x, y, out);
+                enterColumn(block, left + x + window_ - 1, left + x, top + y, window);
+                if (haralick_) {
+                    computeHaralick(window, haralick);
+                }
+                writePixel(window, haralick, x, y, out);
                 leaveColumn(block, left + x, top + y, window);
             }
         }
@@ -423,10 +444,63 @@ private:
         if (localStdDev_) {
             window.columns.assign(static_cast<size_t>(window_), WindowColumn());
         }
+        if (haralick_) {
+            const size_t offsets = distances_.size() * tk::kDirections.size();
+            window.matrices.assign(offsets * cells(), 0);
+            window.pairs.assign(offsets, 0);
+        }
+    }
+
+    // The cells of one co-occurrence matrix.
+    size_t cells() const { return static_cast<size_t>(levels_) * static_cast<size_t>(levels_); }
+
+    // Adds @p count, 1 or -1, to the matrices for every pixel pair that has an
+    // end in the block's column @p x and the other in the window, whose columns
+    // are @p first to @p last, x among them, and whose top row is @p top.
+    void countPairsOfColumn(const PreparedBlock& block, int64_t x, int64_t first, int64_t last, int64_t top,
+                            int32_t count, WindowState& window) const {
+        for (size_t d = 0; d < distances_.size(); ++d) {
+            for (size_t k = 0; k < tk::kDirections.size(); ++k) {
+                const int64_t dx = int64_t{distances_[d]} * tk::kDirections[k].dx;
+                const int64_t dy = int64_t{distances_[d]} * tk::kDirections[k].dy;
+                const size_t offset = d * tk::kDirections.size() + k;
+                countPairsAtOffset(block, x, dx, dy, first, last, top, count, offset, window);
+                // The column holds both ends of a vertical pair, which the offset
+                // has found from its upper end.
+                if (dx != 0) {
+                    countPairsAtOffset(block, x, -dx, -dy, first, last, top, count, offset, window);
+                }
+            }
+        }
+    }
+
+    // Of those pairs, the ones from a pixel (x, y) of the column to the pixel
+    // (x + dx, y + dy), into the matrix @p offset.
+    void countPairsAtOffset(const PreparedBlock& block, int64_t x, int64_t dx, int64_t dy, int64_t first, int64_t last,
+                            int64_t top, int32_t count, size_t offset, WindowState& window) const {
+        if (x + dx < first || x + dx > last) {
+            return;
+        }
+        int32_t* matrix = window.matrices.data() + offset * cells();
+        const auto levels = static_cast<size_t>(levels_);
+        // The rows from which y + dy is a row of the window too.
+        const int64_t begin = top + std::max<int64_t>(0, -dy);
+        const int64_t end = top + window_ - std::max<int64_t>(0, dy);
+        for (int64_t y = begin; y < end; ++y) {
+            const uint8_t a = block.levelAt(x, y);
+            const uint8_t b = block.levelAt(x + dx, y + dy);
+            if (a == tk::kNoLevel || b == tk::kNoLevel) {
+                continue;
+            }
+            matrix[a * levels + b] += count;
+            matrix[b * levels + a] += count;
+            window.pairs[offset] += count;
+        }
     }
 
     // Takes in the block's column @p x, from the window's top row @p top down.
-    void enterColumn(const PreparedBlock& block, int64_t x, int64_t top, WindowState& window) const {
+    // The window already holds the columns from @p first to the one before x.
+    void enterColumn(const PreparedBlock& block, int64_t x, int64_t first, int64_t top, WindowState& window) const {
         WindowColumn column;
         for (int64_t y = top; y < top + window_; ++y) {
             const uint8_t level = block.levelAt(x, y);
@@ -449,10 +523,13 @@ private:
         if (localStdDev_) {
             window.columns[static_cast<size_t>(x % window_)] = column;
         }
+        if (haralick_) {
+            countPairsOfColumn(block, x, first, x, top, 1, window);
+        }
     }
 
-    // Takes out the column @p x that enterColumn() took in. The next column to
-    // enter takes its slot in the columns.
+    // Takes out the column @p x that enterColumn() took in, the first of a whole
+    // window. The next column to enter takes its slot in the columns.
     void leaveColumn(const PreparedBlock& block, int64_t x, int64_t top, WindowState& window) const {
         for (int64_t y = top; y < top + window_; ++y) {
             const uint8_t level = block.levelAt(x, y);
@@ -461,21 +538,59 @@ private:
                 --window.samples;
             }
         }
+        if (haralick_) {
+            countPairsOfColumn(block, x, x, x + window_ - 1, top, -1, window);
+        }
     }
 
-    // Writes the figures of @p window to the pixel (x, y) of every output plane.
-    void writePixel(const WindowState& window, int64_t x, int64_t y, BlockView& out) const {
+    // Sets the figures of @p scratch: at each distance, of each statistic, the
+    // mean over the directions where it is finite; NaN where it is in none.
+    void computeHaralick(const WindowState& window, HaralickScratch& scratch) const {
+        scratch.probabilities.resize(cells());
+        scratch.figures.resize(distances_.size());
+        for (size_t d = 0; d < distances_.size(); ++d) {
+            tk::Statistics totals{};
+            std::array<int32_t, tk::kStatisticNames.size()> directions{};
+            for (size_t k = 0; k < tk::kDirections.size(); ++k) {
+                const size_t offset = d * tk::kDirections.size() + k;
+                if (window.pairs[offset] == 0) {
+                    continue;
+                }
+                const double entries = 2.0 * window.pairs[offset];
+                const int32_t* matrix = window.matrices.data() + offset * cells();
+                std::transform(matrix, matrix + cells(), scratch.probabilities.begin(),
+                               [entries](int32_t cell) { return cell / entries; });
+                const tk::Statistics statistics =
+                    tk::statisticsOf(scratch.probabilities.data(), levels_, scratch.statistics);
+                for (size_t s = 0; s < statistics.size(); ++s) {
+                    if (std::isfinite(statistics[s])) {
+                        totals[s] += statistics[s];
+                        ++directions[s];
+                    }
+                }
+            }
+            for (size_t s = 0; s < totals.size(); ++s) {
+                scratch.figures[d][s] = directions[s] > 0 ? totals[s] / directions[s] : kNaN;
+            }
+        }
+    }
+
+    // Writes the figures of @p window, those of the haralick planes computed in
+    // @p haralick, to the pixel (x, y) of every output plane.
+    void writePixel(const WindowState& window, const HaralickScratch& haralick, int64_t x, int64_t y,
+                    BlockView& out) const {
         for (size_t p = 0; p < planes_.size(); ++p) {
             const auto plane = static_cast<int32_t>(p);
             auto* row = static_cast<uint8_t*>(out.planeData(plane)) + y * out.planeRowStrideBytes(plane);
             bool overflowed = false; // a float type saturates
+            const double figure = figureOf(planes_[p], window, haralick);
             detail::writeSample(row, x, out.planeType(plane),
-                                detail::Sample{detail::Sample::Kind::Float, 0, 0, figureOf(planes_[p], window)},
+                                detail::Sample{detail::Sample::Kind::Float, 0, 0, figure},
                                 RoundingMode::Nearest, OverflowMode::Saturate, overflowed);
         }
     }
 
-    double figureOf(const PlaneSpec& plane, const WindowState& window) const {
+    static double figureOf(const PlaneSpec& plane, const WindowState& window, const HaralickScratch& haralick) {
         if (window.samples == 0) {
             return kNaN;
         }
@@ -485,6 +600,7 @@ private:
         case Family::LocalStdDev:
             return localStdDevOf(window);
         case Family::Haralick:
+            return haralick.figures[plane.distance][plane.item];
         case Family::LocalBinaryPatterns:
             break; // not computed yet
         }
@@ -520,6 +636,7 @@ private:
     }
 
     std::vector<PlaneSpec> planes_;
+    bool haralick_;    // whether a plane needs the co-occurrence matrices
     bool localStdDev_; // whether a plane needs the window's columns
     int32_t levels_;
     std::optional<SampleRange> range_; // none: the input type's
